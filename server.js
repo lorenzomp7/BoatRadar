@@ -619,18 +619,21 @@ function search(text) {
   return top.map(({ mmsi, v, p }) => ({ mmsi, ...v, lat: p.lat, lon: p.lon, sog: p.sog, navStat: p.navStat, timestampExternal: p.ts }));
 }
 
-// Scia di una nave (lotto A, punto 20): /api/track?mmsi=N → { mmsi, boot, time, full, since, cols, rows } con le righe
-// [t (ms), lon, lat (5 decimali), sog (1 decimale), cog (intero)], null per n.d.; nave senza scia = rows vuote. MMSI non
-// valido (non 1-9 cifre o 0) → 400. Fuori dalla cache (una nave per richiesta), gzip asincrono di json(), X-Server-Time.
+// Scia di una nave (lotto A, punti 20 e 65): /api/track?mmsi=N[&since=T&boot=B] → { mmsi, boot, time, full, since, cols,
+// rows } con le righe [t (ms), lon, lat (5 decimali), sog (1 decimale), cog (intero)], null per n.d.; nave senza scia = rows
+// vuote. Con since intero e boot di questo avvio solo le righe con t > since (full: false: la pagina le unisce con
+// mergeTrack), altrimenti tutte (full: true, since null). MMSI non valido (non 1-9 cifre o 0) → 400. Fuori dalla cache (una
+// nave per richiesta), gzip asincrono di json(), X-Server-Time.
 const TRACK_COLS = Object.freeze(['t', 'lon', 'lat', 'sog', 'cog']);
 const r5 = x => Math.round(x * 1e5) / 1e5 + 0;
 function sendTrack(req, res, query) {
   const text = query.get('mmsi') || '';
   if (!/^\d{1,9}$/.test(text) || Number(text) === 0) return json(req, res, { error: 'mmsi non valido' }, timeHeaders(), 400);
-  const mmsi = Number(text), now = Date.now();
-  const rows = tracks.rows(mmsi, -Infinity, now).map(([t, lon, lat, sog, cog]) =>
+  const mmsi = Number(text), now = Date.now(), sinceText = query.get('since') || '';
+  const since = query.get('boot') === BOOT && /^\d{1,16}$/.test(sinceText) ? Number(sinceText) : null;
+  const rows = tracks.rows(mmsi, since ?? -Infinity, now).map(([t, lon, lat, sog, cog]) =>
     [t, r5(lon), r5(lat), sog == null ? null : Math.round(sog * 10) / 10, cog == null ? null : Math.round(cog) % 360]);
-  return json(req, res, { mmsi, boot: BOOT, time: now, full: true, since: null, cols: TRACK_COLS, rows }, timeHeaders());
+  return json(req, res, { mmsi, boot: BOOT, time: now, full: since == null, since, cols: TRACK_COLS, rows }, timeHeaders());
 }
 
 // File statico della repo: le intestazioni partono solo quando il file è aperto. Se non si può

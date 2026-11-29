@@ -562,13 +562,64 @@
     if (!validSog(sog)) return SPEED_ND;
     return SPEED_COLORS.find(c => (c.upTo ? sog <= c.max : sog < c.max)).color;
   }
-  // Riga «Scia» della scheda: «34 punti nelle ultime 9 h» (righe [t, …], t in ms), «1 punto negli ultimi 20 min»
+  // Punto 65: un tratto della scia con più di TRAIL_GAP_MS fra i due punti è un buco (tratteggiato): la nave non è stata
+  // ricevuta, la linea dritta fra i due punti non è la sua rotta
+  const TRAIL_GAP_MS = 2 * HOUR_MS;
+  // Riga «Scia» della scheda: «34 punti nelle ultime 9 h · 1 buco» (righe [t, …], t in ms), «1 punto negli ultimi 20 min»
   function trailWords(rows, now) {
-    const list = Array.isArray(rows) ? rows.filter(r => Array.isArray(r) && finite(r[0])) : [];
+    const list = Array.isArray(rows) ? rows.filter(r => Array.isArray(r) && finite(r[0])).sort((a, b) => a[0] - b[0]) : [];
     if (!list.length || !finite(now)) return 'nessun punto registrato';
-    const span = Math.max(0, now - Math.min(...list.map(r => r[0])));
+    const span = Math.max(0, now - list[0][0]);
     const n = list.length === 1 ? '1 punto' : `${list.length} punti`;
-    return span < HOUR_MS ? `${n} negli ultimi ${Math.max(1, Math.ceil(span / MIN_MS))} min` : `${n} nelle ultime ${Math.ceil(span / HOUR_MS)} h`;
+    let gaps = 0;
+    for (let i = 1; i < list.length; i++) if (list[i][0] - list[i - 1][0] > TRAIL_GAP_MS) gaps++;
+    return (span < HOUR_MS ? `${n} negli ultimi ${Math.max(1, Math.ceil(span / MIN_MS))} min` : `${n} nelle ultime ${Math.ceil(span / HOUR_MS)} h`)
+      + (gaps ? ` · ${gaps} ${gaps === 1 ? 'buco' : 'buchi'}` : '');
+  }
+  // Una freccia ogni quanti ms di scia allo zoom z: 5760 × (1/5760)^(z/15) min, cioè 4 giorni a zoom 0, ~5,4 h a zoom 5 e
+  // 1 min da zoom 15 in su (da vicino più frecce, da lontano non si sovrappongono)
+  const arrowIntervalMs = zoom => 5760 * (1 / 5760) ** (Math.max(0, Math.min(15, finite(zoom) ? zoom : 0)) / 15) * MIN_MS;
+  // direzione (gradi) da a verso b, lossodromica approssimata (lon dal lato corto); null se coincidono
+  const bearing = (a, b) => { const o = offsetM(a, b); return o.x || o.y ? (Math.atan2(o.x, o.y) / RAD + 360) % 360 : null; };
+  // Frecce diradate della scia: righe [t, lon, lat, sog, cog] → [{ i, lat, lon, dir }] con una freccia sul primo punto e poi
+  // su ogni punto ad almeno arrowIntervalMs(zoom) dall'ultima; dir = 0-63 (64 passi, 0 = nord, 16 = est) dalla rotta valida
+  // o, se manca (360, n.d.), dalla direzione verso il punto dopo (l'ultimo: dal precedente). Senza direzione nessuna freccia.
+  function thinTrack(points, zoom) {
+    const list = Array.isArray(points) ? points.filter(r => Array.isArray(r) && finite(r[0]) && finite(r[1]) && finite(r[2])) : [];
+    const step = arrowIntervalMs(zoom), out = [];
+    let lastT = -Infinity;
+    const ll = r => ({ lat: r[2], lon: r[1] });
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (r[0] - lastT < step) continue;
+      const deg = validCog(r[4]) ? r[4] : list[i + 1] ? bearing(ll(r), ll(list[i + 1])) : list[i - 1] ? bearing(ll(list[i - 1]), ll(r)) : null;
+      if (deg == null) continue;
+      out.push({ i, lat: r[2], lon: r[1], dir: Math.round(deg / 5.625) % 64 });
+      lastT = r[0];
+    }
+    return out;
+  }
+  // Stile di un tratto: tratteggiato se fra i due punti passano più di 2 h (buco), colore per velocità
+  const segmentStyle = (intervalMs, sog) => ({ dashed: finite(intervalMs) && intervalMs > TRAIL_GAP_MS, color: speedColor(sog) });
+  // Scia spezzata all'antimeridiano: fra due righe con un salto di longitudine oltre 180° il punto di passaggio (ora e
+  // latitudine interpolate) chiude un pezzo a ±180 e apre il successivo dall'altra parte. Restituisce i pezzi (righe).
+  function splitAntimeridian(points) {
+    const list = Array.isArray(points) ? points : [], segs = [];
+    let cur = [];
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i], p = cur[cur.length - 1];
+      if (p && Math.abs(r[1] - p[1]) > 180) {
+        const east = p[1] > 0, d = east ? 180 - p[1] + (r[1] + 180) : (p[1] + 180) + (180 - r[1]);   // gradi fino all'altra riga
+        const k = d > 0 ? (east ? 180 - p[1] : p[1] + 180) / d : 0.5;
+        const t = p[0] + (r[0] - p[0]) * k, lat = p[2] + (r[2] - p[2]) * k;
+        cur.push([t, east ? 180 : -180, lat, p[3], p[4]]);
+        segs.push(cur);
+        cur = [[t, east ? -180 : 180, lat, p[3], p[4]]];
+      }
+      cur.push(r);
+    }
+    if (cur.length) segs.push(cur);
+    return segs;
   }
 
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
@@ -1523,6 +1574,7 @@
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
     SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords,
+    TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

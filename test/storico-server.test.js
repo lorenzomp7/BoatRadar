@@ -68,3 +68,23 @@ test('punto 20: track in /api/status, solo numeri', async () => {
   assert.equal(st.track.ships, 1);
   assert.equal(st.track.fixes, 3);
 });
+
+test('punto 65: since = t della seconda riga e boot di questo avvio → solo la terza (full: false)', async () => {
+  const all = (await getBody(`/api/track?mmsi=${A}`)).b;
+  const { b } = await getBody(`/api/track?mmsi=${A}&since=${all.rows[1][0]}&boot=${all.boot}`);
+  assert.equal(b.full, false);
+  assert.equal(b.since, all.rows[1][0]);
+  assert.deepEqual(b.rows, [all.rows[2]]);
+  const none = (await getBody(`/api/track?mmsi=${A}&since=${all.rows[2][0]}&boot=${all.boot}`)).b;
+  assert.deepEqual(none.rows, [], 'niente di nuovo');
+});
+
+test('punto 65: boot di un altro avvio, since non valido o senza boot → tutte le righe (full: true)', async () => {
+  const all = (await getBody(`/api/track?mmsi=${A}`)).b;
+  for (const q of [`since=${all.rows[1][0]}&boot=altro`, `since=${all.rows[1][0]}`, `since=abc&boot=${all.boot}`, `since=-5&boot=${all.boot}`]) {
+    const { b } = await getBody(`/api/track?mmsi=${A}&${q}`);
+    assert.equal(b.full, true, q);
+    assert.equal(b.since, null, q);
+    assert.equal(b.rows.length, 3, q);
+  }
+});

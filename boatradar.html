@@ -2613,12 +2613,21 @@ $('map').addEventListener('keydown', e => { if (follow && e.target === $('map') 
 // mostrata (quella dell'animatore, syncTrailHead da draw). Navi solo del Baltico (source digitraffic) senza scia dal
 // server: campionamento locale con sampleStep sui giri finché la scheda è aperta (trail.local). Riga «Scia» della scheda
 // (segnaposto trail-info di liveParts). Test in test/pagina-scia.test.js.
-const { sampleStep, mergeTrack, speedColor, trailWords } = AisLogic;
-const TRAIL_WEIGHT = 3, TRAIL_OPACITY = [0.35, 0.53, 0.72, 0.9];
+// Punto 65: aggiornamento ogni TRACK_REFRESH_MS (60 s) con since = t dell'ultima riga e boot, solo con la scheda aperta su
+// quella nave e la scheda del browser visibile (controllato a fine giro, trailRound: mai una richiesta a ogni giro; tornando
+// visibile il giro subito la riprende se il tempo è passato); risposta full o boot diverso → sostituisce, altrimenti
+// mergeTrack; cambio di server (api()) → completa. Tratteggio [6, 6] dove fra due punti passano più di 2 h (segmentStyle),
+// linea spezzata all'antimeridiano (splitAntimeridian), frecce diradate per zoom (thinTrack) come piccoli triangoli nel
+// pane trail, ridisegnate a zoomend.
+const { sampleStep, mergeTrack, speedColor, trailWords, thinTrack, segmentStyle, splitAntimeridian } = AisLogic;
+const TRAIL_WEIGHT = 3, TRAIL_OPACITY = [0.35, 0.53, 0.72, 0.9], TRAIL_DASH = '6 6';
+const TRACK_REFRESH_MS = 60000, TRACK_KEEP_MS = 12 * 3600e3;   // aggiornamento della scia; righe tenute nella pagina
+const ARROW_LEN_PX = 9, ARROW_HALF_PX = 3.5;                   // freccia: lunghezza e mezza base in px
 // rows: righe del server [t, lon, lat, sog, cog]; local: righe del campionamento locale; state: 'idle' | 'loading' |
 // 'done' | 'none' (non disponibile); seq: richiesta in corso (una superata non scrive); layers: tratti disegnati
+// fetchedAt: ora (clock) dell'ultima richiesta, per l'aggiornamento
 const trail = { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', seq: 0, ctl: null,
-  timer: null, layers: [], head: null, pane: null, renderer: null };
+  timer: null, fetchedAt: -Infinity, layers: [], head: null, pane: null, renderer: null };
 const CAN_TRAIL = typeof L.polyline === 'function' && typeof map.createPane === 'function';
 const trailPoints = () => mergeTrack(trail.rows, trail.local);
 function trailRendererOf() {
@@ -2641,7 +2650,8 @@ function trailClear() {
   trail.ctl?.abort?.();
   clearTimeout(trail.timer);
   trailRemoveLayers();
-  Object.assign(trail, { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', ctl: null, timer: null });
+  Object.assign(trail, { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', ctl: null, timer: null,
+    fetchedAt: -Infinity });
 }
 // righe valide del server (t e coordinate finite), t crescente senza doppioni
 const cleanRows = rows => mergeTrack([], (Array.isArray(rows) ? rows : []).filter(r => Array.isArray(r)
@@ -2649,16 +2659,29 @@ const cleanRows = rows => mergeTrack([], (Array.isArray(rows) ? rows : []).filte
 function trailOpen(mmsi) {
   trailClear();
   trail.mmsi = mmsi;
-  if (document.hidden) return;
-  const seq = trail.seq, server = api();
-  trail.server = server; trail.state = 'loading';
-  trail.ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  fetchApi(`${server}/track?mmsi=${mmsi}`, API_TIMEOUT_MS, trail.ctl?.signal).then(r => (r.ok ? r.json() : null)).catch(() => null)
+  if (!document.hidden) trailFetch();
+}
+// richiesta della scia: completa (all'apertura, dopo un cambio di server) o le righe dopo l'ultima (since, boot)
+function trailFetch() {
+  const seq = trail.seq, server = api(), mmsi = trail.mmsi;
+  const last = trail.rows[trail.rows.length - 1];
+  const since = server === trail.server && trail.boot && last ? last[0] : null;
+  if (server !== trail.server) Object.assign(trail, { boot: null, rows: [] });
+  if (trail.state === 'idle') trail.state = 'loading';
+  trail.server = server; trail.fetchedAt = clock.now();
+  trail.ctl = typeof AbortController === 'function' ? new AbortController() : { abort() {} };
+  const url = `${server}/track?mmsi=${mmsi}` + (since != null ? `&since=${since}&boot=${encodeURIComponent(trail.boot)}` : '');
+  fetchApi(url, API_TIMEOUT_MS, trail.ctl.signal || null).then(r => (r.ok ? r.json() : null)).catch(() => null)
     .then(b => {
       if (seq !== trail.seq) return;
       trail.ctl = null;
-      if (!b || !Array.isArray(b.rows)) trail.state = 'none';
-      else Object.assign(trail, { state: 'done', boot: typeof b.boot === 'string' ? b.boot : null, rows: cleanRows(b.rows) });
+      if (!b || !Array.isArray(b.rows)) {
+        if (trail.state === 'loading') trail.state = 'none';   // prima richiesta fallita: nessun nuovo tentativo fino alla prossima scelta
+      } else {
+        const rows = cleanRows(b.rows), boot = typeof b.boot === 'string' ? b.boot : null, from = clock.now() - TRACK_KEEP_MS;
+        const merged = since != null && b.full === false && boot === trail.boot ? mergeTrack(trail.rows, rows) : rows;
+        Object.assign(trail, { state: 'done', boot, rows: merged.filter(r => r[0] >= from) });
+      }
       drawTrail();
       syncTrailInfo();
     });
@@ -2672,38 +2695,56 @@ function trailText(mmsi, now = clock.now()) {
   return trailWords(pts, now);
 }
 function syncTrailInfo() { if (selected != null && selected === trail.mmsi && $('panel').style.display === 'block') syncLive(selected, 'trail-info'); }
-// tratti della scia: punti consecutivi con lo stesso stile in una sola linea
+// tratti della scia: punti consecutivi con lo stesso stile (colore, opacità, tratteggio) in una sola linea, un pezzo per lato
+// dell'antimeridiano; frecce diradate per lo zoom; tratto finale fino alla nave
 function drawTrail() {
   trailRemoveLayers();
   if (!CAN_TRAIL || trail.mmsi == null || trail.mmsi !== selected) return;
   const pts = trailPoints();
   if (!pts.length) return;
-  const renderer = trailRendererOf(), n = pts.length - 1;
-  let cur = null;
-  for (let i = 0; i < n; i++) {
-    const a = pts[i], b = pts[i + 1];
-    const style = { color: speedColor(a[3]), opacity: TRAIL_OPACITY[Math.min(3, Math.floor(i / n * 4))] };
-    if (!cur || cur.color !== style.color || cur.opacity !== style.opacity) {
-      cur = { ...style, latlngs: [[a[2], a[1]]] };
-      trail.layers.push(cur);
+  const renderer = trailRendererOf(), t0 = pts[0][0], span = pts[pts.length - 1][0] - t0 || 1, runs = [];
+  for (const piece of splitAntimeridian(pts)) {
+    let cur = null;
+    for (let i = 0; i + 1 < piece.length; i++) {
+      const a = piece[i], b = piece[i + 1], st = segmentStyle(b[0] - a[0], a[3]);
+      const style = { color: st.color, dashed: st.dashed, opacity: TRAIL_OPACITY[Math.min(3, Math.floor((a[0] - t0) / span * 4))] };
+      if (!cur || cur.color !== style.color || cur.opacity !== style.opacity || cur.dashed !== style.dashed) {
+        cur = { ...style, latlngs: [[a[2], a[1]]] };
+        runs.push(cur);
+      }
+      cur.latlngs.push([b[2], b[1]]);
     }
-    cur.latlngs.push([b[2], b[1]]);
   }
-  trail.layers = trail.layers.map(t => L.polyline(t.latlngs, { renderer, pane: 'trail', interactive: false, weight: TRAIL_WEIGHT,
-    color: t.color, opacity: t.opacity, lineCap: 'round', lineJoin: 'round' }).addTo(map));
+  const base = { renderer, pane: 'trail', interactive: false, lineCap: 'round', lineJoin: 'round' };
+  trail.layers = runs.map(t => L.polyline(t.latlngs, { ...base, weight: TRAIL_WEIGHT, color: t.color, opacity: t.opacity,
+    dashArray: t.dashed ? TRAIL_DASH : null }).addTo(map));
+  // frecce: triangoli pieni di ARROW_LEN_PX centrati sul punto, orientati come dir (64 passi)
+  const zoom = map.getZoom();
+  for (const a of thinTrack(pts, zoom)) {
+    const mpp = metersPerPixel(a.lat, zoom), h = a.dir * 5.625 * Math.PI / 180, fx = Math.sin(h), fy = Math.cos(h);
+    const ll = (f, s) => [a.lat + (f * fy - s * fx) * mpp / M_PER_DEG,
+      a.lon + (f * fx + s * fy) * mpp / (M_PER_DEG * Math.cos(a.lat * Math.PI / 180))];
+    const tri = [ll(ARROW_LEN_PX / 2, 0), ll(-ARROW_LEN_PX / 2, ARROW_HALF_PX), ll(-ARROW_LEN_PX / 2, -ARROW_HALF_PX), ll(ARROW_LEN_PX / 2, 0)];
+    const color = speedColor(pts[a.i][3]);
+    trail.layers.push(L.polyline(tri, { ...base, weight: 1, color: '#0b1118', opacity: 0.9, fill: true, fillColor: color,
+      fillOpacity: 0.9, arrow: true }).addTo(map));
+  }
   const last = pts[pts.length - 1], m = markers.get(trail.mmsi), shown = m?.shown;
-  trail.head = L.polyline([[last[2], last[1]], shown ? [shown.lat, shown.lon] : [last[2], last[1]]], { renderer, pane: 'trail',
-    interactive: false, weight: 2, color: speedColor(last[3]), opacity: 0.9, dashArray: '2 4' }).addTo(map);
+  trail.head = L.polyline([[last[2], last[1]], shown ? [shown.lat, shown.lon] : [last[2], last[1]]], { ...base, weight: 2,
+    color: speedColor(last[3]), opacity: 0.9, dashArray: '2 4' }).addTo(map);
 }
+map.on('zoomend', () => { if (trail.layers.length) drawTrail(); });   // frecce diradate per il nuovo zoom
 // tratto finale fino alla posizione mostrata (chiamata da draw per la nave selezionata)
 function syncTrailHead(pos) {
   if (!trail.head || trail.mmsi !== selected) return;
   const pts = trailPoints(), last = pts[pts.length - 1];
   if (last) trail.head.setLatLngs([[last[2], last[1]], [pos.lat, pos.lon]]);
 }
-// fine di ogni giro: nave solo del Baltico senza scia dal server → campionamento locale dell'ultimo fix
+// fine di ogni giro: aggiornamento ogni TRACK_REFRESH_MS (punto 65); nave solo del Baltico senza scia dal server →
+// campionamento locale dell'ultimo fix
 function trailRound() {
   if (selected == null || trail.mmsi !== selected || $('panel').style.display !== 'block') return;
+  if (!document.hidden && trail.state === 'done' && !trail.ctl && clock.now() - trail.fetchedAt >= TRACK_REFRESH_MS) trailFetch();
   const m = markers.get(selected), p = m?.props;
   if (m && p?.source === 'digitraffic' && trail.state !== 'loading' && !trail.rows.length) {
     const f = lastFix(m), out = sampleStep(trail.localSt, { t: f.ts, lat: f.lat, lon: f.lon, sog: f.sog, cog: f.cog, navStat: f.navStat });

@@ -44,11 +44,10 @@ test('scia: select → una sola /api/track, giri dopo nessuna; tratti nel pane t
   const colors = ls.map(l => l.options.color);
   assert.ok(colors.includes('#6886e0') && colors.includes('#3fbfa6') && colors.includes('#7fd77a'), colors.join());
   // sfumatura: il tratto più vecchio meno opaco del più recente
-  const body = ls.filter(l => !l.options.dashArray);
+  const head = page.get('trail.head'), body = ls.filter(l => !l.options.arrow && l !== head);
   assert.ok(body[0].options.opacity < body[body.length - 1].options.opacity);
   assert.equal(body[0].options.opacity, 0.35);
   // tratto finale dall'ultimo punto alla nave
-  const head = ls.find(l => l.options.dashArray);
   assert.equal(JSON.stringify(head.latlngs), JSON.stringify([[44.1, 11.09], [pos.lat, pos.lon]]));
   // riga «Scia» della scheda
   assert.match(page.get(`liveParts(${SHIP})['trail-info']`), /^4 punti negli ultimi 3\d min$/);
@@ -105,4 +104,83 @@ test('scia: nave solo del Baltico senza scia dal server → campionamento locale
   assert.ok(page.get('trail.local.length') >= 3, `punti locali: ${page.get('trail.local.length')}`);
   assert.ok(lines(page).length > 0, 'scia disegnata');
   assert.match(page.get(`liveParts(${B})['trail-info']`), /punti/);
+});
+
+// --- Punto 65: aggiornamento con since, buchi, frecce ------------------------------------------------------------------
+test('scia: dopo 60 s una richiesta con since e boot; a scheda nascosta nessuna; tornando visibile una; righe unite', async () => {
+  let t = T0;
+  const extra = [];
+  const page = startPage({ manualTime: T0, raf: false, routes: (url, now) => {
+    if (url.startsWith('/api/track?')) {
+      const q = new URL(url, 'http://x').searchParams;
+      return q.has('since') ? { body: { ...TRACK, full: false, since: Number(q.get('since')), rows: extra.filter(r => r[0] > Number(q.get('since'))) } }
+        : { body: TRACK };
+    }
+    return routes()(url, now);
+  } });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done', 'scia');
+  await page.tick();
+  assert.equal(trackReqs(page).length, 1, 'prima dei 60 s nessun aggiornamento');
+  page.advance(61000);
+  // il server ha una riga nuova e ripete l'ultima (stesso t): unite senza doppioni
+  extra.push(TRACK.rows[3], [T0 + 30000, 11.095, 44.1, 21, 90]);
+  await page.tick();
+  assert.equal(trackReqs(page).length, 2);
+  const q = new URL(trackReqs(page)[1].url, 'http://x').searchParams;
+  assert.equal(q.get('since'), String(TRACK.rows[3][0]), 'since = t dell\'ultima riga');
+  assert.equal(q.get('boot'), 'b1');
+  await until(() => page.get('trail.rows.length') === 5, 'righe unite');
+  assert.deepEqual(page.get('JSON.stringify(trail.rows.map(r => r[0]))'), JSON.stringify([...TRACK.rows.map(r => r[0]), T0 + 30000]));
+  await page.tick();
+  assert.equal(trackReqs(page).length, 2, 'un giro dopo: niente');
+  // scheda nascosta: nessuna richiesta, nemmeno dopo 60 s
+  page.advance(61000);
+  page.setHidden(true);
+  await page.tick();
+  assert.equal(trackReqs(page).length, 2);
+  page.setHidden(false);   // visibilitychange → un giro subito
+  await until(() => trackReqs(page).length === 3, 'aggiornamento al ritorno');
+});
+
+test('scia: risposta full o boot diverso → sostituisce; cambio di server → richiesta completa', async () => {
+  let reply = TRACK;
+  const page = startPage({ manualTime: T0, raf: false, routes: (url, now) => (url.startsWith('/api/track?') ? { body: reply } : routes()(url, now)) });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done', 'scia');
+  reply = { ...TRACK, boot: 'b2', full: true, rows: [[T0 - 5 * MIN, 11.08, 44.1, 9, 90]] };   // server ripartito
+  page.advance(61000);
+  await page.tick();
+  await until(() => page.get('trail.rows.length') === 1, 'sostituite');
+  assert.equal(page.get('trail.boot'), 'b2');
+  page.get('trail.server = "https://altro.example/api"');   // la pagina è passata a un altro server
+  page.advance(61000);
+  await page.tick();
+  const last = trackReqs(page).pop();
+  assert.doesNotMatch(last.url, /since=/, 'dopo un cambio di server la richiesta è completa');
+});
+
+test('scia: buco di 3 h tratteggiato, 1 h 59 min no; frecce triangolari ridisegnate a zoomend', async () => {
+  const H = 3600e3;
+  const rows = [[T0 - 6 * H, 11.0, 44.1, 10, 90], [T0 - 3 * H + MIN, 11.02, 44.1, 10, 90], [T0 - 1.5 * H, 11.04, 44.1, 10, 90],
+    [T0 - 2 * MIN, 11.06, 44.1, 10, 90]];
+  const page = startPage({ manualTime: T0, raf: false, zoom: 15, routes: (url, now) => (url.startsWith('/api/track?') ? { body: { ...TRACK, rows } } : routes()(url, now)) });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  page.get(`select(${SHIP})`);
+  await until(() => lines(page).length > 0, 'scia');
+  const head = page.get('trail.head'), ls = lines(page).filter(l => !l.options.arrow && l !== head);
+  const dashed = ls.filter(l => l.options.dashArray === '6 6');
+  assert.equal(dashed.length, 1, 'un tratto tratteggiato');
+  assert.equal(JSON.stringify(dashed[0].latlngs), JSON.stringify([[44.1, 11.0], [44.1, 11.02]]), 'il buco di 3 h (meno un minuto)');
+  assert.ok(ls.some(l => !l.options.dashArray && JSON.stringify(l.latlngs).includes('[44.1,11.04]')), '1 h 29 min e 1 h 28 min: pieni');
+  const arrows = () => lines(page).filter(l => l.options.arrow);
+  assert.equal(arrows().length, 4, 'a zoom 15 una freccia per punto (più di un minuto fra i punti)');
+  assert.equal(arrows()[0].latlngs.length, 4, 'triangolo chiuso');
+  assert.equal(arrows()[0].options.fill, true);
+  page.setZoom(3);
+  page.map.fire('zoomend');
+  assert.equal(arrows().length, 1, 'a zoom 3 una sola freccia');
+  assert.match(page.get(`liveParts(${SHIP})['trail-info']`), /4 punti nelle ultime 6 h · 1 buco/);
 });

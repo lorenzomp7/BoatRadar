@@ -144,6 +144,73 @@ test('punto 20: trailWords, «N punti nelle ultime H h»', () => {
   const now = 10 * 3600e3;
   assert.equal(AL.trailWords([], now), 'nessun punto registrato');
   assert.equal(AL.trailWords(null, now), 'nessun punto registrato');
-  assert.equal(AL.trailWords([[now - 9 * 3600e3 + 60e3], [now - 3600e3]], now), '2 punti nelle ultime 9 h');
+  assert.equal(AL.trailWords([[now - 9 * 3600e3 + 60e3], [now - 3600e3]], now), '2 punti nelle ultime 9 h · 1 buco');
   assert.equal(AL.trailWords([[now - 20 * 60e3]], now), '1 punto negli ultimi 20 min');
+});
+
+// --- Punto 65: frecce diradate, buchi, antimeridiano ------------------------------------------------------------------
+const row = (t, lon, lat, sog = 10, cog = 90) => [t, lon, lat, sog, cog];
+
+test('punto 65: arrowIntervalMs, 4 giorni a zoom 0, ~5,4 h a zoom 5, 1 min da zoom 15', () => {
+  assert.equal(AL.arrowIntervalMs(0), 5760 * 60000);
+  assert.ok(Math.abs(AL.arrowIntervalMs(5) / 3600e3 - 5.4) < 0.1, String(AL.arrowIntervalMs(5) / 3600e3));
+  assert.equal(AL.arrowIntervalMs(15), 60000);
+  assert.equal(AL.arrowIntervalMs(18), 60000);
+  for (let z = 1; z <= 15; z++) assert.ok(AL.arrowIntervalMs(z) < AL.arrowIntervalMs(z - 1));
+});
+
+test('punto 65: thinTrack, 100 punti in 1 h → 1 freccia a zoom 5, una al minuto a zoom 15', () => {
+  const pts = Array.from({ length: 100 }, (_, i) => row(i * 36000, 9 + i * 0.001, 44));
+  assert.equal(AL.thinTrack(pts, 5).length, 1);
+  const a = AL.thinTrack(pts, 15);
+  assert.ok(a.length >= 45 && a.length <= 61, `${a.length} frecce`);
+  for (let i = 1; i < a.length; i++) assert.ok(pts[a[i].i][0] - pts[a[i - 1].i][0] >= 60000);
+  assert.deepEqual(Object.keys(a[0]).sort(), ['dir', 'i', 'lat', 'lon']);
+  assert.equal(a[0].lat, 44);
+});
+
+test('punto 65: dir in 0-63 dalla rotta; rotta 360 o n.d. → direzione verso il punto dopo (o dal precedente)', () => {
+  const t = AL.thinTrack([row(0, 9, 44, 10, 90)], 15);
+  assert.equal(t[0].dir, 16, 'est = 90° = 16/64');
+  assert.equal(AL.thinTrack([row(0, 9, 44, 10, 359.9)], 15)[0].dir, 0, 'arrotondata a 64 passi: 359,9° → 0');
+  const north = AL.thinTrack([row(0, 9, 44, 10, 360), row(600000, 9, 44.1, 10, 360)], 15);
+  assert.equal(north[0].dir, 0, 'verso nord');
+  assert.equal(north[1].dir, 0, 'l\'ultimo dal precedente');
+  const west = AL.thinTrack([row(0, 9, 44, null, null), row(600000, 8.9, 44, null, null)], 15);
+  assert.equal(west[0].dir, 48);
+  for (const x of [...north, ...west]) assert.ok(Number.isInteger(x.dir) && x.dir >= 0 && x.dir < 64);
+  assert.deepEqual(AL.thinTrack([row(0, 9, 44, null, null)], 15), [], 'un punto senza rotta: nessuna freccia');
+  assert.deepEqual(AL.thinTrack(null, 15), []);
+});
+
+test('punto 65: segmentStyle, tratteggio oltre 2 h; colore per velocità', () => {
+  assert.equal(AL.segmentStyle(3 * 3600e3, 10).dashed, true);
+  assert.equal(AL.segmentStyle(2 * 3600e3 - 60000, 10).dashed, false, '1 h 59 min no');
+  assert.equal(AL.segmentStyle(2 * 3600e3, 10).dashed, false, '2 h esatte no');
+  assert.equal(AL.segmentStyle(60000, 12).color, AL.speedColor(12));
+  assert.equal(AL.segmentStyle(60000, null).color, AL.SPEED_ND);
+});
+
+test('punto 65: splitAntimeridian, 179° → −179° due linee finite a ±180 con la latitudine interpolata', () => {
+  const segs = AL.splitAntimeridian([row(0, 179, 10), row(60000, -179, 12)]);
+  assert.equal(segs.length, 2);
+  const a = segs[0], b = segs[1];
+  assert.equal(a[a.length - 1][1], 180);
+  assert.equal(b[0][1], -180);
+  assert.ok(Math.abs(a[a.length - 1][2] - 11) < 1e-9 && Math.abs(b[0][2] - 11) < 1e-9, 'a metà strada, latitudine 11');
+  assert.equal(a[a.length - 1][0], 30000, 'ora interpolata');
+  const back = AL.splitAntimeridian([row(0, -179.5, 0), row(1, 179.5, 2)]);
+  assert.equal(back.length, 2);
+  assert.equal(back[0][back[0].length - 1][1], -180);
+  assert.equal(back[1][0][1], 180);
+  assert.equal(AL.splitAntimeridian([row(0, 170, 0), row(1, 179, 0), row(2, 175, 0)]).length, 1, '170 → 179 → 175: una linea');
+  assert.deepEqual(AL.splitAntimeridian([]), []);
+  assert.equal(AL.splitAntimeridian([row(0, 179, 0), row(1, -179, 0), row(2, 179, 0)]).length, 3, 'avanti e indietro');
+});
+
+test('punto 65: trailWords conta i buchi (oltre 2 h fra due punti)', () => {
+  const now = 10 * 3600e3;
+  const rows = [[now - 9 * 3600e3], [now - 6 * 3600e3], [now - 5.5 * 3600e3], [now - 3600e3]];
+  assert.equal(AL.trailWords(rows, now), '4 punti nelle ultime 9 h · 2 buchi');
+  assert.equal(AL.trailWords(rows.slice(0, 3), now), '3 punti nelle ultime 9 h · 1 buco');
 });
