@@ -34,6 +34,13 @@
   #results .twins { color:var(--accent); }
   #results .none { cursor:default; color:var(--muted); }
   #results .none:hover { background:none; }
+  /* punto 72: gruppi dell'elenco (risultati «Navi», «Ricerche recenti», «Navi aperte di recente») con l'intestazione */
+  #results [role="group"] { padding:0; border-bottom:0; cursor:default; min-height:0; }
+  #results [role="group"]:hover, #results .ghead:hover { background:none; }
+  #results .ghead { padding:8px 12px 4px; min-height:0; border-bottom:0; cursor:default; font-size:11px; font-weight:600;
+    letter-spacing:.6px; text-transform:uppercase; color:var(--muted); }
+  #results .rq::before { content:'↺ '; content:'↺ ' / ''; color:var(--muted); }
+  #results .rclear { color:var(--accent); }
   /* testo solo per i lettori di schermo (regione che annuncia i risultati, etichetta «MMSI») */
   .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0);
     clip-path:inset(50%); white-space:nowrap; border:0; }
@@ -118,6 +125,8 @@
     body.list-open:not(.vf) #sheet { display:flex; position:absolute; top:12px; right:12px; bottom:12px; width:340px;
       max-width:calc(100% - 24px); border-radius:12px; }
     body.list-open:not(.vf) #sheet-body { padding-top:4px; }
+    /* punto 75: l'avviso resta a sinistra della scheda o dell'elenco, come l'header */
+    body.panel-open #notice, body.list-open #notice { max-width:min(520px, calc(100% - 56px - 352px - 8px)); }
   }
   .hbtn { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
   .hbtn:hover { border-color:var(--accent); }
@@ -169,6 +178,37 @@
     background:var(--panel); border:1px solid var(--accent); border-radius:10px; padding:12px 16px; font-size:14px; display:none;
     box-shadow:0 6px 24px rgba(0,0,0,.4); }
   #toast b { color:var(--accent); font-size:18px; letter-spacing:.5px; user-select:all; }
+  /* punto 72: «Annulla» di «Recenti cancellati» */
+  #toast .tbtn { margin-left:8px; min-height:32px; padding:4px 12px; background:#0f1720; border:1px solid var(--accent); border-radius:6px;
+    color:var(--text); font:inherit; cursor:pointer; }
+  #toast .tbtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* punto 75: avviso sotto l'header (offline, nessun dato, solo Baltico, mappa vuota), allineato a sinistra come l'header.
+     --header-b: fondo dell'header (ResizeObserver). z-index sotto pannello (990) e scheda (1000): mai sopra la × */
+  #notice { position:absolute; top:calc(var(--header-b, 60px) + 8px); left:56px; z-index:980; display:flex; flex-wrap:wrap;
+    align-items:center; gap:6px 10px; max-width:min(520px, calc(100% - 64px)); background:var(--panel); border:1px solid var(--line);
+    border-radius:10px; padding:8px 12px; font-size:13px; box-shadow:0 6px 24px rgba(0,0,0,.4); }
+  #notice[hidden] { display:none; }
+  /* problemi di rete o del server: bordo giallo come gli avvisi (il testo dice già cosa succede) */
+  #notice[data-kind="offline"], #notice[data-kind="all-down"], #notice[data-kind="world-down"], #notice[data-kind="waking"],
+  #notice[data-kind="switching"] { border-color:var(--accent); }
+  #notice .ntext { margin:0; flex:1 1 220px; line-height:1.4; }
+  #notice .nact { display:flex; flex-wrap:wrap; gap:8px; }
+  #notice .nbtn { min-height:32px; padding:4px 12px; background:#0f1720; border:1px solid var(--line); border-radius:6px; color:var(--text);
+    font:inherit; cursor:pointer; white-space:nowrap; }
+  #notice .nbtn:hover { border-color:var(--accent); }
+  #notice .nbtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  body.vf #notice { display:none !important; }
+  /* punto 76: barre grigie al posto dei dati in arrivo (scheda, elenco, riga di stato); il testo «in caricamento» resta
+     per i lettori di schermo. Pulsazione lenta (mai più di 3 volte al secondo), ferma con prefers-reduced-motion */
+  .sk { display:inline-block; width:7em; max-width:100%; height:.85em; border-radius:4px; background:#2e3e50; vertical-align:middle;
+    animation:sk-pulse 1.2s ease-in-out infinite alternate; }
+  @keyframes sk-pulse { from { opacity:.5; } to { opacity:1; } }
+  #status .sk-status { width:14em; height:.8em; }
+  #panel h2 .sk-title { width:9em; height:.8em; }
+  #list .skrow { display:block; min-height:44px; margin:0 0 4px; padding:8px 10px; background:#0f1720; border:1px solid var(--line); border-radius:8px; }
+  #list .skrow .sk { display:block; width:9em; }
+  #list .skrow .sk + .sk { width:14em; height:.7em; margin-top:7px; }
+  @media (prefers-reduced-motion: reduce) { .sk { animation:none; } }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
@@ -229,6 +269,9 @@
     #legend[open] { padding-bottom:8px; }
     #legend .ltype, #legend .smooth, #filters label, #filters select, #f-reset { min-height:44px; }   /* righe e controlli da 44 px */
     #toast { bottom:calc(var(--sheet-h) + 12px); }
+    #toast .tbtn { min-height:44px; }                   /* punto 72: «Annulla» da 44 px */
+    #notice { left:56px; right:8px; max-width:none; }   /* punto 75: largo come l'header */
+    #notice .nbtn { min-height:44px; }                  /* bersagli da 44 px */
   }
 </style>
 </head>
@@ -241,7 +284,8 @@
     aria-expanded="false" aria-controls="results" aria-label="Cerca una nave per nome, MMSI, IMO o nominativo radio">
   <div id="results" role="listbox" aria-label="Risultati della ricerca"></div>
   <div id="search-live" class="sr-only" aria-live="polite" role="status"></div>
-  <span id="status">Caricamento…</span>
+  <!-- punto 76: barra grigia finché il primo giro non scrive la riga (textContent la sostituisce) -->
+  <span id="status"><span class="sk sk-status" aria-hidden="true"></span><span class="sr-only">Carico le navi…</span></span>
   <!-- punto 9: filtri che svuotano la mappa (« · nessuna nave con questi filtri»): un clic li toglie tutti -->
   <button type="button" id="status-reset" class="linkbtn" hidden>Mostra tutte</button>
   <!-- punto 71: elenco delle navi in quest'area (solo computer; su telefono il pannello in basso c'è sempre) -->
@@ -249,6 +293,10 @@
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
   <button id="mode" class="hbtn" title="Passa alla mappa di VesselFinder">🌍 VesselFinder</button>
 </header>
+<!-- punto 75: avviso (offline, nessun dato, solo Baltico, mappa vuota) con i suoi pulsanti; scritto da syncNotice. Non è una
+     regione live (passa da display:none e ha pulsanti): il solo testo si annuncia da #notice-live, sempre presente -->
+<div id="notice" hidden></div>
+<div id="notice-live" class="sr-only" role="status" aria-live="polite"></div>
 <iframe id="vf" title="Mappa VesselFinder"></iframe>
 <div id="toast"></div>
 <div id="toast-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -290,7 +338,7 @@
 </details>
 <!-- punto 71: navi in quest'area. Telefono: maniglia (tocco, frecce, trascinamento) a tre altezze; computer: a destra -->
 <section id="sheet" aria-label="Navi in quest'area">
-  <button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false"><span class="grip" aria-hidden="true"></span><span><span class="sr-only">Elenco: </span><span id="sheet-count">Caricamento…</span></span></button>
+  <button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false"><span class="grip" aria-hidden="true"></span><span><span class="sr-only">Elenco: </span><span id="sheet-count">Carico le navi…</span></span></button>
   <div id="sheet-body">
     <p id="list-count"></p>
     <div class="sheet-tools">
@@ -583,6 +631,7 @@ function setFilter(f, none = {}) {
   if (STATUS_HEAD.test(st)) $('status').textContent = st.replace(STATUS_HEAD, `${markers.size} in mappa${filtersNote()}`);
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco senza le navi appena tolte (e senza la nota del totale del filtro di prima)
+  syncNotice();   // punto 75: via subito un avviso del filtro di prima («con questi filtri», «vuota»); il giro dirà il nuovo
   scheduleTick();
 }
 
@@ -835,8 +884,7 @@ function positionWords(mmsi, now = clock.now()) {
 }
 // la riga della scheda aperta, aggiornata a ogni scelta (3 s) e quando cambia l'interruttore
 function syncPositionRow() {
-  const c = $('pos-mode');
-  if (c && selected != null && $('content').dataset.mmsi === String(selected)) c.textContent = positionWords(selected);
+  if (selected != null && $('content').dataset.mmsi === String(selected)) syncLive(selected, 'pos-mode');
 }
 // Interruttore: spento, ogni nave all'ultimo fix e ciclo fermo; acceso, il ciclo riparte (le navi ripartono dal fix,
 // senza tornare indietro: approach). save: scelta dell'utente (salvata); senza, cambio di prefers-reduced-motion.
@@ -891,10 +939,23 @@ if (typeof renderer._redraw === 'function') {
   };
 }
 
-async function loadDetail(mmsi) {
-  const v = await fetch(`${api()}/vessel?mmsi=${mmsi}`).then(r => r.ok ? r.json() : null).catch(() => null);
+// Punto 76: stato della richiesta dei dati statici per nave (detailState: 'loading' | 'done' | 'failed'). 'loading' alla
+// prima richiesta o quando l'utente apre la scheda (fresh); i tentativi dei giri dopo un errore non tornano a 'loading'
+// (niente barre che lampeggiano a ogni giro). Con 'loading' e senza staticTs la scheda mostra barre grigie (facts, render).
+// Senza risposta entro DETAIL_TIMEOUT_MS la richiesta si annulla e vale 'failed': barre e aria-busy non restano per sempre.
+// Il nome arrivato aggiorna anche le navi aperte di recente (punto 72, refreshRecentName).
+const detailState = new Map();
+const DETAIL_TIMEOUT_MS = 20000;
+async function loadDetail(mmsi, fresh = false) {
+  if (fresh || !detailState.has(mmsi)) detailState.set(mmsi, 'loading');
+  const v = await fetchApi(`${api()}/vessel?mmsi=${mmsi}`, DETAIL_TIMEOUT_MS).then(r => r.ok ? r.json() : null).catch(() => null);
   if (v) meta.set(mmsi, { ...meta.get(mmsi), ...v });
+  detailState.set(mmsi, v ? 'done' : 'failed');
+  if (v?.name) refreshRecentName(mmsi);
 }
+// barra grigia di un valore in arrivo, con il testo per i lettori di schermo
+const SK_HTML = '<span class="sk" aria-hidden="true"></span><span class="sr-only">in caricamento</span>';
+const detailLoading = (mmsi, v = meta.get(mmsi)) => detailState.get(mmsi) === 'loading' && !v?.staticTs;
 
 function viewBox() {
   const b = map.getBounds().pad(0.2);
@@ -1003,11 +1064,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Rete tornata (evento online): dopo errori della rete dell'utente, che non contano e aspettano sempre di più (fino a
-// 60 s), la pagina riprova subito invece di aspettare il tentativo programmato
-window.addEventListener('online', () => {
-  if (backends.networkBack(clock.now())) { clearTimeout(retryTimer); retryTimer = null; }
-  tick();
-});
+// 60 s), la pagina riprova subito invece di aspettare il tentativo programmato (retryNow, come [Riprova] dell'avviso)
+window.addEventListener('online', () => retryNow());
 
 // Richieste al server attivo di un giro: vista, include= e /status, tutte a lui. Dopo un errore, fino al tentativo
 // programmato (retryTimer), i giri chiedono solo il Baltico; così anche mentre una vista a Render in avvio aspetta
@@ -1078,6 +1136,7 @@ async function loadLocations() {
   // giro superato da uno più recente: l'esito delle richieste conta (sopra), la mappa no. Se era la vista lunga a Render
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }
+  roundDone(seq, noView, med.status === 'rejected', baltic.status === 'rejected', fkey);   // punto 75: esito per l'avviso
   if (med.status === 'rejected' && baltic.status === 'rejected') throw med.reason;
   const st = statusResult.status === 'fulfilled' ? statusResult.value : null;
   if (st) serverLimits = normLimits(st.limits);
@@ -1095,6 +1154,7 @@ async function loadLocations() {
     const [lon, lat] = f.geometry.coordinates;
     const { name, shipType } = f.properties;
     if (name || shipType != null) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }), ...(shipType != null && { shipType }) });
+    if (name && recentMmsi.has(mmsi)) refreshRecentName(mmsi);   // punto 72: nome delle navi aperte di recente
     const color = typeOf(meta.get(mmsi)?.shipType).color;
     let m = markers.get(mmsi);
     // posizione più vecchia di quella già in mappa (es. l'altra fonte è in ritardo): il marker resta dov'è
@@ -1142,22 +1202,15 @@ async function loadLocations() {
   // riga di stato (punto 86): vista non riuscita → server in avvio, prossimo server provato subito, o attesa prima di
   // riprovare; vista riuscita → stato del server, e «server di riserva (Render)» se non è il primo dell'elenco
   // fromBackup: i dati del giro vengono da un server di riserva (la prova del primo può essere finita nel frattempo)
+  // (punto 75: testi in statusNote di public/ais-logic.js, test in test/messaggi-logica.test.js)
   const t = clock.now(), primary = backends.current() === API_LIST[0], fromBackup = server !== API_LIST[0].url;
-  const note = med.status === 'rejected'
-    ? (backends.waking() ? ` · Mondo: ${primary ? 'server' : 'server di riserva'} in avvio, circa un minuto…`
-      : backends.canTry(t) ? ` · Mondo: provo il ${primary ? 'server principale' : backupName()}…`
-      : ` · Mondo: server non raggiungibile, riprovo tra ${Math.ceil(backends.retryIn(t) / 1000)} s (ora solo Baltico)`)
-    : (!st ? ' · Mondo: server non raggiungibile (ora solo Baltico)'
-      : !st.hasKey ? ' · Mondo: manca la chiave gratuita di aisstream.io in aisstream-key.txt (ora solo Baltico)'
-      : st.error ? ' · Mondo: ' + st.error
-      : !st.connected ? ' · Mondo: connessione…'
-      : ` · ${st.vessels} nel mondo` + (worldTotal > markers.size ? ' (zoom per vederle tutte)' : '')
-        + (st.compression?.confirmed === false || (st.compression?.confirmed == null && st.compression?.negotiated === false)
-          ? ' · Mondo: connessione non compressa, alcuni messaggi possono essere scartati' : ''))
-      + (fromBackup ? ' · ' + backupName(API_LIST.find(b => b.url === server)) : '');
+  const note = statusNote({ viewFailed: med.status === 'rejected', waking: backends.waking(), primary, canTry: backends.canTry(t),
+    retryInS: Math.ceil(backends.retryIn(t) / 1000), backupName: backupName(), st, worldTotal, inMap: markers.size,
+    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null });
   $('status').textContent = `${markers.size} in mappa${filtersNote(noneTypes, noneStatus)} · agg. ${new Date(clock.now()).toLocaleTimeString('it-IT')}${note}`;
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco a ogni giro (le righe solo se l'elenco si vede)
+  syncNotice();   // punto 75: avviso sotto l'header
   // dati statici della nave aperta non ancora arrivati: li richiedo a ogni aggiornamento finché ci sono
   if (askSelected() && !meta.get(selected)?.staticTs) await loadDetail(selected);
   // scheda aggiornata a ogni giro (età), anche senza marker: con le ultime properties dice «posizione scaduta»
@@ -1207,7 +1260,10 @@ function closePanel() {
   const mmsi = opener?.dataset?.mmsi, again = !focusable(opener) && mmsi ? $('list').querySelector?.(`[data-mmsi="${mmsi}"]`) : null;
   const back = focusable(opener) ? opener : focusable(again) ? again : $('q');
   opener = null;
+  // punto 72: focus rimesso dalla pagina, non dall'utente: niente recenti (l'evento focus arriva dentro focus())
+  qQuiet = back === $('q');
   back.focus();
+  qQuiet = false;
   syncUrl();   // punto 25: l'indirizzo senza ?mmsi=
 }
 
@@ -1219,6 +1275,8 @@ function select(mmsi, props) {
   const m = markers.get(mmsi);
   selectedProps = m?.props || props || null;
   if (m) { m.marker.setStyle(markerStyle(m.props, true)).bringToFront(); }
+  // punto 76: la richiesta dei dati statici parte prima di render, che così mostra già le barre grigie
+  const detail = meta.get(mmsi)?.staticTs ? null : loadDetail(mmsi, true);
   render(mmsi);
   openPanel();
   keepVisible(mmsi);   // punto 71: la nave non resta sotto la scheda (in basso su telefono, a destra su computer)
@@ -1226,7 +1284,8 @@ function select(mmsi, props) {
   // selezionata non si filtra), invece di aspettare il prossimo aggiornamento
   if (!m) scheduleTick();
   linkDead = null;   // punto 25: scelta dall'utente, anche la nave di un link chiuso si chiede di nuovo
-  if (!meta.get(mmsi)?.staticTs) loadDetail(mmsi).then(() => selected === mmsi && render(mmsi));
+  rememberShip(mmsi);   // punto 72: navi aperte di recente
+  detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
   syncUrl();
 }
@@ -1358,54 +1417,106 @@ function facts(mmsi) {
   // punto 23: «n.d.» (non disponibile) per ogni valore mancante; row() passa i dati AIS da esc(), html() è markup nostro
   const row = (k, val) => `<tr><td>${k}</td><td>${orNdHtml(val)}</td></tr>`;
   const html = (k, markup) => `<tr><td>${k}</td><td>${markup}</td></tr>`;
-  const waiting = !v.staticTs && !imo && !v.callSign && v.shipType == null;
+  // punto 76: dati statici in arrivo da /api/vessel → barre grigie al posto dei valori mancanti (non del testo d'attesa)
+  const loading = detailLoading(mmsi, v);
+  const lrow = (k, val) => (loading && (val == null || val === '') ? html(k, SK_HTML) : row(k, val));
+  const waiting = !loading && !v.staticTs && !imo && !v.callSign && v.shipType == null;
   const now = clock.now(), eta = etaWords(v.eta, now), draught = v.draught ? oneDecimal(v.draught) + ' m' : null;
   const hazard = hazardCategory(v.shipType);
   // gruppo «Viaggio» (punto 23): dati del messaggio statico dichiarati dall'equipaggio, con la loro età; ETA con l'anno.
   // Le navi di classe B (messaggio 24) non trasmettono destinazione, ETA né pescaggio.
   const notSent = 'Dati di viaggio non trasmessi dalla nave' + (v.aisClass === 'B' ? ' (le navi di classe B non li trasmettono)' : '');
   const voyage = (v.destination || eta || draught
-    ? row('Prossimo porto', v.destination) + row('ETA', eta && `${eta.date} (${eta.rel})`) + row('Pescaggio', draught)
-    : v.staticTs ? `<tr><td colspan="2" class="wait">${esc(notSent)}</td></tr>` : '')
+    ? row('Prossimo porto', v.destination) + (eta ? '<tr><td>ETA</td><td id="eta-val"></td></tr>' : row('ETA', null)) + row('Pescaggio', draught)
+    : v.staticTs ? `<tr><td colspan="2" class="wait">${esc(notSent)}</td></tr>`
+    : loading ? html('Prossimo porto', SK_HTML) + html('ETA', SK_HTML) : '')
     + (hazard ? row('Carico', `pericoloso o inquinante, categoria ${hazard} (dichiarato)`) : '');
   // ogni gruppo nel suo <tbody>, con il titolo in <th scope="rowgroup"> (le righe del primo, chi è la nave, sotto il titolo h2)
-  const group = (title, rows) => `<tbody><tr class="group"><th colspan="2" scope="rowgroup">${esc(title)}</th></tr>${rows}</tbody>`;
+  // title null: titolo che cambia col tempo («Viaggio (…, 2 h fa)»), segnaposto #voyage-title riempito da liveParts
+  const group = (title, rows) => `<tbody><tr class="group"><th colspan="2" scope="rowgroup"${title == null ? ' id="voyage-title">'
+    : '>' + esc(title)}</th></tr>${rows}</tbody>`;
   const anomalous = anomalousMmsi(mmsi);
   return `<tbody>
       ${savedOwner(mmsi) ? `<tr class="owned"><td>Proprietario</td><td>${esc(savedOwner(mmsi))}</td></tr>` : ''}
       ${waiting ? '<tr><td colspan="2" class="wait">Tipo, IMO, dimensioni e porto di arrivo non sono ancora arrivati: le navi li trasmettono ogni 6 minuti, la scheda si completa da sola.</td></tr>' : ''}
-      ${row('Tipo', typeName(v.shipType) || typeOf(v.shipType).label)}
-      ${html('Dimensioni', !v.length ? ND_HTML : v.width ? esc(`${v.length} × ${v.width} m`) : `${esc(v.length)} m (larghezza ${ND_HTML})`)}
+      ${loading && v.shipType == null ? html('Tipo', SK_HTML) : row('Tipo', typeName(v.shipType) || typeOf(v.shipType).label)}
+      ${html('Dimensioni', !v.length ? (loading ? SK_HTML : ND_HTML) : v.width ? esc(`${v.length} × ${v.width} m`) : `${esc(v.length)} m (larghezza ${ND_HTML})`)}
       ${hasFlag(mmsi) || anomalous ? row('Bandiera', flagWords(mmsi)) : ''}
       ${hasFlag(mmsi) ? '' : row('Tipo di MMSI', mmsiWords(mmsi))}
-      ${row('IMO', imo)}
+      ${lrow('IMO', imo)}
       ${row('MMSI', mmsi)}
-      ${row('Nominativo', v.callSign)}</tbody>
-      ${voyage ? group(voyageTitle(v.staticTs, now), voyage) : ''}
+      ${lrow('Nominativo', v.callSign)}</tbody>
+      ${voyage ? group(loading ? 'Viaggio' : null, voyage) : ''}
       ${group('Movimento', `
       ${html('Velocità / Rotta', sog || cog ? `${orNdHtml(sog)} / ${orNdHtml(cog)}` : ND_HTML)}
       ${row('Prua', hdg != null ? hdg + '°' : null)}
       ${row('Stato', statusWords(p.navStat, p.sog))}
-      <tr><td>Posizione</td><td id="pos-mode">${esc(positionWords(mmsi))}</td></tr>
-      <tr><td>Ultimo segnale</td><td>${ageText(p) ? ageDot(p) + esc(ageText(p)) : ND_HTML}</td></tr>
+      <tr><td>Posizione</td><td id="pos-mode"></td></tr>
+      <tr id="last-seen"></tr>
       ${row('Fonte', SOURCE_LABEL[p.source])}`)}`;
 }
 
 // dati che decidono sottotitolo, carico pericoloso e registri della scheda: se cambiano, render() la rifà tutta
 const knownKey = v => `${v?.imo > 0 ? v.imo : ''}|${Number.isInteger(v?.shipType) ? v.shipType : ''}`;
-function render(mmsi) {
-  // Aggiornamento periodico della stessa nave: rinnovo solo i dati, senza toccare campo e sezioni aperte
-  if ($('content').dataset.mmsi === String(mmsi) && $('facts')) {
-    // se nel frattempo sono arrivati IMO o tipo (sottotitolo, carico pericoloso, registri) rifaccio la scheda,
-    // conservando il nome annotato; altrimenti solo la tabella
-    if ($('content').dataset.known === knownKey(meta.get(mmsi))) { $('facts').innerHTML = facts(mmsi); return; }
-  }
-  const v = meta.get(mmsi) || {};
+// Titolo e sottotitolo della scheda (#panel-head). Punto 76: mentre arrivano i dati statici, barra grigia al posto del nome
+// mancante («Nome in caricamento») e del tipo; riscritto solo se cambia (headHtml), anche negli aggiornamenti periodici
+let headHtml = '';
+function headOf(mmsi, v) {
+  const loading = detailLoading(mmsi, v);
   // sottotitolo: bandiera per le navi (dal MID, con l'avviso, per gli MMSI anomali), tipo di MMSI per il resto
   const flagText = flagWords(mmsi);
   const flag = hasFlag(mmsi) || (anomalousMmsi(mmsi) && flagText) ? 'bandiera ' + orNdHtml(flagText) : esc(mmsiWords(mmsi));
   // punto 46: carico pericoloso anche in testo, non solo con un colore
   const hazard = hazardCategory(v.shipType) ? ` · ⚠ Carico pericoloso cat. ${hazardCategory(v.shipType)}` : '';
+  const name = v.name ? esc(v.name) : loading ? '<span class="sk sk-title" aria-hidden="true"></span><span class="sr-only">Nome in caricamento</span>' : 'Senza nome';
+  const type = loading && v.shipType == null ? SK_HTML : esc(typeName(v.shipType) || typeOf(v.shipType).label);
+  return `<h2>${name}</h2>
+    <div class="sub" id="sub">${type} · ${flag}${esc(hazard)}</div>`;
+}
+function writeHead(mmsi, v) {
+  const h = headOf(mmsi, v);
+  if (h !== headHtml) $('panel-head').innerHTML = headHtml = h;
+}
+// Tabella della scheda; #facts con aria-busy mentre arrivano i dati statici (punto 76). Punto 56 (parte scheda): facts()
+// non ha i testi che cambiano col tempo: età della posizione (riga «Ultimo segnale», segnaposto <tr id="last-seen">),
+// «Posizione» (#pos-mode), ETA relativa (#eta-val) e titolo «Viaggio (…, 2 h fa)» (#voyage-title). Li dà liveParts e si
+// aggiornano a parte (syncLive); la tabella si riscrive solo se il suo HTML cambia (factsHtml), così lettori di schermo,
+// selezione del testo e scorrimento non si perdono a ogni giro.
+let factsHtml = null, liveHtml = {};
+// contenuto dei segnaposto di facts() per la nave mmsi, adesso (HTML già escapato)
+function liveParts(mmsi) {
+  const p = propsOf(mmsi), age = ageText(p), v = meta.get(mmsi) || {}, now = clock.now(), eta = etaWords(v.eta, now);
+  return { 'last-seen': `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`,
+    'pos-mode': esc(positionWords(mmsi)), 'eta-val': eta ? esc(`${eta.date} (${eta.rel})`) : '',
+    'voyage-title': esc(voyageTitle(v.staticTs, now)) };
+}
+// html di facts() con i segnaposto riempiti (replace con una funzione: i testi non diventano modelli come $&)
+const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title)"><\/\1>/g;
+const fillLive = (html, parts) => html.replace(LIVE_RE, (_, tag, attrs, id) => `<${tag}${attrs} id="${id}">${parts[id]}</${tag}>`);
+// segnaposto della scheda aperta aggiornati a parte, solo quelli cambiati (only: solo quella chiave, es. 'pos-mode')
+function syncLive(mmsi, only = null) {
+  const parts = liveParts(mmsi);
+  for (const id of only ? [only] : Object.keys(parts)) {
+    if (parts[id] === liveHtml[id]) continue;
+    liveHtml[id] = parts[id];
+    const el = $(id);
+    if (el) el.innerHTML = parts[id];
+  }
+}
+function writeFacts(mmsi) {
+  const html = facts(mmsi);
+  if (html !== factsHtml) { liveHtml = liveParts(mmsi); $('facts').innerHTML = fillLive(factsHtml = html, liveHtml); }
+  else syncLive(mmsi);
+  $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
+}
+function render(mmsi) {
+  const v = meta.get(mmsi) || {};
+  // Aggiornamento periodico della stessa nave: rinnovo solo i dati, senza toccare campo e sezioni aperte
+  if ($('content').dataset.mmsi === String(mmsi) && $('facts')) {
+    // se nel frattempo sono arrivati IMO o tipo (sottotitolo, carico pericoloso, registri) rifaccio la scheda,
+    // conservando il nome annotato; altrimenti solo titolo (se cambia) e tabella
+    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); return; }
+  }
   const imo = v.imo && v.imo > 0 ? v.imo : null;
   const ids = { IMO: imo, MMSI: mmsi, Nome: v.name };
   const yacht = v.shipType === 36 || v.shipType === 37 || !imo;
@@ -1416,10 +1527,9 @@ function render(mmsi) {
   $('content').dataset.known = knownKey(v);
   // titolo e sottotitolo in #panel-head, prima dei pulsanti «Segui» e «Condividi» (#panel-actions): per i lettori di
   // schermo prima il nome della nave, poi le azioni, poi i dati; #content si riscrive senza toccare i pulsanti
-  $('panel-head').innerHTML = `<h2>${esc(v.name || 'Senza nome')}</h2>
-    <div class="sub" id="sub">${esc(typeName(v.shipType) || typeOf(v.shipType).label)} · ${flag}${esc(hazard)}</div>`;
+  writeHead(mmsi, v);
   $('content').innerHTML = `
-    <table id="facts">${facts(mmsi)}</table>
+    <table id="facts">${fillLive(factsHtml = facts(mmsi), liveHtml = liveParts(mmsi))}</table>
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
       <small>Dati che il segnale AIS non trasmette: scheda completa su VesselFinder</small></a>
 
@@ -1448,6 +1558,7 @@ function render(mmsi) {
         <small>Scheda nave, foto, storico scali</small></a></details>
     ${group('Servizi a pagamento (armatore e gruppo già pronti)', ['seaweb', 'clarksons', 'kpler', 'vfpro', 'datalastic'])}
     ${!italian ? group('Barche da diporto in Italia', ['sted', 'guardiacostiera']) : ''}`;
+  $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
 }
 
 // Pagina con tutti i registri, apribile dal pulsante in alto anche senza aver scelto una nave
@@ -1455,6 +1566,7 @@ function showRegistries() {
   setFollow(false);   // punto 24
   deselect();
   $('content').dataset.mmsi = '';
+  headHtml = '';
   $('panel-head').innerHTML = `<h2>Registri</h2>
     <div class="sub">Dove cercare proprietari e armatori. Dalla scheda di una nave gli stessi registri si aprono con IMO o MMSI già copiato.</div>`;
   $('content').innerHTML = registryList();
@@ -1571,7 +1683,7 @@ function copyAndTell(label, id, how = '') {
 $('content').addEventListener('input', e => {
   if (e.target.id !== 'company' || !selected) return;
   saveOwner(selected, e.target.value.trim());
-  $('facts').innerHTML = facts(selected);
+  writeFacts(selected);
 });
 
 // Avviso in basso per TOAST_MS. Il testo va anche in #toast-live (sr-only, role="status", sempre presente): una regione
@@ -1602,7 +1714,11 @@ function hideToast() {
 }
 // un clic chiude l'avviso, ma non nel campo con il link da copiare (punto 25); Esc con il focus nell'avviso lo chiude
 // (prima degli altri Esc: la scheda resta aperta)
-$('toast').onclick = e => { if (!e?.target?.closest?.('input')) hideToast(); };
+// «Annulla» di «Recenti cancellati» (punto 72) rimette i recenti
+$('toast').onclick = e => {
+  if (e?.target?.closest?.('[data-undo]')) undoClearRecent();
+  if (!e?.target?.closest?.('input')) hideToast();
+};
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || !toastHasFocus()) return;
   e.preventDefault();
@@ -1831,6 +1947,9 @@ window.addEventListener('pointercancel', listRelease);
 // Conteggio (sempre) e righe (solo se l'elenco si vede). Navi in mappa nella vista non allargata, alla posizione mostrata.
 // Nota del campione: il server ha mandato meno navi (worldShown) di quante ne ha nei dintorni (worldTotal, vista
 // allargata), per il filtro di adesso (worldKey); le navi del Baltico non contano.
+// Punto 76: prima del primo giro finito (loadedOnce, scritto da roundDone) «Carico le navi…» e 5 righe grigie (aria-busy)
+let loadedOnce = false;
+const SKELETON_ROWS = '<li class="skrow" aria-hidden="true"><span class="sk"></span><span class="sk"></span></li>'.repeat(5);
 function renderList() {
   const t0 = perfNow(), b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
   const visible = listVisible(), inView = [];
@@ -1842,7 +1961,10 @@ function renderList() {
     if (visible) inView.push([mmsi, m]);
   }
   const sampled = worldKey === activeFilterKey() && worldTotal > worldShown;
-  const text = (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
+  // vista e Baltico in errore nell'ultimo giro (lastRound di roundDone, che c'è solo dopo il primo giro: loadedOnce)
+  const noData = loadedOnce && !n && lastRound.worldFailed && lastRound.balticFailed;
+  const text = !loadedOnce ? 'Carico le navi…' : noData ? 'Nessun dato'
+    : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
     + (sampled ? ` · ${worldShown} di ${worldTotal} nei dintorni: avvicina per vederle tutte` : '');
   if ($('sheet-count').textContent !== text) { $('sheet-count').textContent = text; $('list-count').textContent = text; }
   if (!visible) return;
@@ -1854,7 +1976,9 @@ function renderList() {
       type: v?.shipType == null ? null : typeOf(v.shipType).label };
   });
   const { rows, more } = listRows(items, sortKey, LIST_MAX), now = clock.now();
-  const html = !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
+  $('list').setAttribute('aria-busy', String(!loadedOnce));
+  const html = !loadedOnce ? SKELETON_ROWS : noData ? '<li class="empty">Nessun dato: né il server né il Baltico rispondono.</li>'
+    : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
     const sog = validSog(r.sog) ? r.sog.toFixed(1).replace('.', ',') + ' kn' : 'velocità n.d.', age = ageWords(r.p, now);
     return `<li><button type="button" class="row" data-mmsi="${r.mmsi}">`
       + `${ageDot(r.p, now)}<b>${esc(r.name || 'Senza nome')}</b><small>${esc(`${r.type ?? typeOf().label} · ${sog}${age ? ' · ' + age : ''}`)}</small></button></li>`;
@@ -1899,9 +2023,11 @@ $('list-legend').addEventListener('click', () => {
 // Con prefers-reduced-motion senza animazione.
 // freeArea (anche per «Segui», punto 24): dimensioni della mappa, fondo dell'header, altezza coperta in basso (telefono)
 // e larghezza coperta a destra (computer), in px del contenitore della mappa
+// (punto 75: con l'avviso sotto l'header visibile, il suo fondo: la nave non finisce sotto l'avviso)
 function freeArea() {
-  const m = $('map').getBoundingClientRect(), size = map.getSize();
-  const top = document.querySelector('header').getBoundingClientRect().bottom - m.top;
+  const m = $('map').getBoundingClientRect(), size = map.getSize(), notice = $('notice');
+  const top = Math.max(document.querySelector('header').getBoundingClientRect().bottom,
+    notice.hidden ? -Infinity : notice.getBoundingClientRect().bottom) - m.top;
   let bottom = 0, right = 0;
   if (isPhone()) {
     const held = (parseFloat(document.documentElement.style.getPropertyValue('--sheet-h')) || 0) - sheetHeight();
@@ -2087,6 +2213,85 @@ map.on('zoomend', () => setTimeout(followCheck, 0));   // dopo il moveend dello 
 // frecce con il focus sulla mappa (non sui pulsanti di zoom, sul popup o sull'attribuzione, che stanno dentro #map)
 $('map').addEventListener('keydown', e => { if (follow && e.target === $('map') && /^Arrow(Up|Down|Left|Right)$/.test(e.key)) setFollow(false, 'keys'); });
 
+// --- Avviso sotto l'header (punto 75) -------------------------------------------------------------------------------
+// #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora
+// dell'ultimo dato) [Riprova]; vista e Baltico in errore [Riprova]; server di riserva in avvio; solo Baltico; mappa vuota
+// con i filtri [Togli filtri] [Allarga la vista] o senza [Allarga la vista], mai sotto zoom 4 (noticeState di
+// ais-logic.js, test in test/messaggi-logica.test.js e test/pagina-messaggi.test.js). «Vuota» solo dopo un giro finito
+// (loadedSeq === roundSeq) che copre la vista (viewCovered), così non lampeggia fra uno spostamento e la fine del giro.
+// Aggiornato a fine giro (anche nel catch di tick), a ogni moveend e con gli eventi offline/online. Riscritto solo se
+// cambia; il focus su un suo pulsante resta sullo stesso pulsante, o va alla mappa se il pulsante sparisce. «Mostra
+// tutte» accanto alla riga di stato (punto 9) resta. Sta sotto l'header (--header-b, scritto da un ResizeObserver).
+const { noticeState, statusNote } = AisLogic;
+let loadedSeq = -1, lastDataAt = null, lastRound = { worldFailed: false, balticFailed: false }, noticeHtml = '', noticeText = '';
+// riprova in corso (rete tornata o [Riprova]): numero dell'ultimo giro avviato prima della riprova; finché non finisce un
+// giro più nuovo l'esito del giro di prima (offline, nessun dato, solo Baltico) diventa «Riprovo…» e niente «vuota»
+let retryFrom = null;
+// filtro (activeFilterKey) dell'ultimo giro finito: con un filtro cambiato dopo il giro le navi in mappa non dicono se
+// l'area è vuota (un filtro più largo ne mostrerà altre) finché non finisce un giro col filtro nuovo
+let roundKey = null;
+// esito del giro seq (non superato): vista e Baltico in errore (senza vista per i filtri nessuno dei due), ora dell'ultimo
+// dato, filtro del giro
+function roundDone(seq, noView, worldFailed, balticFailed, fkey = '') {
+  loadedSeq = seq;
+  roundKey = fkey;
+  loadedOnce = true;   // punto 76: niente più righe grigie nell'elenco
+  lastRound = { worldFailed: !noView && worldFailed, balticFailed: !noView && balticFailed };
+  if (!noView && (!worldFailed || !balticFailed)) lastDataAt = clock.now();
+  if (retryFrom != null && seq > retryFrom) retryFrom = null;
+}
+// un giro subito, senza aspettare il tentativo programmato dopo errori della rete dell'utente (evento online, [Riprova])
+function retryNow() {
+  if (backends.networkBack(clock.now())) { clearTimeout(retryTimer); retryTimer = null; }
+  retryFrom = roundSeq;
+  tick();
+  syncNotice();
+}
+function syncNotice() {
+  const t = clock.now(), b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
+  let inView = 0;
+  for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) inView++; }
+  const retrying = retryFrom != null, nothingOn = noTypes || noStatus;
+  const n = document.body.classList.contains('vf') ? null : noticeState({ online: navigator.onLine,
+    worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, retrying, waking: backends.waking(),
+    canTry: backends.canTry(t), primary: backends.current() === API_LIST[0], backupName: backupName(),
+    inView, filtersOn: filtersOn(), nothingOn, zoom: map.getZoom(), lastDataAt, now: t,
+    // giro finito che copre la vista, senza campione del server (worldShown < worldTotal: le navi mandate non dicono che
+    // qui non ce ne sono, anche se il campione era per un altro filtro); senza vista (nessun tipo o stato acceso nei
+    // filtri) basta il giro finito
+    loaded: !retrying && loadedSeq === roundSeq && roundKey === activeFilterKey() && !(worldTotal > worldShown)
+      && (lastAsked ? viewCovered(lastAsked) : nothingOn) });
+  const html = !n ? '' : `<p class="ntext">${esc(n.text)}</p>` + (n.actions.length ? `<span class="nact">${n.actions.map(a =>
+    `<button type="button" class="nbtn" id="notice-${a.key}" data-notice="${a.key}">${esc(a.label)}</button>`).join('')}</span>` : '');
+  // stesso testo e stesse azioni: il DOM resta com'è (il pulsante col focus non si ricrea); solo il tipo può cambiare
+  $('notice').dataset.kind = n ? n.kind : '';
+  if (html === noticeHtml) return;
+  const had = document.activeElement?.dataset?.notice;
+  noticeHtml = html;
+  $('notice').innerHTML = html;
+  $('notice').hidden = !n;
+  if (had) (n?.actions.some(a => a.key === had) ? $('notice-' + had) : $('map')).focus();
+  // annuncio: solo il testo, solo quando cambia (#notice-live sempre presente; un avviso tolto non si annuncia)
+  const text = n ? n.text : '';
+  if (text !== noticeText) { noticeText = text; $('notice-live').textContent = text; }
+}
+$('notice').addEventListener('click', e => {
+  const key = e.target?.closest?.('[data-notice]')?.dataset.notice;
+  if (key === 'retry') {
+    $('notice-retry').focus();
+    retryNow();
+  } else if (key === 'clear-filters') setFilter(null);
+  else if (key === 'zoom-out') map.setView(map.getCenter(), Math.max(1, map.getZoom() - 2));
+});
+map.on('moveend', syncNotice);
+window.addEventListener('offline', syncNotice);
+{
+  const head = document.querySelector('header');
+  const syncHeaderVar = () => document.documentElement.style.setProperty('--header-b', Math.round(head.getBoundingClientRect().bottom) + 'px');
+  syncHeaderVar();
+  new ResizeObserver(syncHeaderVar).observe(head);
+}
+
 // --- Ricerca (punto 12) ---------------------------------------------------------------------------------------------
 // Ordine e punteggio come /api/search (normQuery, searchScore, compareSearch di ais-logic.js). La richiesta parte
 // SEARCH_WAIT_MS dopo l'ultimo tasto e va al server attivo (api(), punto 86) con il timeout di fetchApi; un tasto nuovo
@@ -2097,6 +2302,7 @@ $('map').addEventListener('keydown', e => { if (follow && e.target === $('map') 
 // e come descrizione resultLine, «N navi con questo nome» e MMSI; frecce, Invio (riga attiva, altrimenti la prima) ed
 // Esc dal campo (#q, combobox). #search-live (aria-live) annuncia quanti risultati ci sono.
 const { norm, normQuery, searchScore, compareSearch, homonymCounts, resultLine, twinsText } = AisLogic;
+const { parseRecent, pushRecent, cleanText, RECENT_MAX } = AisLogic;   // punto 72
 const SEARCH_WAIT_MS = 250, SEARCH_MAX = 25;
 const found = new Map(); // mmsi -> [lat, lon] dei risultati di ricerca
 const foundProps = new Map(); // mmsi -> properties della posizione (orario, velocità, stato) dei risultati
@@ -2108,6 +2314,7 @@ const validMmsi = m => Number.isInteger(m) && m > 0 && m <= 999999999;
 
 function showResults() { $('results').style.display = 'block'; $('q').setAttribute('aria-expanded', 'true'); }
 function hideResults() {
+  recentOpen = false;   // punto 72
   $('results').style.display = 'none';
   $('q').setAttribute('aria-expanded', 'false');
   $('q').removeAttribute('aria-activedescendant');
@@ -2128,7 +2335,11 @@ function renderResults() {
     return;
   }
   const counts = homonymCounts(searchHits.map(h => meta.get(h.mmsi) || {})), q = normQuery($('q').value);
-  box.innerHTML = searchHits.map((h, i) => {
+  // punto 72: righe in gruppi con l'intestazione (per ora solo «Navi»; porti e zone, punti 37 e 47, avranno i loro)
+  const groups = [{ key: 'ships', title: 'Navi', hits: searchHits }];
+  box.innerHTML = groups.map(g => `<div role="group" aria-labelledby="res-g-${g.key}"><div class="ghead" id="res-g-${g.key}" role="presentation">`
+    + `${esc(g.title)}</div>` + g.hits.map(h => {
+    const i = searchHits.indexOf(h);
     const v = meta.get(h.mmsi) || {}, name = norm(v.name), id = esc('res-' + h.mmsi);
     // conteggio esatto solo se il nome stesso corrisponde (allora le omonime hanno lo stesso punteggio) e il tetto non c'è
     const twins = twinsText(counts.get(name) || 0, searchComplete && name.includes(q));
@@ -2140,7 +2351,7 @@ function renderResults() {
       + ` aria-describedby="${described}">${ageDot(h.props, now)}<b id="${id}-n">${esc(v.name || 'Senza nome')}</b>`
       + `<span class="mmsi" id="${id}-m"><span class="sr-only">MMSI </span>${esc(h.mmsi)}</span>`
       + `${line ? `<small id="${id}-d">${esc(line)}</small>` : ''}${twins ? `<small class="twins" id="${id}-t">${esc(twins)}</small>` : ''}</div>`;
-  }).join('');
+  }).join('') + '</div>').join('');
 }
 
 function setActive(i) {
@@ -2200,7 +2411,7 @@ async function runSearch(text) {
   if (enter && n) return openResult(searchHits[0].mmsi);   // Invio premuto mentre si aspettava
 }
 
-function scheduleSearch() {
+function scheduleSearch(wait = SEARCH_WAIT_MS) {
   clearTimeout(searchTimer);
   searchTimer = null;
   searchCtl?.abort();
@@ -2214,23 +2425,46 @@ function scheduleSearch() {
   searchActive = -1;
   $('q').removeAttribute('aria-activedescendant');
   const q = normQuery($('q').value);
-  if (q.length < 2) { searchPending = false; $('search-live').textContent = ''; hideResults(); return; }
+  if (q.length < 2) {
+    searchPending = false; $('search-live').textContent = '';
+    if (document.activeElement !== $('q') || !showRecent()) hideResults();   // punto 72: campo corto → i recenti
+    return;
+  }
+  recentOpen = false;
   searchPending = true;
   renderResults();
-  searchTimer = setTimeout(() => { searchTimer = null; runSearch(q); }, SEARCH_WAIT_MS);
+  searchTimer = setTimeout(() => { searchTimer = null; runSearch(q); }, wait);
 }
 
 async function openResult(mmsi) {
   if (!mmsi || !found.has(mmsi)) return;
+  rememberQuery($('q').value);   // punto 72: il testo con cui è stato scelto il risultato
   hideResults();
   map.setView(found.get(mmsi), Math.max(map.getZoom(), 11), { animate:false });
   await tick();
   select(mmsi, foundProps.get(mmsi));   // senza marker (es. posizione scaduta) la scheda usa la posizione del risultato
 }
 
-$('q').addEventListener('input', scheduleSearch);
+$('q').addEventListener('input', () => scheduleSearch());
 $('q').addEventListener('keydown', e => {
   const open = $('results').style.display === 'block';
+  // punto 72: elenco dei recenti aperto (frecce come i risultati, Invio sulla riga attiva); freccia giù con il campo corto
+  // lo riapre con la prima riga attiva
+  // senza giro: freccia su dall'inizio non porta mai sull'ultima riga («Cancella recenti»), in fondo si resta in fondo
+  if (recentOpen && open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault();
+    const n = recentItems.length;
+    if (e.key === 'ArrowUp' && recentActive < 0) return;
+    return setRecentActive(e.key === 'ArrowDown' ? Math.min(recentActive + 1, n - 1) : Math.max(recentActive - 1, 0));
+  }
+  if (recentOpen && open && e.key === 'Enter') {
+    e.preventDefault();
+    return recentActive >= 0 ? activateRecent(recentActive) : undefined;
+  }
+  if (e.key === 'ArrowDown' && !open && normQuery($('q').value).length < 2) {
+    if (showRecent()) { e.preventDefault(); setRecentActive(0); }
+    return;
+  }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     if (!searchHits.length || searchPending) return;
     e.preventDefault();   // la freccia non sposta il cursore nel campo
@@ -2245,11 +2479,141 @@ $('q').addEventListener('keydown', e => {
     return openResult(searchHits[Math.max(searchActive, 0)].mmsi);
   }
 });
-$('results').addEventListener('click', e => openResult(Number(e.target.closest('[data-mmsi]')?.dataset.mmsi)));
+// --- Ricerche recenti (punto 72) --------------------------------------------------------------------------------------
+// Solo nel browser: localStorage['boatradar:recenti'] = { v: 1, q, ships } (parseRecent/pushRecent di ais-logic.js, al
+// massimo 8 per tipo; con localStorage che lancia valgono in memoria). La ricerca si salva in openResult (il testo con
+// cui è stato scelto il risultato), la nave in select. Campo con il focus (dato dall'utente: non quando la pagina ce lo
+// rimette chiudendo la scheda, qQuiet; un tocco sul campo sì) e meno di 2 caratteri: l'elenco (#results, listbox) mostra
+// i gruppi «Ricerche recenti» e «Navi aperte di recente» (role="group" con l'intestazione) e in fondo l'opzione «Cancella
+// recenti»; frecce, Invio, clic ed Esc come i risultati. Invio su una ricerca: riempie il campo e la ricerca parte subito;
+// su una nave: in mappa → vista a zoom almeno 11 e scheda, come openResult; altrimenti scheda subito e link in sospeso
+// (linkPending: la vista va sulla nave quando arriva con include=). Con il mouse premuto sull'elenco il campo non perde il
+// focus; uscendo dal campo l'elenco dei recenti si chiude.
+const RECENT_KEY = 'boatradar:recenti';
+let recent = parseRecent((() => { try { return localStorage.getItem(RECENT_KEY); } catch { return null; } })());
+let recentOpen = false, recentItems = [], recentActive = -1, qQuiet = false;
+let clearedRecent = null;   // recenti appena cancellati, per «Annulla» nell'avviso
+// «Annulla» dell'avviso «Recenti cancellati»: tornano com'erano (con quelli salvati nel frattempo in cima)
+function undoClearRecent() {
+  if (!clearedRecent) return;
+  const old = clearedRecent;
+  clearedRecent = null;
+  for (const q of old.q) if (!recent.q.some(x => norm(x) === norm(q))) recent.q = [...recent.q, q].slice(0, RECENT_MAX);
+  for (const x of old.ships) if (!recent.ships.some(y => y.mmsi === x.mmsi)) recent.ships = [...recent.ships, x].slice(0, RECENT_MAX);
+  saveRecent();
+}
+function saveRecent() {
+  syncRecentMmsi();
+  try {
+    if (recent.q.length || recent.ships.length) localStorage.setItem(RECENT_KEY, JSON.stringify({ v: 1, q: recent.q, ships: recent.ships }));
+    else localStorage.removeItem(RECENT_KEY);
+  } catch { /* valgono solo in memoria */ }
+}
+function rememberQuery(text) {
+  const t = cleanText(text);
+  if (t.length < 2 || t.length > 64) return;
+  recent.q = pushRecent(recent.q, t, { same: (a, b) => norm(a) === norm(b) });
+  saveRecent();
+}
+function rememberShip(mmsi) {
+  if (!validMmsi(mmsi)) return;
+  const old = recent.ships.find(x => x.mmsi === mmsi);
+  const name = cleanText(meta.get(mmsi)?.name).slice(0, 64) || old?.name || null;
+  recent.ships = pushRecent(recent.ships, { mmsi, name }, { same: (a, b) => a.mmsi === b.mmsi });
+  saveRecent();
+}
+// nome di una nave aperta di recente arrivato dopo (da /api/vessel, loadDetail, o da un giro): salvato se è cambiato.
+// recentMmsi: MMSI delle navi recenti, per il controllo veloce del giro (una volta per nave arrivata)
+const recentMmsi = new Set();
+const syncRecentMmsi = () => { recentMmsi.clear(); for (const x of recent.ships) recentMmsi.add(x.mmsi); };
+syncRecentMmsi();
+function refreshRecentName(mmsi) {
+  const it = recent.ships.find(x => x.mmsi === mmsi), name = cleanText(meta.get(mmsi)?.name).slice(0, 64);
+  if (!it || !name || it.name === name) return;
+  it.name = name;
+  saveRecent();
+}
+function renderRecent() {
+  const opt = (i, cls, inner) => `<div role="option" id="rec-${i}" data-rec="${i}" aria-selected="${i === recentActive}"${cls ? ` class="${cls}"` : ''}>${inner}</div>`;
+  let i = 0, html = '';
+  const qs = recentItems.filter(x => x.kind === 'q'), ships = recentItems.filter(x => x.kind === 'ship');
+  if (qs.length) html += '<div role="group" aria-labelledby="rec-gq"><div class="ghead" id="rec-gq" role="presentation">Ricerche recenti</div>'
+    + qs.map(x => opt(i++, 'rq', esc(x.q))).join('') + '</div>';
+  if (ships.length) html += '<div role="group" aria-labelledby="rec-gs"><div class="ghead" id="rec-gs" role="presentation">Navi aperte di recente</div>'
+    + ships.map(x => opt(i++, '', `<b>${esc(meta.get(x.mmsi)?.name || x.name || 'Senza nome')}</b>`
+      + `<span class="mmsi"><span class="sr-only">MMSI </span>${esc(x.mmsi)}</span>`)).join('') + '</div>';
+  $('results').innerHTML = html + opt(i, 'rclear', 'Cancella recenti');
+}
+// apre l'elenco dei recenti (se ce ne sono); false altrimenti
+function showRecent() {
+  if (!recent.q.length && !recent.ships.length) return false;
+  recentItems = [...recent.q.map(q => ({ kind: 'q', q })), ...recent.ships.map(x => ({ kind: 'ship', ...x })), { kind: 'clear' }];
+  const wasOpen = recentOpen && $('results').style.display === 'block';
+  recentOpen = true;
+  recentActive = -1;
+  $('q').removeAttribute('aria-activedescendant');
+  renderRecent();
+  showResults();
+  if (!wasOpen) {
+    const nq = recent.q.length, ns = recent.ships.length;
+    $('search-live').textContent = 'Recenti: ' + [nq && `${nq} ${nq === 1 ? 'ricerca' : 'ricerche'}`, ns && `${ns} ${ns === 1 ? 'nave' : 'navi'}`]
+      .filter(Boolean).join(' e ');
+  }
+  return true;
+}
+function setRecentActive(i) {
+  recentActive = i;
+  renderRecent();
+  $('q').setAttribute('aria-activedescendant', 'rec-' + i);
+  document.getElementById('rec-' + i)?.scrollIntoView?.({ block: 'nearest' });
+}
+function activateRecent(i) {
+  const it = recentItems[i];
+  if (!it || !recentOpen) return;
+  if (it.kind === 'q') { $('q').value = it.q; scheduleSearch(0); return; }
+  hideResults();
+  if (it.kind === 'clear') {
+    clearedRecent = recent;
+    recent = { q: [], ships: [] };
+    saveRecent();
+    // avviso con «Annulla» (annunciato da #toast-live); un clic sull'avviso lo chiude
+    toast('Recenti cancellati. <button type="button" class="tbtn" id="recent-undo" data-undo="recent">Annulla</button>');
+    return;
+  }
+  const m = markers.get(it.mmsi);
+  if (m) { map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11), { animate: false }); select(it.mmsi); return; }
+  select(it.mmsi);
+  linkPending = { mmsi: it.mmsi, view: null, follow: false, misses: 0 };
+}
+// Punto 72 (correzioni): l'elenco si apre solo su un'interazione dell'utente: tocco o clic nel campo (pointerdown), freccia
+// giù nel campo, o un focus arrivato con Tab (keydown Tab sul documento da meno di TAB_FOCUS_MS). Il focus che il browser
+// rimette sul campo tornando nella scheda, o la pagina chiudendo la scheda nave (qQuiet), non lo apre.
+const TAB_FOCUS_MS = 1000;
+let tabAt = -Infinity;
+document.addEventListener('keydown', e => { if (e.key === 'Tab') tabAt = perfNow(); }, true);
+$('q').addEventListener('focus', () => {
+  if (!qQuiet && perfNow() - tabAt <= TAB_FOCUS_MS && normQuery($('q').value).length < 2) showRecent();
+});
+$('q').addEventListener('pointerdown', () => {
+  if (normQuery($('q').value).length < 2 && $('results').style.display !== 'block') showRecent();
+});
+$('q').addEventListener('blur', () => setTimeout(() => { if (recentOpen && document.activeElement !== $('q')) hideResults(); }, 150));
+// con i recenti aperti il clic su una riga non toglie il focus al campo (che altrimenti li chiuderebbe uscendo)
+$('results').addEventListener('mousedown', e => { if (recentOpen) e.preventDefault(); });
+
+$('results').addEventListener('click', e => {
+  const rec = e.target.closest?.('[data-rec]')?.dataset?.rec;
+  if (rec != null) return activateRecent(Number(rec));   // punto 72
+  return openResult(Number(e.target.closest('[data-mmsi]')?.dataset.mmsi));
+});
 
 async function tick() {
   try { await loadLocations(); }
-  catch (err) { $('status').textContent = 'Errore dati AIS: ' + err.message; }
+  catch (err) {
+    $('status').textContent = 'Errore dati AIS: ' + err.message;
+    renderList();   // punto 76: niente più righe grigie (roundDone è già passato), «Nessun dato» nell'elenco
+    syncNotice();   // punto 75: il testo tecnico resta nella riga di stato, l'avviso dice «nessun dato» o «offline»
+  }
 }
 
 // Un giro poco dopo uno spostamento della mappa o un cambio dei filtri (più eventi ravvicinati = un solo giro)

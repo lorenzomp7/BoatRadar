@@ -182,6 +182,55 @@ Lavora su `main_claude` salvo indicazione diversa.
   Nel browser: passo 2 bis di `tools/smoke-browser.sh` (scheda di LAGUNA PRIMA: ordine dei gruppi, `scope`, virgola e
   prossimo porto in vista senza scorrere, anche a 390 con la scheda a metà; screenshot
   `diagnosi/smoke/<desktop|telefono>-scheda.png`).
+- Messaggi (lotto B, punto 75; test in `test/messaggi-logica.test.js` e `test/pagina-messaggi.test.js`): `#notice`
+  (senza `role`: il solo testo si annuncia, quando cambia, da `#notice-live`, sr-only con `role="status"` sempre presente;
+  subito dopo l'header, sotto l'header con `--header-b` scritto da un `ResizeObserver`, z-index 980: sotto pannello e
+  scheda, mai sopra la ×) da `noticeState` di `public/ais-logic.js`, testi senza secondi: offline «Sei offline: mostro i
+  dati delle HH:MM.» [Riprova] (solo con `navigator.onLine === false` e almeno una fonte fallita nell'ultimo giro),
+  riprova in corso «Riprovo a scaricare i dati…» [Riprova] (rete tornata o [Riprova] dopo un errore, `retryNow`/`retryFrom`,
+  fino alla fine di un giro più nuovo: mai l'esito del giro di prima), vista e Baltico in errore (`all-down`, «Riprovo da
+  solo tra poco.») [Riprova], server in avvio («Server in avvio» o «Server di riserva in avvio» secondo `primary`, come
+  `statusNote`), vista fallita con il prossimo server da provare subito (`canTry`: «Provo il server di riserva (Render)…»,
+  `switching`), solo Baltico, vuota con i filtri [Togli filtri] [Allarga la vista] (senza [Allarga la vista] con nessun
+  tipo o nessuno stato acceso, `nothingOn`), vuota senza filtri [Allarga la vista] mai sotto zoom 4. `syncNotice()` a fine
+  giro (`roundDone` prima del `throw`, anche nel `catch` di `tick`), su `moveend`, con `offline`/`online` e al cambio di
+  filtro; «vuota» solo con `loadedSeq === roundSeq`, il filtro del giro uguale a quello di adesso (`roundKey`), nessun
+  campione del server (`worldTotal > worldShown`) e `viewCovered(lastAsked)`; DOM riscritto solo se testo o azioni
+  cambiano, il focus resta sullo stesso pulsante o va alla mappa. [Riprova] = `retryNow` (`backends.networkBack` +
+  `tick()`); [Allarga la vista] = zoom − 2; [Togli filtri] = `setFilter(null)` («Mostra tutte» accanto alla riga di stato
+  resta). Con l'avviso visibile `freeArea()` (quindi `keepVisible` e «Segui») parte dal suo fondo. Il testo della riga di
+  stato dopo l'ora è `statusNote` (stessi testi di prima).
+  Caricamento (punto 76, test in `test/pagina-caricamento.test.js`): `detailState` (Map mmsi → 'loading' | 'done' |
+  'failed', scritta da `loadDetail`; 'loading' solo alla prima richiesta o aprendo la scheda, `select` la fa partire
+  prima di `render`); con 'loading' e senza `staticTs` barre grigie (`.sk` con «in caricamento» sr-only) in Tipo,
+  Dimensioni, IMO, Nominativo, gruppo «Viaggio», tipo del sottotitolo e titolo senza nome («Nome in caricamento»),
+  `#facts` con `aria-busy`; con 'done'/'failed' senza dati statici il testo d'attesa. `/api/vessel` con `fetchApi` e
+  `DETAIL_TIMEOUT_MS` (20 s): senza risposta 'failed'. Titolo e sottotitolo da `headOf`,
+  riscritti solo se cambiano. Prima del primo giro finito (`loadedOnce`, da `roundDone`) «Carico le navi…» e 5 righe
+  grigie in `#list` (`aria-busy`); dopo un giro con vista e Baltico in errore (anche il primo: `renderList` nel `catch` di
+  `tick`) «Nessun dato» e «Nessun dato: né il server né il Baltico rispondono.» nell'elenco; riga di stato iniziale con una barra e «Carico le navi…» sr-only (`textContent` la
+  sostituisce). `.sk` pulsa piano, ferma con `prefers-reduced-motion`.
+  Scheda a ogni giro (punto 56, parte scheda; test in `test/pagina-scheda-giri.test.js`): `facts()` non ha i testi che
+  cambiano col tempo, solo segnaposto vuoti: «Ultimo segnale» `<tr id="last-seen">`, «Posizione» `#pos-mode`, ETA
+  `#eta-val`, titolo «Viaggio (…, 2 h fa)» `#voyage-title`; il contenuto lo dà `liveParts(mmsi)`, `fillLive(html, parts)`
+  li riempie (replace con una funzione) e `syncLive` aggiorna solo quelli cambiati (`liveHtml`; `syncPositionRow` solo
+  `#pos-mode`). `writeFacts` riscrive `#facts` solo se `facts()` è cambiato (`factsHtml`). I test leggono la tabella
+  mostrata con `fillLive(facts(m), liveParts(m))`.
+  Ricerche recenti (punto 72; test in `test/recenti-logica.test.js` e `test/pagina-recenti.test.js`): solo nel browser,
+  `localStorage['boatradar:recenti']` = `{v:1, q, ships:[{mmsi, name}]}` (`parseRecent`/`pushRecent` di
+  `public/ais-logic.js`: testi 2–64 caratteri ripuliti, MMSI validi, al massimo 8 per tipo, senza doppioni, mai
+  eccezioni; con `localStorage` che lancia valgono in memoria). La ricerca si salva in `openResult`, la nave in `select`
+  (`rememberShip`); il nome di una nave recente si aggiorna quando arriva da `/api/vessel` o da un giro
+  (`refreshRecentName`, `recentMmsi`). L'elenco si apre solo su un'interazione dell'utente e con meno di 2 caratteri:
+  tocco/clic nel campo (`pointerdown`), freccia giù nel campo, o focus arrivato con Tab (keydown Tab da meno di
+  `TAB_FOCUS_MS`, 1 s); mai il focus rimesso dal browser tornando nella scheda o da `closePanel` (`qQuiet`). `#results`
+  con i gruppi «Ricerche recenti» e «Navi aperte di recente» (`role="group"` con intestazione `.ghead`) e l'opzione
+  «Cancella recenti»; frecce senza giro (freccia su dall'inizio non va sull'ultima riga), Invio, clic, Esc. «Cancella
+  recenti» → avviso «Recenti cancellati.» con «Annulla» (`toast`, `#recent-undo`, ≥ 44 px su telefono,
+  `undoClearRecent`). Invio su una ricerca: campo riempito e `scheduleSearch(0)`; su una nave in mappa `setView` (zoom
+  almeno 11) e `select`, altrimenti `select` e `linkPending`. Uscendo dal campo l'elenco dei recenti si chiude (con i
+  recenti aperti `mousedown` sull'elenco non toglie il focus). I risultati della ricerca stanno sotto l'intestazione
+  «Navi» (struttura `groups` pronta per i punti 37 e 47).
 - Link condivisibili (punto 25): `?mmsi=…&segui=1#lat,lon,zoom` (`parseLink`, `viewHash`, `linkUrl` di
   `public/ais-logic.js`: numeri senza esponente, al più 4 cifre intere e 10 decimali (zoom 2 intere), lat, lon e zoom
   finiti; lat oltre ±90 = vista non valida, altrimenti entro ±85,0511; lon normalizzata; zoom intero 1–18; MMSI 1–9 cifre
@@ -338,7 +387,15 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   di prova (primo server morto su 127.0.0.1:9, secondo il server di prova; `SMOKE_APIS` per cambiarli), che la pagina
   passi al secondo dopo due tentativi al primo, con «server di riserva (Render)» nella riga di stato, e che con il
   primo buono non chieda nulla al secondo; e che dal secondo, con il primo tornato e l'orologio 5 min avanti, la
-  pagina provi il primo con la stessa vista e ci torni (punto 86). Esce con 1 al primo problema; screenshot in `diagnosi/smoke/`.
+  pagina provi il primo con la stessa vista e ci torni (punto 86); dopo il link, rete tolta con CDP (`set offline on`) →
+  giro subito (`tick()`) → avviso «Sei offline: mostro i dati delle HH:MM.» con la × della scheda libera e «Riprova» ≥ 44
+  px su telefono (clic vero, focus sul pulsante), rete tornata → giro nuovo e avviso tolto senza ricaricare (punto 75);
+  nel passo 2 bis `/api/vessel` tenuto in sospeso (fetch della pagina avvolta) finché la verifica non lo rilascia
+  (`window.__rilascia()`) → barre grigie in Dimensioni, IMO, Nominativo e Prossimo porto e `aria-busy`, poi i dati
+  (punto 76); dopo la ricerca «GEMELLA» il focus dato da script al campo vuoto non apre niente, un clic vero mostra le
+  ricerche recenti e le navi aperte (righe ≥ 44 px a 390), freccia giù + Invio rifà la ricerca, «Cancella recenti» →
+  avviso con «Annulla» (≥ 44 px a 390) e un clic vero su «Annulla» li riporta (punto 72). Esce con 1 al primo
+  problema; screenshot in `diagnosi/smoke/`.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
   (`agent-browser network route … --abort`, `block_unpkg`) e la verifica controlla `L.version === '1.9.4'`, il CSS

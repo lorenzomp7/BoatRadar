@@ -342,6 +342,24 @@ test('telefono: la legenda si chiude aprendo la scheda e la nave resta sopra la 
   assert.equal(JSON.stringify(page.map.pans.at(-1)[0]), JSON.stringify([0, 700 - (120 + 80) / 2]));
 });
 
+test('avviso sotto l\'header visibile (#notice): la nave scelta resta sotto il suo fondo, non sotto l\'avviso', async () => {
+  const page = await ready({ ...PHONE, zoom: 13, rects: { ...PHONE.rects, notice: { left: 56, top: 104, right: 382, bottom: 330, height: 226 } } });
+  // avviso nascosto (nel DOM vero l'attributo hidden c'è dall'inizio): conta l'header (96)
+  page.el('notice').hidden = true;
+  assert.equal(page.get('freeArea().top'), 96);
+  page.el('notice').hidden = false;
+  assert.equal(page.get('freeArea().top'), 330, 'fondo dell\'avviso');
+  // BRAVO in 300, 300: con l'avviso fino a 330 la banda libera parte da 330 + 24 = 354 → 54 px in giù
+  tap(page);
+  const n = page.map.pans.length;
+  clickRow(page, 247000001);
+  assert.equal(page.map.pans.length, n + 1);
+  assert.equal(JSON.stringify(page.map.pans.at(-1)[0]), '[0,-54]');
+  // avviso più corto dell'header (o nascosto): l'header resta il limite
+  page.el('notice').hidden = true;
+  assert.equal(page.get('freeArea().top'), 96);
+});
+
 test('telefono: con prefers-reduced-motion lo spostamento della mappa non è animato', async () => {
   const page = await ready({ ...PHONE, zoom: 12, media: { ...PHONE.media, '(prefers-reduced-motion: reduce)': true } });
   tap(page);

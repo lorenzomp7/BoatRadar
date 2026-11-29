@@ -9,7 +9,10 @@
 #      il nominativo, il gruppo «Viaggio (dichiarato dalla nave, …)» (prossimo porto, ETA completa dell'anno, pescaggio) e
 #      poi «Movimento», ognuno nel suo <tbody> con <th scope="rowgroup">, «Bandiera» Italia, decimali con la virgola e
 #      nessun «—», e che il prossimo porto si veda senza scorrere, anche su telefono con la scheda a metà (screenshot
-#      $name-scheda.png senza scorrere);
+#      $name-scheda.png senza scorrere); poi (punto 76), con /api/vessel tenuto in sospeso finché la verifica non lo
+#      rilascia (window.__rilascia) e i dati statici dimenticati, barre grigie in Dimensioni, IMO, Nominativo e Prossimo
+#      porto (il tipo può arrivare dalla vista), #facts con aria-busy, velocità subito e × libera, poi i dati (screenshot
+#      $name-scheda-caricamento.png);
 #   3. (punto 10) un clic vero sulle due navi sovrapposte della fixture (GEMELLA, 247555001 e 247555002, a 10 m a
 #      Genova) apra il popup «2 navi qui» con due righe e la × da almeno 44 px e il focus sulla prima, Esc lo chiuda, e un clic
 #      vero sulla seconda riga apra la scheda di 247555002; la nave isolata del punto 2 apre la scheda senza popup; poi,
@@ -22,7 +25,11 @@
 #      secondo clic la riporti e svuoti localStorage. Prima della passata telefono localStorage si svuota;
 #   3a bis. (solo con il server locale, punto 12) la ricerca «GEMELLA» scritta con tasti veri dia 2 righe con «2 navi con
 #      questo nome» (almeno 44 px su telefono, nome accessibile = solo il nome), «2 risultati» nella regione aria-live
-#      nascosta, freccia giù + Invio apra la scheda della prima e Esc la chiuda;
+#      nascosta, freccia giù + Invio apra la scheda della prima e Esc la chiuda; poi (punto 72) il focus dato da script al
+#      campo vuoto non apra niente, un clic vero sul campo mostri «Ricerche recenti» con «GEMELLA», «Navi aperte di recente»
+#      con la nave aperta e «Cancella recenti» (righe ≥ 44 px su telefono, screenshot $name-recenti.png), freccia giù + Invio
+#      rifaccia la ricerca «GEMELLA»; «Cancella recenti» → avviso «Recenti cancellati.» con «Annulla» (≥ 44 px su telefono,
+#      screenshot $name-recenti-annulla.png) e un clic vero su «Annulla» li riporti;
 #   3b. la pagina non abbia errori JavaScript né messaggi console.error;
 #   3b bis. (punto 71, vedi sheet_phone e sheet_desktop) a 390×844 il pannello in basso parta chiuso (72 px) con il numero
 #      di navi e l'attribuzione visibile sopra, si trascini con il mouse vero chiuso → metà → aperto → chiuso (± 8 px,
@@ -40,6 +47,9 @@
 #      la mappa da script la nave torni nella zona centrale entro 4 s con «Segui» acceso; un trascinamento vero spenga
 #      «Segui» e cambi location.hash; l'indirizzo segua lo spostamento della mappa, ricaricando torni la stessa vista con
 #      la scheda e un clic vero su «Condividi» mostri «Link copiato» o il link;
+#   3e. (solo con il server locale, punto 75, vedi notice_check) dopo 3d, rete tolta con CDP: avviso «Sei offline: mostro i
+#      dati delle HH:MM.» sotto l'header con la × della scheda libera e «Riprova» (≥ 44 px su telefono; clic vero, focus sul
+#      pulsante); rete tornata: un giro nuovo senza ricaricare e avviso tolto;
 #   4. (solo con il server locale) con l'orologio della pagina e serverTime 40 min avanti le navi in moto spariscano e
 #      quella ormeggiata della fixture resti tratteggiata, con il pallino rosso e «posizione di 40 min fa» in scheda;
 #   5. (solo con il server locale, punto 86) con due server in window.BOATRADAR_APIS, il primo morto (127.0.0.1:9) e il
@@ -431,6 +441,55 @@ link_check() {
   js "(document.getElementById('toast').style.display = 'none', true)" >/dev/null
 }
 
+# --- avviso offline (lotto B, punto 75) ------------------------------------
+# Solo con il server locale, dopo link_check (scheda di LAGUNA PRIMA aperta). Rete tolta con CDP (agent-browser set
+# offline on, Network.emulateNetworkConditions): #notice «Sei offline: mostro i dati delle HH:MM.» sotto l'header, la ×
+# della scheda libera (sopra c'è lei), «Riprova» da almeno 44 px su telefono; un clic vero su «Riprova» lascia il focus sul
+# pulsante. Rete tornata: senza ricaricare (window.__senzaRicarica resta) un giro nuovo («agg.» cambiato), navi in mappa e
+# avviso nascosto. Screenshot $name-avviso.png. Gli errori di rete di quei giri si tolgono dal registro della console.
+notice_check() {
+  local name="$1" agg0
+  js "(window.__senzaRicarica = true)" >/dev/null
+  agg0=$(js "document.getElementById('status').textContent.match(/agg\\. ([\\d:]+)/)?.[1] || ''" | tr -d '"')
+  "${AB[@]}" set offline on >/dev/null || fail "$name: avviso: non riesco a togliere la rete (set offline on)"
+  # «Sei offline» solo dopo un giro fallito: un giro subito invece di aspettare l'aggiornamento (15 s)
+  js "(tick(), true)" >/dev/null
+  "${AB[@]}" wait --fn "navigator.onLine === false && !document.getElementById('notice').hidden
+    && /^Sei offline: mostro i dati delle \\d\\d:\\d\\d\\.$/.test(document.querySelector('#notice .ntext')?.textContent || '')" >/dev/null \
+    || { "${AB[@]}" set offline off >/dev/null || true; "${AB[@]}" screenshot "$OUT/$name-avviso-errore.png" >/dev/null || true
+         fail "$name: offline: nessun avviso («$(js "document.getElementById('notice').textContent")», onLine $(js "navigator.onLine"))"; }
+  local geo
+  geo=$(js "(() => { const n = document.getElementById('notice').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect();
+    const out = [], c = document.getElementById('close').getBoundingClientRect(), b = document.getElementById('notice-retry').getBoundingClientRect();
+    if (n.top < h.bottom) out.push('avviso sotto l\'header (' + Math.round(n.top) + ' < ' + Math.round(h.bottom) + ')');
+    const hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+    if (getComputedStyle(document.getElementById('panel')).display === 'none') out.push('scheda chiusa');
+    else if (hit?.id !== 'close') out.push('sopra la × c\'è ' + (hit?.id || hit?.className || hit?.tagName));
+    if (matchMedia('(max-width: 640px)').matches && (b.height < 44 || b.width < 44)) out.push('Riprova ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px');
+    const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    if (e?.id !== 'notice-retry') out.push('sopra «Riprova» c\'è ' + (e?.id || e?.tagName));
+    return out.length ? out.join('; ') : 'ok ' + Math.round(n.top) + '-' + Math.round(n.bottom) + ' px, Riprova ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px'; })()" | tr -d '"')
+  "${AB[@]}" screenshot "$OUT/$name-avviso.png" >/dev/null
+  case "$geo" in ok*) ;; *) "${AB[@]}" set offline off >/dev/null || true; fail "$name: offline: $geo (screenshot in $OUT/)" ;; esac
+  ok "$name: offline (CDP) → «$(js "document.querySelector('#notice .ntext').textContent" | tr -d '"')» ${geo#ok }, × della scheda libera"
+  local rx ry
+  read -r rx ry <<<"$(js "(() => { const b = document.getElementById('notice-retry').getBoundingClientRect();
+    return Math.round(b.left + b.width / 2) + ' ' + Math.round(b.top + b.height / 2); })()" | tr -d '"')"
+  click_at "$rx" "$ry"
+  "${AB[@]}" wait 400 >/dev/null
+  [ "$(js "document.activeElement?.id")" = '"notice-retry"' ] || { "${AB[@]}" set offline off >/dev/null || true
+    fail "$name: offline: dopo «Riprova» il focus è su $(js "document.activeElement?.id || document.activeElement?.tagName")"; }
+  ok "$name: offline: clic vero su «Riprova» → avviso ancora offline, focus sul pulsante"
+  "${AB[@]}" set offline off >/dev/null || fail "$name: avviso: non riesco a ridare la rete (set offline off)"
+  "${AB[@]}" wait --fn "navigator.onLine && window.__senzaRicarica === true && document.getElementById('notice').hidden && markers.size > 0
+    && /in mappa · agg\\. /.test(document.getElementById('status').textContent)
+    && document.getElementById('status').textContent.match(/agg\\. ([\\d:]+)/)?.[1] !== '$agg0'" >/dev/null \
+    || { "${AB[@]}" screenshot "$OUT/$name-avviso-errore.png" >/dev/null || true
+         fail "$name: rete tornata: avviso «$(js "document.getElementById('notice').textContent")», stato «$(js "document.getElementById('status').textContent")»"; }
+  ok "$name: rete tornata → senza ricaricare $(js "markers.size") navi, avviso tolto · stato «$(js "document.getElementById('status').textContent" | tr -d '"')»"
+  "${AB[@]}" errors --clear >/dev/null; "${AB[@]}" console --clear >/dev/null
+}
+
 # --- controlli per ogni dimensione ----------------------------------------
 check() {
   local name="$1" w="$2" h="$3"
@@ -504,6 +563,36 @@ check() {
     "${AB[@]}" wait 200 >/dev/null
     "${AB[@]}" screenshot "$OUT/$name-scheda.png" >/dev/null
     ok "$name: scheda di LAGUNA PRIMA con «${card#ok }» in vista senza scorrere, gruppi Viaggio e Movimento, bandiera Italia, ETA con l'anno e nessun «—»"
+
+    # punto 76: /api/vessel tenuto in sospeso finché la verifica non lo rilascia (window.__rilascia; fetch della pagina
+    # avvolta: agent-browser non sa ritardare una route; niente timer, così un giro lento non fa arrivare i dati prima del
+    # controllo) e dati statici di LAGUNA PRIMA dimenticati: la scheda riaperta mostra le barre grigie (Dimensioni, IMO,
+    # Nominativo, Viaggio; il tipo può arrivare dalla vista; #facts aria-busy), la velocità subito e la × libera; poi,
+    # rilasciata la richiesta, i dati. Screenshot $name-scheda-caricamento.png
+    js "(() => { if (!window.__fetchVero) { const f = window.__fetchVero = window.fetch, held = window.__sospese = [];
+        window.__rilascia = () => { while (held.length) held.shift()(); return true; };
+        window.fetch = (u, o) => (/\\/vessel\\?/.test(String(u)) ? new Promise(r => held.push(r)).then(() => f(u, o)) : f(u, o)); }
+      meta.set($mmsi, { name: meta.get($mmsi)?.name }); detailState.delete($mmsi); select($mmsi); return true; })()" >/dev/null
+    local sk
+    sk=$(js "(() => { const f = document.getElementById('facts'), out = [], rows = [...f.querySelectorAll('tr')];
+      const cellOf = k => rows.find(r => r.cells[0]?.textContent === k)?.cells[1];
+      if (f.getAttribute('aria-busy') !== 'true') out.push('#facts senza aria-busy');
+      if (!window.__sospese?.length) out.push('nessuna richiesta /api/vessel in sospeso');
+      for (const k of ['Dimensioni', 'IMO', 'Nominativo', 'Prossimo porto']) if (!cellOf(k)?.querySelector('.sk')) out.push(k + ' senza barra');
+      if (cellOf('IMO')?.textContent !== 'in caricamento') out.push('IMO: «' + cellOf('IMO')?.textContent + '» per i lettori di schermo');
+      if (!/kn/.test(cellOf('Velocità / Rotta')?.textContent || '')) out.push('velocità non subito');
+      const c = document.getElementById('close').getBoundingClientRect(), hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+      if (hit?.id !== 'close') out.push('sopra la × c\'è ' + (hit?.id || hit?.tagName));
+      return out.length ? out.join('; ') : 'ok ' + f.querySelectorAll('.sk').length + ' barre'; })()" | tr -d '"')
+    "${AB[@]}" screenshot "$OUT/$name-scheda-caricamento.png" >/dev/null
+    local restore="(window.fetch = window.__fetchVero, window.__rilascia(), delete window.__fetchVero, delete window.__rilascia, delete window.__sospese, true)"
+    case "$sk" in ok*) ;; *) js "$restore" >/dev/null; fail "$name: scheda in caricamento: $sk (screenshot in $OUT/)" ;; esac
+    js "(window.fetch = window.__fetchVero, window.__rilascia())" >/dev/null
+    "${AB[@]}" wait --fn "!document.querySelector('#facts .sk') && document.getElementById('facts').getAttribute('aria-busy') === 'false'
+      && document.getElementById('content').textContent.includes('Viaggio (dichiarato dalla nave')" >/dev/null \
+      || { js "$restore" >/dev/null; fail "$name: dopo /api/vessel rilasciato la scheda non si completa"; }
+    js "$restore" >/dev/null
+    ok "$name: /api/vessel in sospeso → scheda con ${sk#ok } (aria-busy), velocità subito, × libera; rilasciato → i dati e aria-busy false"
   fi
 
   # × della scheda: almeno 44×44 px, raggiungibile con un clic vero anche con una riga di stato lunga
@@ -789,7 +878,7 @@ check() {
     [ "$still" = true ] || fail "$name: con #smooth spento 247123450 non resta sull'ultimo fix (o localStorage non dice '0')"
     js "(document.getElementById('smooth').click(), true)" >/dev/null
     [ "$(js "anim.enabled && localStorage.getItem('boatradar:movimento') === '1'")" = true ] || fail "$name: riaccendendo #smooth l'animazione non riparte"
-    ok "$name: #smooth spento → nave ferma sull'ultimo fix per 2 s; riacceso → animazione ripartita · scheda «Posizione»: $(js "/<td>Posizione<\/td><td[^>]*>([^<]*)/.exec(facts(247123450))[1]" | tr -d '"')"
+    ok "$name: #smooth spento → nave ferma sull'ultimo fix per 2 s; riacceso → animazione ripartita · scheda «Posizione»: $(js "/<td>Posizione<\/td><td[^>]*>([^<]*)/.exec(fillLive(facts(247123450), liveParts(247123450)))[1]" | tr -d '"')"
   fi
 
   # ricerca (punto 12): «GEMELLA» scritta con tasti veri → dopo l'attesa 2 righe role="option", entrambe con «2 navi
@@ -834,6 +923,77 @@ check() {
     "${AB[@]}" wait --fn "document.getElementById('panel').style.display === 'none'" >/dev/null || fail "$name: Esc non chiude la scheda aperta dalla ricerca"
     ok "$name: Esc chiude la scheda aperta dalla ricerca"
     "${AB[@]}" fill "#q" "" >/dev/null
+
+    # ricerche recenti (punto 72): focus sul campo vuoto → «Ricerche recenti» con «GEMELLA» in cima, «Navi aperte di
+    # recente» con la nave appena aperta, «Cancella recenti» in fondo, righe ≥ 44 px su telefono; freccia giù + Invio
+    # sulla ricerca → campo «GEMELLA» e di nuovo i 2 risultati. Screenshot $name-recenti.png
+    js "(document.getElementById('q').blur(), true)" >/dev/null
+    # uscendo dal campo l'elenco aperto da «fill» si chiude (dopo 150 ms); poi il focus dato da script (come quello che il
+    # browser rimette tornando nella scheda): niente elenco
+    "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('results')).display === 'none'" >/dev/null \
+      || fail "$name: recenti: l'elenco non si chiude uscendo dal campo"
+    "${AB[@]}" focus "#q" >/dev/null
+    "${AB[@]}" wait 300 >/dev/null
+    [ "$(js "getComputedStyle(document.getElementById('results')).display")" = '"none"' ] \
+      || fail "$name: recenti: aperti da un focus non dato dall'utente"
+    js "(document.getElementById('q').blur(), true)" >/dev/null
+    local qx qy
+    read -r qx qy <<<"$(js "(() => { const b = document.getElementById('q').getBoundingClientRect();
+      return Math.round(b.left + Math.min(40, b.width / 2)) + ' ' + Math.round(b.top + b.height / 2); })()" | tr -d '"')"
+    click_at "$qx" "$qy"
+    "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('results')).display !== 'none' && !!document.getElementById('rec-gq')" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-recenti-errore.png" >/dev/null || true
+           fail "$name: focus sul campo vuoto: niente ricerche recenti («$(js "document.getElementById('results').textContent")», salvate $(js "localStorage.getItem('boatradar:recenti')"))"; }
+    local rec
+    rec=$(js "(() => { const out = [], box = document.getElementById('results'), opts = [...box.querySelectorAll('[role=option]')];
+      const gq = box.querySelector('[aria-labelledby=rec-gq]'), gs = box.querySelector('[aria-labelledby=rec-gs]');
+      if (document.getElementById('rec-gq').textContent !== 'Ricerche recenti') out.push('titolo «' + document.getElementById('rec-gq').textContent + '»');
+      if (gq?.querySelector('[role=option]')?.textContent.replace(/^↺ /, '') !== 'GEMELLA') out.push('prima ricerca «' + gq?.querySelector('[role=option]')?.textContent + '»');
+      if (!gs || !/$first/.test(gs.textContent)) out.push('nave $first non fra le navi aperte di recente');
+      if (opts.at(-1)?.textContent !== 'Cancella recenti') out.push('ultima riga «' + opts.at(-1)?.textContent + '»');
+      if (matchMedia('(max-width: 640px)').matches) for (const o of opts) if (o.getBoundingClientRect().height < 44) out.push(o.id + ' alta ' + Math.round(o.getBoundingClientRect().height) + ' px');
+      for (const o of opts) { const r = o.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (e?.closest('[role=option]') !== o) out.push('sopra ' + o.id + ' c\'è ' + (e?.id || e?.className || e?.tagName)); }
+      return out.length ? out.join('; ') : 'ok ' + opts.length + ' righe: ' + opts.map(o => o.textContent.replace(/^↺ /, '') + ' (' + Math.round(o.getBoundingClientRect().height) + ' px)').join(' · '); })()" | tr -d '"')
+    "${AB[@]}" screenshot "$OUT/$name-recenti.png" >/dev/null
+    case "$rec" in ok*) ;; *) fail "$name: ricerche recenti: $rec (screenshot in $OUT/)" ;; esac
+    ok "$name: focus da script → niente; clic vero sul campo vuoto → ${rec#ok }"
+    "${AB[@]}" press ArrowDown >/dev/null
+    [ "$(js "document.getElementById('q').getAttribute('aria-activedescendant')")" = '"rec-0"' ] || fail "$name: recenti: freccia giù non rende attiva la prima riga"
+    "${AB[@]}" press Enter >/dev/null
+    "${AB[@]}" wait --fn "document.getElementById('q').value === 'GEMELLA' && document.querySelectorAll('#results [role=option][data-mmsi]').length === 2" >/dev/null \
+      || fail "$name: recenti: Invio su «GEMELLA» non rifà la ricerca (campo «$(js "document.getElementById('q').value")»)"
+    ok "$name: recenti: freccia giù + Invio su «GEMELLA» → campo riempito e 2 risultati"
+    "${AB[@]}" press Escape >/dev/null
+    "${AB[@]}" fill "#q" "" >/dev/null
+    "${AB[@]}" press Escape >/dev/null
+    js "(document.getElementById('q').blur(), true)" >/dev/null
+    [ "$(js "getComputedStyle(document.getElementById('results')).display")" = '"none"' ] || fail "$name: recenti: l'elenco resta aperto dopo Esc"
+    # «Cancella recenti» (ultima riga) → avviso «Recenti cancellati.» con «Annulla» ≥ 44 px su telefono; clic vero su
+    # «Annulla» → i recenti tornano (localStorage com'era). Screenshot $name-recenti-annulla.png
+    local before_rec
+    before_rec=$(js "localStorage.getItem('boatradar:recenti')")
+    click_at "$qx" "$qy"
+    "${AB[@]}" wait --fn "!!document.getElementById('rec-gq')" >/dev/null || fail "$name: recenti: il clic sul campo non li riapre"
+    read -r qx qy <<<"$(js "(() => { const o = [...document.querySelectorAll('#results [role=option]')].at(-1); o.scrollIntoView({ block: 'nearest' });
+      const b = o.getBoundingClientRect(); return Math.round(b.left + b.width / 2) + ' ' + Math.round(b.top + b.height / 2); })()" | tr -d '"')"
+    click_at "$qx" "$qy"
+    "${AB[@]}" wait --fn "localStorage.getItem('boatradar:recenti') === null && getComputedStyle(document.getElementById('toast')).display === 'block'
+      && !!document.getElementById('recent-undo')" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-recenti-errore.png" >/dev/null || true; fail "$name: «Cancella recenti» senza avviso con «Annulla»"; }
+    local undo
+    undo=$(js "(() => { const b = document.getElementById('recent-undo').getBoundingClientRect(), out = [];
+      if (matchMedia('(max-width: 640px)').matches && (b.height < 44 || b.width < 44)) out.push('Annulla ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px');
+      const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      if (e?.id !== 'recent-undo') out.push('sopra «Annulla» c\'è ' + (e?.id || e?.className || e?.tagName));
+      return out.length ? out.join('; ') : 'ok ' + Math.round(b.left + b.width / 2) + ' ' + Math.round(b.top + b.height / 2) + ' ' + Math.round(b.width) + 'x' + Math.round(b.height); })()" | tr -d '"')
+    "${AB[@]}" screenshot "$OUT/$name-recenti-annulla.png" >/dev/null
+    case "$undo" in ok*) ;; *) fail "$name: recenti: $undo (screenshot in $OUT/)" ;; esac
+    read -r qx qy _ <<<"${undo#ok }"
+    click_at "$qx" "$qy"
+    "${AB[@]}" wait --fn "localStorage.getItem('boatradar:recenti') === $before_rec && getComputedStyle(document.getElementById('toast')).display === 'none'" >/dev/null \
+      || fail "$name: recenti: «Annulla» non li riporta (salvati $(js "localStorage.getItem('boatradar:recenti')"))"
+    ok "$name: «Cancella recenti» → avviso con «Annulla» (${undo##* }); clic vero su «Annulla» → recenti di nuovo salvati"
   fi
 
   # pannello con l'elenco (punto 71): trascinamento vero a telefono, pulsante «Elenco» a computer
@@ -853,6 +1013,9 @@ check() {
   [ -z "$problems" ] || fail "$name: $problems"
   ok "$name: nessun errore JavaScript"
   "${AB[@]}" errors --clear >/dev/null; "${AB[@]}" console --clear >/dev/null
+
+  # avviso offline (punto 75): dopo il controllo degli errori (i giri senza rete scrivono errori di rete in console)
+  [ -n "${SMOKE_URL:-}" ] || notice_check "$name"
 }
 
 block_unpkg

@@ -935,6 +935,101 @@
       .filter(Boolean).join(' · ');
   }
 
+  // Lotto B, punto 75 (test in test/messaggi-logica.test.js): avviso sotto l'header. s = { online (navigator.onLine),
+  // worldFailed e balticFailed (vista e Baltico dell'ultimo giro), retrying (riprova in corso dopo la rete tornata o
+  // [Riprova], fino alla fine del giro), waking (server attivo in avvio), canTry (il server attivo si prova subito: dopo un
+  // errore la pagina sta passando a un altro), primary (il server attivo è il primo dell'elenco), backupName, inView (navi
+  // nella vista), filtersOn, nothingOn (nessun tipo o nessuno stato acceso: allargare non serve), loaded (giro finito che
+  // copre la vista, senza campione), zoom, lastDataAt (ora corretta dell'ultimo dato arrivato) }. Priorità: offline (solo
+  // con una fonte fallita), riprova in corso, nessun dato, server in avvio, provo il prossimo server, solo Baltico, vuota con
+  // i filtri, vuota (mai sotto zoom 4). Testi senza secondi: non cambiano a ogni giro (si annunciano solo quando cambiano).
+  // → { kind, text, actions: [{ key, label }] } o null; mai eccezioni.
+  const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista' };
+  // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
+  function clockText(t) {
+    const d = new Date(t);
+    if (!finite(t) || !finite(d.getTime())) return null;
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function noticeState(s) {
+    try {
+      if (!s || typeof s !== 'object') return null;
+      const out = (kind, text, keys = []) => ({ kind, text, actions: keys.map(key => ({ key, label: NOTICE_ACTIONS[key] })) });
+      const failed = !!(s.worldFailed || s.balticFailed), primary = s.primary !== false;
+      if (s.online === false) {
+        if (!failed) return null;   // la rete è appena andata via: si aspetta l'esito del giro
+        const at = clockText(s.lastDataAt);
+        return out('offline', at ? `Sei offline: mostro i dati delle ${at}.` : 'Sei offline: nessun dato è ancora arrivato.', ['retry']);
+      }
+      if (s.retrying && failed) return out('retrying', 'Riprovo a scaricare i dati…', ['retry']);
+      if (s.worldFailed && s.balticFailed)
+        return out('all-down', 'Nessun dato: né il server né il Baltico rispondono. Riprovo da solo tra poco.', ['retry']);
+      if (s.waking) return out('waking', `${primary ? 'Server' : 'Server di riserva'} in avvio, circa un minuto…`);
+      if (s.worldFailed && s.canTry) {
+        const name = typeof s.backupName === 'string' && s.backupName ? s.backupName : 'server di riserva';
+        return out('switching', `Provo il ${primary ? 'server principale' : name}…`);
+      }
+      if (s.worldFailed) return out('world-down', 'Il server dei dati mondiali non risponde: vedi solo il Baltico.');
+      if (!s.loaded || s.inView !== 0 || !finite(s.zoom)) return null;
+      const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
+      if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
+      return wider.length ? out('empty', 'Nessuna nave in quest\'area.', wider) : null;
+    } catch { return null; }
+  }
+  // Parte della riga di stato dopo «N in mappa · agg. HH:MM:SS» (stessi testi di prima del punto 75). viewFailed: vista
+  // del giro non riuscita (allora waking, primary, canTry, retryInS, backupName del server attivo); altrimenti st
+  // (/api/status), worldTotal e inMap, e fromBackup (nome del server di riserva da cui vengono i dati, o null).
+  function statusNote(opts) {
+    const { viewFailed = false, waking = false, primary = true, canTry = false, retryInS = 0, backupName = 'server di riserva',
+      st = null, worldTotal = 0, inMap = 0, fromBackup = null } = opts && typeof opts === 'object' ? opts : {};
+    if (viewFailed) {
+      return waking ? ` · Mondo: ${primary ? 'server' : 'server di riserva'} in avvio, circa un minuto…`
+        : canTry ? ` · Mondo: provo il ${primary ? 'server principale' : backupName}…`
+        : ` · Mondo: server non raggiungibile, riprovo tra ${retryInS} s (ora solo Baltico)`;
+    }
+    const c = st && typeof st === 'object' ? st.compression : null;
+    return (!st || typeof st !== 'object' ? ' · Mondo: server non raggiungibile (ora solo Baltico)'
+      : !st.hasKey ? ' · Mondo: manca la chiave gratuita di aisstream.io in aisstream-key.txt (ora solo Baltico)'
+      : st.error ? ' · Mondo: ' + st.error
+      : !st.connected ? ' · Mondo: connessione…'
+      : ` · ${st.vessels} nel mondo` + (worldTotal > inMap ? ' (zoom per vederle tutte)' : '')
+        + (c?.confirmed === false || (c?.confirmed == null && c?.negotiated === false)
+          ? ' · Mondo: connessione non compressa, alcuni messaggi possono essere scartati' : ''))
+      + (fromBackup ? ' · ' + fromBackup : '');
+  }
+
+  // Lotto B, punto 72 (test in test/recenti-logica.test.js): ricerche recenti e navi aperte di recente, solo nel browser
+  // (localStorage['boatradar:recenti'] = { v: 1, q: [testi], ships: [{ mmsi, name }] }). parseRecent(raw) → { q, ships }:
+  // JSON non valido, versione diversa o forma sbagliata = vuoto; testi ripuliti (cleanText) da 2 a 64 caratteri, senza
+  // doppioni per norm; MMSI interi 1–999999999 senza doppioni, nome ripulito e tagliato a 64 (o null); al massimo
+  // RECENT_MAX per tipo; mai eccezioni. pushRecent(list, item, { max, same }) → nuova lista con item in cima, senza le voci
+  // uguali (same, di default ===), al massimo max.
+  const RECENT_MAX = 8;
+  const validMmsiNum = m => Number.isInteger(m) && m > 0 && m <= 999999999;
+  function parseRecent(raw) {
+    const out = { q: [], ships: [] };
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1) return out;
+      const seenQ = new Set(), seenS = new Set();
+      for (const x of Array.isArray(d.q) ? d.q : []) {
+        const t = cleanText(x), k = norm(t);
+        if (t.length < 2 || t.length > 64 || seenQ.has(k) || out.q.length >= RECENT_MAX) continue;
+        seenQ.add(k); out.q.push(t);
+      }
+      for (const x of Array.isArray(d.ships) ? d.ships : []) {
+        if (!x || typeof x !== 'object' || !validMmsiNum(x.mmsi) || seenS.has(x.mmsi) || out.ships.length >= RECENT_MAX) continue;
+        seenS.add(x.mmsi);
+        out.ships.push({ mmsi: x.mmsi, name: cleanText(x.name).slice(0, 64) || null });
+      }
+      return out;
+    } catch { return { q: [], ships: [] }; }
+  }
+  function pushRecent(list, item, { max = RECENT_MAX, same = (a, b) => a === b } = {}) {
+    const rest = Array.isArray(list) ? list.filter(x => { try { return !same(x, item); } catch { return true; } }) : [];
+    return [item, ...rest].slice(0, Math.max(1, finite(max) ? max : RECENT_MAX));
+  }
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -1072,6 +1167,7 @@
     apiList, createRecheck, createFailover, networkDown,
     pickRadius, canvasTolerance, nearbyMarkers, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
+    noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan };
 });
