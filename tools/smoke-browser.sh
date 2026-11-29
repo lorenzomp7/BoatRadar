@@ -1859,6 +1859,14 @@ JS
     js "(map.setView([45.40, 12.40], 12, { animate: false }), true)" >/dev/null
     # legenda aperta (su telefono parte chiusa) e clic vero sulla riga «Navi sparite»
     if [ "$(js "document.getElementById('legend').open")" != true ]; then
+      # su telefono, chiusa la scheda, il pannello in basso scende e la legenda (sopra di lui, --sheet-h) si sposta a fine
+      # discesa: il clic solo con il titolo fermo (stessa posizione in due letture a 300 ms) e scoperto
+      "${AB[@]}" wait 300 >/dev/null
+      "${AB[@]}" wait --fn "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(), y = Math.round(r.top);
+        const still = window.__legY === y && performance.now() - window.__legT >= 300;
+        if (window.__legY !== y) { window.__legY = y; window.__legT = performance.now(); }
+        return still && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id === 'legend-sum'; })()" >/dev/null \
+        || fail "storico $1: il titolo della legenda non si ferma o resta coperto"
       read -r lx ly <<<"$(js "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
       click_at "$lx" "$ly"
       "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "storico $1: la legenda non si apre"
