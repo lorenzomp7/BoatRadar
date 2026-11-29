@@ -49,9 +49,33 @@
   const heading = p => validHeading(p.heading) ?? (moving(p) && p.cog != null && p.cog < 360 ? p.cog : null);
   // Simbolo della nave: heading null = pallino; short = freccia corta, per una nave con la prua nota che non è in
   // moto, cioè ferma (all'ancora, ormeggiata) o con la velocità non nota, così non sembra in moto (come la legenda)
-  const symbol = p => ({ heading: heading(p), short: validHeading(p.heading) != null && !moving(p) });
+  // Punto 16: hollow = classe B (simbolo vuoto); fromCog = direzione presa dalla rotta, non dalla prua vera (sagoma
+  // tratteggiata, punto 15)
+  const symbol = p => ({ heading: heading(p), short: validHeading(p.heading) != null && !moving(p), hollow: p.cls === 'B',
+    fromCog: validHeading(p.heading) == null && heading(p) != null });
   // Ferma (per il tooltip): velocità nota fino a 0,5 kn; velocità mancante o n.d. (102.3) = non si sa
   const stopped = p => typeof p.sog === 'number' && p.sog >= 0 && p.sog <= 0.5;
+
+  // Lotto A (punti 16, 14, 15 + 64): simboli della mappa. Test in test/simboli-logica.test.js e test/pagina-simboli.test.js.
+  // Punto 16: grandezza del simbolo per lunghezza (m): sotto 100 m 0,75, 100-200 m 0,9, oltre 200 m 1,1; non nota 0,75
+  function lengthScale(len) {
+    if (typeof len !== 'number' || !Number.isFinite(len) || len <= 0) return 0.75;
+    return len < 100 ? 0.75 : len <= 200 ? 0.9 : 1.1;
+  }
+  // Simbolo di una nave a un dato zoom: { shape: 'dot'|'arrow'|'hull', r, hollow, hit, dashed, cx, cy }.
+  // base: raggio di STYLE (4, selezionata 8). Zoom ≤ 5 punto da 0,6 × base (la selezionata resta freccia); 6-11 freccia
+  // base × lengthScale; da 12 × 1,25 in più; senza direzione (heading null) punto della stessa grandezza. hollow = classe
+  // B. hit: raggio dell'area toccabile attorno a (cx, cy) (px dal punto dell'antenna): la punta della freccia (2 r), mai
+  // sotto il doppio della base (la base per i punti da lontano, come il cerchio di prima). Mai eccezioni.
+  function symbolSpec({ zoom, length, cls, heading: h, selected = false, base } = {}) {
+    const b = typeof base === 'number' && base > 0 ? base : selected ? 8 : 4;
+    const z = typeof zoom === 'number' && Number.isFinite(zoom) ? zoom : 0, hollow = cls === 'B';
+    const out = (shape, r, hit) => ({ shape, r: Math.round(r * 1000) / 1000, hollow, hit: Math.round(hit * 1000) / 1000, dashed: false, cx: 0, cy: 0 });
+    if (z <= 5 && !selected) return out('dot', 0.6 * b, b);
+    const r = b * lengthScale(length) * (z >= 12 ? 1.25 : 1);
+    if (h == null || !Number.isFinite(h)) return out('dot', r, Math.max(r, z <= 5 ? b : 2 * b));
+    return out('arrow', r, Math.max(2 * r, 2 * b));
+  }
 
   // ETA di Digitraffic, un intero: mese << 16 | giorno << 11 | ora << 6 | minuto (UTC, senza anno).
   // Mese 0 o giorno 0 = non disponibile; ora 24 e minuto 60 = non disponibili.
@@ -1075,7 +1099,7 @@
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
-    TYPE_ALIASES,
+    TYPE_ALIASES, lengthScale, symbolSpec,
     NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,

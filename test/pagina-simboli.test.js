@@ -69,3 +69,50 @@ test('punto 18: filtro salvato con la chiave vecchia service → rimorchi e auto
   clickType(page, 'authority');
   assert.equal(page.local.get(KEY), 'types=cargo,tug');
 });
+
+// Punto 16: simbolo per zoom, lunghezza e classe B. La mappa finta proietta 1 px ogni 0,00001° attorno a 44,42 N 8,9 E.
+const project = ll => ({ x: 500 + (ll.lng - 8.9) * 1e5, y: 400 - (ll.lat - 44.42) * 1e5 });
+const genova = now => [
+  ship(247555101, 44.42, 8.9, { name: 'LUNGA', shipType: 70, sog: 10, cog: 90, heading: 90, navStat: 0, length: 250, timestampExternal: now() - 1000 }),
+  ship(247555102, 44.4205, 8.9, { name: 'VELA B', shipType: 37, sog: 5, cog: 0, heading: 0, cls: 'B', timestampExternal: now() - 1000 }),
+  ship(247555103, 44.4210, 8.9, { name: 'DAL META', shipType: 70, sog: 5, cog: 0, heading: 0, timestampExternal: now() - 1000 }),
+];
+const genovaRoutes = (url, now) => {
+  if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
+  if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 3, serverTime: now() }) };
+  if (url.startsWith('/api/vessel?mmsi=')) return { body: { name: 'DAL META', length: 160, staticTs: now() } };
+  if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 3, features: genova(now) }) };
+};
+const click = (page, x, y) => page.map.fire('click', { originalEvent: { clientX: x, clientY: y }, containerPoint: { x: -999, y: -999 } });
+
+test('punto 16: classe B → simbolo vuoto; lunghezza dalle properties o dai dati statici; _spec per zoom', async () => {
+  const page = startPage({ routes: genovaRoutes, project, zoom: 12 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  const mk = mmsi => page.markers().get(mmsi).marker;
+  assert.equal(mk(247555102).options.hollow, true, 'classe B');
+  assert.equal(mk(247555101).options.hollow, false);
+  assert.equal(mk(247555101).options.length, 250, 'lunghezza dalla vista');
+  assert.deepEqual([mk(247555101)._spec.shape, mk(247555101)._spec.r], ['arrow', 5.5], 'zoom 12, 250 m: 4 × 1,25 × 1,1');
+  // lunghezza dai dati statici (/api/vessel) quando la vista non la porta: al giro dopo l'apertura della scheda
+  page.get('select(247555103)');
+  await until(() => page.get('meta').get(247555103)?.length === 160, 'dati statici');
+  await page.tick();
+  assert.equal(mk(247555103).options.length, 160);
+  assert.equal(mk(247555103).options.selected, true, 'markerStyle dice al marker che è la selezionata');
+  // zoom lontano: punto piccolo
+  page.setZoom(4);
+  assert.equal(mk(247555101).hitRadius(), 4);
+  assert.equal(page.get('ShipMarker.prototype.computeSpec.call(markers.get(247555101).marker).shape'), 'dot');
+});
+
+test('punto 16: la scelta usa hitRadius del simbolo (nave lunga a zoom 12: punta a 11 px)', async () => {
+  const page = startPage({ routes: genovaRoutes, project, zoom: 12 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  assert.equal(page.markers().get(247555101).marker.hitRadius(), 11);
+  click(page, 500, 410);   // 10 px sotto LUNGA: oltre gli 8 px del mouse, dentro la punta della freccia
+  assert.equal(page.get('selected'), 247555101);
+  page.get('closePanel()');
+  page.setZoom(8);         // a zoom 8 la stessa nave è più piccola: 10 px sono fuori
+  click(page, 500, 410);
+  assert.equal(page.get('selected'), null);
+});

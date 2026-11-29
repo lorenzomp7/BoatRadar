@@ -24,6 +24,9 @@
 #      questo nome» (almeno 44 px su telefono, nome accessibile = solo il nome), «2 risultati» nella regione aria-live
 #      nascosta, freccia giù + Invio apra la scheda della prima e Esc la chiuda;
 #   3b. la pagina non abbia errori JavaScript né messaggi console.error;
+#   3a bis. (solo con il server locale, lotto A, punti 16, 14, 15 + 64) a Genova a zoom 6, 10 e 14 forma e grandezza dei
+#      simboli (_spec di ShipMarker: GEMELLA punto senza direzione, VELA BLU classe B freccia vuota), screenshot
+#      <dim>-simboli-z<zoom>.png.
 #   3b bis. (punto 71, vedi sheet_phone e sheet_desktop) a 390×844 il pannello in basso parta chiuso (72 px) con il numero
 #      di navi e l'attribuzione visibile sopra, si trascini con il mouse vero chiuso → metà → aperto → chiuso (± 8 px,
 #      legenda nascosta da aperto, nessun long task > 50 ms), un lancio veloce lo porti una tappa più in là (chiuso → metà,
@@ -723,6 +726,33 @@ check() {
     cargo_click
     "${AB[@]}" wait --fn "markers.has(247123450) && localStorage.getItem($FKEY) === null" >/dev/null       || fail "$name: il secondo clic su «Cargo» non riporta 247123450 · localStorage $(js "localStorage.getItem($FKEY)")"
     ok "$name: secondo clic su «Cargo» → 247123450 di nuovo in mappa, localStorage vuoto"
+  fi
+
+  # simboli (lotto A, punti 16, 14, 15 + 64): a Genova (GEMELLA 247555001, 80 m, senza direzione; VELA BLU 247987650,
+  # classe B in moto) a zoom 6, 10 e 14 forma e grandezza di _spec (symbolSpec di ais-logic.js) e la classe B vuota, con
+  # uno screenshot per zoom (diagnosi/smoke/<dim>-simboli-z<zoom>.png). Solo con il server locale (navi note).
+  if [ -z "${SMOKE_URL:-}" ]; then
+    local z sym
+    js "(document.getElementById('legend').open = false, true)" >/dev/null   # le navi non sotto la legenda (telefono)
+    for z in 6 10 14; do
+      js "map.setView([44.4128, 8.9100], $z, { animate: false }), true" >/dev/null
+      "${AB[@]}" wait --fn "markers.has(247555001) && markers.has(247987650) && markers.get(247987650).marker._spec" >/dev/null \
+        || fail "$name: simboli a zoom $z: GEMELLA o VELA BLU non in mappa"
+      "${AB[@]}" wait 400 >/dev/null
+      sym=$(js "(() => { const s = m => markers.get(m).marker._spec, g = s(247555001), v = s(247987650), z = map.getZoom();
+        const want = { 6: ['dot', 3, 'arrow'], 10: ['dot', 3, 'arrow'], 14: ['dot', 3.75, 'arrow'] }[z];
+        const bad = [];
+        if (g.shape !== want[0] || g.r !== want[1]) bad.push('GEMELLA ' + g.shape + ' r ' + g.r + ' invece di ' + want[0] + ' r ' + want[1]);
+        if (v.shape !== want[2] || !v.hollow) bad.push('VELA BLU ' + v.shape + (v.hollow ? ' vuota' : ' piena') + ' invece di ' + want[2] + ' vuota');
+        if (!markers.get(247987650).marker.options.hollow) bad.push('VELA BLU senza options.hollow');
+        return bad.length ? '✗ ' + bad.join('; ') : 'GEMELLA ' + g.shape + ' r ' + g.r + ', VELA BLU ' + v.shape + ' vuota r ' + v.r; })()" | tr -d '"')
+      "${AB[@]}" screenshot "$OUT/$name-simboli-z$z.png" >/dev/null
+      case "$sym" in "✗"*) fail "$name: simboli a zoom $z: ${sym#✗ } (screenshot in $OUT/)" ;; esac
+      ok "$name: simboli a zoom $z: $sym"
+    done
+    # di nuovo su Venezia, come dopo i filtri: il movimento fluido usa LAGUNA PRIMA
+    js "map.setView([45.4312, 12.3355], 10, { animate: false }), true" >/dev/null
+    "${AB[@]}" wait --fn "markers.has(247123450)" >/dev/null || fail "$name: LAGUNA PRIMA non torna in mappa dopo i simboli"
   fi
 
   # movimento fluido (punti 13, 63, 42): a zoom 14 su LAGUNA PRIMA (247123450, 11,2 kn verso est; smoke-server la fa

@@ -100,3 +100,50 @@ test('punto 18: palette distinta in OKLab a vista normale e con protanopia e deu
     }
   }
 });
+
+// Punto 16: simboli per zoom, lunghezza e classe B
+test('punto 16: lengthScale per lunghezza (confini 99/100/200/201) e lunghezza non nota', () => {
+  assert.equal(AL.lengthScale(99), 0.75);
+  assert.equal(AL.lengthScale(100), 0.9);
+  assert.equal(AL.lengthScale(200), 0.9);
+  assert.equal(AL.lengthScale(201), 1.1);
+  for (const x of [null, undefined, 0, -5, NaN, '150', Infinity]) assert.equal(AL.lengthScale(x), 0.75, String(x));
+});
+
+test('punto 16: symbolSpec ai confini di zoom 5/6 e 11/12, classe B, selezionata a zoom 3', () => {
+  const s = o => AL.symbolSpec({ heading: 90, short: false, lat: 44, ...o });
+  // zoom ≤ 5: punto piccolo (0,6 × base), anche con la prua nota
+  assert.deepEqual([s({ zoom: 5, length: 150 }).shape, s({ zoom: 5, length: 150 }).r], ['dot', 2.4]);
+  // 6-11: freccia × lengthScale
+  assert.deepEqual([s({ zoom: 6, length: 150 }).shape, s({ zoom: 6, length: 150 }).r], ['arrow', 3.6]);
+  assert.equal(s({ zoom: 11, length: 250 }).r, 4.4);
+  // da 12: freccia × 1,25 × lengthScale
+  assert.equal(s({ zoom: 12, length: 250 }).r, 5.5);
+  assert.equal(s({ zoom: 12 }).r, 3.75, 'lunghezza non nota: 0,75');
+  // senza direzione: punto anche da vicino, della stessa grandezza
+  assert.deepEqual([s({ zoom: 12, heading: null, length: 250 }).shape, s({ zoom: 12, heading: null, length: 250 }).r], ['dot', 5.5]);
+  // classe B: vuota a ogni zoom
+  for (const zoom of [3, 8, 14]) assert.equal(s({ zoom, cls: 'B' }).hollow, true);
+  assert.equal(s({ zoom: 8 }).hollow, false);
+  // selezionata (base 8): a zoom 3 resta freccia
+  const sel = s({ zoom: 3, selected: true, length: 150 });
+  assert.deepEqual([sel.shape, sel.r], ['arrow', 7.2]);
+  assert.equal(s({ zoom: 3, selected: true, heading: null }).shape, 'dot');
+  // area toccabile: la punta della freccia (2 r), mai sotto il doppio della base (come prima del punto 16)
+  assert.equal(s({ zoom: 6 }).hit, 8);
+  assert.equal(s({ zoom: 6, selected: true }).hit, 16);
+  assert.equal(s({ zoom: 12, length: 250 }).hit, 11);
+  assert.equal(s({ zoom: 4 }).hit, 4, 'punto da lontano: la base, come il cerchio di prima');
+  for (const x of [s({ zoom: 8 }), s({ zoom: 3 })]) assert.deepEqual([x.cx, x.cy, x.dashed], [0, 0, false]);
+  // ingressi strani: mai eccezioni, sempre numeri finiti
+  const odd = AL.symbolSpec({});
+  assert.ok(Number.isFinite(odd.r) && Number.isFinite(odd.hit) && odd.shape === 'dot');
+});
+
+test('punto 16: symbol(p) aggiunge hollow (classe B) e fromCog (direzione dalla rotta)', () => {
+  assert.equal(AL.symbol({ cls: 'B', heading: 10 }).hollow, true);
+  assert.equal(AL.symbol({ heading: 10 }).hollow, false);
+  assert.equal(AL.symbol({ heading: 10, sog: 5, cog: 30 }).fromCog, false, 'prua vera');
+  assert.equal(AL.symbol({ heading: 511, sog: 5, cog: 30 }).fromCog, true, 'rotta di una nave in moto');
+  assert.equal(AL.symbol({ sog: 0, cog: 30 }).fromCog, false, 'nessuna direzione');
+});

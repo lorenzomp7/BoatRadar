@@ -358,13 +358,15 @@ test('heading: prua vera se c\'è, altrimenti la rotta solo per navi in moviment
 });
 
 test('symbol: freccia corta per le navi ferme con prua, normale in moto, pallino senza direzione', () => {
-  assert.deepEqual(AL.symbol({ heading: 45, sog: 0 }), { heading: 45, short: true });
-  assert.deepEqual(AL.symbol({ heading: 0, sog: 0.5 }), { heading: 0, short: true }, '0,5 kn conta come ferma');
-  assert.deepEqual(AL.symbol({ heading: 45, sog: 102.3 }), { heading: 45, short: true }, 'velocità n.d.: non in moto');
-  assert.deepEqual(AL.symbol({ heading: 45, sog: 10, cog: 90 }), { heading: 45, short: false });
-  assert.deepEqual(AL.symbol({ heading: 511, sog: 10, cog: 90 }), { heading: 90, short: false });
-  assert.deepEqual(AL.symbol({ heading: 511, sog: 0 }), { heading: null, short: false });
-  assert.deepEqual(AL.symbol({}), { heading: null, short: false });
+  // heading e short (hollow e fromCog del punto 16 in test/simboli-logica.test.js)
+  const hs = p => { const { heading, short } = AL.symbol(p); return { heading, short }; };
+  assert.deepEqual(hs({ heading: 45, sog: 0 }), { heading: 45, short: true });
+  assert.deepEqual(hs({ heading: 0, sog: 0.5 }), { heading: 0, short: true }, '0,5 kn conta come ferma');
+  assert.deepEqual(hs({ heading: 45, sog: 102.3 }), { heading: 45, short: true }, 'velocità n.d.: non in moto');
+  assert.deepEqual(hs({ heading: 45, sog: 10, cog: 90 }), { heading: 45, short: false });
+  assert.deepEqual(hs({ heading: 511, sog: 10, cog: 90 }), { heading: 90, short: false });
+  assert.deepEqual(hs({ heading: 511, sog: 0 }), { heading: null, short: false });
+  assert.deepEqual(hs({}), { heading: null, short: false });
 });
 
 // --- Punto 3: nave selezionata sempre in mappa ---------------------------------------------------------
@@ -390,9 +392,10 @@ test('boatradar.html: legenda dei simboli (anche su telefono), separatore e nome
   for (const t of ['freccia = in moto', 'freccia corta = ferma o velocità non nota, prua nota', 'pallino = direzione non nota'])
     assert.ok(html.includes(t), t);
   // punto 9: «Legenda e filtri» con il conteggio dei filtri attivi, tipi in un gruppo di pulsanti
-  assert.match(html, /<details id="legend"[^>]*>\s*<summary id="legend-sum">Legenda e filtri<span id="filter-count"><\/span><\/summary>\s*(<!--[\s\S]*?-->\s*)?<div id="legend-types" role="group" aria-label="Tipi di nave mostrati"><\/div>\s*(<!--[\s\S]*?-->\s*)?<div class="sym">/,
-    'legenda apribile (anche da tastiera), simboli subito dopo i tipi');
-  assert.match(html, /#legend-types \+ \.sym \{ border-top:/, 'separatore fra tipi e simboli');
+  // lotto A: dopo i tipi la nota sul tipo dichiarato (punto 18) e i simboli in un riquadro apribile «Simboli»
+  assert.match(html, /<details id="legend"[^>]*>\s*<summary id="legend-sum">Legenda e filtri<span id="filter-count"><\/span><\/summary>\s*(<!--[^>]*-->\s*)?<div id="legend-types" role="group" aria-label="Tipi di nave mostrati"><\/div>\s*(<!--[^>]*-->\s*)?<p class="tnote">[^<]*<\/p>\s*(<!--[^>]*-->\s*)?<details id="legend-sym">\s*<summary id="legend-sym-sum">Simboli<\/summary>\s*<div class="sym">/,
+    'legenda apribile (anche da tastiera), simboli subito dopo i tipi e la nota');
+  assert.match(html, /#legend-sym \{ border-top:/, 'separatore fra tipi e simboli');
   const mobile = html.slice(html.indexOf('@media (max-width: 640px)'));
   assert.doesNotMatch(mobile.slice(0, mobile.indexOf('</style>')), /#legend \{ display:none/, 'su telefono non è nascosta');
   assert.match(html, /<button id="close" aria-label="Chiudi la scheda"/, 'la × ha un nome per i lettori di schermo');

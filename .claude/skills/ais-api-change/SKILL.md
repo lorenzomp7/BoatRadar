@@ -57,6 +57,10 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   Ogni nave di `/api/search` ha `timestampExternal` (ora della posizione) per il pallino dell'età (punto 62) e
   `sog`/`navStat`, con cui la pagina decide come per `/api/locations` se è ferma o scaduta. `limits` di `/api/status`
   sono i limiti effettivi (`stillMs` ≥ `movingMs`) che la pagina usa per le navi del server (`normLimits`).
+- Punto 16: ogni nave di `/api/locations` ha `length` (m, A + B, se nota) e `cls: 'B'` solo per la classe B (dalla
+  posizione: `classA` del fix); `dim` [A, B, C, D] solo in `include=` (e, dal lotto C, con `dim=1`), sempre in
+  `/api/vessel`. `setDimensions` accetta solo interi nei campi AIS (A, B 0-511; C, D 0-63; A + B > 0), altrimenti tiene il
+  valore di prima. Test in `test/dimensioni.test.js`.
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono
   (`undefined`), non si mandano come `null`: la pagina li legge con `== null`.
 - Le risposte JSON passano per la compressione gzip esistente.

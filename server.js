@@ -79,12 +79,16 @@ function readKey() {
 // stesse regole al ripristino (punto 22)
 const clean = cleanText;
 
-// Dimensioni AIS: distanze dell'antenna da prua (A), poppa (B), sinistra (C) e dritta (D)
+// Dimensioni AIS: distanze dell'antenna da prua (A), poppa (B), sinistra (C) e dritta (D).
+// Punto 16: anche le quattro distanze (dim, per la sagoma del punto 15 e il centro dello scafo) se sono interi nei campi
+// AIS (A e B 0-511, C e D 0-63) con A + B > 0; altrimenti resta il valore di prima
 function setDimensions(v, d) {
-  if (!d) return;
+  if (!d || typeof d !== 'object') return;
   const length = (d.A || 0) + (d.B || 0), width = (d.C || 0) + (d.D || 0);
   if (length > 0) v.length = length;
   if (width > 0) v.width = width;
+  const ok = (x, max) => Number.isInteger(x) && x >= 0 && x <= max;
+  if (ok(d.A, 511) && ok(d.B, 511) && ok(d.C, 63) && ok(d.D, 63) && d.A + d.B > 0) v.dim = [d.A, d.B, d.C, d.D];
 }
 
 // ETA AIS: mese, giorno, ora e minuto in UTC, senza anno (0 / 24 / 60 = non disponibile).
@@ -328,12 +332,15 @@ function roundBox(box) {
   return [w, s, e, n];
 }
 
-// Feature GeoJSON di una nave; heading e rot mancanti (null) non vanno nella risposta: undefined = chiave omessa
-function shipFeature(mmsi, p) {
+// Feature GeoJSON di una nave; heading e rot mancanti (null) non vanno nella risposta: undefined = chiave omessa.
+// Punto 16: length (m, se nota) e cls: 'B' (solo per la classe B, dall'ultima posizione) per il simbolo; dim [A, B, C, D]
+// (punto 15, sagoma) solo con opts.dim: la nave selezionata (include=) e, dal lotto C, la vista con dim=1
+function shipFeature(mmsi, p, { dim = false } = {}) {
   const v = vessels.get(mmsi) || {};
   return { type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
-      rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts } };
+      rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
+      cls: p.classA ? undefined : 'B', dim: dim && v.dim ? v.dim : undefined } };
 }
 
 // Navi nel bbox con una posizione ancora valida (isLive: la pulizia periodica può non averle ancora tolte) che
@@ -365,7 +372,7 @@ function locations({ box, limit, filter }, now = Date.now()) {
 function included(include) {
   const now = Date.now();
   const features = include.filter(mmsi => positions.has(mmsi) && isLive(positions.get(mmsi), now))
-    .map(mmsi => shipFeature(mmsi, positions.get(mmsi)));
+    .map(mmsi => shipFeature(mmsi, positions.get(mmsi), { dim: true }));
   return { type: 'FeatureCollection', total: features.length, features };
 }
 

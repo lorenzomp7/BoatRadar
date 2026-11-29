@@ -226,8 +226,20 @@ Lavora su `main_claude` salvo indicazione diversa.
   scrive sempre le chiavi nuove. Colori da Okabe-Ito schiariti per la mappa scura, controllati da
   `test/simboli-logica.test.js` (≥ 3:1 sul fondo e sulla mappa invertita, distanze OKLab normali e con protanopia e
   deuteranopia simulate). Legenda: un pulsante per tipo con il numero delle navi in mappa nella vista (`syncLegendCounts`,
-  solo a legenda aperta: fine giro, `moveend`, `setFilter`, apertura) e la nota sul tipo dichiarato. Test della pagina in
-  `test/pagina-simboli.test.js`.
+  solo a legenda aperta: fine giro, `moveend`, `setFilter`, apertura) e la nota sul tipo dichiarato; la spiegazione dei
+  simboli sta nel riquadro apribile «Simboli» (`#legend-sym`). Test della pagina in `test/pagina-simboli.test.js`.
+  Punto 16: `/api/locations` porta `length` (m, se nota) e `cls: 'B'` (solo classe B, dall'ultima posizione: `classA` del
+  fix); `setDimensions` tiene anche `dim` [A, B, C, D] (interi, A e B 0-511, C e D 0-63, A + B > 0, altrimenti il valore di
+  prima), in `/api/vessel` e in `include=` (`shipFeature(mmsi, p, { dim })`; la vista con `dim=1` è del lotto C); il
+  Baltico lo prende da `referencePointA-D` (`loadBalticMeta`). `lengthScale` e `symbolSpec` di `public/ais-logic.js`:
+  zoom ≤ 5 punto da 0,6 × base (la selezionata resta freccia), 6-11 freccia × `lengthScale` (< 100 m 0,75, 100-200 m 0,9,
+  > 200 m 1,1, n.d. 0,75), da 12 × 1,25; classe B vuota (dentro `#0b1118`, bordo di 1,5 px nel colore del tipo).
+  `ShipMarker` tiene `options.radius` come base (4, selezionata 8, `markerStyle` passa anche `selected`) e non cambia
+  `_radius`: sovrascrive i metodi privati di Leaflet 1.9.4 `_project` (ricalcola `_spec` prima dei confini),
+  `_updateBounds` (rettangolo che copre tutto il disegno: niente scie nel ridisegno parziale del canvas),
+  `_containsPoint` e `_updatePath`; `hitRadius()` (area toccabile, mai sotto il doppio della base) la usa `pick()`
+  attorno al centro del simbolo. Test in `test/dimensioni.test.js`; nel browser il passo 3a bis di
+  `tools/smoke-browser.sh` (Genova a zoom 6, 10, 14, screenshot `<dim>-simboli-z<zoom>.png`).
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`

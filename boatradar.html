@@ -104,10 +104,11 @@
   #legend summary { cursor:pointer; color:var(--muted); padding:2px 0; }
   #legend summary:hover, #legend summary:focus-visible { color:var(--accent); }
   #legend .sym { display:flex; align-items:center; gap:6px; margin-top:4px; }
-  #legend-types + .sym { border-top:1px solid var(--line); padding-top:6px; }   /* separatore fra tipi e simboli */
+  #legend-sym { border-top:1px solid var(--line); margin-top:6px; }   /* separatore fra tipi e simboli (riquadro apribile) */
   #legend svg { width:12px; height:16px; flex:none; fill:var(--text); stroke:#0b1118; stroke-width:1; }
   #legend svg .old { fill-opacity:.2; stroke:#c9d4e0; stroke-width:1.5; stroke-dasharray:3 2; }
   #legend svg .fading { fill-opacity:.5; stroke:#c9d4e0; stroke-width:1; }
+  #legend svg .hollow { fill:#0b1118; stroke:var(--text); stroke-width:1.5; }
   /* scheda aperta (desktop): l'header (z-index 1100) non si allarga sopra la scheda (destra 12 px + 340 px) e va
      a capo; prima con una riga di stato lunga copriva la × e il clic arrivava al pulsante VesselFinder */
   @media (min-width: 641px) {
@@ -261,15 +262,23 @@
   <div id="legend-types" role="group" aria-label="Tipi di nave mostrati"></div>
   <!-- punto 18: il tipo AIS dichiarato non distingue portacontainer, rinfusiere o gasiere -->
   <p class="tnote">Con il solo AIS una portacontainer o una nave gasiera è «Cargo» o «Petroliera»: il tipo dichiarato non dice di più.</p>
-  <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-8L4.4,6L0,3.6L-4.4,6Z"/></svg>freccia = in moto</div>
-  <!-- come symbol() di ais-logic.js: freccia corta quando la prua è nota e la nave non è in moto, cioè ferma
-       (fino a 0,5 kn) o con la velocità non nota; «ferma» nel tooltip invece solo con la velocità nota (stopped) -->
-  <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-5.2L4.4,3.9L0,2.34L-4.4,3.9Z"/></svg>freccia corta = ferma o velocità non nota, prua nota</div>
-  <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4"/></svg>pallino = direzione non nota</div>
-  <!-- punto 8: le navi sbiadiscono con l'età della posizione (bordo chiaro dopo 2 min); le ferme restano fino a 6 h,
-       tratteggiate dopo 30 min -->
-  <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
-  <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="old"/></svg>sbiadita, tratteggiata = posizione vecchia (ferma)</div>
+  <!-- lotto A: spiegazione dei simboli in un riquadro apribile, così la legenda aperta non copre metà della mappa -->
+  <details id="legend-sym">
+    <summary id="legend-sym-sum">Simboli</summary>
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-8L4.4,6L0,3.6L-4.4,6Z"/></svg>freccia = in moto (più grande se la nave è più lunga)</div>
+    <!-- come symbol() di ais-logic.js: freccia corta quando la prua è nota e la nave non è in moto, cioè ferma
+         (fino a 0,5 kn) o con la velocità non nota; «ferma» nel tooltip invece solo con la velocità nota (stopped) -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-5.2L4.4,3.9L0,2.34L-4.4,3.9Z"/></svg>freccia corta = ferma o velocità non nota, prua nota</div>
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4"/></svg>pallino = direzione non nota</div>
+    <!-- punto 16 (symbolSpec di ais-logic.js): da zoom 5 in giù un punto piccolo; la freccia cresce con la lunghezza
+         (sotto 100 m, 100-200 m, oltre 200 m) e da zoom 12; classe B vuota, con il bordo nel colore del tipo -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="2.4"/></svg>punto piccolo = vista da lontano</div>
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-8L4.4,6L0,3.6L-4.4,6Z" class="hollow"/></svg>freccia vuota = classe B (piccole imbarcazioni, dati ridotti)</div>
+    <!-- punto 8: le navi sbiadiscono con l'età della posizione (bordo chiaro dopo 2 min); le ferme restano fino a 6 h,
+         tratteggiate dopo 30 min -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="old"/></svg>sbiadita, tratteggiata = posizione vecchia (ferma)</div>
+  </details>
   <!-- punti 13, 42: navi che scorrono fra due segnali (in differita di 15 s) e posizione stimata da velocità e rotta
        dopo l'ultimo; salvato in localStorage['boatradar:movimento'], acceso salvo prefers-reduced-motion -->
   <label class="smooth"><input type="checkbox" id="smooth"> Movimento fluido e posizione stimata</label>
@@ -410,24 +419,87 @@ const renderer = L.canvas({ padding: 0.5, tolerance: canvasTolerance(TOUCH) });
 
 // Freccia orientata sulla prua (o sulla rotta, se la prua manca e la nave è in moto). Prua nota e nave non in moto
 // (ferma o velocità non nota): freccia corta (options.short). Senza direzione: pallino. Simbolo da symbol() di ais-logic.js.
+// Lotto A (punti 16, 14, 15 + 64): forma e grandezza per zoom, lunghezza e classe B (symbolSpec di ais-logic.js, in
+// this._spec). options.radius resta la base di STYLE (4, selezionata 8) e this._radius non cambia: il disegno, i confini
+// (_updateBounds) e l'area toccabile (_containsPoint, hitRadius) usano solo _spec. Metodi privati di Leaflet 1.9.4:
+// _project (chiamato da Leaflet per ogni layer a zoomend e da redraw, cioè a ogni setLatLng, setStyle e setSymbol)
+// ricalcola _spec prima di _updateBounds; _updateBounds copre tutto ciò che _updatePath disegna, così il ridisegno
+// parziale del canvas (che pulisce e ridisegna solo i _pxBounds vecchi e nuovi) non lascia scie.
+const { lengthScale, symbolSpec } = AisLogic;
+const HOLLOW_FILL = '#0b1118';   // classe B: dentro il colore del fondo, bordo nel colore del tipo
 const ShipMarker = L.CircleMarker.extend({
-  setSymbol({ heading, short }) { this.options.heading = heading; this.options.short = short; return this.redraw(); },
+  // s: symbol() di ais-logic.js più length (m), dims ([A, B, C, D]) e cog, sog, rot del fix (symbolOf della pagina)
+  setSymbol(s) {
+    const o = this.options;
+    o.heading = s.heading; o.short = s.short; o.hollow = !!s.hollow; o.fromCog = !!s.fromCog;
+    o.length = s.length ?? null; o.dims = s.dims ?? null;
+    this._spec = this.computeSpec();
+    return this.redraw();
+  },
+  // simbolo per lo zoom e la latitudine di adesso (la mappa della pagina: una sola)
+  computeSpec() {
+    const o = this.options, m = this._map || map, ll = this.getLatLng();
+    return symbolSpec({ zoom: m.getZoom(), length: o.length, cls: o.hollow ? 'B' : null, heading: o.heading,
+      short: o.short, selected: !!o.selected, base: o.radius, dims: o.dims, lat: ll.lat, fromCog: o.fromCog });
+  },
+  // raggio dell'area toccabile attorno al centro del simbolo (scelta, punto 10); senza simbolo il doppio della base
+  hitRadius() { const sp = this.computeSpec(); return sp ? sp.hit : (this.options.radius || 0) * 2; },
+  _project() {
+    this._spec = this.computeSpec();
+    L.CircleMarker.prototype._project.call(this);   // _point, poi _updateBounds (sotto)
+  },
+  // rettangolo attorno a ciò che si disegna: simbolo (2 r copre la freccia), più bordo e tolleranza del renderer
+  _updateBounds() {
+    const sp = this._spec;
+    if (!sp || !this._point) return L.CircleMarker.prototype._updateBounds.call(this);
+    const e = sp.shape === 'dot' ? sp.r : 2 * sp.r, t = this._clickTolerance() + 1;
+    this._pxBounds = L.bounds(this._point.subtract([e + t, e + t]), this._point.add([e + t, e + t]));
+  },
+  _containsPoint(p) {
+    const sp = this._spec;
+    if (!sp || !this._point) return L.CircleMarker.prototype._containsPoint.call(this, p);
+    return Math.hypot(p.x - this._point.x - sp.cx, p.y - this._point.y - sp.cy) <= sp.hit + (this._renderer.options.tolerance || 0);
+  },
   _updatePath() {
-    const r = this._renderer, h = this.options.heading;
-    if (h == null) return r._updateCircle(this);
+    const r = this._renderer;
     if (!r._drawing || this._empty()) return;
-    const ctx = r._ctx, p = this._point, s = this.options.radius, k = this.options.short ? 0.65 : 1;
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(h * Math.PI / 180);
+    const ctx = r._ctx, p = this._point, sp = this._spec || this.computeSpec(), s = sp.r;
     ctx.beginPath();
-    // freccia corta: stessa larghezza, lunghezza (prua-poppa) ridotta al 65%
-    ctx.moveTo(0, -s * 2 * k); ctx.lineTo(s * 1.1, s * 1.5 * k); ctx.lineTo(0, s * 0.9 * k); ctx.lineTo(-s * 1.1, s * 1.5 * k);
-    ctx.closePath();
-    ctx.restore();
-    r._fillStroke(ctx, this);
+    if (sp.shape === 'dot') ctx.arc(p.x, p.y, Math.max(s, 1), 0, Math.PI * 2, false);
+    else {
+      const k = this.options.short ? 0.65 : 1;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(this.options.heading * Math.PI / 180);
+      // freccia corta: stessa larghezza, lunghezza (prua-poppa) ridotta al 65%
+      ctx.moveTo(0, -s * 2 * k); ctx.lineTo(s * 1.1, s * 1.5 * k); ctx.lineTo(0, s * 0.9 * k); ctx.lineTo(-s * 1.1, s * 1.5 * k);
+      ctx.closePath();
+      ctx.restore();
+    }
+    this._paint(ctx, sp);
+  },
+  // riempimento e bordo: come Leaflet (_fillStroke), ma la classe B è vuota: dentro il colore del fondo all'opacità
+  // dell'età, bordo di 1,5 px nel colore del tipo (giallo e più spesso se selezionata) con il tratteggio dell'età
+  _paint(ctx, sp) {
+    const o = this.options;
+    if (!sp.hollow) return this._renderer._fillStroke(ctx, this);
+    ctx.globalAlpha = o.fillOpacity;
+    ctx.fillStyle = HOLLOW_FILL;
+    ctx.fill(o.fillRule || 'evenodd');
+    if (ctx.setLineDash) ctx.setLineDash(o._dashArray || []);
+    ctx.globalAlpha = o.opacity;
+    ctx.lineWidth = o.selected ? o.weight : 1.5;
+    ctx.strokeStyle = o.selected ? o.color : o.fillColor || o.color;
+    ctx.lineCap = o.lineCap; ctx.lineJoin = o.lineJoin;
+    ctx.stroke();
   },
 });
+// simbolo di una nave dalle properties della posizione e dai dati statici: lunghezza e dimensioni dalla risposta, se ci
+// sono, altrimenti da meta (/api/vessel, Baltico)
+function symbolOf(mmsi, p) {
+  const v = meta.get(mmsi);
+  return { ...symbol(p), length: p.length ?? v?.length ?? null, dims: p.dim ?? v?.dim ?? null, cog: p.cog, sog: p.sog, rot: p.rot };
+}
 new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 
 const meta = new Map();     // mmsi -> dati statici (nome, IMO, tipo…)
@@ -462,10 +534,11 @@ const FADE = { fill: 0.95, oldFill: 0.2, selectedFill: 0.6, border: '#c9d4e0', b
 // della sua fonte). La nave selezionata tiene il bordo giallo pieno e il riempimento almeno al 60 %.
 function markerStyle(props, sel, now = clock.now()) {
   const a = ageOf(props, now), fill = Math.min(FADE.fill, a.opacity);
-  if (sel) return { ...STYLE.selected, opacity: 1, fillOpacity: Math.max(fill, FADE.selectedFill), dashArray: a.dashed ? '6 3' : null };
-  if (a.dashed) return { ...STYLE.normal, ...AGE_DASH, opacity: 0.9, fillOpacity: FADE.oldFill };
-  if (a.opacity < 1) return { ...STYLE.normal, color: FADE.border, opacity: Math.max(a.opacity, FADE.borderMin), fillOpacity: fill, dashArray: null };
-  return { ...STYLE.normal, opacity: 1, fillOpacity: FADE.fill, dashArray: null };
+  // selected: il marker lo usa per il simbolo (lotto A: freccia anche da lontano, vettore di rotta)
+  if (sel) return { ...STYLE.selected, selected: true, opacity: 1, fillOpacity: Math.max(fill, FADE.selectedFill), dashArray: a.dashed ? '6 3' : null };
+  if (a.dashed) return { ...STYLE.normal, ...AGE_DASH, selected: false, opacity: 0.9, fillOpacity: FADE.oldFill };
+  if (a.opacity < 1) return { ...STYLE.normal, selected: false, color: FADE.border, opacity: Math.max(a.opacity, FADE.borderMin), fillOpacity: fill, dashArray: null };
+  return { ...STYLE.normal, selected: false, opacity: 1, fillOpacity: FADE.fill, dashArray: null };
 }
 
 // Età della posizione in parole, uguale in tooltip, scheda e ricerca: «12 min fa», oltre il limite delle navi in moto
@@ -930,8 +1003,10 @@ async function loadBalticMeta() {
   if (!res.ok) throw new Error('vessels ' + res.status);
   for (const v of await res.json()) {
     const length = (v.referencePointA || 0) + (v.referencePointB || 0), width = (v.referencePointC || 0) + (v.referencePointD || 0);
+    // lotto A: distanze dell'antenna A-D (sagoma e centro dello scafo, cleanDims le controlla)
+    const dim = [v.referencePointA, v.referencePointB, v.referencePointC, v.referencePointD];
     meta.set(v.mmsi, { ...v, draught: v.draught / 10, length: length || null, width: width || null,
-      eta: decodeEta(v.eta), staticTs: v.timestamp });
+      dim: dim.every(Number.isInteger) && length > 0 ? dim : null, eta: decodeEta(v.eta), staticTs: v.timestamp });
   }
 }
 
@@ -1115,8 +1190,9 @@ async function loadLocations() {
   for (const [mmsi, f] of merged) {
     if (ageOf(f.properties, now).gone) continue;
     const [lon, lat] = f.geometry.coordinates;
-    const { name, shipType } = f.properties;
-    if (name || shipType != null) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }), ...(shipType != null && { shipType }) });
+    const { name, shipType, length, dim } = f.properties;
+    if (name || shipType != null || length != null || dim) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
+      ...(shipType != null && { shipType }), ...(length != null && { length }), ...(dim && { dim }) });   // lotto A: length, dim
     const color = typeOf(meta.get(mmsi)?.shipType).color;
     let m = markers.get(mmsi);
     // posizione più vecchia di quella già in mappa (es. l'altra fonte è in ritardo): il marker resta dov'è
@@ -1128,8 +1204,8 @@ async function loadLocations() {
       // la nave selezionata (es. scelta dalla ricerca, arrivata con include=) nasce già con il bordo giallo
       // posizione iniziale: quella dell'ora di riproduzione (punti 13, 42), o il fix ad animazione spenta
       const sel = mmsi === selected, track = [fx], pos = anim.enabled ? positionAt(track, T) : fx;
-      const marker = new ShipMarker([pos.lat, pos.lon], { renderer, ...markerStyle(f.properties, sel, now), fillColor:color,
-        ...symbol(f.properties) }).addTo(map);   // clic: map.on('click') → pick (punto 10)
+      const marker = new ShipMarker([pos.lat, pos.lon], { renderer, ...markerStyle(f.properties, sel, now), fillColor:color })
+        .setSymbol(symbolOf(mmsi, f.properties)).addTo(map);   // clic: map.on('click') → pick (punto 10)
       if (sel) marker.bringToFront();
       marker.bindTooltip(() => tooltipText(mmsi), { direction:'top' });
       m = { marker, track, shown: pos, movedAt: perfNow() };
@@ -1139,7 +1215,7 @@ async function loadLocations() {
       // le navi animate (o che scivolano alla loro posizione) le muove il ciclo, senza salti; le altre vanno subito alla
       // posizione di adesso
       if (!anim.enabled || (!anim.set.has(mmsi) && !anim.settle.has(mmsi))) draw(m, targetOf(m, T), undefined, true);
-      m.marker.setSymbol(symbol(f.properties));   // colore, opacità e tratteggio dopo il ciclo, con un solo setStyle
+      m.marker.setSymbol(symbolOf(mmsi, f.properties));   // colore, opacità e tratteggio dopo il ciclo, con un solo setStyle
     }
     m.props = f.properties;
   }
@@ -1266,7 +1342,10 @@ function pick(point, touch = TOUCH) {
   if (map._animatingZoom) return;
   const r = pickRadius(touch), size = map.getSize(), items = [];
   for (const [mmsi, m] of markers) {
-    const p = map.latLngToContainerPoint(m.marker.getLatLng()), mr = Math.max(r, (m.marker.options.radius || 0) * 2);
+    // lotto A: area toccabile del simbolo (hitRadius) attorno al suo centro (con la sagoma il centro dello scafo)
+    const sp = m.marker.computeSpec?.(), c = map.latLngToContainerPoint(m.marker.getLatLng());
+    const p = { x: c.x + (sp?.cx || 0), y: c.y + (sp?.cy || 0) };
+    const mr = Math.max(r, sp ? sp.hit : m.marker.hitRadius?.() ?? (m.marker.options.radius || 0) * 2);
     if (p.x >= -mr && p.y >= -mr && p.x <= size.x + mr && p.y <= size.y + mr) items.push({ mmsi, x: p.x, y: p.y, r: mr });
   }
   const near = nearbyMarkers(point, items, r);

@@ -8,16 +8,19 @@
 # di loadLocations e risposte di /api/locations e del Baltico), fotogrammi e risvegli del ciclo dell'animatore, passi e
 # setLatLng (anim.stats), e il tempo di loadLocations per aggiornare i marker (5 giri per misura, 10 per stato).
 # Ogni riga è la mediana delle due misure dello stesso stato. Scenari: mondo a zoom 3 (6000 marker, il campione del
-# server), Rotterdam a zoom 9 e a zoom 13.
+# server), Rotterdam a zoom 9, 13 e 15 (sagome delle navi, punto 15) e, con MISURA_VETTORI=1, Rotterdam a zoom 13 con i
+# vettori di rotta di tutte le navi (interruttore #vectors, punto 14; saltato se la pagina non lo ha).
 #
 #   bash tools/misura-pagina.sh                          # stampa la tabella e controlla le soglie
 #   bash tools/misura-pagina.sh --registra "dopo punto 13"   # e aggiunge le righe a docs/prestazioni.md («Pagina»)
 #
 # Soglie (docs/prestazioni.md, «Pagina», con il perché): fps ≥ 55 (con MISURA_CPU: ≥ 30 a zoom 13); con l'animazione
 # accesa, ridisegni causati dall'animatore: mondo ≤ 2/s e p95 ≤ 12 ms, zoom 13 p95 ≤ 6 ms (p95 con almeno 20 campioni,
-# altrimenti il massimo); nessun long task > 50 ms fuori dai dati; loadLocations (mediana di 10 giri) accesa al massimo
+# altrimenti il massimo), zoom 15 p95 ≤ 6 ms; nessun long task > 50 ms fuori dai dati; loadLocations (mediana di 10 giri) accesa al massimo
 # 2 ms più che spenta, più metà della somma degli scarti interquartili dei due gruppi.
 # Esce con 1 se una soglia non regge (le righe sono comunque stampate e, con --registra, registrate).
+# Punto 55 (atlante dei simboli, rimandato): alla fine dice se serve, cioè se «Ridisegno dati p95» supera 33 ms nel mondo
+# z3 o 8 ms a Rotterdam z9, o se non regge una soglia dell'animatore (docs/prestazioni.md, «Punto 55»).
 # Variabili: MISURA_PORT (8930), MISURA_NAVI (30000), MISURA_SECONDI (10), MISURA_CPU (es. 4: CPU rallentata 4 volte
 # con Emulation.setCPUThrottlingRate via CDP; facoltativo), AGENT_BROWSER_EXECUTABLE_PATH. Leaflet viene da
 # vendor/leaflet/ (punto 85): come in tools/smoke-browser.sh le richieste a unpkg.com sono bloccate.
@@ -150,9 +153,11 @@ RUNS="$TMP/runs.jsonl"
 : > "$RUNS"
 # Una misura: vista, interruttore, cinque giri per loadLocations (dati di questa vista, i 5 tempi), 3,5 s per la scelta
 # delle navi animate, poi MISURA_SECONDI secondi
-run() {   # nome, lat, lon, zoom, acceso (true/false)
-  local name="$1" lat="$2" lon="$3" zoom="$4" on="$5"
+run() {   # nome, lat, lon, zoom, acceso (true/false), vettori di tutte (true/false, facoltativo)
+  local name="$1" lat="$2" lon="$3" zoom="$4" on="$6" vec="${5:-false}"
   js "map.setView([$lat, $lon], $zoom, { animate: false }), true" >/dev/null
+  # punto 14: interruttore dei vettori di rotta di tutte le navi, se la pagina lo ha
+  js "(() => { const v = document.getElementById('vectors'); if (v && v.checked !== $vec) v.click(); return true; })()" >/dev/null
   [ "$(js "document.getElementById('smooth').checked")" = "$on" ] || js "(document.getElementById('smooth').click(), true)" >/dev/null
   [ "$(js "anim.enabled")" = "$on" ] || fail "$name: interruttore del movimento non a $on"
   local load res
@@ -167,9 +172,14 @@ run() {   # nome, lat, lon, zoom, acceso (true/false)
 }
 # ordine alternato (spenta, accesa, accesa, spenta): la deriva della macchina durante la misura pesa uguale sui due casi
 scenario() { local on; for on in false true true false; do run "$@" "$on"; done; }
-scenario "mondo z3" 30 10 3
-scenario "Rotterdam z9" 51.95 4.05 9
-scenario "Rotterdam z13" 51.95 4.05 13
+scenario "mondo z3" 30 10 3 false
+scenario "Rotterdam z9" 51.95 4.05 9 false
+scenario "Rotterdam z13" 51.95 4.05 13 false
+scenario "Rotterdam z15" 51.95 4.05 15 false
+if [ "${MISURA_VETTORI:-}" = 1 ]; then
+  if [ "$(js "!!document.getElementById('vectors')")" = true ]; then scenario "Rotterdam z13 vettori" 51.95 4.05 13 true
+  else echo "· MISURA_VETTORI=1: la pagina non ha #vectors, scenario dei vettori saltato"; fi
+fi
 
 VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo '?')$(git diff --quiet 2>/dev/null || echo '+modifiche')"
 node -e '
@@ -204,7 +214,7 @@ node -e '
     // ridisegni causati dall animatore (spenta non ce ne sono): quanti al secondo e quanto durano. Il p95 con almeno
     // MIN_SAMPLES campioni; con meno il massimo (più severo); nessuno = nessun costo
     if (r.anim) {
-      const a = r.animatore, perS = a.length / r.secs, lim = /mondo/.test(r.scenario) ? 12 : /z13/.test(r.scenario) ? 6 : null;
+      const a = r.animatore, perS = a.length / r.secs, lim = /mondo/.test(r.scenario) ? 12 : /z1[35]/.test(r.scenario) ? 6 : null;
       if (/mondo/.test(r.scenario) && perS > 2) bad.push(`${k}: ${r1(perS)} ridisegni/s dell animatore > 2`);
       if (lim != null && a.length) {
         const v = a.length >= MIN_SAMPLES ? pct(a, 0.95) : Math.max(...a), what = a.length >= MIN_SAMPLES ? "p95" : `massimo (${a.length} campioni)`;
@@ -237,6 +247,13 @@ node -e '
     fs.writeFileSync(doc, text.replace(marker, lines.join("\n") + "\n" + marker));
     console.log(`\nRighe aggiunte a ${doc}`);
   }
+  // punto 55: serve l atlante dei simboli? (soglie del piano: ridisegno dati p95 e soglie dell animatore)
+  const p95 = r => r && r.dati.length ? pct(r.dati, 0.95) : 0;
+  const w3 = rows.filter(x => x.scenario === "mondo z3"), r9 = rows.filter(x => x.scenario === "Rotterdam z9");
+  const why55 = [...w3.filter(r => p95(r) > 33).map(r => `mondo z3 ridisegno dati p95 ${r2(p95(r))} ms > 33`),
+    ...r9.filter(r => p95(r) > 8).map(r => `Rotterdam z9 ridisegno dati p95 ${r2(p95(r))} ms > 8`),
+    ...bad.filter(b => /animatore/.test(b))];
+  if (!cpu) console.log(why55.length ? `\n· punto 55 (atlante): SERVE (${why55.join("; ")})` : "\n· punto 55 (atlante): non serve (soglie rispettate)");
   if (bad.length) { console.log("\n✗ soglie non rispettate:\n  " + bad.join("\n  ")); process.exit(1); }
   console.log("\n✓ soglie rispettate");
 ' "$RUNS" "$LABEL" "$VERSION" "$CPU"

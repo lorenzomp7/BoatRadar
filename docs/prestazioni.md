@@ -225,6 +225,7 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-27 | dopo correzioni revisione punto 22 (tetti del ripristino, fsync) | 30000 | 0.55 | 173.8 | 6000 | 254.6 (1550.5) | 0.8 / 1.2 | 1427 | 57.8 (366) | 0.5 / 0.9 | v22.23.5 |
 | 2026-11-27 | prima punto 46 (carico.js con tipi 71 e 84) | 30000 | 0.55 | 172.7 | 6000 | 255.1 (1550.5) | 1 / 1.6 | 1427 | 57.9 (366) | 0.7 / 0.9 | v22.23.5 |
 | 2026-11-27 | dopo punto 46 | 30000 | 0.55 | 172.9 | 6000 | 255.8 (1550.5) | 1.3 / 1.8 | 1427 | 58.1 (366) | 0.8 / 1 | v22.23.5 |
+| 2026-11-29 | prima punto 16 (length, cls) | 30000 | 2.16 | 197.1 | 6000 | 254.8 (1550.5) | 1 / 2.3 | 1427 | 57.8 (366) | 0.5 / 0.8 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Pagina
@@ -289,6 +290,14 @@ versioni sulla stessa macchina.
 | 2026-11-27 | dopo correzioni revisione (51cac37+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 848.5 | 60.2 | 0.1 · 1.1 · 0 | 3.5 / 5.9 / 7.8 (23) | 4.6 | 0 (max 0) · 0 (max 0), 4 risposte | 2.1 / 1 | 0.9 / 25.5 | 1.2 | 2.8 | 10.15 (IQR 4.3, 10 giri) |
 | 2026-11-27 | dopo correzioni revisione (51cac37+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.1 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 1.1 | 3.5 (IQR 2.4, 10 giri) |
 | 2026-11-27 | dopo correzioni revisione (51cac37+modifiche) | Rotterdam z13 | accesa | 319.5 | 57.5 / 57.5 | 60.1 | 0.1 · 1.8 · 0 | 0.4 / 0.6 / 1.2 (37) | 0.8 | 0 (max 0) · 0 (max 0), 4 risposte | 2.4 / 2.1 | 1.9 / 40.8 | 0.6 | 0.3 | 4.35 (IQR 2, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | mondo z3 | spenta | 6000 | 0 / 0 | 59.7 | 0.1 · 0 · 0 | – (0) | 20.8 | 0 (max 0) · 2 (max 74), 4 risposte | 0 / 0 | 0 / 0 | 0 | 3.25 | 58.75 (IQR 44.7, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | mondo z3 | accesa | 6000 | 500 / 3578 | 59.4 | 0.1 · 0 · 0 | – (0) | 20.1 | 0 (max 0) · 3 (max 105), 4 risposte | 1.5 / 1.1 | 0.9 / 0 | 0.8 | 3.4 | 48.4 (IQR 14.8, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 5.3 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 1.75 | 13.15 (IQR 9.7, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 846 | 60.1 | 0.1 · 1.1 · 0 | 3.4 / 14.2 / 14.5 (23) | 3.4 | 0 (max 0) · 0 (max 0), 4 risposte | 2 / 1 | 0.9 / 27.7 | 1.4 | 3.95 | 11.3 (IQR 7, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 2.5 | 4.85 (IQR 3.1, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z13 | accesa | 319.5 | 57.5 / 57.5 | 60.1 | 0.1 · 1.9 · 0 | 0.4 / 0.5 / 0.5 (38) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 2.4 / 2.1 | 1.9 / 41.6 | 0.65 | 0.45 | 3.95 (IQR 1.3, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60 | 0.1 · 0 · 0 | – (0) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 2.05 | 1.25 (IQR 1.4, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.1 | 0.1 · 4.6 · 0 | 0.1 / 0.2 / 0.2 (92) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 9.6 / 7.2 | 7.4 / 5.3 | 0.2 | 0.15 | 0.9 (IQR 0.7, 10 giri) |
 <!-- nuove righe della pagina (misura alternata) sopra questa linea -->
 
 Nota (2026-11-27, dopo le correzioni della revisione): soglie rispettate con il codice corretto, senza toccare
