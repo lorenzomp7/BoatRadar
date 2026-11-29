@@ -112,3 +112,18 @@ test('--spostate (revisione 7): percentuale di navi spostate per --delta, da 1 a
   assert.equal(movedIndexes(1000, 50).length, 500);
   assert.equal(movedIndexes(1000, 100).length, 1000);
 });
+
+test('lotto A (media-3): --scia R e --fantasmi', async () => {
+  assert.equal(args(['--scia', '61']).scia, 61);
+  assert.equal(args([]).scia, 0);
+  assert.throws(() => args(['--scia', 'x']), /--scia/);
+  assert.throws(() => args(['--scia', '1.5']), /--scia/);
+  assert.equal(args(['--fantasmi']).fantasmi, true);
+  assert.equal(args([]).fantasmi, false);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '200', '--richieste', '3', '--scia', '5'],
+    { timeout: 60000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  assert.match(out, /Scia \(5 giri\): [\d.-]+ MB ogni 1000 navi in più/);
+  assert.match(out, /1200 fix/, 'prima posizione e 5 giri: 6 fix per nave');
+  assert.match(out, /\/api\/track 6 righe/);
+});

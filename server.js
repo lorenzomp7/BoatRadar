@@ -11,9 +11,10 @@ const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
-  dimFields, packDim, unpackDim, encodeLocations } = require('./public/ais-logic');
+  dimFields, packDim, unpackDim, encodeLocations, SAMPLER } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
+const { TrackStore, ghostSelect } = require('./track');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -66,8 +67,26 @@ const removedLog = new RemovedLog();
 // Revisione 2: nome, tipo o dimensioni cambiati senza ts né staticTs nuovi (MetaData.ShipName, ExtendedClassB con la
 // posizione scartata): mmsi → ora del cambio, letta da changedAt del delta e potata a DELTA_MAX_MS (nessun campo per nave)
 const infoChanged = new Map();
+// Storico (lotto A, media-3, punto 20; track.js): scia campionata di ogni nave (fix conservati con sampleStep di
+// public/ais-logic.js), al massimo TRACK_MAX_SLOTS slot da 16 byte allocati (2.000.000, 32 MB) e TRACK_MAX_SHIPS navi
+// (60.000), per TRACK_MAX_AGE_MS (12 h); oltre i tetti escono le navi aggiornate meno di recente. TRACK_MIN_GAP_MS (30 s) e
+// TRACK_MOVING_MS (10 min) cambiano il campionamento solo per test, smoke e misure (0 = ogni report in moto è un fix).
+// TRACK_MAX_FIXES (60, al massimo 60) = fix per nave: su Render 32, così 600.000 slot bastano per ~17.000 navi in moto con
+// la scia piena e l'uscita delle navi aggiornate meno di recente scatta molto meno (revisione del lotto A, 6).
+// Render Free (512 MB): tetti più bassi in render.yaml. Non va nello snapshot (punto 22): dopo un riavvio riparte vuota.
+const tracks = new TrackStore({ maxSlots: envPositive('TRACK_MAX_SLOTS', 2_000_000), maxShips: envPositive('TRACK_MAX_SHIPS', 60_000),
+  maxAgeMs: envPositive('TRACK_MAX_AGE_MS', 12 * 3600e3), maxFixes: Math.min(60, envPositive('TRACK_MAX_FIXES', 60)),
+  sampler: { ...SAMPLER, minGapMs: envNumber('TRACK_MIN_GAP_MS', SAMPLER.minGapMs), movingMs: envNumber('TRACK_MOVING_MS', SAMPLER.movingMs) } });
 
 const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore, [alat, alon] (ancora se diversa, delta.js) }
+// Navi sparite (lotto A, punto 45): alla pulizia la posizione scaduta passa da positions a ghosts (lo stesso oggetto, con
+// gType = tipo della nave in quel momento: i dati statici possono uscire prima) e resta fino a p.ts + GHOST_MS (48 h); una
+// posizione nuova accettata la toglie. Ordine della Map = scadenza: oltre GHOSTS_MAX (100.000, circa 20 MB; Render 30.000)
+// esce la più vecchia (ghostStats.evicted). Non vanno nello snapshot (punto 22): dopo un riavvio ripartono vuote.
+const ghosts = new Map();
+const GHOST_MS = envPositive('GHOST_MS', 48 * 3600e3);
+const GHOSTS_MAX = envPositive('GHOSTS_MAX', 100_000);
+const ghostStats = { evicted: 0 };
 const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di conferma (position-check.js)
 const vessels = new Map();   // mmsi -> { mmsi, name, imo, callSign, shipType, destination, draught, aisClass, … }
 const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0 };
@@ -191,7 +210,10 @@ function handle(msg) {
         if (a?.left) removedLog.add(mmsi, fix.ts, a.left.lat, a.left.lon);
         if (a && (a.anchor.lat !== next.lat || a.anchor.lon !== next.lon)) { next.alat = a.anchor.lat; next.alon = a.anchor.lon; }
         positions.set(mmsi, next);
+        ghosts.delete(mmsi);   // punto 45: di nuovo viva
         moved = true;
+        // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer)
+        tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
       } else status.rejected++;
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
@@ -304,11 +326,17 @@ setInterval(() => {
     if (isLive(p, now)) continue;
     positions.delete(mmsi); removed = true;
     removedLog.add(mmsi, expiresAt(p), p.lat, p.lon);   // per i delta (since=): la pagina che l'aveva la toglie
+    // punto 45: fantasma (prima delete, così l'ordine della Map è quello di scadenza)
+    p.gType = vessels.get(mmsi)?.shipType;
+    ghosts.delete(mmsi); ghosts.set(mmsi, p);
   }
+  for (const [mmsi, p] of ghosts) if (p.ts + GHOST_MS < now) ghosts.delete(mmsi);
+  while (ghosts.size > GHOSTS_MAX) { ghosts.delete(ghosts.keys().next().value); ghostStats.evicted++; }
   if (removed) dataVersion++;
   removedLog.prune(now - DELTA_MAX_MS);
   for (const [mmsi, t] of infoChanged) if (t < now - DELTA_MAX_MS) infoChanged.delete(mmsi);
   pruneOlder(candidates, now - LIMITS.movingMs);
+  tracks.prune(now);   // punto 20: navi senza fix nelle ultime 12 h
   // i dati statici arrivano solo ogni 6 minuti: li conservo 48 ore, così una nave che riappare li ha subito
   const staticLimit = Date.now() - 48 * 3600 * 1000;
   for (const [mmsi, v] of vessels) if (!positions.has(mmsi) && !(v.staticTs > staticLimit)) { vessels.delete(mmsi); searchNames.delete(mmsi); }
@@ -329,11 +357,13 @@ const acceptsGzip = req => (req.headers['accept-encoding'] || '').split(',').som
 
 // gzip asincrono (revisione 7, come compress() della cache): i delta e le altre risposte fuori dalla cache non bloccano il
 // ciclo degli eventi; se la compressione non riesce, la risposta parte non compressa
-function json(req, res, body, extra = {}) {
+// minGzip (revisione del lotto A, 7): sotto questi byte nessuna compressione. Solo /api/track lo usa (1024): applicato a
+// tutte le risposte romperebbe il contratto di include= e delle altre API piccole, sempre in gzip (test/api-pagina.test.js).
+function json(req, res, body, extra = {}, code = 200, minGzip = 0) {
   const headers = { ...apiHeaders(), ...extra };
   const data = Buffer.from(JSON.stringify(body));
-  const send = (buf, more = {}) => { res.writeHead(200, { ...headers, ...more }); res.end(buf); };
-  if (!acceptsGzip(req)) return send(data);
+  const send = (buf, more = {}) => { res.writeHead(code, { ...headers, ...more }); res.end(buf); };
+  if (!acceptsGzip(req) || data.length < minGzip) return send(data, minGzip ? { Vary: headers.Vary ? headers.Vary + ', Accept-Encoding' : 'Accept-Encoding' } : {});
   gzipAsync(data).then(buf => send(buf, { 'Content-Encoding': 'gzip' }), () => send(data));
 }
 
@@ -397,12 +427,16 @@ function roundBox(box) {
 // Feature GeoJSON di una nave; heading e rot mancanti (null) non vanno nella risposta: undefined = chiave omessa.
 // Punto 16: length (m, se nota) e cls: 'B' (solo per la classe B, dall'ultima posizione) per il simbolo; dim [A, B, C, D]
 // (punto 15, sagoma) solo con opts.dim: la nave selezionata (include=) e, dal lotto C, la vista con dim=1
-function shipFeature(mmsi, p, { dim = false } = {}) {
+// Lotto A (media-3, contratto con il lotto B): con opts.voyage anche i dati di viaggio (destination, draught, eta come
+// /api/vessel, aisClass), solo per include= (mai nella vista, in fmt=2 né in cache)
+function shipFeature(mmsi, p, { dim = false, voyage = false } = {}) {
   const v = vessels.get(mmsi) || {};
   return { type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
       rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
-      cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined } };
+      cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined,
+      ...(voyage && { destination: v.destination || undefined, draught: v.draught ?? undefined, eta: v.eta ?? undefined,
+        aisClass: v.aisClass ?? undefined }) } };
 }
 
 // Navi nel bbox con una posizione ancora valida (isLive: la pulizia periodica può non averle ancora tolte) che
@@ -434,7 +468,7 @@ function locations({ box, limit, filter, dim = false }, now = Date.now()) {
 function included(include) {
   const now = Date.now();
   const features = include.filter(mmsi => positions.has(mmsi) && isLive(positions.get(mmsi), now))
-    .map(mmsi => shipFeature(mmsi, positions.get(mmsi), { dim: true }));   // contratto del lotto A: dimensioni sempre
+    .map(mmsi => shipFeature(mmsi, positions.get(mmsi), { dim: true, voyage: true }));   // dimensioni e dati di viaggio sempre
   return { type: 'FeatureCollection', total: features.length, features };
 }
 
@@ -607,6 +641,56 @@ function search(text) {
   return top.map(({ mmsi, v, p }) => ({ mmsi, ...v, lat: p.lat, lon: p.lon, sog: p.sog, navStat: p.navStat, timestampExternal: p.ts }));
 }
 
+// Scia di una nave (lotto A, punti 20 e 65): /api/track?mmsi=N[&since=T&boot=B] → { mmsi, boot, time, full, since, cols,
+// rows } con le righe [t (ms), lon, lat (5 decimali), sog (1 decimale), cog (intero)], null per n.d.; nave senza scia = rows
+// vuote. Con since intero e boot di questo avvio solo le righe con t > since (full: false: la pagina le unisce con
+// mergeTrack), altrimenti tutte (full: true, since null). MMSI non valido (non 1-9 cifre o 0) → 400. Fuori dalla cache (una
+// nave per richiesta), gzip asincrono di json() solo da 1 KB (una scia di qualche riga o un aggiornamento vuoto costa
+// meno non compresso), X-Server-Time.
+const TRACK_COLS = Object.freeze(['t', 'lon', 'lat', 'sog', 'cog']);
+const r5 = x => Math.round(x * 1e5) / 1e5 + 0;
+function sendTrack(req, res, query) {
+  const text = query.get('mmsi') || '';
+  if (!/^\d{1,9}$/.test(text) || Number(text) === 0) return json(req, res, { error: 'mmsi non valido' }, timeHeaders(), 400);
+  const mmsi = Number(text), now = Date.now(), sinceText = query.get('since') || '';
+  const since = query.get('boot') === BOOT && /^\d{1,16}$/.test(sinceText) ? Number(sinceText) : null;
+  const rows = tracks.rows(mmsi, since ?? -Infinity, now);   // già arrotondate (track.js)
+  return json(req, res, { mmsi, boot: BOOT, time: now, full: since == null, since, cols: TRACK_COLS, rows }, timeHeaders(), 200, 1024);
+}
+
+// Navi sparite (punto 45): /api/ghosts?bbox=…&limit=… (limit 1-2000, default 1500; bbox arrotondato con roundBox come
+// /api/locations, anche attraverso l'antimeridiano; non valido = mondo) → { time, total, cols, rows } con le righe
+// [mmsi, lon, lat, ago (ms), sog, navStat, shipType], le più recenti prima, gzip asincrono, X-Server-Time.
+// Cache di GHOSTS_CACHE_MS (30 s; 0 = spenta) per bbox arrotondato e limit, al massimo GHOSTS_CACHE_SIZE (20) voci: con
+// 30.000 fantasmi nella vista una risposta costa circa 8 ms (p95 19 ms, docs/prestazioni.md, «Storico»). Una voce vecchia di
+// 30 s può avere ancora una nave tornata viva: la pagina esclude comunque gli MMSI vivi; ago è relativo a time della voce.
+const GHOST_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'ago', 'sog', 'navStat', 'shipType']);
+const GHOSTS_CACHE_MS = envNumber('GHOSTS_CACHE_MS', 30000), GHOSTS_CACHE_SIZE = 20;
+const ghostsCache = new Map();   // chiave → { t, raw, gz: Promise<Buffer> }
+function sendGhosts(req, res, query) {
+  const box = roundBox(query.get('bbox')?.split(',').map(Number)), asked = Number(query.get('limit'));
+  const limit = Number.isInteger(asked) && asked >= 1 && asked <= 2000 ? asked : 1500, now = Date.now();
+  const key = `${box ? box.join(',') : ''}&${limit}`;
+  let entry = ghostsCache.get(key);
+  const hit = !!entry && now - entry.t < GHOSTS_CACHE_MS;
+  if (!hit) {
+    const { total, rows } = ghostSelect(ghosts, { box, limit, now, maxAgeMs: GHOST_MS, inBox });
+    const body = { time: now, total, cols: GHOST_COLS, rows: rows.map(([mmsi, p]) => [mmsi, r5(p.lon), r5(p.lat), now - p.ts,
+      p.sog ?? null, p.navStat ?? null, vessels.get(mmsi)?.shipType ?? p.gType ?? null]) };
+    if (!GHOSTS_CACHE_MS) return json(req, res, body, { ...timeHeaders(), 'X-Cache': 'miss' });
+    const raw = Buffer.from(JSON.stringify(body));
+    entry = { t: now, raw, gz: gzipAsync(raw) };
+    entry.gz.catch(() => {});
+    ghostsCache.delete(key); ghostsCache.set(key, entry);
+    for (const [k, e] of ghostsCache) if (ghostsCache.size > GHOSTS_CACHE_SIZE || now - e.t >= GHOSTS_CACHE_MS) ghostsCache.delete(k);
+  }
+  const headers = { ...apiHeaders(), ...timeHeaders(), 'X-Cache': hit ? 'hit' : 'miss' };
+  headers.Vary = headers.Vary ? headers.Vary + ', Accept-Encoding' : 'Accept-Encoding';
+  const send = (buf, more = {}) => { res.writeHead(200, { ...headers, ...more, 'Content-Length': buf.length }); res.end(buf); };
+  if (!acceptsGzip(req)) return send(entry.raw);
+  entry.gz.then(buf => send(buf, { 'Content-Encoding': 'gzip' }), () => send(entry.raw));
+}
+
 // File statico della repo: le intestazioni partono solo quando il file è aperto. Se non si può
 // leggere (mancante, permessi) risponde 500 e scrive il motivo nel log, senza far cadere il processo.
 // cache: 'no-store' per pagina e moduli che cambiano a ogni commit; Leaflet (vendor/, versione fissa) un giorno.
@@ -716,10 +800,13 @@ http.createServer((req, res) => {
   if (url === '/api/locations') return sendLocations(req, res, query);
   if (url === '/api/vessel') return json(req, res, vesselJson(vessels.get(Number(query.get('mmsi')))));
   if (url === '/api/search') return json(req, res, search(query.get('q') || ''));
+  if (url === '/api/track') return sendTrack(req, res, query);   // lotto A, punto 20
+  if (url === '/api/ghosts') return sendGhosts(req, res, query); // lotto A, punto 45
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
-    locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(), serverTime: Date.now() });
+    locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
+    track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });

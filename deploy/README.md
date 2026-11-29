@@ -64,6 +64,14 @@ negativo) vale come il default. Lo stato della cache è in `locationsCache` di `
 | `SNAPSHOT_INTERVAL_MS` | `600000` (10 min) | ogni quanti ms si salvano i dati statici (solo con `SNAPSHOT_FILE`) |
 | `SNAPSHOT_EXIT_MS` | `8000` | a SIGTERM/SIGINT, tempo massimo dell'ultimo salvataggio prima di uscire comunque (sotto il `stop_grace_period` di 20 s di `compose.yml`) |
 | `SNAPSHOT_RESTORE_MS` | `5000` | tempo massimo del ripristino all'avvio prima di collegarsi comunque ad aisstream (il ripristino continua; i salvataggi aspettano la sua fine) |
+| `TRACK_MAX_SLOTS` | `2000000` (32 MB; Render `600000`) | storico (lotto A, punto 20): slot da 16 byte *allocati* per le scie (capacità più il report precedente di ogni nave, non i fix usati); oltre escono intere le navi aggiornate meno di recente (`track.evicted` di `/api/status`) |
+| `TRACK_MAX_SHIPS` | `60000` (Render `20000`) | navi con una scia al massimo, stesso criterio |
+| `TRACK_MAX_AGE_MS` | `43200000` (12 h) | per quanto si tiene un fix della scia |
+| `TRACK_MAX_FIXES` | `60` (Render `32`, al massimo 60) | fix tenuti per nave (il buffer cresce 4 → 8 → 16 → 32 → 60 e si ferma qui); pieno, ogni fix nuovo sostituisce il più vecchio della stessa nave |
+| `TRACK_MIN_GAP_MS`, `TRACK_MOVING_MS` | `30000`, `600000` | campionamento della scia (mai due fix a meno di 30 s, in moto uno almeno ogni 10 min): da cambiare solo per test, smoke e misure (`0` = ogni report in moto è un fix) |
+| `GHOST_MS` | `172800000` (48 h) | punto 45: per quanto resta una nave sparita (posizione scaduta) dopo la sua ultima posizione |
+| `GHOSTS_MAX` | `100000` (circa 20 MB; Render `30000`) | navi sparite al massimo; oltre esce la scaduta per prima (`ghosts.evicted` di `/api/status`) |
+| `GHOSTS_CACHE_MS` | `30000` | ms per cui una risposta di `/api/ghosts` si riusa (per bbox arrotondato e `limit`, al massimo 20 voci); `0` = cache spenta |
 
 `vessels` di `/api/status` conta le posizioni in memoria, non le navi in mappa: comprende anche le posizioni già
 scadute che la pulizia non ha ancora tolto (al massimo `POSITIONS_CLEANUP_MS`, 60 s) e, con il punto 8, le navi ferme
@@ -113,6 +121,27 @@ Alternative, se un giorno servisse anche lì (prezzi verificati il 27/11/2026):
 | Nessuna persistenza su Render (scelta) | 0 € | il server di riserva parte senza dati statici |
 | Cloudflare R2 come destinazione | 0 € entro 10 GB-mese di dati e 1 milione di scritture (classe A) al mese; oltre 0,015 $/GB-mese e 4,50 $ per milione di scritture | un salvataggio ogni 10 min sono circa 4.400 scritture al mese; servirebbe un `store` R2 in `snapshot.js` con chiavi d'accesso come secret di Render ([prezzi R2](https://developers.cloudflare.com/r2/pricing/)) |
 | Disco persistente di Render | istanza a pagamento da 7 $/mese più 0,25 $/GB-mese | il piano Free non ha dischi; basterebbe `SNAPSHOT_FILE` sul disco ([prezzi Render](https://render.com/pricing)) |
+
+## Storico: memoria e traffico
+
+Lotto A (media-3, punti 20, 65, 45): scia della nave scelta (`/api/track`) e navi sparite (`/api/ghosts`), solo in
+memoria (non nello snapshot del punto 22: dopo un riavvio ripartono vuote). Misure del 29/11/2026 con
+`tools/carico.js --scia 61` e `--fantasmi` (`docs/prestazioni.md`, «Storico»).
+
+| Voce | VM (container da 1 GB) | Render Free (512 MB) |
+|---|---|---|
+| Scie: tetto | 2.000.000 slot (32 MB), 60.000 navi, 60 fix per nave | 600.000 slot (circa 10 MB), 20.000 navi, 32 fix per nave |
+| Scie: oltre il tetto | escono intere le navi aggiornate meno di recente (`track.evicted`); con 30.000 navi a scia piena servono 1.860.000 slot, sotto il tetto | con 60 fix per nave 600.000 slot sarebbero 9.700 navi a scia piena: con ~30.000 navi in moto l'uscita LRU toglierebbe scie intere di continuo. Con 32 fix (34 slot per nave) ci stanno ~17.600 navi a scia piena; le navi oltre perdono la scia intera, partendo da quelle aggiornate meno di recente, e la scia di ogni nave copre al massimo 32 fix (in rotta dritta un fix ogni 10 min: ~5 h invece di 10) |
+| Scie: memoria vera con 30.000 navi | circa 10 MB con il campionamento normale (un fix ogni 10 min in rotta dritta: buffer da 4 fix più 2 slot per il campionamento, `track.bytes` 10,4 MB), 36 MB di RSS in più con la scia piena (60 fix per nave) | escono prima le navi aggiornate meno di recente |
+| Navi sparite: tetto | 100.000 (circa 20 MB: lo stesso oggetto della posizione, nessuna copia) | 30.000 (circa 6 MB) |
+| RSS stimato in tutto | ≤ ~265 MB con 30.000 navi (oggi ~175-200 MB) | sotto i 512 MB con i tetti di `render.yaml` |
+
+Traffico della pagina (gzip): la scia solo per la nave selezionata con la scheda aperta e la scheda del browser visibile,
+una richiesta all'apertura (≤ 61 righe, circa 0,5-1,2 KB) e poi una ogni 60 s con `since` (di solito vuota, circa 0,4 KB
+con le intestazioni): circa 25 KB per ora di scheda aperta. Le navi sparite solo con l'interruttore acceso (spento di
+default), da zoom 7, quando la vista chiesta cambia o ogni 5 min: al massimo 1.500 righe, circa 20-24 KB, cioè circa
+0,3 MB per ora a vista ferma. Sulla quota di 5 GB di Render (sezione «Costi e quote di Render») pesano poco: 100 ore di
+scheda con la scia aperta e lo strato acceso sono circa 32 MB.
 
 ## Indirizzi
 
@@ -243,6 +272,8 @@ qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = c
 |---|---|---|
 | nuova (nove categorie, `fmt=2`) | vecchio | **Formato:** il server ignora `fmt`, `dim`, `since` e `boot` e risponde ogni volta con il GeoJSON completo (`decodeLocations` lo legge); niente `X-Server-Time` né stato nella risposta, quindi `/api/status` a ogni giro come prima; niente `length`, `cls` né `dim` nella vista: simboli a grandezza fissa e sagoma solo per la nave selezionata se `include=` porta le dimensioni (dal server vecchio no). **Tipi:** il server non conosce `highspeed`, `tug` e `authority` e li scarta: con `types=cargo,tug` risponde con `filter: types=cargo`, quindi solo al primo giro mancano rimorchi, piloti e servizi; dal giro dopo la pagina non gli manda più `types` (`acceptedFilterKey`) e filtra da sola (a zoom mondo la vista diventa un campione di tutti i tipi: «M di N nei dintorni»). Se nessuna chiave è nota (`types=tug,authority`) il server non filtra e la pagina filtra da sola. `types=…,other` senza `highspeed` torna uguale (per lui `other` comprende anche le unità veloci): lo accetta e la pagina toglie le unità veloci. |
 | vecchia (sette categorie, GeoJSON) | nuovo | **Formato:** senza `fmt` il server risponde con il GeoJSON di prima, in più `length` e `cls` (la pagina vecchia li ignora). **Tipi:** la pagina vecchia manda `service`: il server nuovo lo legge come `tug` + `authority` e, con `service` nella richiesta, `other` comprende anche le unità veloci come prima (`legacyTypes`). Senza `service` (es. `types=cargo,other`) il server nuovo non sa che la pagina è vecchia e le unità veloci (20-29, 40-49) mancano: la pagina vecchia non ha `acceptedFilterKey` (e `filter` torna uguale a quello mandato), quindi mancano finché non si ricarica. |
+| nuova (storico, lotto A media-3) | senza `/api/track` e `/api/ghosts` | 404: niente scia (riga «Scia»: «non disponibile su questo server») e nessun nuovo tentativo fino alla prossima nave scelta; navi sparite: nota «Navi sparite non disponibili su questo server.» nella legenda e nessun'altra richiesta a quel server; nessun errore in console. Senza i dati di viaggio in `include=` (`destination`, `draught`, `eta`, `aisClass`) la pagina li prende come sempre da `/api/vessel`. |
+| vecchia | con lo storico | proprietà in più in `include=` ignorate; `/api/track` e `/api/ghosts` mai chiesti |
 | nuova | nuovo | nessun problema: `filter` torna sempre uguale a quello mandato (la pagina scrive solo chiavi nuove, mai `service`; test in `test/filtri-logica.test.js`). Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
 
 Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisce anche la pagina vecchia, tranne il caso

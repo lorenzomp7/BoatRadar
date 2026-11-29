@@ -76,6 +76,14 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   `anchorMove` (ancora `alat`/`alon`, revisione 1), altrimenti una nave che salta lontano resta fantasma nella pagina. `since`, `boot` non
   entrano nella chiave della cache; un `since` non valido, di un altro avvio o più vecchio di `DELTA_MAX_MS` = risposta
   completa, mai un errore.
+- Storico (lotto A, media-3, punti 20, 65, 45; `track.js`): `/api/track?mmsi=N[&since=T&boot=B]` (scia campionata con
+  `sampleStep`, righe `[t, lon, lat, sog, cog]`, `since` solo con il `boot` di questo avvio, MMSI non valido → 400) e
+  `/api/ghosts?bbox=…&limit=…` (navi sparite delle ultime 48 h, `roundBox`/`inBox` come la vista, cache di 30 s). Una nave
+  tolta da `positions` fuori dalla pulizia va gestita anche in `ghosts` (la pulizia ce la mette, una posizione nuova la
+  toglie). `include=` porta anche `destination`, `draught`, `eta`, `aisClass` (`shipFeature` con `{ voyage: true }`): mai
+  nella vista, in `fmt=2` o in cache. Tetti di memoria in `TRACK_MAX_SLOTS`, `TRACK_MAX_SHIPS`, `GHOSTS_MAX` (più bassi
+  su Render, `render.yaml`); un file nuovo come `track.js` va in `COPY`, `paths`, `buildFilter`, `node --check` e
+  `test/api-pagina.test.js`. Test in `test/storico-server.test.js`; misure con `tools/carico.js --scia 61` e `--fantasmi`.
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono
   (`undefined`), non si mandano come `null`: la pagina li legge con `== null`.
 - Le risposte JSON passano per la compressione gzip esistente.

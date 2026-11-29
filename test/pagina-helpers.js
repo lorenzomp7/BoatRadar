@@ -56,6 +56,8 @@ async function until(fn, what, ms = 5000) {
 // aggiorna getCenter e zoom della mappa finta (page.setCenter per cambiarli a mano).
 // Lotto C (punti 21, 66, 56): headers della risposta nelle routes (es. { 'X-Server-Time': now => now() }, letti con
 // res.headers.get); page.setBounds({w, s, e, n}) cambia l'area visibile della mappa finta (getBounds e pad()).
+// Lotto A (media-3, punti 20, 65, 45): L.polyline, L.circleMarker e L.layerGroup finti (page.layers, ognuno con kind,
+// latlngs, options e inMap = in mappa) e map.createPane/getPane (page.map.panes, con lo zIndex scritto in style).
 function startPage({ routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
   size = { x: 1000, y: 800 }, project = ll => ({ x: 500 + (ll.lng - 11) * 1e5, y: 400 - (ll.lat - 44) * 1e5 }),
   manualTime = null, raf = manualTime != null, zoom = 6, bounds = { w: 10, s: 43, e: 12, n: 45 }, canvas = () => ({}),
@@ -139,7 +141,9 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
   const setBounds = b => { bounds = { ...b }; };
   // panBy e stop come Leaflet 1.9.4: panBy([0, 0]) manda solo moveend; stop() (setZoom → setView → panBy([0, 0])) manda
   // sempre un moveend, anche a mappa ferma (page.map.stops conta le chiamate)
-  const map = { views, pans: [], stops: 0,
+  const panes = new Map();   // lotto A: pane creati con createPane (page.map.panes: nome → { style })
+  const map = { views, pans: [], stops: 0, panes,
+    createPane(name) { const p = { name, style: {} }; panes.set(name, p); return p; }, getPane: name => panes.get(name),
     panBy(...a) { const o = a[0] || [0, 0]; if (!o[0] && !o[1]) return this.fire('moveend'); this.pans.push(a); return this; },
     stop() { this.stops++; return this.fire('moveend'); },
     setView(...a) {
@@ -163,6 +167,28 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
     _popup: null,
     closePopup() { const p = this._popup; if (p) { this._popup = null; this.fire('popupclose', { popup: p }); } return this; } };
   const canvasOptions = [];
+  // Lotto A: strati finti. Un layer registra opzioni e coordinate; addTo(map) o group.addLayer lo mettono in mappa
+  const layers = [];
+  function newLayer(kind, latlngs, options = {}) {
+    const l = { kind, latlngs, options: { ...options }, onMap: false, group: null,
+      get inMap() { return this.onMap || (!!this.group && this.group.onMap && this.group.layers.has(this)); },
+      addTo(m) { if (m && m.layers) m.addLayer(this); else this.onMap = true; return this; },
+      remove() { this.onMap = false; this.group?.layers.delete(this); return this; },
+      setLatLngs(ll) { this.latlngs = ll; return this; }, setLatLng(ll) { this.latlngs = ll; return this; },
+      getLatLng() { const c = this.latlngs; return Array.isArray(c) ? { lat: c[0], lng: c[1] } : c; },
+      setStyle(o) { Object.assign(this.options, o); return this; }, on() { return this; }, bindTooltip() { return this; },
+      bringToFront() { return this; }, redraw() { return this; } };
+    layers.push(l);
+    return l;
+  }
+  function newGroup() {
+    const g = { kind: 'group', layers: new Set(), onMap: false,
+      addLayer(l) { l.group = g; g.layers.add(l); return g; }, removeLayer(l) { g.layers.delete(l); return g; },
+      clearLayers() { g.layers.clear(); return g; }, getLayers: () => [...g.layers], eachLayer(fn) { for (const l of g.layers) fn(l); return g; },
+      addTo() { g.onMap = true; return g; }, remove() { g.onMap = false; return g; } };
+    layers.push(g);
+    return g;
+  }
   // Popup finto: content è l'HTML passato a setContent; l'elemento registra i listener e trova le righe data-pick
   class FakePopup {
     constructor(options = {}) { this.options = { ...options }; this.listeners = []; }
@@ -200,6 +226,11 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
     popup: o => new FakePopup(o), Util: { wrapNum: x => x },
     // L.bounds(a, b) come Leaflet: rettangolo { min, max } fra due punti (ShipMarker._updateBounds, test/pagina-confini.test.js)
     bounds: (a, b) => ({ min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, max: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) } }),
+    // lotto A (media-3, punti 20, 65, 45): linee della scia, pallini delle navi sparite e loro gruppo (page.layers: tutti
+    // quelli creati; inMap = sulla mappa o in un gruppo sulla mappa)
+    polyline: (latlngs, o) => newLayer('polyline', latlngs, o),
+    circleMarker: (ll, o) => newLayer('circle', ll, o),
+    layerGroup: () => newGroup(),
     CircleMarker: { extend(proto) { class M extends FakeMarker {} Object.assign(M.prototype, proto); return M; } } };
   const abortError = () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
   const fetch = (url, opts = {}) => {
@@ -316,7 +347,7 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
     animTimers: () => [...animTimers.values()].map(t => t.due - pageNow()), setMedia, moves: () => moves,
     setNow: t => { manual = t; }, setBounds, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; for (const m of get('markers').values()) reproject(m.marker); }, setCenter: c => { centerNow = c; },
     urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow, status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
-    map, canvasOptions, mapOptions, zoomOptions, keydown, document,
+    map, canvasOptions, mapOptions, zoomOptions, keydown, document, layers,
     waitStatus: (re, what = String(re), ms) => until(() => re.test(status()), `${what} (stato: «${status()}»)`, ms) };
 }
 

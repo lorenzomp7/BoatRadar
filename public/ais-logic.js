@@ -502,6 +502,149 @@
     return w <= e ? lon >= w && lon <= e : lon >= w || lon <= e;
   }
 
+  // Lotto A (media-3, punti 20, 65, 45): storico. Scia della nave scelta campionata come FixSampler di AIS-catcher (la
+  // stessa funzione sul server, track.js, e nella pagina per le navi solo del Baltico), colori per velocità.
+  // Test in test/scia-logica.test.js.
+  // minGapMs: mai due fix più vicini; movingMs: in moto un fix almeno ogni 10 min; stillMs: da ferma ogni 6 h; sogDeltaKn:
+  // cambio di velocità che vale un fix; turnM: scostamento del report precedente dalla linea ultimo conservato → report
+  // attuale oltre cui si conserva il precedente (punto di svolta); idleM: deriva da ferma che vale un fix, per stato
+  const SAMPLER = Object.freeze({ minGapMs: 30000, movingMs: 600000, stillMs: 21600000, sogDeltaKn: 2, turnM: 50,
+    idleM: Object.freeze({ moored: 50, anchor: 200, other: 100 }) });
+  // banda di deriva di una nave ferma (m): ormeggiata (5) 50 m, all'ancora (1) 200 m, altrimenti 100 m
+  const idleBand = (navStat, idle = SAMPLER.idleM) => (navStat === 5 ? idle.moored : navStat === 1 ? idle.anchor : idle.other);
+  // distanza (m) del punto p dal segmento a → b (equirettangolare attorno ad a, lon dal lato corto); a = b: distanza da a
+  function crossTrackM(a, b, p) {
+    const ob = offsetM(a, b), op = offsetM(a, p), len2 = ob.x * ob.x + ob.y * ob.y;
+    const k = len2 > 0 ? Math.max(0, Math.min(1, (op.x * ob.x + op.y * ob.y) / len2)) : 0;
+    return Math.hypot(op.x - k * ob.x, op.y - k * ob.y);
+  }
+  const validFix = f => !!f && typeof f === 'object' && finite(f.t) && finite(f.lat) && finite(f.lon);
+  // Un passo del campionamento. st = { kept, prev, cand } (ultimo fix conservato, report precedente e candidato
+  // all'accostata; null all'inizio), fix = { t (ms), lat, lon, sog, cog, navStat }. Restituisce il nuovo stato e i fix da
+  // conservare (0, 1 o 2, in ordine di t). Regole: primo report sempre; mai due fix a meno di minGapMs; in moto (!isStill)
+  // il candidato se dista più di turnM dalla linea ultimo conservato → report attuale (accostata: il fix cade sul punto di
+  // svolta), il report attuale se la velocità cambia di almeno sogDeltaKn o dopo movingMs; da ferma solo con una deriva oltre
+  // idleBand o dopo stillMs. Candidato (revisione del lotto A, 1) = fra i report dopo l'ultimo conservato quello più lontano
+  // dalla linea ultimo conservato → report attuale: a ogni passo il report precedente lo sostituisce solo se se ne scosta di
+  // più. Con il solo report precedente, a report fitti (classe A in accostata ogni 2 s) lo scostamento restava sotto turnM e
+  // la scia tagliava l'angolo. Report senza ora o posizione finita, o più vecchio dell'ultimo conservato: ignorato (stato
+  // invariato). Mai eccezioni.
+  function sampleStep(st, fix, opts = SAMPLER) {
+    const o = opts || SAMPLER;
+    if (!validFix(fix)) return { st: st || null, keep: [] };
+    const kept = st?.kept;
+    if (!validFix(kept)) return { st: { kept: fix, prev: null, cand: null }, keep: [fix] };
+    if (fix.t < kept.t) return { st, keep: [] };
+    const keep = [];
+    let last = kept, cand = null;
+    const gap = f => f.t - last.t >= o.minGapMs;
+    if (!isStill(fix)) {
+      const after = f => validFix(f) && f.t > last.t && f.t < fix.t;
+      let dev = after(st.cand) ? crossTrackM(last, fix, st.cand) : -1;
+      cand = dev >= 0 ? st.cand : null;
+      if (after(st.prev)) { const d = crossTrackM(last, fix, st.prev); if (d > dev) { cand = st.prev; dev = d; } }
+      if (cand && gap(cand) && dev > o.turnM) { keep.push(cand); last = cand; cand = after(st.prev) ? st.prev : null; }
+      const dSog = validSog(fix.sog) && validSog(last.sog) ? Math.abs(fix.sog - last.sog) : 0;
+      if (gap(fix) && (dSog >= o.sogDeltaKn - 1e-9 || fix.t - last.t >= o.movingMs)) { keep.push(fix); last = fix; cand = null; }
+    } else {
+      const o2 = offsetM(last, fix), drift = Math.hypot(o2.x, o2.y);
+      if (gap(fix) && (drift > idleBand(fix.navStat, o.idleM || SAMPLER.idleM) || fix.t - last.t >= o.stillMs)) { keep.push(fix); last = fix; }
+    }
+    return { st: { kept: last, prev: fix, cand }, keep };
+  }
+  // Unione di due elenchi di righe [t, …] (scia del server e aggiornamenti since=, o campionamento locale): t crescente,
+  // stesso t → la riga di b. Righe senza t finito scartate.
+  function mergeTrack(a, b) {
+    const byT = new Map();
+    for (const list of [a, b]) for (const r of Array.isArray(list) ? list : []) if (Array.isArray(r) && finite(r[0])) byT.set(r[0], r);
+    return [...byT.values()].sort((x, y) => x[0] - y[0]);
+  }
+  // Colore della scia per velocità (kn): rampa a luminosità crescente (l'ordine si legge anche senza distinguere i colori),
+  // tutti ≥ 5:1 sul fondo #0b1118 e ≥ 3:1 sulla mappa invertita (#6886e0 invece del #5d7bd5 del piano, 2,9:1 sul mare); velocità non nota (102,3, mancante, negativa) grigio
+  const SPEED_COLORS = Object.freeze([{ max: 1, color: '#6886e0' }, { max: 5, color: '#4f9fc8' }, { max: 10, color: '#3fbfa6' },
+    { max: 15, color: '#7fd77a' }, { max: 20, color: '#c9e35a', upTo: true }, { max: Infinity, color: '#fff3a0' }]);
+  const SPEED_ND = '#868b93';
+  function speedColor(sog) {
+    if (!validSog(sog)) return SPEED_ND;
+    return SPEED_COLORS.find(c => (c.upTo ? sog <= c.max : sog < c.max)).color;
+  }
+  // Punto 65: un tratto della scia con più di TRAIL_GAP_MS fra i due punti è un buco (tratteggiato): la nave non è stata
+  // ricevuta, la linea dritta fra i due punti non è la sua rotta
+  const TRAIL_GAP_MS = 2 * HOUR_MS;
+  // Riga «Scia» della scheda: «34 punti nelle ultime 9 h · 1 buco» (righe [t, …], t in ms), «1 punto negli ultimi 20 min»
+  function trailWords(rows, now) {
+    const list = Array.isArray(rows) ? rows.filter(r => Array.isArray(r) && finite(r[0])).sort((a, b) => a[0] - b[0]) : [];
+    if (!list.length || !finite(now)) return 'nessun punto registrato';
+    const span = Math.max(0, now - list[0][0]);
+    const n = list.length === 1 ? '1 punto' : `${list.length} punti`;
+    let gaps = 0;
+    for (let i = 1; i < list.length; i++) if (list[i][0] - list[i - 1][0] > TRAIL_GAP_MS) gaps++;
+    return (span < HOUR_MS ? `${n} negli ultimi ${Math.max(1, Math.ceil(span / MIN_MS))} min` : `${n} nelle ultime ${Math.ceil(span / HOUR_MS)} h`)
+      + (gaps ? ` · ${gaps} ${gaps === 1 ? 'buco' : 'buchi'}` : '');
+  }
+  // Una freccia ogni quanti ms di scia allo zoom z: 5760 × (1/5760)^(z/15) min, cioè 4 giorni a zoom 0, ~5,4 h a zoom 5 e
+  // 1 min da zoom 15 in su (da vicino più frecce, da lontano non si sovrappongono)
+  const arrowIntervalMs = zoom => 5760 * (1 / 5760) ** (Math.max(0, Math.min(15, finite(zoom) ? zoom : 0)) / 15) * MIN_MS;
+  // direzione (gradi) da a verso b, lossodromica approssimata (lon dal lato corto); null se coincidono
+  const bearing = (a, b) => { const o = offsetM(a, b); return o.x || o.y ? (Math.atan2(o.x, o.y) / RAD + 360) % 360 : null; };
+  // Frecce diradate della scia: righe [t, lon, lat, sog, cog] → [{ i, lat, lon, dir }] con una freccia sul primo punto e poi
+  // su ogni punto ad almeno arrowIntervalMs(zoom) dall'ultima; dir = 0-63 (64 passi, 0 = nord, 16 = est) dalla rotta valida
+  // o, se manca (360, n.d.), dalla direzione verso il punto dopo (l'ultimo: dal precedente). Senza direzione nessuna freccia.
+  function thinTrack(points, zoom) {
+    const list = Array.isArray(points) ? points.filter(r => Array.isArray(r) && finite(r[0]) && finite(r[1]) && finite(r[2])) : [];
+    const step = arrowIntervalMs(zoom), out = [];
+    let lastT = -Infinity;
+    const ll = r => ({ lat: r[2], lon: r[1] });
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (r[0] - lastT < step) continue;
+      const deg = validCog(r[4]) ? r[4] : list[i + 1] ? bearing(ll(r), ll(list[i + 1])) : list[i - 1] ? bearing(ll(list[i - 1]), ll(r)) : null;
+      if (deg == null) continue;
+      out.push({ i, lat: r[2], lon: r[1], dir: Math.round(deg / 5.625) % 64 });
+      lastT = r[0];
+    }
+    return out;
+  }
+  // Stile di un tratto: tratteggiato se fra i due punti passano più di 2 h (buco), colore per velocità
+  const segmentStyle = (intervalMs, sog) => ({ dashed: finite(intervalMs) && intervalMs > TRAIL_GAP_MS, color: speedColor(sog) });
+  // Scia spezzata all'antimeridiano: fra due righe con un salto di longitudine oltre 180° il punto di passaggio (ora e
+  // latitudine interpolate) chiude un pezzo a ±180 e apre il successivo dall'altra parte. Restituisce i pezzi (righe).
+  function splitAntimeridian(points) {
+    const list = Array.isArray(points) ? points : [], segs = [];
+    let cur = [];
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i], p = cur[cur.length - 1];
+      if (p && Math.abs(r[1] - p[1]) > 180) {
+        const east = p[1] > 0, d = east ? 180 - p[1] + (r[1] + 180) : (p[1] + 180) + (180 - r[1]);   // gradi fino all'altra riga
+        const k = d > 0 ? (east ? 180 - p[1] : p[1] + 180) / d : 0.5;
+        const t = p[0] + (r[0] - p[0]) * k, lat = p[2] + (r[2] - p[2]) * k;
+        cur.push([t, east ? 180 : -180, lat, p[3], p[4]]);
+        segs.push(cur);
+        cur = [[t, east ? -180 : 180, lat, p[3], p[4]]];
+      }
+      cur.push(r);
+    }
+    if (cur.length) segs.push(cur);
+    return segs;
+  }
+
+  // Punto 45: perché una nave non si vede più (come Boat Watch). p: { ts o timestampExternal (ms), sog, navStat }. Oltre 48 h
+  // fuori copertura; da più di 1 h con una velocità nota oltre 0,583 kn (0,3 m/s) fuori copertura mentre navigava; ferma
+  // (isStill, punto 8) AIS spento in porto o all'ancora; altrimenti non si sa. Ora non valida → null.
+  const GONE_LONG_MS = 48 * HOUR_MS, GONE_SOG_KN = 0.3 / KN;
+  function whyGone(p, now) {
+    if (!p || typeof p !== 'object' || !finite(now)) return null;
+    const ts = toMs(p.ts ?? p.timestampExternal);
+    if (!Number.isFinite(ts)) return null;
+    const age = Math.max(0, now - ts);
+    if (age > GONE_LONG_MS) return { kind: 'coverage-48h', text: 'Nessun segnale da più di 48 h: probabilmente fuori dalla copertura delle stazioni' };
+    if (age > HOUR_MS && validSog(p.sog) && p.sog > GONE_SOG_KN)
+      return { kind: 'coverage', text: `Probabilmente fuori dalla copertura delle stazioni (andava a ${p.sog.toFixed(1).replace('.', ',')} kn)` };
+    if (isStill(p)) return { kind: 'off', text: 'Ultima posizione nota: probabilmente AIS spento in porto o all\'ancora' };
+    const words = age < HOUR_MS ? `${Math.max(1, Math.floor(age / MIN_MS))} min` : `${Math.floor(age / HOUR_MS)} h`;
+    return { kind: 'unknown', text: `Nessun segnale da ${words}: fuori copertura o AIS spento` };
+  }
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -1453,6 +1596,8 @@
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
+    SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords,
+    TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

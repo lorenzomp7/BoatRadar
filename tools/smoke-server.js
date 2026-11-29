@@ -3,12 +3,16 @@
 // senza chiave e senza rete: serve alla verifica nel browser (tools/smoke-browser.sh) e alla misura della pagina
 // (tools/misura-pagina.sh).
 //
-//   node tools/smoke-server.js [porta] [fixture] [--navi N]   (default 8799, test/fixtures/aisstream-esempio.json)
+//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico]   (default 8799, test/fixtures/aisstream-esempio.json)
 //
 // I messaggi si ripetono ogni 20 s; le navi con velocità e rotta valide (punti 13, 42) si spostano coerenti con SOG e
 // COG (lossodromia, rhumbDestination di public/ais-logic.js) per il tempo passato dalla prima ripetizione, così la
 // pagina riceve fix veri che si susseguono come in mare. Con --navi N, al posto della fixture, le N navi sintetiche di
 // tools/carico.js (stesso seme a ogni avvio), anch'esse in movimento.
+// --storico (lotto A, media-3, punti 20, 65, 45): in più la nave SPARITA (MMSI 247000999, cargo in moto vicino a Venezia,
+// mandata una volta sola: diventa una nave sparita), ripetizioni ogni 5 s e a server.js STALE_MOVING_MS=20000,
+// POSITIONS_CLEANUP_MS=2000, TRACK_MOVING_MS=5000, TRACK_MIN_GAP_MS=2000 (scia di LAGUNA PRIMA con un fix ogni 5 s,
+// SPARITA fantasma dopo circa 20 s).
 // Scrive «pronto http://127.0.0.1:<porta>» quando la pagina ha dati; si ferma con Ctrl+C o SIGTERM.
 'use strict';
 const { spawn } = require('node:child_process');
@@ -33,8 +37,19 @@ function moved(m, ms) {
     ...(m.MetaData.longitude != null && { longitude: to.lon }) };
   return { ...m, ...(meta && { MetaData: meta }), Message: { [type]: { ...body, Latitude: to.lat, Longitude: to.lon } } };
 }
+// Lotto A: messaggi della nave SPARITA (--storico), mandati solo alla prima ripetizione
+const SPARITA = 247000999;
+const STORICO_ENV = Object.freeze({ STALE_MOVING_MS: '20000', POSITIONS_CLEANUP_MS: '2000', TRACK_MOVING_MS: '5000', TRACK_MIN_GAP_MS: '2000' });
+function storicoMessages() {
+  return [{ MessageType: 'PositionReport', MetaData: { MMSI: SPARITA, ShipName: 'SPARITA' },
+    Message: { PositionReport: { Latitude: 45.40, Longitude: 12.40, Sog: 9.5, Cog: 120, TrueHeading: 120, NavigationalStatus: 0, Valid: true } } },
+  { MessageType: 'ShipStaticData', MetaData: { MMSI: SPARITA, ShipName: 'SPARITA' },
+    Message: { ShipStaticData: { Name: 'SPARITA', Type: 70, Destination: 'TRIESTE', Dimension: { A: 80, B: 20, C: 8, D: 8 } } } }];
+}
 function main() {
-  const argv = process.argv.slice(2), at = argv.indexOf('--navi');
+  const argv = process.argv.slice(2), st = argv.indexOf('--storico'), storico = st >= 0;
+  if (storico) argv.splice(st, 1);
+  const at = argv.indexOf('--navi');
   const navi = at >= 0 ? Number(argv.splice(at, 2)[1]) : 0;
   if (at >= 0 && !(navi > 0)) { console.error('--navi vuole un numero positivo'); process.exit(2); }
   const port = Number(argv[0]) || 8799;
@@ -44,6 +59,7 @@ function main() {
   let firstSend = null;
   const send = ws => {
     const now = Date.now();
+    if (storico && firstSend == null) for (const m of storicoMessages()) ws.send(JSON.stringify(m));
     firstSend ??= now;
     for (const m of messaggi) ws.send(JSON.stringify(moved(m, now - firstSend)));
   };
@@ -53,7 +69,7 @@ function main() {
   fakeAis.on('connection', ws => ws.once('message', () => {
     send(ws);
     // ripete i messaggi ogni 20 s, così le navi non scadono e il server non riapre la connessione
-    const timer = setInterval(() => send(ws), 20000);
+    const timer = setInterval(() => send(ws), storico ? 5000 : 20000);
     ws.on('close', () => clearInterval(timer));
   }));
 
@@ -63,7 +79,7 @@ function main() {
 
   fakeAis.on('listening', () => {
     const env = { ...process.env, PORT: String(port), AISSTREAM_KEY: 'chiave-di-prova',
-      AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '' };
+      AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...(storico && STORICO_ENV) };
     delete env.NODE_USE_ENV_PROXY;
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
     for (const k of Object.keys(env)) if (/^SNAPSHOT_/i.test(k)) delete env[k];
@@ -94,4 +110,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { moved };
+module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV };

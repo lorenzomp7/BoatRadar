@@ -35,3 +35,15 @@ test('smoke-server: navi ferme, senza velocità o rotta e messaggi statici resta
   // classe B in moto: si sposta anche lei
   assert.notEqual(pos(moved(byMmsi(247987650, 'StandardClassBPositionReport'), 20000)).Latitude, pos(byMmsi(247987650, 'StandardClassBPositionReport')).Latitude);
 });
+
+test('smoke-server --storico (lotto A, media-3): SPARITA cargo in moto vicino a Venezia, limiti corti per scia e fantasmi', () => {
+  const { storicoMessages, SPARITA, STORICO_ENV } = require('../tools/smoke-server');
+  assert.equal(SPARITA, 247000999);
+  const [p, s] = storicoMessages(), r = pos(p);
+  assert.equal(p.MetaData.MMSI, SPARITA);
+  assert.ok(r.Sog > 0.5 && r.Cog >= 0 && r.Cog < 360, 'in moto');
+  assert.ok(Math.abs(r.Latitude - 45.43) < 0.2 && Math.abs(r.Longitude - 12.33) < 0.2, 'vicino a Venezia');
+  assert.equal(pos(s).Type, 70, 'cargo');
+  assert.deepEqual({ ...STORICO_ENV }, { STALE_MOVING_MS: '20000', POSITIONS_CLEANUP_MS: '2000', TRACK_MOVING_MS: '5000', TRACK_MIN_GAP_MS: '2000' });
+  assert.ok(!messaggi.some(m => m.MetaData.MMSI === SPARITA), 'non è nella fixture: arriva una volta sola');
+});
