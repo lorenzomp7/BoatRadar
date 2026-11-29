@@ -250,6 +250,20 @@ Lavora su `main_claude` salvo indicazione diversa.
   simbolo solo se lungo almeno 8 px, tacche di 3 px per lato; percorso in metri ricalcolato solo quando cambiano rotta,
   velocità o accostata (`vectorMeters`), punti in px in `_spec.vecPx` (dentro `_updateBounds`). Al cambio
   dell'interruttore `redraw()` dei marker nella vista.
+  Punti 15 e 64: `cleanDims(dim)` (dimensioni ripulite: A o B a zero → lunghezza divisa a metà, idem C e D; senza
+  larghezza o con lunghezza / larghezza sotto 3,5 oltre 40 m larghezza = lunghezza / 7, `widthEstimated`;
+  `antennaKnown` se A + B > 0, C + D > 0 e non A = B con C = D), `hullCenter(pos, dim, heading)` (centro dello scafo:
+  (A − B) / 2 verso prua e (D − C) / 2 verso dritta), `hullPolygon(dims, heading, mPerPx)` (sagoma come OpenCPN in px
+  attorno all'antenna: punta a A, spalle a A − 0,2 L, poppa a −B, murate −C e +D) e `hullWanted` (tabella del punto 64:
+  da zoom 13 oltre 100 m, da 14 oltre 60 m, da 15 tutte, sempre ≥ 20 px). `symbolSpec` con le dimensioni dà `shape:
+  'hull'` con `poly`, centro `cx`/`cy` (la scelta e l'area toccabile sono attorno al centro dello scafo, `hit` = metà
+  lunghezza) e `dashed` se la direzione viene dalla rotta (riempimento più leggero e bordo tratteggiato nel colore del
+  tipo); niente sagoma senza direzione o senza dimensioni. Le dimensioni arrivano oggi solo per la nave selezionata
+  (`include=`) e per il Baltico (`dim=1` della vista è del lotto C). Smoke: LAGUNA PRIMA selezionata con la sagoma a
+  zoom 14 e 15 con l'animazione accesa (screenshot `<dim>-simboli-z14-sagoma.png`, `-z15.png`: nessuna scia).
+  `tools/misura-pagina.sh` misura anche «Rotterdam z15» (sagome, con le dimensioni di `carico.js` nei dati statici della
+  pagina) e, con `MISURA_VETTORI=1`, «Rotterdam z13 vettori»; a fine misura dice se serve il punto 55 (atlante dei
+  simboli; per ora no, `docs/prestazioni.md`).
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`

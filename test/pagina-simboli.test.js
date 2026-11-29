@@ -150,3 +150,32 @@ test('punto 14: vettore della selezionata a ogni zoom; interruttore #vectors sal
   assert.equal(again.el('vectors').checked, true);
   assert.ok(again.get('markers.get(247555102).marker.computeSpec().vec') > 0);
 });
+
+// Punti 15 e 64: sagoma da vicino e scelta attorno al centro dello scafo
+test('punti 15 e 64: con dim a zoom 15 la sagoma; la scelta è attorno al centro dello scafo', async () => {
+  const hullWorld = now => [ship(247555201, 44.42, 8.9, { name: 'SAGOMA', shipType: 70, sog: 10, cog: 0, heading: 0, navStat: 0,
+    length: 120, dim: [100, 20, 10, 10], timestampExternal: now() - 1000 })];
+  const routes2 = (url, now) => {
+    if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
+    if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 1, serverTime: now() }) };
+    if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 1, features: hullWorld(now) }) };
+  };
+  // proiezione della mappa finta a zoom 15 a questa latitudine: metersPerPixel(44,42, 15) m per px
+  const mpp = page => page.get('metersPerPixel(44.42, 15)');
+  const page = startPage({ routes: routes2, zoom: 15,
+    project: ll => ({ x: 500 + (ll.lng - 8.9) * 111320 * Math.cos(44.42 * Math.PI / 180) / 3.4, y: 400 - (ll.lat - 44.42) * 111320 / 3.4 }) });
+  await until(() => page.markers().size === 1, 'una nave');
+  const mk = page.markers().get(247555201).marker;
+  assert.equal(mk._spec.shape, 'hull');
+  assert.deepEqual(JSON.parse(JSON.stringify(page.get('meta').get(247555201).dim)), [100, 20, 10, 10], 'dim nei dati statici');
+  const sp = mk.computeSpec();
+  assert.ok(Math.abs(sp.cy + 40 / mpp(page)) < 1e-6, 'centro 40 m verso prua (in su)');
+  // clic 12 px sopra il centro dello scafo (cioè 23,7 px sopra l'antenna): dentro metà lunghezza
+  const click2 = (x, y) => page.map.fire('click', { originalEvent: { clientX: x, clientY: y }, containerPoint: { x: -999, y: -999 } });
+  click2(500, 400 + sp.cy - 12);
+  assert.equal(page.get('selected'), 247555201);
+  page.get('closePanel()');
+  // a zoom 13 la stessa nave (120 m, sotto 20 px) è una freccia
+  page.setZoom(13);
+  assert.equal(mk.computeSpec().shape, 'arrow');
+});

@@ -759,6 +759,19 @@ check() {
       || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
            fail "$name: la nave selezionata non ha il vettore di rotta (_spec.vec $(js "markers.get(247123450).marker._spec?.vec"))"; }
     ok "$name: LAGUNA PRIMA selezionata a zoom 14 → vettore di rotta di $(js "Math.round(markers.get(247123450).marker._spec.vec)") px"
+    # punti 15 e 64: le dimensioni (dim di include=) danno la sagoma da 150 m a zoom 14 e 15; con l'animazione accesa la
+    # nave scorre: screenshot dopo 2,5 s per vedere che il ridisegno parziale del canvas non lascia scie
+    "${AB[@]}" wait --fn "markers.get(247123450).marker._spec?.shape === 'hull'" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
+           fail "$name: LAGUNA PRIMA a zoom 14 senza sagoma (_spec $(js "JSON.stringify({ shape: markers.get(247123450).marker._spec?.shape, dim: meta.get(247123450)?.dim })"))"; }
+    [ "$(js "anim.enabled")" = true ] || fail "$name: animazione spenta durante la prova delle scie"
+    "${AB[@]}" wait 2500 >/dev/null
+    "${AB[@]}" screenshot "$OUT/$name-simboli-z14-sagoma.png" >/dev/null
+    js "(map.setView(markers.get(247123450).marker.getLatLng(), 15, { animate: false }), keepVisible(247123450), true)" >/dev/null
+    "${AB[@]}" wait --fn "map.getZoom() === 15 && markers.get(247123450).marker._spec?.shape === 'hull'" >/dev/null || fail "$name: a zoom 15 LAGUNA PRIMA senza sagoma"
+    "${AB[@]}" wait 2500 >/dev/null
+    "${AB[@]}" screenshot "$OUT/$name-simboli-z15.png" >/dev/null
+    ok "$name: LAGUNA PRIMA con la sagoma a zoom 14 e 15 ($(js "(() => { const s = markers.get(247123450).marker._spec; return Math.round(Math.hypot(s.cx, s.cy)) + ' px dal centro dello scafo all antenna, area toccabile ' + Math.round(s.hit) + ' px'; })()" | tr -d '"')), animazione accesa: screenshot <dim>-simboli-z14-sagoma.png e -z15.png"
     "${AB[@]}" screenshot "$OUT/$name-simboli-vettore.png" >/dev/null
     js "(closePanel(), true)" >/dev/null
     "${AB[@]}" wait 800 >/dev/null   # su telefono il pannello torna giù e la legenda cambia altezza: si misura dopo

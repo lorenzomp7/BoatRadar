@@ -191,3 +191,77 @@ test('punto 14: predictorPath, linea dritta, arco fermo a 180°, tacche al minut
   // passi diversi
   assert.equal(AL.predictorPath(fix, { minutes: 1, stepS: 30 }).points.length, 3);
 });
+
+// Punti 15 e 64: sagoma, centro dello scafo e dimensioni ripulite
+test('punto 64: cleanDims, dimensioni ripulite', () => {
+  assert.deepEqual(AL.cleanDims([100, 20, 10, 8]), { length: 120, width: 18, a: 100, b: 20, c: 10, d: 8, antennaKnown: true, widthEstimated: false });
+  assert.equal(AL.cleanDims([50, 50, 10, 10]).antennaKnown, false, 'A = B e C = D: antenna al centro, probabilmente non indicata');
+  // A o B a zero: lunghezza divisa a metà (antenna non nota per lungo); idem C o D
+  assert.deepEqual(AL.cleanDims([80, 0, 0, 12]), { length: 80, width: 12, a: 40, b: 40, c: 6, d: 6, antennaKnown: true, widthEstimated: false });
+  // 120 × 40 m: rapporto 3 su una nave oltre 40 m, larghezza stimata = lunghezza / 7
+  const wide = AL.cleanDims([100, 20, 20, 20]);
+  assert.equal(Math.round(wide.width), 17);
+  assert.equal(wide.widthEstimated, true);
+  assert.equal(wide.c, wide.d);
+  // senza larghezza: stimata
+  assert.deepEqual([AL.cleanDims([70, 0, 0, 0]).width, AL.cleanDims([70, 0, 0, 0]).widthEstimated], [10, true]);
+  // barca di 12 × 4 m (rapporto 3, ma sotto 40 m): resta
+  assert.equal(AL.cleanDims([8, 4, 2, 2]).width, 4);
+  for (const bad of [null, [0, 0, 5, 5], [512, 1, 1, 1], [-1, 5, 1, 1], [10.5, 5, 1, 1], [10, 5, 64, 1], [10, 5, 1], 'x', {}])
+    assert.equal(AL.cleanDims(bad), null, JSON.stringify(bad));
+});
+
+test('punto 64: hullCenter sposta dall\'antenna al centro dello scafo, ruotato sulla prua', () => {
+  const pos = { lat: 44, lon: 9 }, M = Math.PI / 180 * AL.R_EARTH;
+  assert.deepEqual(AL.hullCenter(pos, [50, 50, 10, 10], 30), pos, 'antenna al centro: posizione invariata');
+  const n = AL.hullCenter(pos, [150, 50, 10, 10], 0);
+  assert.ok(Math.abs((n.lat - 44) * M - 50) < 0.01 && Math.abs(n.lon - 9) < 1e-12, '50 m verso prua (nord)');
+  const e = AL.hullCenter(pos, [150, 50, 10, 10], 90);
+  assert.ok(Math.abs((e.lon - 9) * M * Math.cos(44 * Math.PI / 180) - 50) < 0.01 && Math.abs(e.lat - 44) < 1e-9, 'prua a est');
+  // antenna 6 m a sinistra del centro (C 2, D 14): il centro è 6 m a dritta (est con la prua a nord)
+  const s = AL.hullCenter(pos, [50, 50, 2, 14], 0);
+  assert.ok(Math.abs((s.lon - 9) * M * Math.cos(44 * Math.PI / 180) - 6) < 0.01);
+  assert.deepEqual(AL.hullCenter(pos, [150, 50, 10, 10], null), pos, 'senza direzione');
+  assert.deepEqual(AL.hullCenter(pos, null, 0), pos);
+});
+
+test('punto 15: hullPolygon, poligono attorno all\'antenna in px, simmetrico con A = B e C = D', () => {
+  const p = AL.hullPolygon(AL.cleanDims([50, 50, 10, 10]), 0, 2);
+  assert.ok(p.length >= 5);
+  const xs = p.map(q => Math.round(q.x * 1000) / 1000).sort((a, b) => a - b), ys = p.map(q => q.y);
+  assert.deepEqual(xs, xs.map(x => -x + 0).sort((a, b) => a - b), 'simmetrico rispetto alla chiglia');
+  assert.equal(Math.min(...ys), -25, 'prua 50 m davanti = 25 px in su');
+  assert.equal(Math.max(...ys), 25, 'poppa 50 m dietro');
+  assert.equal(Math.max(...xs), 5, 'murata 10 m = 5 px');
+  // prua a est: la punta a destra
+  const east = AL.hullPolygon(AL.cleanDims([150, 50, 10, 10]), 90, 1);
+  assert.equal(Math.round(Math.max(...east.map(q => q.x))), 150);
+  assert.equal(Math.round(Math.min(...east.map(q => q.x))), -50);
+});
+
+test('punto 15: hullWanted (tabella del punto 64) e symbolSpec con la sagoma', () => {
+  const w = (zoom, length, lengthPx = 40) => AL.hullWanted({ zoom, length, lengthPx });
+  assert.equal(w(12, 300), false);
+  assert.equal(w(13, 101), true);
+  assert.equal(w(13, 100), false);
+  assert.equal(w(14, 61), true);
+  assert.equal(w(14, 60), false);
+  assert.equal(w(15, 10), true);
+  assert.equal(w(15, 300, 19.9), false, 'sotto 20 px no');
+  assert.equal(w(15, 300, 20), true);
+  // symbolSpec: 120 m a zoom 15 e 44° N (circa 3,42 m/px, 35 px): sagoma; dalla rotta tratteggiata
+  const base = { zoom: 15, lat: 44, heading: 0, dims: [100, 20, 10, 8] };
+  const s = AL.symbolSpec(base);
+  assert.equal(s.shape, 'hull');
+  assert.equal(s.dashed, false);
+  assert.equal(AL.symbolSpec({ ...base, fromCog: true }).dashed, true);
+  const mpp = AL.metersPerPixel(44, 15);
+  assert.ok(Math.abs(s.cy - (-40 / mpp)) < 1e-6 && Math.abs(s.cx - (-1 / mpp)) < 1e-6, `centro ${s.cx},${s.cy}`);
+  assert.ok(Math.abs(s.hit - 60 / mpp) < 1e-3, 'area toccabile: metà della lunghezza');
+  assert.ok(Array.isArray(s.poly) && s.poly.length >= 5);
+  assert.equal(AL.symbolSpec({ ...base, zoom: 14 }).shape, 'arrow', '120 m a zoom 14 sono 17 px: freccia');
+  assert.equal(AL.symbolSpec({ ...base, heading: null }).shape, 'dot', 'senza direzione niente sagoma');
+  assert.equal(AL.symbolSpec({ ...base, dims: null, length: 120 }).shape, 'arrow', 'senza dimensioni niente sagoma');
+  assert.equal(AL.symbolSpec({ ...base, zoom: 13, dims: [250, 50, 20, 20] }).shape, 'hull', '300 m a zoom 13 (22 px)');
+  assert.equal(AL.symbolSpec({ ...base, cls: 'B' }).hollow, true);
+});

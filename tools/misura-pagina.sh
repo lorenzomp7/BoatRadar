@@ -158,10 +158,18 @@ run() {   # nome, lat, lon, zoom, acceso (true/false), vettori di tutte (true/fa
   js "map.setView([$lat, $lon], $zoom, { animate: false }), true" >/dev/null
   # punto 14: interruttore dei vettori di rotta di tutte le navi, se la pagina lo ha
   js "(() => { const v = document.getElementById('vectors'); if (v && v.checked !== $vec) v.click(); return true; })()" >/dev/null
+  # punto 15: a zoom 15 le sagome. Finché la vista non porta dim (dim=1, lotto C) le dimensioni delle navi di carico.js
+  # (A 100, B 20, C 10, D 10) vanno nei dati statici della pagina, come farebbe la vista: il giro dopo le disegna
+  if [ "$zoom" -ge 15 ]; then
+    js "(() => { for (const m of markers.keys()) meta.set(m, { ...meta.get(m), dim: [100, 20, 10, 10] }); return true; })()" >/dev/null
+  fi
   [ "$(js "document.getElementById('smooth').checked")" = "$on" ] || js "(document.getElementById('smooth').click(), true)" >/dev/null
   [ "$(js "anim.enabled")" = "$on" ] || fail "$name: interruttore del movimento non a $on"
   local load res
   load=$(js "(async () => { const t = []; for (let i = 0; i < 5; i++) { await tick(); t.push(Math.round(anim.stats.loadMs * 100) / 100); } return t; })()")
+  if [ "$zoom" -ge 15 ]; then
+    echo "  · sagome a zoom $zoom: $(js "[...markers.values()].filter(m => m.marker._spec?.shape === 'hull').length + ' di ' + markers.size" | tr -d '"')"
+  fi
   "${AB[@]}" wait 3500 >/dev/null
   res=$(js "$MEASURE")
   node -e 'const [n, on, load, r] = process.argv.slice(1); console.log(JSON.stringify({ scenario: n, anim: on === "true", loadMs: JSON.parse(load), ...JSON.parse(r) }));' \

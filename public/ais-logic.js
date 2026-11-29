@@ -67,15 +67,71 @@
   // base × lengthScale; da 12 × 1,25 in più; senza direzione (heading null) punto della stessa grandezza. hollow = classe
   // B. hit: raggio dell'area toccabile attorno a (cx, cy) (px dal punto dell'antenna): la punta della freccia (2 r), mai
   // sotto il doppio della base (la base per i punti da lontano, come il cerchio di prima). Mai eccezioni.
-  function symbolSpec({ zoom, length, cls, heading: h, selected = false, base } = {}) {
+  // Punto 15: con le dimensioni (dims, [A, B, C, D] o cleanDims), una direzione e hullWanted la sagoma: poly (hullPolygon,
+  // px dall'antenna), (cx, cy) centro dello scafo in px, hit metà della lunghezza, dashed se la direzione viene dalla
+  // rotta (fromCog). mPerPx: metri per pixel (se manca, da lat e zoom).
+  function symbolSpec({ zoom, length, cls, heading: h, selected = false, base, dims, lat, mPerPx, fromCog = false } = {}) {
     const b = typeof base === 'number' && base > 0 ? base : selected ? 8 : 4;
     const z = typeof zoom === 'number' && Number.isFinite(zoom) ? zoom : 0, hollow = cls === 'B';
     const out = (shape, r, hit) => ({ shape, r: Math.round(r * 1000) / 1000, hollow, hit: Math.round(hit * 1000) / 1000, dashed: false, cx: 0, cy: 0 });
     if (z <= 5 && !selected) return out('dot', 0.6 * b, b);
     const r = b * lengthScale(length) * (z >= 12 ? 1.25 : 1);
     if (h == null || !Number.isFinite(h)) return out('dot', r, Math.max(r, z <= 5 ? b : 2 * b));
+    const k = dimsOf(dims), mpp = mPerPx > 0 ? mPerPx : finite(lat) ? metersPerPixel(lat, z) : 0;
+    if (k && mpp > 0 && hullWanted({ zoom: z, length: k.length, lengthPx: k.length / mpp })) {
+      const c = shipToEN((k.a - k.b) / 2, (k.d - k.c) / 2, h);
+      return { ...out('hull', r, Math.max(k.length / mpp / 2, 2 * b)), hit: Math.max(k.length / mpp / 2, 2 * b),
+        dashed: !!fromCog, cx: c.east / mpp, cy: -c.north / mpp, poly: hullPolygon(k, h, mpp) };
+    }
     return out('arrow', r, Math.max(2 * r, 2 * b));
   }
+  // Punto 64: dimensioni A-D (distanze dell'antenna da prua, poppa, sinistra e dritta, in m) ripulite →
+  // { length, width, a, b, c, d, antennaKnown, widthEstimated } o null (non interi o fuori dai campi AIS: A e B 0-511,
+  // C e D 0-63; A + B = 0). A o B a zero: antenna non nota per lungo, lunghezza divisa a metà (idem C e D per largo);
+  // senza larghezza, o con lunghezza / larghezza sotto 3,5 su una nave oltre 40 m (valore sospetto), larghezza stimata =
+  // lunghezza / 7 al centro. antennaKnown: A + B > 0, C + D > 0 e non A = B con C = D (antenna «al centro», di solito
+  // perché non indicata).
+  function cleanDims(dim) {
+    if (!Array.isArray(dim) || dim.length !== 4) return null;
+    let [a, b, c, d] = dim;
+    const ok = (x, max) => Number.isInteger(x) && x >= 0 && x <= max;
+    if (!ok(a, 511) || !ok(b, 511) || !ok(c, 63) || !ok(d, 63) || a + b <= 0) return null;
+    const length = a + b, antennaKnown = c + d > 0 && !(a === b && c === d);
+    if (a === 0 || b === 0) a = b = length / 2;
+    let width = c + d, widthEstimated = false;
+    if (c === 0 || d === 0) c = d = width / 2;
+    if (width === 0 || (length > 40 && length / width < 3.5)) { width = length / 7; c = d = width / 2; widthEstimated = true; }
+    return { length, width, a, b, c, d, antennaKnown, widthEstimated };
+  }
+  const dimsOf = dim => (Array.isArray(dim) ? cleanDims(dim) : dim && typeof dim === 'object' && dim.length > 0 ? dim : null);
+  // spostamento in m (forward verso prua, starboard verso dritta) ruotato sulla prua h → { east, north }
+  const shipToEN = (f, s, h) => { const r = h * RAD; return { east: f * Math.sin(r) + s * Math.cos(r), north: f * Math.cos(r) - s * Math.sin(r) }; };
+  // Centro dello scafo dalla posizione dell'antenna pos = { lat, lon }: (A − B) / 2 verso prua e (D − C) / 2 verso dritta,
+  // ruotati sulla prua heading (gradi). dim: [A, B, C, D] o cleanDims. Senza antennaKnown o direzione resta pos.
+  function hullCenter(pos, dim, heading) {
+    const k = dimsOf(dim);
+    if (!pos || !k || !k.antennaKnown || !finite(heading) || !finite(pos.lat) || !finite(pos.lon)) return pos;
+    const { east, north } = shipToEN((k.a - k.b) / 2, (k.d - k.c) / 2, heading);
+    return { lat: pos.lat + north / R_EARTH / RAD, lon: normLon(pos.lon + east / (R_EARTH * Math.cos(pos.lat * RAD)) / RAD) };
+  }
+  // Punto 15: sagoma (come OpenCPN) in px attorno all'antenna, per lo schermo (y verso il basso): punta a prua (A, sulla
+  // chiglia), spalle a A − 0,2 L sulle due murate (−C a sinistra, +D a dritta), poppa a −B; ruotata sulla prua.
+  function hullPolygon(dims, headingDeg, mPerPx) {
+    const k = dimsOf(dims);
+    if (!k || !finite(headingDeg) || !(mPerPx > 0)) return [];
+    const L = k.length, keel = (k.d - k.c) / 2, sh = k.a - 0.2 * L;
+    return [[k.a, keel], [sh, k.d], [-k.b, k.d], [-k.b, -k.c], [sh, -k.c]].map(([f, s]) => {
+      const { east, north } = shipToEN(f, s, headingDeg);
+      return { x: east / mPerPx, y: -north / mPerPx };
+    });
+  }
+  // Tabella del punto 64: sagoma da zoom 13 per le navi oltre 100 m, da 14 oltre 60 m, da 15 tutte; sempre almeno 20 px
+  const HULL_MIN_PX = 20;
+  function hullWanted({ zoom, length, lengthPx } = {}) {
+    if (!(lengthPx >= HULL_MIN_PX) || !finite(zoom)) return false;
+    return zoom >= 15 || (zoom >= 14 && length > 60) || (zoom >= 13 && length > 100);
+  }
+
   // Punto 14: accostata dal ROT AIS (-127..127, segno = lato): °/min = segno × (|ROT| / 4,733)². -128 (n.d.), valori non
   // interi o fuori intervallo → null; ±127 (oltre 5° in 30 s senza indicatore di accostata) → null: si sa il lato, non quanto
   const validRot = r => Number.isInteger(r) && r >= -127 && r <= 127;
@@ -1130,7 +1186,7 @@
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
-    TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath,
+    TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, hullCenter, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,
