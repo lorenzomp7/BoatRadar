@@ -31,7 +31,8 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
 - Ogni parametro di `/api/locations` si legge solo in `locationsParams()`; nella chiave della cache entrano,
   normalizzati, quelli della vista (`bbox` arrotondato e `limit`) e, solo se un filtro è attivo, `&` + `filterKey(filter)`;
   non `include`. Senza filtro la chiave resta `bbox=…&limit=…`.
-- Filtri (punto 9): `types` e `status` (chiavi di `TYPES` e `NAV_GROUPS` separate da virgola, anche ripetuti), `minSog`,
+- Filtri (punto 9): `types` e `status` (chiavi di `TYPES` e `NAV_GROUPS` separate da virgola, anche ripetuti; punto 18: nove
+  tipi, `service` = alias di `tug,authority`, la chiave canonica usa sempre le chiavi nuove), `minSog`,
   `maxSog` (nodi, 0-102,2), `seen` (minuti dall'ultima posizione, fino a 1440), `moving` (`1` = «non ferma», cioè
   `!isStill`: comprende anche le navi con velocità non disponibile; `0` ferme = `isStill`), `hazard` (punto 46: `1` = solo
   tipi con categoria di carico pericoloso o inquinante, `hazardCategory`; altri valori = nessun vincolo; in coda alla

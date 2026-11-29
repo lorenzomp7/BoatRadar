@@ -84,6 +84,9 @@
   #legend .ltype:hover { background:#1f2c3b; }
   #legend .ltype[aria-pressed="false"] { color:var(--muted); text-decoration:line-through; }
   #legend .ltype[aria-pressed="false"] .dot { background:transparent; }
+  /* punto 18: navi di quel tipo nella vista, a destra del nome (cifre della stessa larghezza: la colonna non balla) */
+  #legend .lcount { margin-left:auto; padding-left:10px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #legend .tnote { color:var(--muted); font-size:11px; margin:4px 0 2px; max-width:250px; line-height:1.35; }
   #legend .ltype:focus-visible, #legend select:focus-visible, #legend input:focus-visible, #legend #f-reset:focus-visible {
     outline:2px solid #7cc4ff; outline-offset:1px; }
   /* punti 13, 42: interruttore del movimento fluido, separato dai simboli come i filtri */
@@ -256,6 +259,8 @@
   <summary id="legend-sum">Legenda e filtri<span id="filter-count"></span></summary>
   <!-- punto 9: un pulsante per tipo di nave (aria-pressed), creati dallo script -->
   <div id="legend-types" role="group" aria-label="Tipi di nave mostrati"></div>
+  <!-- punto 18: il tipo AIS dichiarato non distingue portacontainer, rinfusiere o gasiere -->
+  <p class="tnote">Con il solo AIS una portacontainer o una nave gasiera è «Cargo» o «Petroliera»: il tipo dichiarato non dice di più.</p>
   <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-8L4.4,6L0,3.6L-4.4,6Z"/></svg>freccia = in moto</div>
   <!-- come symbol() di ais-logic.js: freccia corta quando la prua è nota e la nave non è in moto, cioè ferma
        (fino a 0,5 kn) o con la velocità non nota; «ferma» nel tooltip invece solo con la velocità nota (stopped) -->
@@ -540,8 +545,24 @@ const hiddenByFilter = (mmsi, p, now = clock.now()) => mmsi !== selected
 const viewQuery = () => `bbox=${viewBox()}${filter ? '&' + filterKey(filter) : ''}`;
 
 const kn = n => String(n).replace('.', ',') + ' kn';
+// punto 18: nove tipi (TYPES); accanto al nome quante navi di quel tipo ci sono nella vista (syncLegendCounts)
 $('legend-types').innerHTML = TYPES.map(t => `<button type="button" class="ltype" id="lt-${t.key}" data-type="${t.key}" aria-pressed="true">`
-  + `<span class="dot" style="--c:${t.color}" aria-hidden="true"></span>${esc(t.label)}</button>`).join('');
+  + `<span class="dot" style="--c:${t.color}" aria-hidden="true"></span>${esc(t.label)}`
+  + `<span class="lcount"><span id="lc-${t.key}"></span><span class="sr-only"> in vista</span></span></button>`).join('');
+// Conteggio per tipo delle navi in mappa dentro la vista (non allargata), solo a legenda aperta: a fine giro, su moveend,
+// a ogni cambio di filtro e quando la legenda si apre. Le navi nascoste dai filtri non sono in mappa: il loro tipo dice 0.
+function syncLegendCounts() {
+  if (!$('legend').open) return;
+  const b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
+  const n = Object.fromEntries(TYPES.map(t => [t.key, 0]));
+  for (const [mmsi, m] of markers) {
+    const ll = m.marker.getLatLng();
+    if (inViewBox(box, ll.lat, ll.lng)) n[typeOf(meta.get(mmsi)?.shipType).key]++;
+  }
+  for (const t of TYPES) { const c = $('lc-' + t.key); if (c) c.textContent = String(n[t.key]); }
+}
+$('legend').addEventListener('toggle', syncLegendCounts);
+map.on('moveend', syncLegendCounts);
 $('f-min').innerHTML = SOG_FROM.map(v => `<option value="${v}">${v ? kn(v) : 'qualsiasi'}</option>`).join('');
 $('f-max').innerHTML = '<option value="">nessun massimo</option>' + SOG_TO.map(v => `<option value="${v}">${kn(v)}</option>`).join('');
 $('f-seen').innerHTML = '<option value="">sempre</option>'
@@ -583,6 +604,7 @@ function setFilter(f, none = {}) {
   if (STATUS_HEAD.test(st)) $('status').textContent = st.replace(STATUS_HEAD, `${markers.size} in mappa${filtersNote()}`);
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco senza le navi appena tolte (e senza la nota del totale del filtro di prima)
+  syncLegendCounts();   // punto 18
   scheduleTick();
 }
 
@@ -1132,6 +1154,7 @@ async function loadLocations() {
     }
     else m.marker.setStyle({ ...markerStyle(m.props, mmsi === selected, now), fillColor: typeOf(meta.get(mmsi)?.shipType).color });
   }
+  syncLegendCounts();   // punto 18: navi per tipo nella vista, a legenda aperta
   anim.stats.loadMs = perfNow() - loadT0;
   anim.stats.loads++;
   perfMark('boatradar:load-end');

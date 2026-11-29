@@ -77,7 +77,7 @@ test('pagina: clic su «Cargo» nella legenda → localStorage aggiornato, marke
   page.get('select(247000001)');   // cargo selezionato: resta in mappa anche spento
   const before = views(page).length;
   clickType(page, 'cargo');
-  assert.equal(page.local.get(KEY), 'types=tanker,passenger,fishing,pleasure,service,other');
+  assert.equal(page.local.get(KEY), 'types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other');
   assert.equal(page.el('lt-cargo').attributes['aria-pressed'], 'false');
   assert.equal(has(page, 230000001), false, 'cargo del Baltico tolto subito');
   assert.equal(has(page, 247000001), true, 'la nave selezionata resta');
@@ -85,7 +85,7 @@ test('pagina: clic su «Cargo» nella legenda → localStorage aggiornato, marke
   assert.match(page.status(), /^4 in mappa · filtri attivi · agg\./, 'riga di stato aggiornata subito, senza aspettare il giro');
   // giro dopo il debounce: la vista porta il filtro, la nave selezionata (include=) resta
   await until(() => views(page).length > before, 'nuova richiesta della vista');
-  assert.match(views(page).at(-1).url, /&types=tanker,passenger,fishing,pleasure,service,other$/);
+  assert.match(views(page).at(-1).url, /&types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other$/);
   await sleep(30);
   assert.equal(has(page, 247000001), true, 'selezionata ancora in mappa dopo il giro');
   assert.equal(has(page, 230000001), false);
@@ -101,7 +101,7 @@ test('pagina: nessun tipo acceso → nessuna richiesta della vista né del Balti
   const page = startPage({ routes });
   await until(() => page.markers().size === 5, 'cinque navi');
   page.get('select(247000002); document.getElementById("panel").style.display = "block"');
-  for (const t of ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'service', 'other']) clickType(page, t);
+  for (const t of ['cargo', 'tanker', 'passenger', 'highspeed', 'fishing', 'pleasure', 'tug', 'authority', 'other']) clickType(page, t);
   assert.equal(page.local.get(KEY), 'types=');
   assert.equal(page.el('filter-count').textContent, ' · 1 attivo');
   assert.deepEqual([...page.markers().keys()], [247000002], 'resta solo la selezionata');

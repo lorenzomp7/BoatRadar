@@ -15,8 +15,9 @@ test('typeOf: categorie dai codici AIS', () => {
   assert.equal(AL.typeOf(30).key, 'fishing');
   assert.equal(AL.typeOf(36).key, 'pleasure');
   assert.equal(AL.typeOf(37).key, 'pleasure');
-  assert.equal(AL.typeOf(31).key, 'service');
-  assert.equal(AL.typeOf(55).key, 'service');
+  assert.equal(AL.typeOf(31).key, 'tug');          // punto 18: servizio diviso in tug e authority
+  assert.equal(AL.typeOf(55).key, 'authority');
+  assert.equal(AL.typeOf(45).key, 'highspeed');
   assert.equal(AL.typeOf(undefined).key, 'other');
   assert.equal(AL.typeOf(null).key, 'other');
   assert.equal(AL.typeOf(99).key, 'other');

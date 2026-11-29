@@ -7,16 +7,23 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  // Categorie per colore e legenda (codici AIS del tipo di nave); l'ultima prende tutto il resto
+  // Categorie per colore e legenda (codici AIS del tipo di nave); l'ultima prende tutto il resto.
+  // Punto 18: nove categorie (la vecchia «service» divisa in tug e authority, più le unità veloci), nell'ordine della
+  // legenda. Colori ricavati dalla palette di Okabe-Ito, schiariti per la mappa scura: almeno 3:1 sul fondo senza tile e
+  // sulla mappa invertita, coppie distinte in OKLab anche con protanopia e deuteranopia simulate (test/simboli-logica.test.js).
   const TYPES = [
-    { key:'cargo',     label:'Cargo',            color:'#5ad17c', test:t => t >= 70 && t <= 79 },
-    { key:'tanker',    label:'Petroliera',       color:'#ff6b5e', test:t => t >= 80 && t <= 89 },
-    { key:'passenger', label:'Passeggeri',       color:'#4da3ff', test:t => t >= 60 && t <= 69 },
-    { key:'fishing',   label:'Pesca',            color:'#ff9f43', test:t => t === 30 },
-    { key:'pleasure',  label:'Diporto / vela',   color:'#d77bff', test:t => t === 36 || t === 37 },
-    { key:'service',   label:'Servizio / rimorchio', color:'#ffc83d', test:t => (t >= 31 && t <= 35) || (t >= 50 && t <= 59) },
-    { key:'other',     label:'Altro / sconosciuto',  color:'#9aa7b6', test:() => true },
+    { key:'cargo',     label:'Cargo',            color:'#33e39a', test:t => t >= 70 && t <= 79 },
+    { key:'tanker',    label:'Petroliera',       color:'#ff5a1f', test:t => t >= 80 && t <= 89 },
+    { key:'passenger', label:'Passeggeri',       color:'#4a88ff', test:t => t >= 60 && t <= 69 },
+    { key:'highspeed', label:'Unità veloce / aliscafo', color:'#8fdcff', test:t => (t >= 40 && t <= 49) || (t >= 20 && t <= 29) },
+    { key:'fishing',   label:'Pesca',            color:'#f5b01a', test:t => t === 30 },
+    { key:'pleasure',  label:'Diporto / vela',   color:'#d98fd0', test:t => t === 36 || t === 37 },
+    { key:'tug',       label:'Rimorchio, pilota e servizi', color:'#f2f03a', test:t => [31, 32, 33, 34, 50, 52, 53, 54, 56, 57].includes(t) },
+    { key:'authority', label:'Soccorso, autorità e militari', color:'#ffffff', test:t => [35, 51, 55, 58, 59].includes(t) },
+    { key:'other',     label:'Altro / sconosciuto',  color:'#868b93', test:() => true },
   ];
+  // Chiavi di prima del punto 18 ancora accettate nei filtri (pagine vecchie, filtri salvati, link): solo per i tipi
+  const TYPE_ALIASES = Object.freeze({ service: Object.freeze(['tug', 'authority']) });
   const typeOf = t => TYPES.find(x => x.test(t ?? -1));
 
   // Nome preciso del tipo di nave (codici AIS)
@@ -401,9 +408,11 @@
     const n = Number(s);
     return Number.isFinite(n) ? n : null;
   }
-  // Chiavi valide fra quelle separate da virgola, nell'ordine di list e senza doppioni; nessuna o tutte = null
-  function keysOf(x, list) {
+  // Chiavi valide fra quelle separate da virgola, nell'ordine di list e senza doppioni; nessuna o tutte = null.
+  // aliases: chiavi vecchie → chiavi nuove (punto 18, solo per i tipi: service = tug + authority)
+  function keysOf(x, list, aliases = null) {
     const asked = new Set(paramText(x).split(',').map(k => k.trim()));
+    if (aliases) for (const k of [...asked]) if (Object.hasOwn(aliases, k)) for (const a of aliases[k]) asked.add(a);
     const keys = list.map(t => t.key).filter(k => asked.has(k));
     return keys.length && keys.length < list.length ? keys : null;
   }
@@ -424,7 +433,7 @@
     if (minSog !== null && maxSog !== null && minSog > maxSog) minSog = maxSog = null;
     const seenN = decimal(q.seen), seenR = seenN === null ? null : roundTo(seenN, 100);
     const mv = paramText(q.moving);
-    const f = { types: keysOf(q.types, TYPES), status: keysOf(q.status, NAV_GROUPS), minSog, maxSog,
+    const f = { types: keysOf(q.types, TYPES, TYPE_ALIASES), status: keysOf(q.status, NAV_GROUPS), minSog, maxSog,
       seen: seenR > 0 && seenR <= 1440 ? seenR : null, moving: mv === '1' ? true : mv === '0' ? false : null,
       hazard: paramText(q.hazard) === '1' ? true : null };
     return Object.values(f).some(v => v !== null) ? f : null;
@@ -1066,6 +1075,7 @@
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
+    TYPE_ALIASES,
     NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,

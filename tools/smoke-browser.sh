@@ -684,7 +684,7 @@ check() {
   # filtri (punto 9): clic veri su «Cargo» nella legenda; LAGUNA PRIMA (247123450, tipo 70) della fixture sparisce e
   # torna, il filtro resta in localStorage anche ricaricando. Solo con il server locale (navi e tipi noti).
   if [ -z "${SMOKE_URL:-}" ]; then
-    local FKEY="'boatradar:filtri'" NOCARGO="'types=tanker,passenger,fishing,pleasure,service,other'"
+    local FKEY="'boatradar:filtri'" NOCARGO="'types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other'"
     # centro di un elemento portato in vista (dentro la legenda che scorre), poi chi c'è davvero in quel punto
     local center_of="(sel => { const b = document.querySelector(sel); b.scrollIntoView({ block: 'nearest' });
       const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })"

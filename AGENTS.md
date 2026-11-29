@@ -218,6 +218,16 @@ Lavora su `main_claude` salvo indicazione diversa.
   cambiando la vista nell'indirizzo; senza avviso scegliendo un'altra nave, chiudendo la scheda, aprendo i registri; lo
   zoom lo lascia acceso. Nel link come `segui=1`. Test in `test/link-logica.test.js` e `test/pagina-segui.test.js`
   (proiezione che segue `page.map.pans`; `stop()` e `panBy([0, 0])` della mappa finta mandano `moveend` come Leaflet).
+- Simboli della mappa (lotto A). Punto 18: `TYPES` con nove categorie nell'ordine della legenda (cargo 70-79, tanker
+  80-89, passenger 60-69, highspeed «Unità veloce / aliscafo» 20-29 e 40-49, fishing 30, pleasure 36-37, tug «Rimorchio,
+  pilota e servizi» 31-34, 50, 52-54, 56, 57, authority «Soccorso, autorità e militari» 35, 51, 55, 58, 59, other il resto;
+  tabella in `test/fixtures/tipi-nave.json`); la vecchia chiave `service` resta come alias di `tug` + `authority`
+  (`TYPE_ALIASES`, solo per `types` in `keysOf`): pagine vecchie e filtri salvati continuano a funzionare e `filterKey`
+  scrive sempre le chiavi nuove. Colori da Okabe-Ito schiariti per la mappa scura, controllati da
+  `test/simboli-logica.test.js` (≥ 3:1 sul fondo e sulla mappa invertita, distanze OKLab normali e con protanopia e
+  deuteranopia simulate). Legenda: un pulsante per tipo con il numero delle navi in mappa nella vista (`syncLegendCounts`,
+  solo a legenda aperta: fine giro, `moveend`, `setFilter`, apertura) e la nota sul tipo dichiarato. Test della pagina in
+  `test/pagina-simboli.test.js`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`

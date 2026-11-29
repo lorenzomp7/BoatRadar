@@ -1,0 +1,102 @@
+// Lotto A (punti 18, 16, 14, 15 + 64): simboli della mappa, funzioni pure di public/ais-logic.js.
+// Punto 18: nove categorie di tipo (chiavi nuove, alias «service» per i filtri salvati e le pagine vecchie) e palette
+// controllata per contrasto e daltonismo. Esegui con: npm test
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const AL = require('../public/ais-logic');
+const { tipi: TIPI } = require('./fixtures/tipi-nave.json');
+
+const KEYS = ['cargo', 'tanker', 'passenger', 'highspeed', 'fishing', 'pleasure', 'tug', 'authority', 'other'];
+
+test('punto 18: TYPES con nove categorie nell\'ordine della legenda, etichette e colori', () => {
+  assert.deepEqual(AL.TYPES.map(t => t.key), KEYS);
+  const label = Object.fromEntries(AL.TYPES.map(t => [t.key, t.label]));
+  assert.equal(label.highspeed, 'Unità veloce / aliscafo');
+  assert.equal(label.tug, 'Rimorchio, pilota e servizi');
+  assert.equal(label.authority, 'Soccorso, autorità e militari');
+  for (const t of AL.TYPES) assert.match(t.color, /^#[0-9a-f]{6}$/i, t.key);
+  assert.equal(new Set(AL.TYPES.map(t => t.color)).size, AL.TYPES.length, 'un colore per categoria');
+});
+
+test('punto 18: typeOf per ogni codice 0-99 come test/fixtures/tipi-nave.json; mancante, null e fuori = other', () => {
+  for (const { code, typeOf } of TIPI) assert.equal(AL.typeOf(code).key, typeOf, `codice ${code}`);
+  // le chiavi della fixture seguono la decisione 1 del piano (scritte a mano qui, non dal codice)
+  const want = t => (t >= 70 && t <= 79 ? 'cargo' : t >= 80 && t <= 89 ? 'tanker' : t >= 60 && t <= 69 ? 'passenger'
+    : (t >= 40 && t <= 49) || (t >= 20 && t <= 29) ? 'highspeed' : t === 30 ? 'fishing' : t === 36 || t === 37 ? 'pleasure'
+    : [31, 32, 33, 34, 50, 52, 53, 54, 56, 57].includes(t) ? 'tug' : [35, 51, 55, 58, 59].includes(t) ? 'authority' : 'other');
+  for (const { code, typeOf } of TIPI) assert.equal(typeOf, want(code), `fixture, codice ${code}`);
+  for (const t of [undefined, null, -1, 100, 255, 30.5]) assert.equal(AL.typeOf(t).key, 'other', String(t));
+});
+
+test('punto 18: alias service = tug + authority nei filtri; filterKey scrive sempre le chiavi nuove', () => {
+  assert.deepEqual(AL.TYPE_ALIASES, { service: ['tug', 'authority'] });
+  assert.deepEqual(AL.parseFilter({ types: 'service' }).types, ['tug', 'authority']);
+  assert.equal(AL.filterKey(AL.parseFilter({ types: 'service,cargo' })), 'types=cargo,tug,authority');
+  assert.equal(AL.filterKey(AL.parseFilter({ types: 'tug,service' })), 'types=tug,authority', 'senza doppioni');
+  // le chiavi con sole categorie di prima non cambiano
+  assert.equal(AL.filterKey(AL.parseFilter({ types: 'cargo,tanker' })), 'types=cargo,tanker');
+  // tutte le categorie, anche con l'alias al posto di tug e authority, = nessun filtro
+  assert.equal(AL.parseFilter({ types: KEYS.join(',') }), null);
+  assert.equal(AL.parseFilter({ types: 'cargo,tanker,passenger,highspeed,fishing,pleasure,service,other' }), null);
+  // l'alias vale solo per i tipi: status=service non è uno stato
+  assert.equal(AL.parseFilter({ status: 'service' }), null);
+  // la pagina vecchia mandava le sette chiavi di prima (con service): resta un filtro, highspeed esclusa
+  assert.deepEqual(AL.parseFilter({ types: 'cargo,tanker,passenger,fishing,pleasure,service,other' }).types,
+    ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'tug', 'authority', 'other']);
+  // passesFilter con le chiavi nuove
+  const f = AL.parseFilter({ types: 'service' }), p = { sog: 3, navStat: 0, ts: 0 };
+  assert.equal(AL.passesFilter(p, { shipType: 31 }, f, 0), true);
+  assert.equal(AL.passesFilter(p, { shipType: 51 }, f, 0), true);
+  assert.equal(AL.passesFilter(p, { shipType: 45 }, f, 0), false);
+});
+
+// Palette (decisione 2): ricavata da Okabe-Ito. Ogni colore almeno 3:1 sul fondo senza tile (#0b1118) e sulla mappa
+// invertita (stesse formule di test/pagina-vm.test.js), e le coppie distinte in OKLab a vista normale e con protanopia e
+// deuteranopia simulate (matrici di Viénot, Brettel e Mollon 1999 in RGB lineare). Soglie: normale ≥ 0,15, simulate
+// ≥ 0,09 (la palette di prima con sette categorie: 0,10, 0,056, 0,040).
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const lin = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const lum = c => { const l = c.map(lin); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; };
+const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+const clamp = v => Math.max(0, Math.min(1, v));
+function tileFilter(c) {
+  c = c.map(v => 1 - v);
+  const m = [[-0.574, 1.43, 0.144], [0.426, 0.43, 0.144], [0.426, 1.43, -0.856]];
+  c = m.map(r => clamp(r[0] * c[0] + r[1] * c[1] + r[2] * c[2]));
+  return c.map(v => clamp((clamp(v * 0.9) - 0.5) * 0.9 + 0.5));
+}
+const mul = (m, v) => m.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+const VIENOT = {
+  protanopia: [[0.11238, 0.88762, 0], [0.11238, 0.88762, 0], [0.00401, -0.00401, 1]],
+  deuteranopia: [[0.29275, 0.70725, 0], [0.29275, 0.70725, 0], [-0.02234, 0.02234, 1]],
+};
+function oklab(linear) {
+  const lms = mul([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566],
+    [0.0883024619, 0.2817188376, 0.6299787005]], linear).map(Math.cbrt);
+  return mul([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099],
+    [0.0259040371, 0.7827717662, -0.8086757660]], lms);
+}
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+test('punto 18: palette, ogni colore almeno 3:1 sul fondo scuro e sulla mappa invertita', () => {
+  const backgrounds = { 'senza tile': rgb('#0b1118'), terra: tileFilter(rgb('#f2efe9')), mare: tileFilter(rgb('#aad3df')),
+    bosco: tileFilter(rgb('#add19e')), residenziale: tileFilter(rgb('#e0dfdf')) };
+  for (const t of AL.TYPES) for (const [name, bg] of Object.entries(backgrounds)) {
+    const r = ratio(rgb(t.color), bg);
+    assert.ok(r >= 3, `${t.key} ${t.color} su ${name}: ${r.toFixed(2)}:1`);
+  }
+});
+
+test('punto 18: palette distinta in OKLab a vista normale e con protanopia e deuteranopia simulate', () => {
+  const MIN = { normale: 0.15, protanopia: 0.09, deuteranopia: 0.09 };
+  for (const [vision, min] of Object.entries(MIN)) {
+    const seen = AL.TYPES.map(t => {
+      const l = rgb(t.color).map(lin);
+      return oklab(VIENOT[vision] ? mul(VIENOT[vision], l).map(clamp) : l);
+    });
+    for (let i = 0; i < seen.length; i++) for (let j = i + 1; j < seen.length; j++) {
+      const d = dist(seen[i], seen[j]);
+      assert.ok(d >= min, `${vision}: ${AL.TYPES[i].key}-${AL.TYPES[j].key} ${d.toFixed(3)} < ${min}`);
+    }
+  }
+});
