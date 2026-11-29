@@ -236,7 +236,9 @@ test('pagina: VM giù due volte, Render si prova subito → «Provo il server di
     if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
     if (url.startsWith(VM.url)) return { status: 503 };
     if (url.startsWith(RENDER.url + '/status')) return { delay: 300, body: () => ({ hasKey: true, connected: true, vessels: 2, serverTime: now() }) };
-    if (url.startsWith(RENDER.url + '/locations?')) return { delay: 300, body: () => ({ type: 'FeatureCollection', total: 2, features: CARGO }) };
+    // ora vera (manualTime: null): posizioni di adesso, non di T0, che dopo 30 min sarebbero scadute
+    if (url.startsWith(RENDER.url + '/locations?')) return { delay: 300, body: () => ({ type: 'FeatureCollection', total: 2,
+      features: CARGO.map(f => ({ ...f, properties: { ...f.properties, timestampExternal: now() - 1000 } })) }) };
   };
   const page = startPage({ config: { BOATRADAR_APIS: [VM, RENDER] }, routes, manualTime: null });
   const vmViews = () => page.requests.filter(r => r.url.startsWith(VM.url + '/locations?bbox='));
