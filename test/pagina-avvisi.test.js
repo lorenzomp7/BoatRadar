@@ -18,7 +18,7 @@ const ship = (mmsi, lat, lon, props) => ({ type: 'Feature', mmsi, geometry: { ty
 // down: prefissi dei server che rispondono 503 (es. la VM giù)
 function makeRoutes(state, { down = [] } = {}) {
   const feats = now => Object.entries(state.sog).map(([mmsi, sog], i) => ship(Number(mmsi), 44.1 + (i % 80) * 0.01, 11.1 + Math.floor(i / 80) * 0.01,
-    { name: state.names?.[mmsi] || 'NAVE ' + mmsi, shipType: 70, sog, cog: 90, navStat: 0, timestampExternal: now() - 500 }));
+    { name: state.names?.[mmsi] || 'NAVE ' + mmsi, shipType: 70, sog, cog: 90, navStat: 0, timestampExternal: state.ts ? state.ts(now) : now() - 500 }));
   return (url, now) => {
     if (url.endsWith('/vessels')) return { body: [] };
     if (url.includes('digitraffic')) return { body: { type: 'FeatureCollection', features: [] } };
@@ -207,6 +207,35 @@ test('regola «navi in quest\'area»: con 250 navi in vista rifiutata (motivo co
   small.dispatch('al-save', 'click');
   const r = JSON.parse(small.local.get(RULES)).rules[0];
   assert.deepEqual([r.scope, r.box, r.fkey, r.types, r.ports], ['area', [10, 43, 12, 45], 'types=cargo', ['departure'], ['GENOVA']]);
+  // revisione 5: una vista più larga di quella caricata → «Aspetta il caricamento»; con «Solo le mie navi» rifiutata
+  small.setBounds({ w: 0, s: 30, e: 30, n: 60 });
+  small.get('openAlerts("area")');
+  small.el('al-t-departure').checked = true;
+  small.dispatch('al-save', 'click');
+  assert.equal(small.el('alerts-error').textContent, 'Aspetta il caricamento dell\'area e riprova.');
+  assert.equal(JSON.parse(small.local.get(RULES)).rules.length, 1);
+  small.get('closeAlerts()');
+  small.get('setFavOnly(true)');
+  small.get('openAlerts("area")');
+  small.el('al-t-departure').checked = true;
+  small.dispatch('al-save', 'click');
+  assert.match(small.el('alerts-error').textContent, /Solo le mie navi/);
+  small.get('closeAlerts()');
+});
+
+test('revisione 5: regola d\'area con più di 200 navi caricate → «sospesa: N navi > 200» in «Avvisi attivi»', async () => {
+  const state = { sog: manyShips(3) };
+  const rule = { id: 'r1', scope: 'area', box: [10, 43, 12, 45], fkey: '', types: ['departure'] };
+  const page = startPage({ routes: makeRoutes(state), local: { [RULES]: rulesOf(rule) } });
+  await until(() => page.markers().size === 3, 'tre navi');
+  page.get('openAlerts("favs")');
+  assert.doesNotMatch(page.el('alerts-rules').innerHTML, /sospesa/);
+  page.get('closeAlerts()');
+  state.sog = manyShips(250);
+  await round(page);
+  await until(() => page.markers().size === 250, '250 navi');
+  page.get('openAlerts("favs")');
+  assert.match(page.el('alerts-rules').innerHTML, /sospesa: 250 navi &gt; 200/);
 });
 
 test('regola d\'area valutata sulle navi in mappa del riquadro (con lo stesso filtro): una parte → avviso', async () => {
@@ -274,4 +303,94 @@ test('dialog: tipi del punto 48 con le soglie e i porti nella regola; senza sogl
   page.dispatch('al-save', 'click');
   assert.equal(page.el('alerts-error').textContent, 'Scegli la velocità oltre la quale avvisare.');
   assert.match(page.el('alerts-rules').innerHTML, /Tutte le mie navi: cambia pescaggio, cambia stato, cambia ETA, posizione, ricompare dopo 12 h \(porti: ITGOA, Genova\)/);
+});
+
+// --- Revisione del lotto B -----------------------------------------------------------------------------------------------
+test('revisione 1: ricomparsa solo se la pagina osservava da prima dell\'ultimo report (pagina aperta dopo un silenzio: niente)', async () => {
+  const state = { sog: { [A]: 10 }, names: { [A]: 'LAGUNA PRIMA' }, ts: now => now() - 3 * 3600e3 };
+  const rule = { id: 'r1', scope: 'favs', types: ['reappear'], silentH: 1 };
+  const page = startPage({ routes: makeRoutes(state), local: { [FAV]: favsOf(A), [RULES]: rulesOf(rule) } });
+  await until(() => page.get('alertState.size') === 1, 'primo report osservato');
+  state.ts = now => now() - 500;
+  await round(page);
+  assert.doesNotMatch(page.el('toast').innerHTML, /ricomparsa/, 'la pagina non osservava durante le 3 h');
+  // la stessa sequenza con la pagina che osservava da prima (watch.from 4 h fa): ricomparsa
+  const state2 = { sog: { [A]: 10 }, names: { [A]: 'LAGUNA PRIMA' }, ts: now => now() - 3 * 3600e3 };
+  const watched = startPage({ routes: makeRoutes(state2), local: { [FAV]: favsOf(A), [RULES]: rulesOf(rule) } });
+  await until(() => watched.get('alertState.size') === 1, 'primo report osservato');
+  watched.get('watch.get("r1").from -= 4 * 3600e3');
+  state2.ts = now => now() - 500;
+  await round(watched);
+  assert.match(watched.el('toast').innerHTML, /LAGUNA PRIMA è ricomparsa dopo [23] h senza segnale/);   // 3 h meno i ms fra i due giri
+});
+
+test('revisione 1: osservazione interrotta oltre 2 min (OBSERVE_GAP_MS) → riparte da adesso', async () => {
+  const page = startPage({ routes: makeRoutes({ sog: { [A]: 10 } }), local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'r1', scope: 'favs', types: ['position'] }) } });
+  await until(() => page.get('watch.has("r1")'), 'osservata');
+  assert.equal(page.get('OBSERVE_GAP_MS'), 120000);
+  const from = page.get('watch.get("r1").from');
+  await round(page);
+  assert.equal(page.get('watch.get("r1").from'), from, 'giri ravvicinati: stessa osservazione');
+  page.get('watch.get("r1").last -= 3 * 60000');
+  await round(page);
+  assert.ok(page.get('watch.get("r1").from') > from, 'buco di 3 min: osservazione nuova');
+});
+
+test('revisione 3: emoji cambiata (frecce → change): le radio non si riscrivono e il focus resta', async () => {
+  const page = startPage({ routes: makeRoutes({ sog: { [A]: 0 } }), local: { [FAV]: favsOf(A) } });
+  await until(() => page.markers().size === 1, 'nave');
+  page.get(`select(${A})`);
+  const gen = page.el('fav-emoji').gen, radio = { name: 'fav-emoji', value: '⛵', focus() {} };
+  page.document.activeElement = radio;
+  page.fireEl('fav-emoji', 'change', { target: radio });
+  assert.equal(page.get(`favs.get(${A}).emoji`), '⛵');
+  assert.equal(page.el('fav-emoji').gen, gen, 'innerHTML non riscritto');
+  assert.equal(page.document.activeElement, radio);
+  page.get(`select(${A})`);
+  assert.ok(page.el('fav-emoji').gen > gen, 'scegliendo di nuovo la nave sì (fresh)');
+});
+
+test('revisione 6: «Nome e simbolo» chiuso scegliendo una preferita, aperto con ✎ (aria-expanded) o subito dopo ☆', async () => {
+  const page = startPage({ routes: makeRoutes({ sog: { [A]: 0, [B]: 0 } }), local: { [FAV]: favsOf(A) } });
+  await until(() => page.markers().size === 2, 'navi');
+  page.get(`select(${A})`);
+  assert.equal(page.el('fav-edit-btn').hidden, false);
+  assert.equal(page.el('fav-edit').hidden, true);
+  assert.equal(page.el('fav-edit-btn').attributes['aria-expanded'], 'false');
+  page.dispatch('fav-edit-btn', 'click');
+  assert.equal(page.el('fav-edit').hidden, false);
+  assert.equal(page.el('fav-edit-btn').attributes['aria-expanded'], 'true');
+  page.get(`select(${B})`);
+  assert.equal(page.el('fav-edit-btn').hidden, true, 'non è tra le mie navi');
+  page.dispatch('fav', 'click');
+  assert.equal(page.el('fav-edit').hidden, false, 'appena aggiunta: aperto');
+  page.get(`select(${B})`);
+  assert.equal(page.el('fav-edit').hidden, true);
+});
+
+test('revisione 9 e 12: stato vecchio di 26 h potato a ogni giro; alertTick niente con sole regole d\'area', async () => {
+  const notification = { permission: 'granted', log: [] };
+  const page = startPage({ routes: makeRoutes({ sog: { [A]: 0 } }), notification,
+    local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'a1', scope: 'area', box: [10, 43, 12, 45], fkey: '', types: ['arrival'] }) } });
+  await until(() => page.markers().size === 1, 'nave');
+  page.get('alertState.set("vecchia:1", { ts: clock.now() - 27 * 3600e3 }); alertState.set("nulla:2", null)');
+  await round(page);
+  assert.equal(page.get('alertState.has("vecchia:1") || alertState.has("nulla:2")'), false);
+  page.setHidden(true);
+  const n = page.requests.length;
+  await page.get('alertTick()');
+  assert.equal(page.requests.length, n);
+});
+
+test('revisione 13: un avviso aperto con «Annulla» non si sostituisce: gli avvisi aspettano in coda', async () => {
+  const state = { sog: { [A]: 0 }, names: { [A]: 'LAGUNA PRIMA' } };
+  const page = startPage({ routes: makeRoutes(state), local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'r1', scope: 'favs', types: ['departure'] }) } });
+  await until(() => page.markers().size === 1, 'nave');
+  page.get('toast(\'Recenti cancellati. <button type="button" class="tbtn" id="recent-undo" data-undo="recent">Annulla</button>\')');
+  state.sog[A] = 10;
+  await round(page);
+  assert.match(page.el('toast').innerHTML, /recent-undo/, 'l\'avviso con «Annulla» resta');
+  assert.equal(page.get('alertToastQueue.length'), 1);
+  page.get('hideToast()');
+  await until(() => /LAGUNA PRIMA è partita/.test(page.el('toast').innerHTML), 'avviso in coda mostrato dopo');
 });

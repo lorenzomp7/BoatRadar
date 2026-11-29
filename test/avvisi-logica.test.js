@@ -60,14 +60,35 @@ test('ferma a 1,2 kn ma ormeggiata (o all\'ancora) → ferma; 1,2 kn in navigazi
   assert.deepEqual(tooFast.types, [], 'oltre 1,5 kn anche ormeggiata è in moto');
 });
 
-test('deriva di 250 m dal punto di sosta (ancora ferma) → departure; 150 m no', () => {
-  const near = run([{ dt: 0, sog: 0, navStat: 1 }, { dt: 30 * S, sog: 0.3, navStat: 1, lat: 45.4312 + 150 * M }]);
+test('deriva di 250 m dal punto di sosta (ormeggiata, ferma) confermata da due report → departure; 150 m o un report solo no', () => {
+  const near = run([{ dt: 0, sog: 0, navStat: 5 }, { dt: 30 * S, sog: 0.3, navStat: 5, lat: 45.4312 + 150 * M }, { dt: 60 * S, sog: 0.3, navStat: 5, lat: 45.4312 + 150 * M }]);
   assert.deepEqual(near.types, []);
-  const far = run([{ dt: 0, sog: 0, navStat: 1 }, { dt: 30 * S, sog: 0.3, navStat: 1, lat: 45.4312 + 250 * M }]);
+  const once = run([{ dt: 0, sog: 0, navStat: 5 }, { dt: 30 * S, sog: 0.3, navStat: 5, lat: 45.4312 + 250 * M }, { dt: 60 * S, sog: 0.3, navStat: 5 }]);
+  assert.deepEqual(once.types, [], 'un solo report lontano (salto del GPS): niente');
+  const far = run([{ dt: 0, sog: 0, navStat: 5 }, { dt: 30 * S, sog: 0.3, navStat: 5, lat: 45.4312 + 250 * M }, { dt: 60 * S, sog: 0.3, navStat: 5, lat: 45.4312 + 251 * M }]);
   assert.deepEqual(far.types, ['departure']);
-  // e da lì una sosta nuova: arrivata di nuovo dopo 1 min (se fuori dai 10 min di silenzio non conta: tipo diverso)
-  const again = run([{ dt: 60 * S, sog: 0, navStat: 1, lat: 45.4312 + 250 * M }, { dt: 100 * S, sog: 0, navStat: 1, lat: 45.4312 + 250 * M }], ALL, far.st);
+  // e da lì una sosta nuova: arrivata di nuovo dopo 1 min
+  const again = run([{ dt: 90 * S, sog: 0, navStat: 5, lat: 45.4312 + 250 * M }, { dt: 125 * S, sog: 0, navStat: 5, lat: 45.4312 + 250 * M }], ALL, far.st);
   assert.deepEqual(again.types, ['arrival']);
+});
+
+test('nave grande all\'ancora che ruota su un cerchio di 250 m per 1 h → nessun avviso; all\'ancora oltre 600 m (due report) → partita', () => {
+  const R = 250, c = { lat: 45.4312, lon: 12.3355 }, kLon = 1 / (111195 * Math.cos(c.lat * Math.PI / 180));
+  const reports = Array.from({ length: 121 }, (_, i) => {
+    const a = (i / 120) * 2 * Math.PI;
+    return { dt: i * 30 * S, sog: 0.2, navStat: 1, lat: c.lat + R * Math.cos(a) * M, lon: c.lon + R * Math.sin(a) * kLon };
+  });
+  assert.deepEqual(run(reports).types, []);
+  const moved = run([{ dt: 0, sog: 0, navStat: 1 }, { dt: 30 * S, sog: 0.2, navStat: 1, lat: 45.4312 + 650 * M }, { dt: 60 * S, sog: 0.2, navStat: 1, lat: 45.4312 + 660 * M }]);
+  assert.deepEqual(moved.types, ['departure']);
+});
+
+test('id dell\'avviso con l\'ora del report: due schede (giri a ore diverse) danno lo stesso id', () => {
+  const st = run([{ dt: 0, sog: 0 }]).st;
+  const r = { mmsi: MMSI, ts: T0 + 30 * S, lat: 45.4312, lon: 12.3355, navStat: 0, sog: 9 };
+  const a = AL.alertStep(st, r, ALL, T0 + 40 * S).events[0], b = AL.alertStep(st, r, ALL, T0 + 52 * S).events[0];
+  assert.equal(a.id, `${MMSI}:departure:${T0 + 30 * S}`);
+  assert.equal(a.id, b.id);
 });
 
 test('velocità che oscilla fra 0,3 e 0,8 kn ogni 20 s per 20 min → al più un avviso', () => {
@@ -213,14 +234,20 @@ test('ETA: spostata di 20 min nessun avviso, di 2 h sì', () => {
   assert.deepEqual(run([{ dt: 0, sog: 10, eta: null }, { dt: 20 * S, sog: 10, eta: eta(2, 8, 0) }], { types: ['eta'] }).types, [], 'la prima ETA senza avviso');
 });
 
-test('posizione ricevuta: al più una ogni 30 min (la prima inizializza)', () => {
+test('posizione ricevuta: al più una ogni 30 min (la prima inizializza); dopo un buco dell\'osservazione si riparte da adesso', () => {
   const reports = Array.from({ length: 50 }, (_, i) => ({ dt: i * 2 * MIN, sog: 10 }));   // 98 min
-  const r = run(reports, { types: ['position'] });
+  const r = run(reports, { types: ['position'], watchFrom: T0 });
   assert.deepEqual(r.events.map(e => (e.ts - T0) / MIN), [30, 60, 90]);
+  // la pagina ha smesso di osservare fra 10 e 50 min (watchFrom = 50 min): niente a 50, la prossima a 80
+  const a = run(reports.slice(0, 6), { types: ['position'], watchFrom: T0 });
+  const b = run(reports.slice(25), { types: ['position'], watchFrom: T0 + 50 * MIN }, a.st);
+  assert.deepEqual(b.events.map(e => (e.ts - T0) / MIN), [80]);
 });
 
-test('ricomparsa: silenzio di 7 h con soglia 6 → reappear (con le ore); 5 h no', () => {
-  const r = run([{ dt: 0, sog: 10 }, { dt: 7 * H, sog: 10 }], { types: ['reappear'], silentH: 6 });
+test('ricomparsa: silenzio di 7 h con soglia 6 → reappear (con le ore); 5 h no; mai se la pagina non osservava di continuo', () => {
+  const r = run([{ dt: 0, sog: 10 }, { dt: 7 * H, sog: 10 }], { types: ['reappear'], silentH: 6, watchFrom: T0 - MIN });
+  // PC in sospensione 7 h (o area non caricata): l'osservazione riparte adesso, dopo l'ultimo report → niente
+  assert.deepEqual(run([{ dt: 0, sog: 10 }, { dt: 7 * H, sog: 10 }], { types: ['reappear'], silentH: 6, watchFrom: T0 + 7 * H }).types, []);
   assert.deepEqual(r.types, ['reappear']);
   assert.equal(r.events[0].hours, 7);
   assert.deepEqual(run([{ dt: 0, sog: 10 }, { dt: 5 * H, sog: 10 }], { types: ['reappear'], silentH: 6 }).types, []);
@@ -295,9 +322,13 @@ test('storico: pushHistory senza doppioni per id, dal più recente, al più 500 
   const old = AL.pushHistory([ev(0, 31 * 24 * H), ev(1, 2 * H)], ev(2, 3 * H), { now });
   assert.deepEqual(old.map(e => e.ts), [now - 2 * H, now - 3 * H], 'oltre 30 giorni tagliato');
   const raw = JSON.stringify({ v: 1, events: [...list.slice(0, 3), { id: '<x>', mmsi: 1, type: 'arrival', ts: now }, { id: 'a:b', mmsi: 'x' }, null] });
-  assert.deepEqual(AL.parseHistory(raw).map(e => e.id), list.slice(0, 3).map(e => e.id));
+  assert.deepEqual(AL.parseHistory(raw, { now }).map(e => e.id), list.slice(0, 3).map(e => e.id));
   for (const r of [null, '', 'x', '[]', '{"v":2,"events":[]}', 42]) assert.deepEqual(AL.parseHistory(r), [], String(r));
-  assert.ok(!AL.parseHistory(JSON.stringify({ v: 1, events: [{ ...ev(0), text: '<b>x</b>\u0000' }] }))[0].text.includes('\u0000'), 'testo ripulito');
+  // in lettura anche i 30 giorni (dall'ora now passata dalla pagina)
+  assert.deepEqual(AL.parseHistory(JSON.stringify({ v: 1, events: [ev(0, 31 * 24 * H), ev(1, H)] }), { now }).map(e => e.ts), [now - H]);
+  assert.equal(AL.dotThousands(1240), '1.240');
+  assert.equal(AL.dotThousands(1000000), '1.000.000');
+  assert.ok(!AL.parseHistory(JSON.stringify({ v: 1, events: [{ ...ev(0), text: '<b>x</b>\u0000' }] }), { now })[0].text.includes('\u0000'), 'testo ripulito');
 });
 
 test('historyGroups: per giorno (fuso del browser: Oggi, Ieri, «27 nov») e per nave, con il riassunto GENOVA → LIVORNO', () => {

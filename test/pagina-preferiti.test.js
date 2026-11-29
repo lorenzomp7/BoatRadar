@@ -197,6 +197,8 @@ test('schede dell\'elenco: «In quest\'area» e «Le mie navi (N)» con role="ta
 test('alias: «Nome personale» salvato (a change), titolo e tooltip con l\'alias, nome vero nel sottotitolo; <script> resta testo', async () => {
   const page = await ready({ local: { [FAV]: stored(247000001) } });
   page.get('select(247000001)');
+  assert.equal(page.el('fav-edit').hidden, true, '«Nome e simbolo» chiuso');
+  page.dispatch('fav-edit-btn', 'click');
   assert.equal(page.el('fav-edit').hidden, false);
   page.el('fav-alias').value = '<script>alert(1)</script>';
   page.dispatch('fav-alias', 'change');

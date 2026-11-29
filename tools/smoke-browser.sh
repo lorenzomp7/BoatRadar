@@ -502,6 +502,27 @@ favs_check() {
          fail "$name: preferite: titolo «$(js "document.querySelector('#panel-head h2')?.textContent")», distintivo $(js "markers.get($fav).marker.options.badge")"; }
   "${AB[@]}" screenshot "$OUT/$name-preferite.png" >/dev/null
   ok "$name: nome «Prova» con tasti veri ed emoji ⛵ con un clic vero ($CLICK_WHY) → titolo «⛵ Prova», distintivo ⛵ sul marker"
+  # revisione del lotto B, 6: riaperta, la scheda di una preferita ha «Nome e simbolo» chiuso (☆, 🔔 e ✎ solo icone su
+  # telefono, in una riga con «Segui» e «Condividi») e (come nel passo 2 bis) il
+  # prossimo porto in vista senza scorrere, anche su telefono con la scheda a metà, misurato a scheda ferma
+  "${AB[@]}" press Escape >/dev/null
+  js "(select($fav), window.__panelStill = { top: null, same: 0 }, true)" >/dev/null
+  "${AB[@]}" wait --fn "(() => { const p = document.getElementById('panel'), s = window.__panelStill;
+    const top = Math.round(p.getBoundingClientRect().top * 10) / 10, busy = (p.getAnimations?.() || []).some(a => a.playState === 'running');
+    s.same = !busy && top === s.top ? s.same + 1 : 0; s.top = top; return s.same >= 2
+      && document.getElementById('content').textContent.includes('Viaggio (dichiarato dalla nave'); })()" >/dev/null \
+    || fail "$name: preferite: la scheda riaperta non si ferma o non ha il gruppo «Viaggio»"
+  local favcard
+  favcard=$(js "(() => { const rows = [...document.querySelectorAll('#facts tr')], row = rows.find(r => r.cells[0]?.textContent === 'Prossimo porto');
+    if (!document.getElementById('fav-edit').hidden) return '«Nome e simbolo» aperto';
+    for (let e = document.getElementById('facts'); e; e = e.parentElement) if (e.scrollTop) return 'scheda già scorsa';
+    const r = row.getBoundingClientRect(), pr = document.getElementById('panel').getBoundingClientRect();
+    const hdr = document.querySelector('header')?.getBoundingClientRect().bottom || 0;
+    if (r.top < Math.max(pr.top, hdr) || r.bottom > Math.min(pr.bottom, innerHeight)) return 'Prossimo porto fuori vista (riga ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ')';
+    return 'ok ' + row.cells[1].textContent; })()" | tr -d '"')
+  "${AB[@]}" screenshot "$OUT/$name-preferita-scheda.png" >/dev/null
+  case "$favcard" in ok*) ;; *) fail "$name: preferite: $favcard (screenshot $OUT/$name-preferita-scheda.png)" ;; esac
+  ok "$name: scheda di una preferita riaperta: «Nome e simbolo» chiuso, prossimo porto ${favcard#ok } in vista senza scorrere"
   # scheda «Le mie navi» nell'elenco: telefono pannello a metà, computer «Elenco»
   "${AB[@]}" press Escape >/dev/null
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display === 'none'" >/dev/null || fail "$name: preferite: Esc non chiude la scheda"

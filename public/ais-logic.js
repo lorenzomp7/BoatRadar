@@ -1379,20 +1379,24 @@
   // → { st, events }. Ferma = velocità nota fino a stillKn, o fino a stillDeclaredKn se dichiara ancora (1) o ormeggio
   // (5); velocità non nota = né ferma né in moto. La sosta inizia al secondo report fermo di fila ed è annunciata
   // (arrival) arriveMs dopo il primo; finisce (departure, solo se era annunciata) con un report in moto o con una
-  // deriva oltre driftM dal punto di sosta. Dopo un avviso settleMs di silenzio per quel tipo: un valore che oscilla non
+  // deriva oltre driftM dal punto di sosta (anchorDriftM se dichiara l'ancora: una nave grande ruota attorno all'ancora
+  // anche di qualche centinaio di metri), confermata da due report di fila. Dopo un avviso settleMs di silenzio per quel tipo: un valore che oscilla non
   // dà avvisi, e gli avvisi soppressi aggiornano lo stato in silenzio (come i tipi spenti nella regola). Il primo report
   // e la prima destinazione inizializzano senza avviso; i report con un orario non più nuovo dell'ultimo non contano per
   // la posizione (la destinazione sì: arriva dai dati statici); destinazioni che non indicano un luogo (placeLike)
-  // ignorate. Evento: { id: 'mmsi:tipo:now', mmsi, type, ts: now, … } (dest, from, to).
+  // ignorate. Evento: { id: 'mmsi:tipo:t', mmsi, type, ts: now, … } (dest, from, to) con t = l'ora del report, non del giro:
+  // due schede aperte danno lo stesso id e lo storico ne tiene uno.
   // Punto 48, tipi in più (r anche con draught in m ed eta { month, day, hour, minute }; rule con speedKn, silentH, ports):
   // pescaggio cambiato di almeno draughtM dal valore di riferimento (il primo, poi quello di ogni cambio), stato di
   // navigazione cambiato di gruppo (NAV_GROUPS) e confermato dal secondo report, ETA (etaTime) spostata di almeno etaMs dal
   // riferimento, posizione ricevuta (al più una ogni positionMs, la prima inizializza), ricomparsa dopo silentH ore senza
-  // report (SILENT_HOURS), velocità oltre speedKn (anche al primo report, è una condizione e non un cambio, salvo con
+  // report (SILENT_HOURS; posizione ricevuta e ricomparsa solo se la pagina osservava di continuo da prima dell'ultimo
+  // report: rule.watchFrom = inizio dell'osservazione continua di quella regola, scritto dalla pagina; un PC in
+  // sospensione o un'area non caricata non sono silenzio della nave: si riparte senza avviso), velocità oltre speedKn (anche al primo report, è una condizione e non un cambio, salvo con
   // rule.quiet: la pagina lo mette alle regole rilette dopo un riavvio, che ripartono in silenzio; si riarma sotto
   // speedKn − speedHystKn). Con ports (nomi o LOCODE scritti dall'utente) gli avvisi valgono solo se la destinazione
   // dichiarata (per il cambio di destinazione quella di prima o la nuova) è uno dei porti (portMatch): niente banca dati.
-  const ALERT = Object.freeze({ stillKn: 0.5, stillDeclaredKn: 1.5, arriveMs: MIN_MS, driftM: 200, settleMs: 10 * MIN_MS,
+  const ALERT = Object.freeze({ stillKn: 0.5, stillDeclaredKn: 1.5, arriveMs: MIN_MS, driftM: 200, anchorDriftM: 600, settleMs: 10 * MIN_MS,
     maxRules: 20, draughtM: 0.2, etaMs: 30 * MIN_MS, positionMs: 30 * MIN_MS, speedHystKn: 1, maxShips: 200,
     historyMax: 500, historyMs: 30 * 24 * HOUR_MS });
   const ALERT_TYPES = Object.freeze(['departure', 'arrival', 'destination', 'draught', 'status', 'eta', 'position', 'reappear', 'speed']);
@@ -1419,11 +1423,13 @@
     const on = new Set(Array.isArray(rule?.types) ? rule.types : []), events = [];
     const ports = Array.isArray(rule?.ports) ? rule.ports : [];
     const s = st ? { ...st, last: { ...st.last } } : { ts: null, dest: null, last: {} };
+    const t = toMs(r.ts), repTs = finite(t) ? t : finite(s.ts) ? s.ts : now;   // ora del report: l'id dell'avviso
+    const watchFrom = finite(rule?.watchFrom) ? rule.watchFrom : -Infinity;
     const emit = (type, extra) => {
       if (!on.has(type) || (finite(s.last[type]) && now - s.last[type] < ALERT.settleMs)) return;
       if (ports.length && !(type === 'destination' ? portMatch(extra.from, ports) || portMatch(extra.to, ports) : portMatch(s.dest, ports))) return;
       s.last[type] = now;
-      events.push({ id: `${r.mmsi}:${type}:${now}`, mmsi: r.mmsi, type, ts: now, ...extra });
+      events.push({ id: `${r.mmsi}:${type}:${repTs}`, mmsi: r.mmsi, type, ts: now, ...extra });
     };
     const d = cleanText(r.destination);
     if (placeLike(d)) {
@@ -1440,7 +1446,6 @@
       if (s.eta == null) s.eta = eta;
       else if (Math.abs(eta - s.eta) >= ALERT.etaMs) { const from = s.eta; s.eta = eta; emit('eta', { from, to: eta }); }
     }
-    const t = toMs(r.ts);
     if (finite(t) && !(s.ts != null && t <= s.ts)) {
       const first = s.ts == null, still = reportStill(r), pos = finite(r.lat) && finite(r.lon) ? { lat: r.lat, lon: r.lon } : null;
       const prevTs = s.ts, group = navGroup(r.navStat);
@@ -1450,19 +1455,24 @@
         if (group === s.group) s.pendGroup = null;
         else if (s.pendGroup === group) { const from = s.group; s.group = group; s.pendGroup = null; emit('status', { from, to: group }); }
         else s.pendGroup = group;
+        if (s.posAt < watchFrom) s.posAt = now;   // la pagina non osservava: si riparte da adesso
         if (!(now - s.posAt < ALERT.positionMs)) { s.posAt = now; emit('position', {}); }
-        if (SILENT_HOURS.includes(rule?.silentH) && t - prevTs >= rule.silentH * HOUR_MS) emit('reappear', { hours: Math.floor((t - prevTs) / HOUR_MS) });
+        if (SILENT_HOURS.includes(rule?.silentH) && prevTs >= watchFrom && t - prevTs >= rule.silentH * HOUR_MS)
+          emit('reappear', { hours: Math.floor((t - prevTs) / HOUR_MS) });
       }
       if (validSpeedKn(rule?.speedKn) && validSog(r.sog)) {
         if (r.sog > rule.speedKn && !s.over) { s.over = true; if (!(first && rule.quiet)) emit('speed', { sog: r.sog, limit: rule.speedKn }); }
         else if (r.sog < rule.speedKn - ALERT.speedHystKn) s.over = false;
       }
-      const reset = () => { s.stopped = s.arrived = false; s.stillN = 0; s.stillAt = null; s.stillPos = null; };
+      const reset = () => { s.stopped = s.arrived = false; s.stillN = 0; s.stillAt = null; s.stillPos = null; s.driftN = 0; };
       if (first) {
         reset();
         if (still) Object.assign(s, { stopped: true, arrived: true, stillN: 1, stillAt: t, stillPos: pos });
       } else if (still === true) {
-        if (s.stillN > 0 && pos && s.stillPos && metersBetween(s.stillPos, pos) > ALERT.driftM) {   // deriva: la sosta finisce
+        const far = s.stillN > 0 && pos && s.stillPos && metersBetween(s.stillPos, pos) > (r.navStat === 1 ? ALERT.anchorDriftM : ALERT.driftM);
+        s.driftN = far ? (s.driftN || 0) + 1 : 0;
+        if (s.driftN === 1) return { st: s, events };   // deriva da confermare con il report dopo
+        if (s.driftN >= 2) {   // deriva confermata: la sosta finisce, una nuova comincia qui
           if (s.arrived) emit('departure', { dest: s.dest });
           reset();
         }
@@ -1535,9 +1545,10 @@
     'no-target': 'Scegli per quali navi vale l\'avviso.', 'bad-speed': 'Scegli la velocità oltre la quale avvisare.',
     'bad-silent': 'Scegli dopo quante ore di silenzio avvisare.',
     'too-broad': 'Regola troppo ampia: N navi. Avvicina la mappa o usa i filtri.' });
-  const thousands = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  // numero con il punto delle migliaia («1.240»), anche per la pagina (nome del lotto B: niente conflitti con il lotto C)
+  const dotThousands = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   function validateRule(rule, { count = 0 } = {}) {
-    const no = reason => ({ ok: false, reason, text: reason === 'too-broad' ? ALERT_REASONS[reason].replace('N', thousands(count)) : ALERT_REASONS[reason] });
+    const no = reason => ({ ok: false, reason, text: reason === 'too-broad' ? ALERT_REASONS[reason].replace('N', dotThousands(count)) : ALERT_REASONS[reason] });
     if (!rule || !SCOPES.includes(rule.scope) || (rule.scope === 'ship' && !validMmsiNum(rule.mmsi)) || (rule.scope === 'area' && !validBox(rule.box))) return no('no-target');
     const types = Array.isArray(rule.types) ? rule.types.filter(t => ALERT_TYPES.includes(t)) : [];
     if (!types.length) return no('no-types');
@@ -1572,7 +1583,7 @@
       const d = typeof raw === 'string' ? JSON.parse(raw) : null;
       if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.events)) return [];
       const list = d.events.map(histItem).filter(Boolean);
-      return pushHistory(list, null, { maxAgeMs: Infinity, ...opts });
+      return pushHistory(list, null, opts);   // anche in lettura al più historyMax e historyMs dall'ora now
     } catch { return []; }
   }
   // Storico per la pagina: giorni (fuso del browser) dal più recente con label «Oggi», «Ieri», «27 nov» (o «27 nov 2025»
@@ -1746,7 +1757,7 @@
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
     FAV_MAX, FAV_ALIAS_MAX, FAV_EMOJI, FAV_EMOJI_NAMES, parseFavs, setFav, removeFav, favLabel, favLine,
     ALERT, ALERT_TYPES, placeLike, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule,
-    SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups,
+    SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan };
 });
