@@ -137,3 +137,34 @@ test('needsNewView: antimeridiano e mondo intero', () => {
   assert.equal(AL.needsNewView({ ...base, asked: world, view: box(500, -80, 700, 80) }), false);
   assert.equal(AL.needsNewView({ ...base, asked, view: box(0, -5, 361, 5) }), true, 'vista più larga del giro');
 });
+
+// --- Fase C2 (punti 21, 66): aggiornamenti incrementali nella pagina ---------------------------------------------------
+const W = (extra = {}) => ({ server: '/api', query: 'bbox=1,2,3,4&fmt=2', format: 2, boot: 'b-1', time: T, sampled: false,
+  fullAt: T, store: new Map(), ...extra });
+const ask = { server: '/api', query: 'bbox=1,2,3,4&fmt=2', now: T + 15000 };
+
+test('deltaQuery: since = time della risposta precedente, boot; solo con stesso server, stessa vista, fmt=2, senza campione', () => {
+  assert.equal(AL.deltaQuery(W(), ask), `&since=${T}&boot=b-1`);
+  assert.equal(AL.deltaQuery(W({ boot: 'a b' }), ask), `&since=${T}&boot=a%20b`);
+  assert.equal(AL.deltaQuery(null, ask), '', 'nessuna risposta prima');
+  assert.equal(AL.deltaQuery(W({ server: '/altro' }), ask), '', 'cambio di server');
+  assert.equal(AL.deltaQuery(W({ query: 'bbox=0,2,3,4&fmt=2' }), ask), '', 'riquadro, filtro o dim diversi');
+  assert.equal(AL.deltaQuery(W({ format: 1 }), ask), '', 'server vecchio (GeoJSON)');
+  assert.equal(AL.deltaQuery(W({ sampled: true }), ask), '', 'campione');
+  assert.equal(AL.deltaQuery(W({ time: null }), ask), '');
+  assert.equal(AL.deltaQuery(W({ boot: null }), ask), '');
+  assert.equal(AL.deltaQuery(W({ fullAt: T - 3600000 + 15000 }), ask), '', 'ultima completa di un\'ora fa');
+  assert.equal(AL.deltaQuery(W({ fullAt: T - 3600000 + 15001 }), ask), `&since=${T}&boot=b-1`);
+  assert.equal(AL.deltaQuery(W(), {}), '');
+});
+
+test('applyLocations: completa sostituisce, delta toglie removed e scrive le righe', () => {
+  const f = (m, lon) => feat(m, lon, 0, { timestampExternal: T });
+  const store = new Map([[1, f(1, 1)], [2, f(2, 2)], [3, f(3, 3)]]);
+  const out = AL.applyLocations(store, { full: false, removed: [2], features: [f(3, 33), f(4, 4)] });
+  assert.equal(out, store);
+  assert.deepEqual([...store.keys()].sort(), [1, 3, 4]);
+  assert.deepEqual(store.get(3).geometry.coordinates, [33, 0]);
+  AL.applyLocations(store, { full: true, removed: [], features: [f(9, 9)] });
+  assert.deepEqual([...store.keys()], [9]);
+});

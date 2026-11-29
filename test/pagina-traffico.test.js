@@ -81,7 +81,8 @@ test('punto 56: spostamento dentro il riquadro chiesto → nessuna richiesta; fu
   assert.equal(views(page).length, 1, 'dentro: nessuna richiesta');
   assert.equal(page.get('viewStats.skipped'), 1);
   await page.tick();
-  assert.equal(views(page).at(-1).url, first, 'giro periodico: stesso riquadro (stessa voce della cache)');
+  assert.equal(views(page).at(-1).url.split('&since=')[0], first, 'giro periodico: stesso riquadro (stessa voce della cache)');
+  assert.match(views(page).at(-1).url, /&fmt=2&since=\d+&boot=b$/, 'e dalla fase C2 solo i cambi');
   page.setBounds({ w: 11, s: 43.5, e: 12.5, n: 44.5 });
   move(page);
   await until(() => views(page).length === 3, 'fuori: una richiesta');

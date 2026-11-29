@@ -7,6 +7,9 @@
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2]
 //
+// --delta (lotto C, punti 21 e 66): dopo le viste prende la risposta completa fmt=2 di porto, regione (Europa, senza
+// campione) e mondo, sposta il 5 % delle navi (un nuovo PositionReport ciascuna) e misura N richieste since= della stessa
+// vista: KB gzip del delta contro la completa, righe e rimozioni, ms mediana e p95 (il mondo è un campione: completa).
 // --formato 2 (lotto C, punto 21) chiede le viste nel formato compatto (fmt=2) invece del GeoJSON: stesse colonne della
 // tabella, così le due righe si confrontano (soglia: mondo gzip ≤ 70 % del GeoJSON, docs/prestazioni.md).
 // --filtro aggiunge una terza misura: la vista mondo con quei parametri di filtro (punto 9), solo stampata e nel JSON
@@ -35,15 +38,16 @@ const PORTS = [
 ];
 const PORT_BBOX = '3.5,51.7,4.6,52.2';                 // vista porto: Rotterdam
 const WORLD_BBOX = '-180,-90,180,90';                  // vista mondo, come la pagina a zoom basso
+const REGION_BBOX = '-10,30,40,60';                    // Europa (Rotterdam, Genova, Pireo): grande ma senza campione
 // 71 e 84: cargo e petroliera con carico pericoloso (categorie X e OS, punto 46), per --filtro "hazard=1"
 const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
-  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1 };
+  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
-    if (k === 'snapshot') { o.snapshot = true; continue; }   // senza valore
+    if (k === 'snapshot' || k === 'delta') { o[k] = true; continue; }   // senza valore
     o[k] = ['navi', 'richieste', 'formato'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
@@ -132,6 +136,28 @@ async function searchTimes(port, text, n) {
   return { risultati: list.length, kbGzip: round(gz / 1024), msMediana: round(percentile(times, 0.5)), msP95: round(percentile(times, 0.95)) };
 }
 
+// Lotto C: delta (since=) di una vista dopo lo spostamento del 5 % delle navi. before: risposte complete fmt=2 prese prima
+// dello spostamento ({ nome: { bbox, body } }); dopo lo spostamento: n richieste since=time&boot=boot per vista e una
+// completa (gzip) per il confronto.
+async function deltaTimes(port, before, n) {
+  const out = {};
+  for (const [name, { bbox, body }] of Object.entries(before)) {
+    const url = `/api/locations?bbox=${bbox}&fmt=2&since=${body.time}&boot=${body.boot}`;
+    const times = [];
+    let gz = 0, d = null;
+    for (let i = 0; i < n; i++) {
+      const r = await request(port, url, true);
+      times.push(r.ms); gz = r.body.length;
+      if (!d) d = JSON.parse(require('node:zlib').gunzipSync(r.body).toString('utf8'));
+    }
+    const fullGz = (await request(port, `/api/locations?bbox=${bbox}&fmt=2`, true)).body.length;
+    out[name] = { delta: d.full === false, righe: d.rows.length, tolte: (d.removed || []).length, totale: d.total,
+      kbGzip: round(gz / 1024, 2), kbGzipCompleta: round(fullGz / 1024), percento: round(gz / fullGz * 100),
+      msMediana: round(percentile(times, 0.5), 2), msP95: round(percentile(times, 0.95), 2) };
+  }
+  return out;
+}
+
 // Blocco massimo del ciclo degli eventi durante fn (ms, risoluzione 10 ms) e durata di fn
 async function measureBlocking(fn) {
   global.gc?.();   // con --expose-gc la raccolta dei rifiuti delle misure precedenti non cade dentro questa
@@ -210,6 +236,26 @@ async function main(argv) {
   };
   if (o.filtro) res.mondoFiltrata = { filtro: o.filtro, ...await view(port, `${WORLD_BBOX}&${o.filtro}`, o.richieste, o.formato) };
   if (o.cerca) res.ricerca = { testo: o.cerca, ...await searchTimes(port, o.cerca, o.richieste) };
+  if (o.delta) {
+    const before = {};
+    for (const [name, bbox] of [['porto', PORT_BBOX], ['regione', REGION_BBOX], ['mondo', WORLD_BBOX]]) {
+      before[name] = { bbox, body: JSON.parse((await request(port, `/api/locations?bbox=${bbox}&fmt=2`, false)).body.toString('utf8')) };
+    }
+    await new Promise(r => setTimeout(r, 5));
+    // 5 % delle navi (una ogni 20) si sposta di 0,001° di longitudine (circa 100 m: posizione accettata)
+    const moved = list.filter((_, i) => i % 20 === 0);
+    const start = JSON.parse((await request(port, '/api/status', false)).body).messages;
+    for (const sh of moved) {
+      const m = JSON.parse(JSON.stringify(sh.position));
+      m.Message.PositionReport.Longitude = Math.min(180, m.Message.PositionReport.Longitude + 0.001);
+      ws.send(JSON.stringify(m));
+    }
+    for (;;) {
+      if (JSON.parse((await request(port, '/api/status', false)).body).messages >= start + moved.length) break;
+      await new Promise(r => setTimeout(r, 20));
+    }
+    res.delta = { spostate: moved.length, ...await deltaTimes(port, before, o.richieste) };
+  }
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
   }
@@ -227,6 +273,14 @@ async function main(argv) {
     `${f.msMediana} ms mediana, ${f.msP95} ms p95`);
   const c = res.ricerca;
   if (c) console.log(`Ricerca «${c.testo}»: ${c.risultati} risultati, ${c.kbGzip} KB gzip, ${c.msMediana} ms mediana, ${c.msP95} ms p95`);
+  if (res.delta) {
+    console.log(`Delta dopo lo spostamento di ${res.delta.spostate} navi (5 %):`);
+    for (const name of ['porto', 'regione', 'mondo']) {
+      const x = res.delta[name];
+      console.log(`  ${name}: ${x.delta ? `delta ${x.righe} righe e ${x.tolte} tolte su ${x.totale}` : `completa (campione, ${x.totale} navi)`}, `
+        + `${x.kbGzip} KB gzip contro ${x.kbGzipCompleta} della completa (${x.percento} %), ${x.msMediana} ms mediana, ${x.msP95} ms p95`);
+    }
+  }
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);

@@ -51,8 +51,9 @@
 #      dopo, ritorno al primo: niente «server di riserva» e sessionStorage aggiornato, a desktop e telefono.
 #   7. (solo con il server locale, lotto C, punti 21, 66, 56) traffico: la vista si chiede con fmt=2 e /api/status solo al
 #      primo giro (lo stato arriva con la vista); uno spostamento di 30 px da script non fa nessuna richiesta
-#      /locations?bbox in 1 s; due cambi di vista ravvicinati (zoom −1 e −2) ne fanno una; peso trasferito (transferSize)
-#      dell'ultima vista stampato, a desktop e telefono. Negli script degli orologi spostati (4 e 6) anche X-Server-Time di /api/locations è spostato.
+#      /locations?bbox in 1 s; due cambi di vista ravvicinati (zoom −1 e −2) ne fanno una; il secondo di due tick() chiede un
+#      aggiornamento incrementale (since=, boot=); peso trasferito (transferSize) della vista completa e del delta
+#      stampato, a desktop e telefono. Negli script degli orologi spostati (4 e 6) anche X-Server-Time di /api/locations è spostato.
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -1124,9 +1125,15 @@ JS
     done
     [ "$got" = 1 ] || fail "traffico $1: due cambi di vista ravvicinati hanno fatto $got richieste /locations?bbox (attesa 1)"
     ok "traffico $1: due cambi di vista ravvicinati, una sola richiesta"
-    sizes=$(js "(() => { const e = performance.getEntriesByType('resource').filter(x => x.name.includes('/locations?bbox')).at(-1);
-      return e ? (e.transferSize / 1024).toFixed(1) + ' KB (corpo ' + (e.encodedBodySize / 1024).toFixed(1) + ' KB), navi in mappa ' + markers.size : 'n.d.'; })()" | tr -d '"')
-    ok "traffico $1: peso trasferito dell'ultima vista: $sizes"
+    # due giri di fila: il secondo è un aggiornamento incrementale (since= = time della risposta di prima, boot=)
+    js "tick().then(() => tick()).then(() => true)" >/dev/null
+    last=$(js "window.__smokeFetched.filter(r => r.url.includes('/locations?bbox')).at(-1).url" | tr -d '"')
+    case "$last" in *"since="*"boot="*) ;; *) fail "traffico $1: il secondo giro non chiede un aggiornamento incrementale: $last" ;; esac
+    sizes=$(js "(() => { const e = performance.getEntriesByType('resource').filter(x => x.name.includes('/locations?bbox'));
+      const full = e.filter(x => !x.name.includes('since=')).at(-1), delta = e.filter(x => x.name.includes('since=')).at(-1);
+      const kb = x => x ? (x.transferSize / 1024).toFixed(1) + ' KB (corpo ' + (x.encodedBodySize / 1024).toFixed(1) + ' KB)' : 'n.d.';
+      return 'completa ' + kb(full) + ', delta ' + kb(delta) + ', navi in mappa ' + markers.size; })()" | tr -d '"')
+    ok "traffico $1: secondo giro incrementale (since=, boot=) · peso trasferito: $sizes"
     problems=$(page_problems)
     [ -z "$problems" ] || fail "traffico $1: $problems"
   done

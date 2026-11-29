@@ -1,0 +1,138 @@
+// Lotto C, fase C2 (punti 21 e 66): /api/locations?fmt=2&since=…&boot=… restituisce solo le navi cambiate da since nella
+// vista (rows) e quelle da togliere (removed: uscite, scadute, tolte dalla pulizia), fuori dalla cache; una risposta
+// completa (in cache) se boot è di un altro avvio, since è troppo vecchio (DELTA_MAX_MS), nel futuro o non valido, o se la
+// vista sarebbe un campione. Avvia un server.js tutto suo con limiti corti (STALE_MOVING_MS 1500 ms, pulizia ogni 200 ms,
+// DELTA_MAX_MS 3000 ms). Esegui con: npm test
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const zlib = require('node:zlib');
+const { startServer, waitFor } = require('./helpers');
+const AL = require('../public/ais-logic');
+
+let srv;
+after(async () => { await srv?.stop(); });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const GZ = { 'Accept-Encoding': 'gzip' };
+async function sendAll(...msgs) {
+  const start = (await srv.getJson('/api/status')).messages;
+  for (const m of msgs) srv.socket.send(JSON.stringify(m));
+  await waitFor(async () => (await srv.getJson('/api/status')).messages >= start + msgs.length, 'messaggi elaborati');
+}
+const get = async url => {
+  const res = await srv.get(url, GZ);
+  const b = JSON.parse((res.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(res.body) : res.body).toString('utf8'));
+  return { res, b, d: AL.decodeLocations(b) };
+};
+// navi ferme (conservate 6 h) e una in moto (1,5 s)
+const still = (mmsi, lat, lon) => ({ MessageType: 'PositionReport', MetaData: { MMSI: mmsi, ShipName: 'DELTA ' + mmsi },
+  Message: { PositionReport: { Latitude: lat, Longitude: lon, Sog: 0, Cog: 0, TrueHeading: 10, NavigationalStatus: 5 } } });
+const moving = (mmsi, lat, lon) => ({ MessageType: 'PositionReport', MetaData: { MMSI: mmsi, ShipName: 'DELTA ' + mmsi },
+  Message: { PositionReport: { Latitude: lat, Longitude: lon, Sog: 10, Cog: 90, TrueHeading: 90, NavigationalStatus: 0 } } });
+const ids = d => d.features.map(f => f.mmsi).sort((a, b) => a - b);
+
+// zona: 150..150.2, -20..-19.8 (il server la arrotonda verso l'esterno a passi di 1/32°: fino a 150,21875)
+const BOX = 'bbox=150,-20,150.2,-19.8';
+const S1 = 247920001, S2 = 247920002, S3 = 247920003, M = 247920009, M2 = 247920010;
+before(async () => {
+  srv = await startServer({ STALE_MOVING_MS: '1500', POSITIONS_CLEANUP_MS: '200', DELTA_MAX_MS: '3000', LOCATIONS_CACHE_MS: '0' });
+  await sendAll(still(S1, -19.9, 150.05), still(S2, -19.9, 150.1), still(S3, -19.9, 150.15));
+});
+async function full() {
+  const r = await get(`/api/locations?${BOX}&fmt=2`);
+  assert.equal(r.d.full, true);
+  return r.b;
+}
+const deltaUrl = (b, extra = '') => `/api/locations?${BOX}&fmt=2&since=${b.time}&boot=${b.boot}${extra}`;
+
+test('delta: solo la nave cambiata, time = adesso, fuori dalla cache', async () => {
+  const f = await full();
+  assert.deepEqual(f.rows.map(r => r[0]).sort(), [S1, S2, S3]);
+  await sleep(5);
+  await sendAll(still(S2, -19.9, 150.1));   // nuovo messaggio della stessa nave
+  const t0 = Date.now();
+  const { res, b, d } = await get(deltaUrl(f));
+  assert.equal(res.headers['x-cache'], 'delta');
+  assert.ok(Number.isFinite(Number(res.headers['x-server-time'])));
+  assert.equal(b.fmt, 2);
+  assert.equal(d.full, false);
+  assert.equal(b.since, f.time);
+  assert.ok(d.time >= t0, 'time del delta = ora della risposta, per il since successivo');
+  assert.equal(d.boot, f.boot);
+  assert.deepEqual(ids(d), [S2]);
+  assert.deepEqual(d.removed, []);
+  assert.equal(d.total, 3, 'total = navi nella vista');
+  assert.equal(d.sampled, false);
+  assert.equal(b.status.connected, true, 'anche il delta porta lo stato');
+  // niente di nuovo: delta vuoto
+  const again = await get(deltaUrl(b));
+  assert.deepEqual(ids(again.d), []);
+  assert.deepEqual(again.d.removed, []);
+});
+
+test('delta: nave uscita dalla vista (nel riquadro esterno) → removed; nave nuova → rows', async () => {
+  await sendAll(moving(M, -19.9, 150.215));
+  const f = await full();
+  assert.ok(f.rows.some(r => r[0] === M));
+  await sendAll(moving(M, -19.9, 150.222));   // 730 m più a est: fuori dal riquadro, dentro quello esterno
+  const { d, b } = await get(deltaUrl(f));
+  assert.deepEqual(ids(d), []);
+  assert.deepEqual(d.removed, [M]);
+  for (const id of ids(d)) assert.equal(d.removed.includes(id), false, 'mai in entrambi');
+  // rientra
+  await sendAll(moving(M, -19.9, 150.215));
+  const back = await get(deltaUrl(b));
+  assert.deepEqual(ids(back.d), [M]);
+  assert.deepEqual(back.d.removed, []);
+});
+
+test('delta: nave scaduta fra since e now (già tolta dalla pulizia) → removed', async () => {
+  await sendAll(moving(M2, -19.9, 150.12));
+  const f = await full();
+  assert.ok(f.rows.some(r => r[0] === M2));
+  // scade dopo 1,5 s; la pulizia (ogni 200 ms) la toglie dalla memoria e la scrive nel registro delle tolte
+  await waitFor(async () => !(await srv.getJson(`/api/locations?${BOX}`)).features.some(x => x.mmsi === M2), 'scaduta', 3000);
+  await sleep(300);
+  const { d } = await get(deltaUrl(f));
+  assert.ok(d.removed.includes(M2), `removed: ${d.removed}`);   // (anche M del test di prima, scaduta nel frattempo)
+  assert.deepEqual(ids(d), []);
+});
+
+test('since di un altro avvio, troppo vecchio, nel futuro o non valido → risposta completa (in cache)', async () => {
+  const f = await full();
+  for (const [why, url] of [
+    ['boot diverso', `/api/locations?${BOX}&fmt=2&since=${f.time}&boot=altro-avvio`],
+    ['senza boot', `/api/locations?${BOX}&fmt=2&since=${f.time}`],
+    ['nel futuro', `/api/locations?${BOX}&fmt=2&since=${Date.now() + 60000}&boot=${f.boot}`],
+    ['non numerico', `/api/locations?${BOX}&fmt=2&since=ieri&boot=${f.boot}`],
+    ['GeoJSON', `/api/locations?${BOX}&since=${f.time}&boot=${f.boot}`],
+  ]) {
+    const { res, b, d } = await get(url);
+    assert.notEqual(res.headers['x-cache'], 'delta', why);
+    assert.equal(d.full, true, why);
+    if (why !== 'GeoJSON') assert.equal(b.time, f.time, `${why}: la voce in cache`);
+  }
+  await sleep(3100);   // oltre DELTA_MAX_MS
+  const old = await get(deltaUrl(f));
+  assert.equal(old.d.full, true, 'since troppo vecchio');
+});
+
+test('vista che sarebbe un campione (oltre limit) → risposta completa', async () => {
+  const f = (await get(`/api/locations?${BOX}&fmt=2&limit=2`)).b;
+  assert.equal(f.sampled, true);
+  await sendAll(still(S1, -19.9, 150.05));
+  const { d, res } = await get(`/api/locations?${BOX}&fmt=2&limit=2&since=${f.time}&boot=${f.boot}`);
+  assert.notEqual(res.headers['x-cache'], 'delta');
+  assert.equal(d.full, true);
+  assert.equal(d.sampled, true);
+});
+
+test('delta con filtro: nave che non passa più → removed', async () => {
+  const q = `/api/locations?${BOX}&fmt=2&moving=0`;
+  const f = (await get(q)).b;
+  assert.ok(f.rows.some(r => r[0] === S3));
+  await sendAll(moving(S3, -19.9, 150.151));   // ora è in moto: non passa moving=0
+  const { d } = await get(`${q}&since=${f.time}&boot=${f.boot}`);
+  assert.equal(d.filter, 'moving=0');
+  assert.deepEqual(d.removed, [S3]);
+  assert.deepEqual(ids(d), []);
+});

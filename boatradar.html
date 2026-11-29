@@ -1019,10 +1019,15 @@ window.addEventListener('online', () => {
 // se un altro è in corso (periodicTick); un giro nuovo annulla la vista di quello superato (abortView: non conta come
 // errore del server, punto 86). Un filtro che il server non applica (filter della risposta diverso da quello mandato, per
 // esempio chiavi nuove su un server vecchio) non si manda più a quel server (filterRejected): vale solo nella pagina.
-// Test in test/pagina-traffico.test.js.
-const { decodeLocations, needsNewView, DIM_ZOOM } = AisLogic;
-// skipped: spostamenti senza giro; busy: giri periodici saltati; aborted: viste annullate; statusSkipped: /status risparmiati
-const viewStats = { skipped: 0, busy: 0, aborted: 0, statusSkipped: 0 };
+// Fase C2 (punti 21, 66): worldView tiene le navi dell'ultima vista presa (store) con server, query, boot e time della
+// risposta; il giro dopo chiede solo i cambi da quel time (deltaQuery: since=&boot=, stesso server e stessa vista, fmt=2
+// senza campione, ultima completa di meno di un'ora) e li applica (applyLocations). Vista fallita o cambio di server:
+// completa. Test in test/pagina-traffico.test.js e test/pagina-delta.test.js.
+const { decodeLocations, needsNewView, DIM_ZOOM, deltaQuery, applyLocations } = AisLogic;
+// skipped: spostamenti senza giro; busy: giri periodici saltati; aborted: viste annullate; statusSkipped: /status risparmiati;
+// deltas: aggiornamenti incrementali applicati
+const viewStats = { skipped: 0, busy: 0, aborted: 0, statusSkipped: 0, deltas: 0 };
+let worldView = null;   // { server, query, format, boot, time, sampled, fullAt, store: Map mmsi → feature }
 let askedZoom = null, askedDim = false, askedSampled = false;   // zoom, dim=1 e campione della vista chiesta (lastAsked)
 const inlineStatus = new Set();   // server la cui ultima vista aveva lo stato
 let filterRejected = null;        // { server, key }: filtro che quel server non ha applicato
@@ -1057,14 +1062,30 @@ async function fetchView(url, get, sample = true) {
   if (sample && serverTime > 0) clock.add(clockSample(t0, t1, serverTime));
   return d;
 }
-// Vista arrivata nel giro corrente: totale e campione (punto 71), stato nella risposta, filtro accettato
-function takeView(d, server, fkey, sentKey) {
+// Vista arrivata nel giro corrente: totale e campione (punto 71), stato nella risposta, filtro accettato; completa o delta
+// applicati a worldView (fase C2). Restituisce le navi della vista per mergeFeatures.
+function takeView(d, server, fkey, sentKey, query) {
   if (!d) return [];
   if (d.status) inlineStatus.add(server); else inlineStatus.delete(server);
   if (sentKey && d.filter != null && d.filter !== sentKey) filterRejected = { server, key: sentKey };
   askedSampled = d.sampled;
-  worldTotal = d.total; worldShown = d.features.length; worldKey = fkey;
-  return d.features;
+  worldTotal = d.total; worldKey = fkey;
+  const w = worldView;
+  if (!d.full && !(w && w.server === server && w.query === query && w.boot === d.boot)) {
+    worldView = null;   // delta che non si applica alla vista tenuta (non dovrebbe succedere): completa al giro dopo
+    worldShown = d.features.length;
+    return d.features;
+  }
+  if (d.full) {
+    worldView = { server, query, format: d.format, boot: d.boot, time: d.time, sampled: d.sampled, fullAt: clock.now(),
+      store: applyLocations(new Map(), d) };
+  } else {
+    applyLocations(w.store, d);
+    w.time = d.time;
+    viewStats.deltas++;
+  }
+  worldShown = worldView.store.size;
+  return [...worldView.store.values()];
 }
 
 // Richieste al server attivo di un giro: vista, include= e /status, tutte a lui. Dopo un errore, fino al tentativo
@@ -1088,7 +1109,8 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   else if (probed?.url === viewUrl) view = Promise.resolve(probed.fc);
   else if (waking) {   // Render in avvio: la vista ha WAKE_TIMEOUT_MS (Render la tiene finché non è pronto), una alla volta
     wakeView = wake = true;
-    view = fetchView(viewUrl, u => fetchApi(u, WAKE_TIMEOUT_MS)).finally(() => { wakeView = false; });
+    view = fetchView(viewUrl + deltaQuery(worldView, { server, query, now: clock.now() }), u => fetchApi(u, WAKE_TIMEOUT_MS))
+      .finally(() => { wakeView = false; });
   } else if (seq !== roundSeq) {   // giro già superato mentre aspettava la prova: la sua vista non parte
     vc = { aborted: true };
     view = Promise.reject(Object.assign(new Error('vista superata'), { name: 'AbortError' }));
@@ -1096,7 +1118,9 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   } else {
     abortView();
     vc = viewCtl = newViewCtl();
-    view = fetchView(viewUrl, u => fetchApi(u, API_TIMEOUT_MS, vc.signal)).finally(() => { if (viewCtl === vc) viewCtl = null; });
+    // fase C2: solo i cambi dalla risposta precedente, se la vista è la stessa (since=, deltaQuery)
+    view = fetchView(viewUrl + deltaQuery(worldView, { server, query, now: clock.now() }), u => fetchApi(u, API_TIMEOUT_MS, vc.signal))
+      .finally(() => { if (viewCtl === vc) viewCtl = null; });
   }
   // /status (lotto C): solo se il server non manda lo stato con la vista (server vecchio, primo giro, nessuna vista)
   const needStatus = noView || !inlineStatus.has(server);
@@ -1151,6 +1175,7 @@ async function loadLocations() {
     const down = networkDown({ onLine: navigator.onLine, viewNetwork: med.reason?.network === true,
       balticNetwork: baltic.status === 'rejected' && baltic.reason?.network === true, balticOkAt, t: clock.now() });
     backends.fail(server, clock.now(), { counts: !down });
+    worldView = null;   // fase C2: dopo una vista fallita la prossima è completa
     clearTimeout(retryTimer);
     retryTimer = setTimeout(tick, backends.retryIn(clock.now()) + RETRY_SLACK_MS);
   }
@@ -1159,7 +1184,7 @@ async function loadLocations() {
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }
   if (med.status === 'rejected' && baltic.status === 'rejected') throw med.reason;
-  const viewList = med.status === 'fulfilled' ? takeView(med.value, server, fkey, sentKey) : undefined;
+  const viewList = med.status === 'fulfilled' ? takeView(med.value, server, fkey, sentKey, query) : undefined;
   // stato del server: quello della vista (fmt=2) o di /status (server vecchio, primo giro)
   const st = (med.status === 'fulfilled' && med.value?.status) || (statusResult.status === 'fulfilled' ? statusResult.value : null);
   if (st) serverLimits = normLimits(st.limits);

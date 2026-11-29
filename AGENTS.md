@@ -43,6 +43,21 @@ Lavora su `main_claude` salvo indicazione diversa.
 - `position-check.js`: funzioni pure usate da `server.js` per scartare posizioni non valide e
   salti impossibili (accettati se confermati da una seconda posizione); il conteggio degli scarti
   è `rejected` in `/api/status`. Va nella riga `COPY` del `Dockerfile` (lo controlla un test).
+- `delta.js` (lotto C, fase C2, punti 21 e 66): funzioni pure degli aggiornamenti incrementali di `/api/locations`:
+  `inBox`, `outerBox` (riquadro + 10 % per lato, almeno 0,1°, longitudini riportate in ±180), `deltaSelect` (righe = navi
+  cambiate da `since` compreso, `max(p.ts, staticTs)`, dentro il riquadro, valide e che passano il filtro; `removed` =
+  cambiate nel riquadro esterno ma fuori dal riquadro o dal filtro, più quelle nel riquadro la cui fine, scadenza o `seen`,
+  cade fra `since` e `now`; mai un MMSI in entrambi; oltre `limit` `sampled` e niente delta, contando solo fino a `limit + 1`)
+  e `RemovedLog` (posizioni tolte dalla pulizia con `t = expiresAt`, `since(t, box)`, `prune`). `server.js`: con `fmt=2`,
+  `since` intero di questo avvio (`boot === BOOT`), non più vecchio di `DELTA_MAX_MS` (10 min) né oltre 5 s nel futuro →
+  `deltaLocations` fuori dalla cache (`full: false`, `time` = adesso, `since`, `rows`, `removed` con `removedLog.since`,
+  `X-Cache: delta`); altrimenti, o con un campione, la risposta completa in cache. Test in `test/delta.test.js` e
+  `test/delta-server.test.js`; pagina: `worldView` (`{ server, query, format, boot, time, sampled, fullAt, store }`),
+  `deltaQuery` e `applyLocations` di `public/ais-logic.js` (since solo con stesso server e stessa vista, fmt=2 senza
+  campione, ultima completa di meno di un'ora; vista fallita o cambio di server → completa), test in
+  `test/pagina-delta.test.js`. `tools/carico.js --delta`. Va nella `COPY` del `Dockerfile`, nei `paths` di
+  `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node --check` di `test.yml` e
+  nell'elenco dei file di `test/api-pagina.test.js` (lo controlla un test).
 - `snapshot.js` (punto 22): dati statici delle navi fra un riavvio e l'altro, solo con `SNAPSHOT_FILE` (sulla VM
   `/data/vessels.json.gz`, volume `boatradar-data` di `deploy/compose.yml`; su Render Free nessuna persistenza, parte
   vuoto). `serialize` (navi con `staticTs` di meno di 48 h, dalla più recente, un blocco di 1000 per riga con un
@@ -242,7 +257,10 @@ Lavora su `main_claude` salvo indicazione diversa.
   annullata non entra in `backends.ok`/`fail`. Scheda nascosta: nessuna richiesta su nessun server (dopo
   `recheckPrimary`), `visibilitychange` → un giro subito. Filtro non applicato dal server (`filter` della risposta diverso
   da quello mandato, es. chiavi nuove su un server vecchio): `filterRejected`, a quel server non si manda più (vale solo
-  nella pagina). `tools/carico.js --formato 2`; misure e soglie in `docs/prestazioni.md`, «Aggiornamenti incrementali».
+  nella pagina). Delta della fase C2: `delta.js` qui sopra. `tools/carico.js --formato 2` e `--delta`; misure e soglie in
+  `docs/prestazioni.md`, «Aggiornamenti incrementali». Smoke: sezione «traffico» di `tools/smoke-browser.sh` (fmt=2,
+  `/api/status` una volta, 30 px senza richieste, due cambi di vista = una, secondo `tick()` con `since=`, `transferSize`);
+  negli script degli orologi spostati anche `X-Server-Time` è spostato.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`
   (`{url, name, sleeps}`, prima la VM poi Render) e il primo in `window.BOATRADAR_API`. Servito vuoto da

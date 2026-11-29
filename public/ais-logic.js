@@ -882,6 +882,26 @@
       features, removed, status: body.status && typeof body.status === 'object' ? body.status : null };
   }
 
+  // Fase C2 (punti 21, 66): aggiornamenti incrementali della vista nella pagina. world = { server, query, format, boot, time,
+  // sampled, fullAt, store } dell'ultima risposta presa (fullAt: ora corretta della pagina dell'ultima completa). Parametri
+  // in più della vista: '&since=<time>&boot=<boot>' solo se server e query (riquadro, filtro, dim) sono gli stessi,
+  // l'ultima risposta era fmt=2 senza campione e l'ultima completa è di meno di maxFullMs (1 h); altrimenti ''. since è
+  // sempre il time del server della risposta precedente, mai l'orologio del telefono.
+  function deltaQuery(world, { server, query, now, maxFullMs = 3600000 } = {}) {
+    if (!world || world.server !== server || world.query !== query || world.format !== 2 || world.sampled
+      || !Number.isFinite(world.time) || typeof world.boot !== 'string' || !world.boot
+      || !Number.isFinite(world.fullAt) || !(now - world.fullAt < maxFullMs)) return '';
+    return `&since=${world.time}&boot=${encodeURIComponent(world.boot)}`;
+  }
+  // Applica una risposta decodificata (decodeLocations) allo store (Map mmsi → feature): completa = sostituisce tutto,
+  // delta = toglie removed e scrive le righe. Restituisce lo stesso store.
+  function applyLocations(store, d) {
+    if (d.full) store.clear();
+    for (const m of d.removed || []) store.delete(m);
+    for (const f of d.features || []) store.set(f.mmsi, f);
+    return store;
+  }
+
   // Punto 56: uno spostamento della mappa vuole una vista nuova (una richiesta) solo se la vista view = {w, s, e, n} esce dal
   // riquadro chiesto l'ultima volta (asked, già allargato del 20 % come viewBox; longitudini continue di Leaflet, anche oltre
   // ±180: si prova anche un giro prima e dopo), se cambia dim (dimWanted: da DIM_ZOOM), se ci si avvicina su una risposta con
@@ -1154,7 +1174,7 @@
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,
     apiList, createRecheck, createFailover, networkDown,
-    LOC_COLS, DIM_ZOOM, encodeLocations, decodeLocations, needsNewView,
+    LOC_COLS, DIM_ZOOM, encodeLocations, decodeLocations, needsNewView, deltaQuery, applyLocations,
     pickRadius, canvasTolerance, nearbyMarkers, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
     sheetStops, snapStop, listRows, panToKeepVisible,

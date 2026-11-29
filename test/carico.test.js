@@ -87,3 +87,14 @@ test('con --formato 2 le viste si chiedono nel formato compatto (lotto C, punto 
   assert.match(out, /formato compatto \(fmt=2\)/);
   assert.match(out, /Vista mondo: 300 navi su 300/);
 });
+
+test('con --delta misura gli aggiornamenti incrementali dopo lo spostamento del 5 % delle navi (lotto C, punto 66)', async () => {
+  assert.equal(args(['--delta']).delta, true);
+  assert.equal(args([]).delta, false);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '400', '--richieste', '2', '--delta'],
+    { timeout: 30000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  assert.match(out, /Delta dopo lo spostamento di 20 navi \(5 %\):/);
+  assert.match(out, /  porto: delta \d+ righe e 0 tolte su \d+, [\d.]+ KB gzip contro [\d.]+ della completa \([\d.]+ %\), [\d.]+ ms mediana, [\d.]+ ms p95/);
+  assert.match(out, /  mondo: delta 20 righe e 0 tolte su 400,/, '400 navi: il mondo non è un campione');
+});

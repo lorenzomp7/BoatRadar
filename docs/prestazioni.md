@@ -26,7 +26,9 @@ all'avvio (`restoreBuffer` e `mergeBatched` di `snapshot.js`): ms, blocco massim
 (`monitorEventLoopDelay`, risoluzione 10 ms) e KB gzip; solo stampato e nel JSON (`snapshot`). Client e server
 condividono lo stesso processo: i tempi servono per confrontare due versioni sulla stessa macchina,
 non come tempi assoluti visti dal browser. `--formato 2` (lotto C, punto 21) chiede le viste nel formato compatto
-(`fmt=2`) invece del GeoJSON: stesse colonne della tabella, «KB gzip (raw)» sul corpo compatto.
+(`fmt=2`) invece del GeoJSON: stesse colonne della tabella, «KB gzip (raw)» sul corpo compatto. `--delta` (fase C2) dopo
+le viste sposta il 5 % delle navi e misura le richieste `since=` di porto, Europa e mondo (solo stampato e nel JSON,
+`delta`; tabella «Aggiornamenti incrementali» qui sotto).
 
 ## Profili con flameox
 
@@ -229,6 +231,8 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-29 | prima punti 21, 66, 56 | 30000 | 0.55 | 173.1 | 6000 | 254.8 (1550.5) | 0.9 / 2.2 | 1427 | 57.8 (366) | 0.5 / 0.8 | v22.23.5 |
 | 2026-11-29 | dopo punti 21, 66, 56 (GeoJSON, fase C1) | 30000 | 0.55 | 173.8 | 6000 | 255.2 (1550.5) | 0.9 / 1.3 | 1427 | 57.9 (366) | 0.5 / 0.6 | v22.23.5 |
 | 2026-11-29 | dopo punti 21, 66 (fmt=2, fase C1) | 30000 | 0.55 | 174.2 | 6000 | 136.6 (415.4) | 1 / 1.9 | 1427 | 30.6 (95) | 0.6 / 0.9 | v22.23.5 |
+| 2026-11-29 | dopo punti 21, 66, 56 (GeoJSON, fase C2) | 30000 | 0.55 | 174.3 | 6000 | 254.4 (1550.5) | 0.8 / 1.8 | 1427 | 57.7 (366) | 0.5 / 0.6 | v22.23.5 |
+| 2026-11-29 | dopo punti 21, 66 (fmt=2, fase C2) | 30000 | 0.55 | 173.7 | 6000 | 136.2 (415) | 0.8 / 1.6 | 1427 | 30.3 (95) | 0.4 / 0.6 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -242,6 +246,20 @@ Lotto C (punti 21, 66, 56). Soglie del piano, misurate con `tools/carico.js` (30
 |---|---|---|---|---|
 | 2026-11-29 | fase C1, voce in cache (righe «prima punti 21, 66, 56» e «dopo … (fmt=2, fase C1)») | 254.8 → 136.6 (53,6 %) | 57.8 → 30.6 (52,9 %) | regge (≤ 70 %) |
 | 2026-11-29 | fase C1, cache spenta (`LOCATIONS_CACHE_SIZE=0`, 50 richieste): ms mediana / p95 | 51.9 / 63.9 → 35.1 / 43.3 | 13.2 / 20.4 → 7.5 / 9.7 | il formato compatto costa meno anche da calcolare (meno byte da comprimere) |
+| 2026-11-29 | fase C2, voce in cache (righe «… (GeoJSON, fase C2)» e «… (fmt=2, fase C2)») | 254.4 → 136.5 (53,7 %) | 57.7 → 30.3 (52,5 %) | regge |
+
+Delta (fase C2) con `node --expose-gc tools/carico.js --formato 2 --delta` (30000 navi; dopo la risposta completa il 5 % delle
+navi, 1500, manda una posizione nuova a 100 m; poi N richieste `since=` della stessa vista, fuori dalla cache):
+
+| Data | Richieste | Porto: righe / tolte, KB gzip delta contro completa | Porto ms mediana / p95 | Europa (5203 navi, senza campione): righe / tolte, KB gzip | Europa ms mediana / p95 | Mondo | Esito |
+|---|---|---|---|---|---|---|---|
+| 2026-11-29 | 100 | 80 / 0, 2.1 contro 30.3 (6,9 %) | 2.69 / 3.79 | 257 / 12, 5.96 contro 108.3 (5,5 %) | 3.56 / 4 | campione: completa (136.2 KB) | regge (≤ 15 %, p95 ≤ 10 ms) senza indice delle navi cambiate |
+| 2026-11-29 | 200 | 80 / 0, 2.1 contro 30.4 (6,9 %) | 2.48 / 3.33 | 257 / 12, 5.95 contro 108.4 (5,5 %) | 3.58 / 4.77 | campione: completa (136.2 KB) | regge |
+
+Il delta scorre tutte le posizioni (`deltaSelect` di `delta.js`: riquadro, riquadro esterno, scadenza, filtro, ultimo cambio),
+circa 3 ms con 30000 navi: un indice delle navi cambiate non serve finché il p95 resta sotto i 10 ms. Il 5 % è uno scenario
+sintetico: con dati veri le navi cambiate in 15 s sono di più (in moto ogni 2-10 s, ferme ogni 3 min), e il delta cresce fino
+al peso della completa nel caso peggiore. La vista mondo (campione di 6000 navi) non ha delta: resta la completa in cache.
 
 ## Pagina
 

@@ -13,6 +13,7 @@ const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
   encodeLocations } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
+const { outerBox, deltaSelect, RemovedLog } = require('./delta');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -56,6 +57,11 @@ const SNAPSHOT_STORE = snapshot.storeFromEnv(process.env);
 const SNAPSHOT_INTERVAL_MS = envPositive('SNAPSHOT_INTERVAL_MS', 600000);
 const SNAPSHOT_EXIT_MS = envPositive('SNAPSHOT_EXIT_MS', 8000);
 const SNAPSHOT_RESTORE_MS = envPositive('SNAPSHOT_RESTORE_MS', 5000);
+// Aggiornamenti incrementali (lotto C, punti 21 e 66, delta.js): un since= vale al massimo DELTA_MAX_MS (10 min); più
+// vecchio, la risposta completa. Le posizioni tolte dalla pulizia restano in removedLog per lo stesso tempo.
+const DELTA_MAX_MS = envPositive('DELTA_MAX_MS', 600000);
+const DELTA_FUTURE_MS = 5000;   // since nel futuro oltre questo margine = risposta completa
+const removedLog = new RemovedLog();
 
 const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore }
 const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di conferma (position-check.js)
@@ -257,8 +263,13 @@ setInterval(() => {
 setInterval(() => {
   const now = Date.now();
   let removed = false;
-  for (const [mmsi, p] of positions) if (!isLive(p, now)) { positions.delete(mmsi); removed = true; }
+  for (const [mmsi, p] of positions) {
+    if (isLive(p, now)) continue;
+    positions.delete(mmsi); removed = true;
+    removedLog.add(mmsi, expiresAt(p), p.lat, p.lon);   // per i delta (since=): la pagina che l'aveva la toglie
+  }
   if (removed) dataVersion++;
+  removedLog.prune(now - DELTA_MAX_MS);
   pruneOlder(candidates, now - LIMITS.movingMs);
   // i dati statici arrivano solo ogni 6 minuti: li conservo 48 ore, così una nave che riappare li ha subito
   const staticLimit = Date.now() - 48 * 3600 * 1000;
@@ -318,7 +329,11 @@ function locationsParams(query) {
   // lotto C: fmt=2 = corpo compatto (encodeLocations, punto 21), altrimenti GeoJSON; dim=1 = anche le dimensioni A-D
   // (lotto A, da zoom 13). Nella chiave in coda e solo se presenti: le chiavi di prima non cambiano.
   const fmt = one('fmt') === '2' ? 2 : 1, dim = one('dim') === '1';
-  return { box, limit, include, filter, fmt, dim,
+  // since (ms, time della risposta precedente) e boot (BOOT di quella risposta): aggiornamento incrementale (fase C2), solo
+  // con fmt=2; fuori dalla chiave, perché un delta non passa dalla cache
+  const sinceText = one('since'), since = /^\d{1,16}$/.test(sinceText || '') ? Number(sinceText) : null;
+  const boot = one('boot');
+  return { box, limit, include, filter, fmt, dim, since, boot,
     key: `bbox=${box ? box.join(',') : ''}&limit=${limit}${filter ? '&' + filterKey(filter) : ''}${fmt === 2 ? '&fmt=2' : ''}${dim ? '&dim=1' : ''}` };
 }
 
@@ -437,16 +452,41 @@ setInterval(() => {
 }, LOCATIONS_CACHE_CLEANUP_MS).unref();
 
 // Ora del server all'invio e intestazioni leggibili da un'altra origine (GitHub Pages), per le risposte fuori dalla cache
+const deltaStats = { served: 0, sampled: 0 };   // delta mandati e richieste di delta servite complete (campione)
 const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Control-Expose-Headers': 'X-Cache, X-Server-Time' });
 // Stato del server nelle risposte fmt=2 (lotto C): quello che la pagina legge di /api/status, senza serverTime (la risposta
 // può venire dalla cache: l'ora va nell'intestazione X-Server-Time) e senza i contatori interni
 const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, error: status.error, vessels: positions.size,
   compression: status.compression, limits: LIMITS });
 
+// Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
+// gli MMSI da togliere (uscite dalla vista o dal filtro, scadute, tolte dalla pulizia: removedLog). null se la vista
+// sarebbe un campione (oltre limit): allora la risposta completa.
+function deltaLocations({ box, limit, filter, dim, since }, now) {
+  const seenMs = filter?.seen != null ? filter.seen * 60000 : Infinity;
+  const sel = deltaSelect(positions, { box, outer: outerBox(box), since, now, limit,
+    endOf: p => Math.min(expiresAt(p), p.ts + seenMs),
+    passes: filter ? (mmsi, p) => passesFilter(p, vessels.get(mmsi), filter, now) : undefined,
+    changedAt: (mmsi, p) => { const st = vessels.get(mmsi)?.staticTs; return st > p.ts ? st : p.ts; } });
+  if (sel.sampled) return null;
+  const fc = { filter: filterKey(filter), total: sel.total, features: sel.rows.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) };
+  return encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), full: false, since,
+    removed: sel.removed.concat(removedLog.since(since, box)) });
+}
+
 function sendLocations(req, res, query) {
   const params = locationsParams(query);
   // include: risposta piccola e diversa per ogni utente, fuori dalla cache condivisa (non crea voci)
   if (params.include) return json(req, res, included(params.include), timeHeaders());
+  // delta (fase C2): fmt=2, since intero di questo avvio (boot), non più vecchio di DELTA_MAX_MS né nel futuro; fuori dalla
+  // cache (since cambia per ogni pagina). Altrimenti, o con una vista campionata, la risposta completa qui sotto.
+  const t = Date.now();
+  if (params.fmt === 2 && params.since != null && params.boot === BOOT && t - params.since <= DELTA_MAX_MS
+    && params.since <= t + DELTA_FUTURE_MS) {
+    const body = deltaLocations(params, t);
+    if (body) { deltaStats.served++; return json(req, res, body, { ...timeHeaders(), 'X-Cache': 'delta' }); }
+    deltaStats.sampled++;
+  }
   const key = params.key, now = Date.now(), gzip = acceptsGzip(req), filtered = !!params.filter;
   const cached = (filtered ? LOCATIONS_CACHE_FILTERED : LOCATIONS_CACHE_SIZE) > 0;
   let entry = cached ? locationsCache.get(key) : undefined;
