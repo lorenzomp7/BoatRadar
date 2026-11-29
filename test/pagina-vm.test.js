@@ -561,7 +561,8 @@ test('pagina: ricerca: risultati del server scaduti segnati «posizione scaduta�
   assert.equal(page.get('meta').get(EXP).sog, undefined, 'velocità e stato non finiscono nei dati statici');
 
   // clic sul risultato scaduto: la scheda si apre e dice che la posizione è scaduta
-  const onClick = handler(page, 'results', "$('results').addEventListener('click'", '\nasync function tick()');
+  // fino all'inizio della sezione del lotto B (media-3), che sta fra questo gestore e tick() e non si può rieseguire
+  const onClick = handler(page, 'results', "$('results').addEventListener('click'", '\n// --- Le mie navi e avvisi');
   await onClick({ target: { closest: () => ({ dataset: { mmsi: String(EXP) } }) } });
   assert.equal(page.get('selected'), EXP);
   assert.equal(page.el('panel').style.display, 'block');

@@ -1322,6 +1322,58 @@
     return [item, ...rest].slice(0, Math.max(1, finite(max) ? max : RECENT_MAX));
   }
 
+  // Lotto B (media-3, punti 26, 28, 48): le mie navi e avvisi, solo nella pagina (test in test/preferiti-logica.test.js e
+  // test/avvisi-logica.test.js; la pagina in test/pagina-preferiti.test.js e test/pagina-avvisi.test.js).
+  // Punto 26: preferite in localStorage['boatradar:preferite'] = { v: 1, ships: [{ mmsi, alias, emoji, added }] }, una sola
+  // chiave (una lettura, ordine stabile, tetto controllabile). FAV_MAX 49: preferite + selezionata ≤ 50, il tetto di
+  // include=. parseFavs(raw) → elenco: JSON non valido, versione diversa o forma sbagliata = vuoto; MMSI interi 1–999999999
+  // senza doppioni; alias ripulito (cleanText) e tagliato a FAV_ALIAS_MAX caratteri (per caratteri, mai a metà di
+  // un'emoji), vuoto = null; emoji solo da FAV_EMOJI, altrimenti null (sulla mappa niente testo libero); added ms o null; al
+  // massimo FAV_MAX; mai eccezioni.
+  const FAV_MAX = 49, FAV_ALIAS_MAX = 32;
+  const FAV_EMOJI = Object.freeze(['⭐', '🚢', '⛴️', '⛵', '🛥️', '🚤', '⚓', '🛟', '🐟', '❤️', '🏠', '📍']);
+  // nome di ogni emoji per i lettori di schermo (le etichette delle scelte nella scheda)
+  const FAV_EMOJI_NAMES = Object.freeze({ '⭐': 'stella', '🚢': 'nave', '⛴️': 'traghetto', '⛵': 'barca a vela', '🛥️': 'motoscafo',
+    '🚤': 'motoscafo veloce', '⚓': 'ancora', '🛟': 'salvagente', '🐟': 'pesce', '❤️': 'cuore', '🏠': 'casa', '📍': 'segnaposto' });
+  const favAlias = s => [...cleanText(s)].slice(0, FAV_ALIAS_MAX).join('').trim() || null;
+  const favItem = x => (x && typeof x === 'object' && validMmsiNum(x.mmsi)
+    ? { mmsi: x.mmsi, alias: favAlias(x.alias), emoji: FAV_EMOJI.includes(x.emoji) ? x.emoji : null, added: finite(x.added) ? x.added : null }
+    : null);
+  function parseFavs(raw) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.ships)) return [];
+      const out = [], seen = new Set();
+      for (const x of d.ships) {
+        const it = favItem(x);
+        if (!it || seen.has(it.mmsi) || out.length >= FAV_MAX) continue;
+        seen.add(it.mmsi); out.push(it);
+      }
+      return out;
+    } catch { return []; }
+  }
+  // setFav(list, item) → elenco nuovo con item ripulito come in parseFavs: già presente al suo posto (added di prima), nuova
+  // in fondo; null se è nuova e l'elenco ha già FAV_MAX navi; item non valido = elenco uguale. removeFav(list, mmsi).
+  function setFav(list, item, { max = FAV_MAX } = {}) {
+    const cur = Array.isArray(list) ? list.filter(x => x && validMmsiNum(x.mmsi)) : [], it = favItem(item);
+    if (!it) return cur;
+    const i = cur.findIndex(x => x.mmsi === it.mmsi);
+    if (i >= 0) return cur.map((x, j) => (j === i ? { ...it, added: x.added ?? it.added } : x));
+    return cur.length >= max ? null : [...cur, it];
+  }
+  const removeFav = (list, mmsi) => (Array.isArray(list) ? list.filter(x => x && x.mmsi !== mmsi) : []);
+  // Titolo della scheda e tooltip: «⛵ Barca di Marco», «⛵ LAGUNA PRIMA», «Barca di Marco» o il nome (null senza niente)
+  const favLabel = (fav, name) => [fav?.emoji, fav?.alias || name].filter(Boolean).join(' ') || null;
+  // Riga di «Le mie navi»: { age (ms dall'ultima posizione), gone (oltre la conservazione), navStat, destination } →
+  // «12 min fa · ⚓ Ormeggiata · → GENOVA», «non si vede da 7 h · → GENOVA», «nessuna posizione recente»
+  function favLine(s) {
+    const age = formatAge(s?.age), dest = cleanText(s?.destination);
+    if (!age) return 'nessuna posizione recente';
+    const st = !s.gone && Number.isInteger(s.navStat) ? NAV_STATUS_LABEL[s.navStat] : null;
+    return [s.gone ? 'non si vede da ' + age.replace(/ fa$/, '') : age, st && ([1, 5].includes(s.navStat) ? '⚓ ' : '') + st,
+      dest && '→ ' + dest].filter(Boolean).join(' · ');
+  }
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -1462,6 +1514,7 @@
     pickRadius, canvasTolerance, nearbyMarkers, distToPolygon, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
+    FAV_MAX, FAV_ALIAS_MAX, FAV_EMOJI, FAV_EMOJI_NAMES, parseFavs, setFav, removeFav, favLabel, favLine,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan };
 });

@@ -215,6 +215,44 @@
   #list .skrow .sk { display:block; width:9em; }
   #list .skrow .sk + .sk { width:14em; height:.7em; margin-top:7px; }
   @media (prefers-reduced-motion: reduce) { .sk { animation:none; } }
+  /* lotto B (media-3, punto 26): le mie navi. Distintivo in legenda, schede dell'elenco («In quest'area», «Le mie navi»),
+     righe delle preferite come quelle dell'elenco, nome personale e simbolo nella scheda (radio con l'emoji visibile) */
+  #legend .favsym { flex:none; width:12px; font-size:11px; line-height:1; text-align:center; }
+  #sheet-tabs { display:flex; gap:4px; margin:8px 0 0; border-bottom:1px solid var(--line); }
+  #sheet-tabs [role="tab"] { flex:1 1 0; min-height:32px; padding:4px 8px; background:none; border:0; border-bottom:2px solid transparent;
+    margin-bottom:-1px; color:var(--muted); font:inherit; font-size:13px; cursor:pointer; }
+  /* scheda scelta: testo chiaro, grassetto e la riga gialla sotto (non solo il colore) */
+  #sheet-tabs [role="tab"][aria-selected="true"] { color:var(--text); font-weight:600; border-bottom-color:var(--accent); }
+  #sheet-tabs [role="tab"]:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; border-radius:6px 6px 0 0; }
+  #sheet-area[hidden], #sheet-favs[hidden], #fav-edit[hidden] { display:none; }
+  #fav-list { list-style:none; margin:8px 0 0; padding:0; }
+  #fav-list .row { display:block; width:100%; min-height:44px; margin:0 0 4px; padding:6px 10px; text-align:left; cursor:pointer;
+    background:#0f1720; border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; font-size:13px; }
+  #fav-list .row:hover { background:#1f2c3b; }
+  #fav-list .row:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
+  #fav-list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #fav-list .favemo { margin-right:6px; }
+  #fav-list .empty { color:var(--muted); font-size:12.5px; padding:6px 2px; margin:0; line-height:1.4; }
+  #fav-edit { margin:0 0 12px; padding:10px; border:1px solid var(--line); border-radius:8px; font-size:13px; }
+  #fav-edit label[for="fav-alias"], #fav-emoji-l { display:block; color:var(--muted); margin:0 0 4px; }
+  #fav-emoji-l { margin-top:10px; }
+  #fav-alias { width:100%; min-height:36px; background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px;
+    padding:6px 8px; font:inherit; font-size:14px; }
+  #fav-alias:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  #fav-emoji { display:flex; flex-wrap:wrap; gap:4px; }
+  /* una scelta per emoji: la radio vera (per frecce e lettori di schermo) sotto il riquadro con l'emoji */
+  #fav-emoji label { position:relative; display:grid; place-items:center; width:36px; height:36px; cursor:pointer; }
+  #fav-emoji input { position:absolute; inset:0; margin:0; opacity:0; cursor:pointer; }
+  #fav-emoji .emo { display:grid; place-items:center; width:100%; height:100%; border:1px solid var(--line); border-radius:8px;
+    background:#0f1720; font-size:18px; line-height:1; }
+  #fav-emoji .emo.none { font-size:12px; color:var(--muted); }
+  #fav-emoji input:checked + .emo { border:2px solid var(--accent); background:#1f2c3b; }
+  #fav-emoji input:focus-visible + .emo { outline:2px solid #7cc4ff; outline-offset:1px; }
+  @media (max-width: 640px) {
+    #sheet-tabs [role="tab"] { min-height:44px; }
+    #fav-emoji label { width:44px; height:44px; }
+    #fav-alias { min-height:44px; }
+  }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
@@ -329,6 +367,8 @@
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-8L3,-4V7H-3V-4Z" class="old"/></svg>sagoma tratteggiata = direzione presa dalla rotta, non dalla prua</div>
     <!-- punto 14: vettore di rotta con una tacca al minuto; la bandierina sulla punta dice da che lato accosta -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,6V-8M-2,-1H2M2,-8H-1" class="vec"/></svg>linea = dove sarà la nave fra 6 min (una tacca al minuto)</div>
+    <!-- lotto B (punto 26): distintivo delle mie navi, in alto a destra del simbolo (emoji scelta o stella) -->
+    <div class="sym"><span class="favsym" aria-hidden="true">⭐</span>simbolo in alto a destra = una delle mie navi</div>
     <!-- punto 8: le navi sbiadiscono con l'età della posizione (bordo chiaro dopo 2 min); le ferme restano fino a 6 h,
          tratteggiate dopo 30 min -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
@@ -356,6 +396,8 @@
     <details id="f-status-box"><summary>Stato di navigazione</summary><div id="f-status" role="group" aria-label="Stato di navigazione"></div></details>
     <!-- punto 46: hazard=1, tipi di nave con categoria di carico pericoloso o inquinante (X, Y, Z, OS) -->
     <label><input type="checkbox" id="f-hazard"> Solo carichi pericolosi o inquinanti</label>
+    <!-- lotto B (punto 26): filtro solo della pagina (fav=1): niente vista né Baltico, solo le mie navi con include= -->
+    <label><input type="checkbox" id="f-fav"> Solo le mie navi</label>
     <button type="button" id="f-reset" class="hbtn">Mostra tutte</button>
   </details>
 </details>
@@ -363,6 +405,12 @@
 <section id="sheet" aria-label="Navi in quest'area">
   <button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false"><span class="grip" aria-hidden="true"></span><span><span class="sr-only">Elenco: </span><span id="sheet-count">Carico le navi…</span></span></button>
   <div id="sheet-body">
+    <!-- lotto B (punto 26): due schede, «In quest'area» (l'elenco del punto 71) e «Le mie navi (N)»; frecce sinistra e destra -->
+    <div id="sheet-tabs" role="tablist" aria-label="Elenchi di navi">
+      <button type="button" role="tab" id="tab-area" aria-selected="true" aria-controls="sheet-area" tabindex="0">In quest'area</button>
+      <button type="button" role="tab" id="tab-favs" aria-selected="false" aria-controls="sheet-favs" tabindex="-1">Le mie navi (<span id="fav-count">0</span>)</button>
+    </div>
+    <div id="sheet-area" role="tabpanel" aria-labelledby="tab-area">
     <p id="list-count"></p>
     <div class="sheet-tools">
       <label for="list-sort">Ordina per</label>
@@ -371,9 +419,13 @@
     </div>
     <ul id="list" aria-label="Navi"></ul>
     <p id="list-more" hidden></p>
+    </div>
+    <div id="sheet-favs" role="tabpanel" aria-labelledby="tab-favs" hidden>
+      <ul id="fav-list" aria-label="Le mie navi"></ul>
+    </div>
   </div>
 </section>
-<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button></div><div id="content"></div></aside>
+<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span> Tra le mie navi</button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="config.js"></script>
@@ -514,6 +566,7 @@ const ShipMarker = L.CircleMarker.extend({
     o.heading = s.heading; o.short = s.short; o.hollow = !!s.hollow; o.fromCog = !!s.fromCog;
     o.length = s.length ?? null; o.dims = s.dims ?? null;
     o.motion = { cog: s.cog, sog: s.sog, rot: s.rot };   // punto 14: vettore di rotta
+    o.badge = s.badge || null;   // lotto B (punto 26): emoji o ★ in alto a destra del simbolo
     this._spec = this.computeSpec();
     return this.redraw();
   },
@@ -555,6 +608,10 @@ const ShipMarker = L.CircleMarker.extend({
       const v = Math.max(VECTOR_TICK_PX, VECTOR_FLAG_PX) + 1 + (this.options.selected ? SELECTED_CASING_PX : 0);
       for (const q of sp.vecPx) { x0 = Math.min(x0, q.x - v); y0 = Math.min(y0, q.y - v); x1 = Math.max(x1, q.x + v); y1 = Math.max(y1, q.y + v); }
     }
+    if (this.options.badge) {   // lotto B (punto 26): riquadro del distintivo (badgeAt), con il fondo scuro
+      const c = badgeAt(sp);
+      x0 = Math.min(x0, c.x - BADGE_HALF); y0 = Math.min(y0, c.y - BADGE_HALF); x1 = Math.max(x1, c.x + BADGE_HALF); y1 = Math.max(y1, c.y + BADGE_HALF);
+    }
     this._pxBounds = L.bounds(this._point.add([x0 - t, y0 - t]), this._point.add([x1 + t, y1 + t]));
   },
   // hover e tooltip del canvas: con la sagoma il poligono, altrimenti il cerchio di raggio hit; più la tolleranza
@@ -586,6 +643,7 @@ const ShipMarker = L.CircleMarker.extend({
     }
     this._paint(ctx, sp);
     if (this.options.selected) this._casing(ctx, sp);
+    if (this.options.badge) this._drawBadge(ctx, p, sp);   // lotto B (punto 26): sopra il simbolo
   },
   // selezionata (revisione 9): sul percorso appena disegnato un contorno scuro largo il bordo + 2 × SELECTED_CASING_PX,
   // poi di nuovo il bordo giallo (con il suo tratteggio): il giallo resta in mezzo a due anelli scuri
@@ -684,7 +742,8 @@ const ShipMarker = L.CircleMarker.extend({
 // sono, altrimenti da meta (/api/vessel, Baltico)
 function symbolOf(mmsi, p) {
   const v = meta.get(mmsi);
-  return { ...symbol(p), length: p.length ?? v?.length ?? null, dims: p.dim ?? v?.dim ?? null, cog: p.cog, sog: p.sog, rot: p.rot };
+  return { ...symbol(p), length: p.length ?? v?.length ?? null, dims: p.dim ?? v?.dim ?? null, cog: p.cog, sog: p.sog, rot: p.rot,
+    badge: favBadge(mmsi) };   // lotto B (punto 26): distintivo delle mie navi
 }
 new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 
@@ -753,7 +812,8 @@ function ageDot(props, now = clock.now()) {
 // Tooltip: nome, «ferma» e età (senza l'ora), calcolati quando compare
 function tooltipText(mmsi) {
   const p = markers.get(mmsi)?.props || {}, words = ageWords(p);
-  return (meta.get(mmsi)?.name || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : '');
+  // lotto B (punto 26): con l'alias o l'emoji delle mie navi (favLabel); il contenuto del tooltip è HTML: esc()
+  return esc((favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : ''));
 }
 
 // Properties della posizione di una nave: dal marker, o le ultime della nave selezionata se il marker manca
@@ -771,7 +831,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // davanti, nessuno stato = 'status=' davanti.
 const FILTERS_KEY = 'boatradar:filtri';
 const SOG_FROM = [0, 0.5, 1, 3, 5, 10, 15, 20], SOG_TO = [1, 3, 5, 10, 15, 20, 30], SEEN_MIN = [5, 15, 30, 60, 180];
-let filter = null, noTypes = false, noStatus = false;
+// lotto B (punto 26): favOnly = «Solo le mie navi», filtro solo della pagina (fav=1 in coda ad activeFilterKey, mai al server)
+let filter = null, noTypes = false, noStatus = false, favOnly = false;
 // valore della lista (crescente) più vicino a v; a parità il più basso, o il più alto con up
 const nearest = (list, v, up) => list.reduce((b, x) => (Math.abs(x - v) < Math.abs(b - v) || (up && Math.abs(x - v) === Math.abs(b - v)) ? x : b));
 // filtro → parametri di parseFilter (stringhe), da modificare e rileggere
@@ -789,19 +850,20 @@ function readFilter(raw) {
     maxSog: f.maxSog == null ? '' : nearest(SOG_TO, f.maxSog, true), seen: f.seen == null ? '' : nearest(SEEN_MIN, f.seen) });
   return { filter: f, types: none(types), status: none(status) };
 }
-const filtersOn = () => noTypes || noStatus || !!filter;
+const filtersOn = () => noTypes || noStatus || favOnly || !!filter;
 // pezzo della riga di stato dopo «N in mappa»; t, s: nessun tipo / nessuno stato acceso (del giro); empty: mappa vuota
 function filtersNote(t = noTypes, s = noStatus, empty = markers.size === 0) {
   if (t) return ' · nessun tipo di nave selezionato nei filtri';
   if (s) return ' · nessuno stato di navigazione selezionato nei filtri';
+  if (favOnly) return ' · solo le mie navi';   // lotto B (punto 26)
   return !filter ? '' : empty ? ' · nessuna nave con questi filtri' : ' · filtri attivi';
 }
-const STATUS_HEAD = /^\d+ in mappa( · (filtri attivi|nessuna nave con questi filtri|nessun tipo di nave selezionato nei filtri|nessuno stato di navigazione selezionato nei filtri))?/;
+const STATUS_HEAD = /^\d+ in mappa( · (filtri attivi|nessuna nave con questi filtri|nessun tipo di nave selezionato nei filtri|nessuno stato di navigazione selezionato nei filtri|solo le mie navi))?/;
 // «Mostra tutte» accanto alla riga di stato: con un filtro attivo e nessuna nave in mappa
 const syncStatusReset = () => { $('status-reset').hidden = !(filtersOn() && markers.size === 0); };
 // true se la nave è nascosta dai filtri (mai quella selezionata); p: properties della posizione, tipo da meta
 const hiddenByFilter = (mmsi, p, now = clock.now()) => mmsi !== selected
-  && (noTypes || noStatus || !passesFilter({ sog: p?.sog, navStat: p?.navStat, ts: p?.timestampExternal }, meta.get(mmsi), filter, now));
+  && (noTypes || noStatus || (favOnly && !favs.has(mmsi)) || !passesFilter({ sog: p?.sog, navStat: p?.navStat, ts: p?.timestampExternal }, meta.get(mmsi), filter, now));
 // Parametri della vista per il server: bbox e, con un filtro attivo, la sua forma canonica (poche varianti in cache).
 // Lotto C (punti 21, 56): il riquadro è quello chiesto l'ultima volta finché serve (lastAsked, needsNewView), il filtro solo
 // se il server lo accetta (sentFilterKey), dim=1 da DIM_ZOOM (askedDim) e il formato compatto fmt=2
@@ -845,16 +907,20 @@ function syncFilterControls() {
   $('f-hazard').checked = !!filter?.hazard;
   for (const o of $('f-max').options || []) o.disabled = o.value !== '' && filter?.minSog != null && Number(o.value) < filter.minSog;
   for (const o of $('f-min').options || []) o.disabled = filter?.maxSog != null && Number(o.value) > filter.maxSog;
-  const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0);
+  $('f-fav').checked = favOnly;   // lotto B (punto 26)
+  const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0) + (favOnly ? 1 : 0);
   $('filter-count').textContent = n ? ` · ${n} ${n === 1 ? 'attivo' : 'attivi'}` : '';
 }
 
 // Filtro di adesso come stringa (quella salvata in localStorage): nessun tipo / nessuno stato acceso compresi
-function activeFilterKey() { return [noTypes && 'types=', noStatus && 'status=', filterKey(filter)].filter(Boolean).join('&'); }
+function activeFilterKey() { return [noTypes && 'types=', noStatus && 'status=', filterKey(filter), favOnly && 'fav=1'].filter(Boolean).join('&'); }
 // Nuovo filtro: salvato, controlli aggiornati, popup «N navi qui» chiuso (le sue righe possono essere navi ora nascoste),
 // via subito le navi che non passano (non la selezionata), poi un giro (dopo 300 ms, come lo spostamento della mappa)
 // con il filtro nella vista. none: { types, status } = nessun tipo / nessuno stato acceso
 function setFilter(f, none = {}) {
+  // lotto B (punto 26): none.fav accende o spegne «Solo le mie navi»; setFilter(null) senza none.types/none.status (Mostra
+  // tutte, Togli filtri) la spegne; ogni altra chiamata (es. un tipo della legenda) la lascia com'è
+  if (none.fav != null) favOnly = !!none.fav; else if (!f && none.types === undefined && none.status === undefined) favOnly = false;
   noTypes = !!none.types; noStatus = !!none.status;
   filter = f && (noTypes || noStatus) ? parseFilter({ ...queryOf(f), ...(noTypes && { types: '' }), ...(noStatus && { status: '' }) }) : f;
   const saved = activeFilterKey();
@@ -918,14 +984,15 @@ document.addEventListener('keydown', e => {
   $('legend-sum').focus();
 });
 {
-  const s = readFilter((() => { try { return localStorage.getItem(FILTERS_KEY); } catch { return null; } })());
+  const raw = (() => { try { return localStorage.getItem(FILTERS_KEY); } catch { return null; } })(), s = readFilter(raw);
   noTypes = s.types; noStatus = s.status;
+  favOnly = new URLSearchParams(migrateSavedFilter(raw)).get('fav') === '1';   // lotto B (punto 26): solo della pagina
   filter = s.filter && (noTypes || noStatus)
     ? parseFilter({ ...queryOf(s.filter), ...(noTypes && { types: '' }), ...(noStatus && { status: '' }) }) : s.filter;
   syncFilterControls();
   // dopo una ricarica con filtri del pannello (non solo i tipi della legenda) il pannello parte aperto: si vede perché
   // mancano navi
-  $('filters').open = noStatus || ['status', 'minSog', 'maxSog', 'seen', 'moving', 'hazard'].some(k => filter?.[k] != null);
+  $('filters').open = noStatus || favOnly || ['status', 'minSog', 'maxSog', 'seen', 'moving', 'hazard'].some(k => filter?.[k] != null);
 }
 // su telefono la legenda parte chiusa (resta il pulsante «Legenda»), così non copre la mappa
 if (matchMedia('(max-width: 640px)').matches) $('legend').open = false;
@@ -1407,7 +1474,8 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   const skipped = () => { const p = Promise.reject(new Error('server non raggiungibile')); p.catch(() => {}); return p; };
   // vista: uguale per tutti gli utenti, servita dalla cache del server; la nave selezionata (scheda aperta) a parte con
   // include=, fuori dalla cache, così resta in mappa ed è aggiornata anche lontano dalla vista
-  const ship = askSelected() && $('panel').style.display === 'block' ? includeParam([selected]) : '';
+  // lotto B (punto 26): con le mie navi, sempre (anche a scheda chiusa); prima la selezionata, senza doppioni, al più 50
+  const ship = includeParam([...(askSelected() && $('panel').style.display === 'block' ? [selected] : []), ...favMmsis()]);
   // vista del giro come decodeLocations (lotto C: GeoJSON o fmt=2), null senza vista per i filtri; vc: il suo annullamento
   // da parte di un giro più nuovo (mai la vista lunga a Render in avvio)
   let view, wake = false, vc = null;
@@ -1444,7 +1512,8 @@ async function loadLocations() {
   const urgent = firstRound || visibleAgain;
   firstRound = visibleAgain = false;
   // filtri del giro (punto 9): la vista li porta al server; nessun tipo o nessuno stato acceso → niente vista né Baltico
-  const fkey = activeFilterKey(), noneTypes = noTypes, noneStatus = noStatus, noView = noneTypes || noneStatus;
+  // lotto B (punto 26): «Solo le mie navi» → niente vista né Baltico, solo include= delle preferite
+  const fkey = activeFilterKey(), noneTypes = noTypes, noneStatus = noStatus, noView = noneTypes || noneStatus || favOnly;
   // punto 24: vista chiesta in questo giro (allargata come viewBox). Lotto C (punto 56): lo stesso riquadro finché la mappa
   // ci resta dentro (needsNewView: anche i giri periodici chiedono la stessa voce della cache del server)
   if (noView) lastAsked = null;
@@ -1551,6 +1620,7 @@ async function loadLocations() {
     else m.marker.setStyle({ ...markerStyle(m.props, mmsi === selected, now), fillColor: typeOf(meta.get(mmsi)?.shipType).color });
   }
   syncLegendCounts();   // punto 18: navi per tipo nella vista, a legenda aperta
+  favRound(merged, inc);   // lotto B (punti 26, 28, 48): le mie navi (ultime posizioni, dati di viaggio) e avvisi
   anim.stats.loadMs = perfNow() - loadT0;
   anim.stats.loads++;
   perfMark('boatradar:load-end');
@@ -1646,6 +1716,7 @@ function select(mmsi, props) {
   rememberShip(mmsi);   // punto 72: navi aperte di recente
   detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
+  syncFavButton(true);   // lotto B (punto 26): ☆/★, nome personale e simbolo della nave scelta
   syncUrl();
 }
 
@@ -1832,10 +1903,12 @@ function headOf(mmsi, v) {
   const flag = hasFlag(mmsi) || (anomalousMmsi(mmsi) && flagText) ? 'bandiera ' + orNdHtml(flagText) : esc(mmsiWords(mmsi));
   // punto 46: carico pericoloso anche in testo, non solo con un colore
   const hazard = hazardCategory(v.shipType) ? ` · ⚠ Carico pericoloso cat. ${hazardCategory(v.shipType)}` : '';
-  const name = v.name ? esc(v.name) : loading ? '<span class="sk sk-title" aria-hidden="true"></span><span class="sr-only">Nome in caricamento</span>' : 'Senza nome';
+  // lotto B (punto 26): titolo con l'alias o l'emoji delle mie navi, nome vero nel sottotitolo
+  const fav = favs.get(mmsi), label = fav && (fav.alias || v.name) ? favLabel(fav, v.name) : null, real = fav?.alias ? esc(v.name || 'Senza nome') + ' · ' : '';
+  const name = label ? esc(label) : v.name ? esc(v.name) : loading ? '<span class="sk sk-title" aria-hidden="true"></span><span class="sr-only">Nome in caricamento</span>' : 'Senza nome';
   const type = loading && v.shipType == null ? SK_HTML : esc(typeName(v.shipType) || typeOf(v.shipType).label);
   return `<h2>${name}</h2>
-    <div class="sub" id="sub">${type} · ${flag}${esc(hazard)}</div>`;
+    <div class="sub" id="sub">${real}${type} · ${flag}${esc(hazard)}</div>`;
 }
 function writeHead(mmsi, v) {
   const h = headOf(mmsi, v);
@@ -2331,7 +2404,7 @@ function renderList() {
     : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
     + (sampled ? ` · ${worldShown} di ${worldTotal} nei dintorni: avvicina per vederle tutte` : '');
   if ($('sheet-count').textContent !== text) { $('sheet-count').textContent = text; $('list-count').textContent = text; }
-  if (!visible) return;
+  if (!visible || sheet.tab === 'favs') return;   // lotto B (punto 26): righe solo con la scheda «In quest'area»
   if (sheet.press) { sheet.stale = true; return; }
   const items = inView.map(([mmsi, m]) => {
     const v = meta.get(mmsi);
@@ -2632,7 +2705,7 @@ function syncNotice() {
   const t = clock.now(), b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
   let inView = 0;
   for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) inView++; }
-  const retrying = retryFrom != null, nothingOn = noTypes || noStatus;
+  const retrying = retryFrom != null, nothingOn = noTypes || noStatus || favOnly;   // lotto B: «Solo le mie navi», niente «Allarga»
   const n = document.body.classList.contains('vf') ? null : noticeState({ online: navigator.onLine,
     worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, retrying, waking: backends.waking(),
     canTry: backends.canTry(t), primary: backends.current() === API_LIST[0], backupName: backupName(),
@@ -2987,6 +3060,192 @@ $('results').addEventListener('click', e => {
   if (rec != null) return activateRecent(Number(rec));   // punto 72
   return openResult(Number(e.target.closest('[data-mmsi]')?.dataset.mmsi));
 });
+
+// --- Le mie navi e avvisi (lotto B, media-3, punti 26, 28, 48) ----------------------------------------------------------
+// Punto 26: preferite in localStorage['boatradar:preferite'] = { v: 1, ships: [{ mmsi, alias, emoji, added }] } (parseFavs,
+// setFav, removeFav di ais-logic.js; con localStorage che lancia valgono in memoria), al più FAV_MAX (49: con la
+// selezionata 50, il tetto di include=). favList: elenco nell'ordine salvato; favs: Map mmsi → { alias, emoji } (anche per il
+// lotto C); favSeen: ultima posizione vista di ogni preferita (properties con lat e lon, solo in memoria) per le righe di «Le
+// mie navi» quando il marker manca. Le preferite vanno sempre in include= (worldRequests, dopo la selezionata) e seguono i
+// filtri come le altre navi (solo la selezionata non si filtra); «Solo le mie navi» (favOnly, setFavOnly) è un filtro della
+// sola pagina (fav=1 in activeFilterKey, mai al server): niente vista né Baltico. Pulsante «☆/★ Tra le mie navi» (#fav,
+// aria-pressed) nella scheda; per le preferite #fav-edit (fuori da #content: render non lo riscrive) con «Nome personale»
+// (salvato a change e dopo ALIAS_WAIT_MS senza tasti; Esc torna al nome salvato) e il simbolo sulla mappa (radio con le
+// emoji di FAV_EMOJI, o nessuna). Titolo della scheda e tooltip con favLabel, nome vero nel sottotitolo; distintivo
+// (options.badge di ShipMarker: l'emoji o ★) in alto a destra del simbolo, dentro i confini del marker. Elenco con due
+// schede (role="tab", frecce, Home e Fine): «In quest'area» (renderList, punto 71) e «Le mie navi (N)» (renderFavs, una riga
+// per preferita: età, stato, destinazione, o «non si vede da …»; clic → scheda, con la vista sulla nave se è in mappa).
+// Test in test/preferiti-logica.test.js e test/pagina-preferiti.test.js.
+const { FAV_MAX, FAV_EMOJI, FAV_EMOJI_NAMES, parseFavs, setFav, removeFav, favLabel, favLine } = AisLogic;
+const FAV_KEY = 'boatradar:preferite', ALIAS_WAIT_MS = 500;
+// distintivo: mezzo lato del riquadro (fondo scuro con l'anello giallo, emoji o ★ da 13 px) e colori
+const BADGE_HALF = 10, BADGE_BG = '#0b1118', BADGE_RING = '#ffc83d';
+let favList = parseFavs((() => { try { return localStorage.getItem(FAV_KEY); } catch { return null; } })());
+const favs = new Map(), favSeen = new Map();
+const syncFavMap = () => { favs.clear(); for (const f of favList) favs.set(f.mmsi, { alias: f.alias, emoji: f.emoji }); };
+syncFavMap();
+function favMmsis() { return favList.map(f => f.mmsi); }
+// distintivo del marker: l'emoji scelta o ★ per le mie navi, null per le altre
+function favBadge(mmsi) { const f = favs.get(mmsi); return f ? f.emoji || '★' : null; }
+// centro del distintivo in px dal centro del marker: appena fuori dall'angolo in alto a destra del simbolo (o della sagoma)
+function badgeAt(sp) {
+  let x = sp.shape === 'dot' ? sp.r : 2 * sp.r, y = -x;
+  for (const q of sp.poly || []) { x = Math.max(x, q.x); y = Math.min(y, q.y); }
+  return { x: x + 6, y: y - 6 };
+}
+ShipMarker.prototype._drawBadge = function (ctx, p, sp) {
+  const c = badgeAt(sp), x = p.x + c.x, y = p.y + c.y;
+  ctx.save();
+  if (ctx.setLineDash) ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, BADGE_HALF - 1.5, 0, Math.PI * 2, false);
+  ctx.fillStyle = BADGE_BG;
+  ctx.fill();
+  ctx.lineWidth = 1; ctx.strokeStyle = BADGE_RING;
+  ctx.stroke();
+  ctx.font = '12px system-ui, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = BADGE_RING;
+  ctx.fillText(this.options.badge, x, y + 0.5);
+  ctx.restore();
+};
+function saveFavs() {
+  try { favList.length ? localStorage.setItem(FAV_KEY, JSON.stringify({ v: 1, ships: favList })) : localStorage.removeItem(FAV_KEY); }
+  catch { /* valgono solo in memoria */ }
+}
+// le mie navi cambiate (mmsi: la nave toccata): salvate, distintivo, scheda, elenco; con «Solo le mie navi» il filtro di nuovo
+function favsChanged(mmsi) {
+  syncFavMap();
+  saveFavs();
+  const m = markers.get(mmsi);
+  if (m) m.marker.setSymbol(symbolOf(mmsi, m.props));
+  syncFavButton();
+  if (selected === mmsi) render(mmsi);
+  renderFavs();
+  if (favOnly) setFilter(filter, { types: noTypes, status: noStatus, fav: true });
+}
+// «Solo le mie navi» acceso o spento (casella #f-fav, e per il lotto C la pillola del nastro)
+function setFavOnly(on) { setFilter(filter, { types: noTypes, status: noStatus, fav: !!on }); }
+$('legend').addEventListener('change', e => { if (e.target?.id === 'f-fav') setFavOnly(!!e.target.checked); });
+
+// Pulsante della scheda e campi delle preferite (fresh: nave appena scelta, il campo prende il nome salvato)
+let emojiKey = '', aliasTimer = null;
+function syncFavButton(fresh = false) {
+  const on = selected != null && favs.has(selected);
+  $('fav').setAttribute('aria-pressed', String(on));
+  $('fav-icon').textContent = on ? '★' : '☆';
+  $('fav-edit').hidden = !on;
+  if (!on) return;
+  const f = favs.get(selected);
+  if (fresh) { clearTimeout(aliasTimer); aliasTimer = null; }
+  if (fresh || document.activeElement !== $('fav-alias')) $('fav-alias').value = f.alias || '';
+  const key = `${selected}|${f.emoji || ''}`;
+  if (key === emojiKey && !fresh) return;
+  emojiKey = key;
+  $('fav-emoji').innerHTML = ['', ...FAV_EMOJI].map(e => `<label title="${e ? esc(FAV_EMOJI_NAMES[e]) : 'nessun simbolo'}">`
+    + `<input type="radio" name="fav-emoji" value="${esc(e)}"${(f.emoji || '') === e ? ' checked' : ''}>`
+    + `<span class="emo${e ? '' : ' none'}" aria-hidden="true">${e ? esc(e) : 'no'}</span>`
+    + `<span class="sr-only">${e ? esc(FAV_EMOJI_NAMES[e]) : 'nessun simbolo (la stella)'}</span></label>`).join('');
+}
+$('fav').addEventListener('click', () => {
+  if (selected == null) return;
+  if (favs.has(selected)) favList = removeFav(favList, selected);
+  else {
+    const next = setFav(favList, { mmsi: selected, added: clock.now() });
+    if (!next) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
+    favList = next;
+  }
+  favsChanged(selected);
+});
+function saveAlias() {
+  clearTimeout(aliasTimer); aliasTimer = null;
+  const cur = favList.find(f => f.mmsi === selected);
+  if (!cur) return;
+  const next = setFav(favList, { ...cur, alias: $('fav-alias').value });
+  if (next && next.find(f => f.mmsi === selected).alias !== cur.alias) { favList = next; favsChanged(selected); }
+}
+$('fav-alias').addEventListener('input', () => { clearTimeout(aliasTimer); aliasTimer = setTimeout(saveAlias, ALIAS_WAIT_MS); });
+$('fav-alias').addEventListener('change', saveAlias);
+// Esc nel campo (prima degli Esc di risultati, legenda e scheda: capture e preventDefault): torna al nome salvato
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.target !== $('fav-alias')) return;
+  e.preventDefault();
+  clearTimeout(aliasTimer); aliasTimer = null;
+  $('fav-alias').value = favs.get(selected)?.alias || '';
+}, true);
+$('fav-emoji').addEventListener('change', e => {
+  const cur = favList.find(f => f.mmsi === selected);
+  if (e.target?.name !== 'fav-emoji' || !cur) return;
+  favList = setFav(favList, { ...cur, emoji: e.target.value || null });
+  favsChanged(selected);
+});
+
+// Schede dell'elenco: «In quest'area» (punto 71) e «Le mie navi»; le righe dell'area solo con la sua scheda (renderList)
+function setSheetTab(key, focus = false) {
+  sheet.tab = key === 'favs' ? 'favs' : 'area';
+  for (const [k, id] of [['area', 'tab-area'], ['favs', 'tab-favs']]) {
+    $(id).setAttribute('aria-selected', String(sheet.tab === k));
+    $(id).setAttribute('tabindex', sheet.tab === k ? '0' : '-1');
+  }
+  $('sheet-area').hidden = sheet.tab !== 'area';
+  $('sheet-favs').hidden = sheet.tab !== 'favs';
+  if (focus) $(sheet.tab === 'favs' ? 'tab-favs' : 'tab-area').focus();
+  renderList();
+  renderFavs();
+}
+$('sheet-tabs').addEventListener('click', e => {
+  const t = e.target?.closest?.('[role="tab"]');
+  if (t) setSheetTab(t.id === 'tab-favs' ? 'favs' : 'area');
+});
+$('sheet-tabs').addEventListener('keydown', e => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  setSheetTab(e.key === 'Home' ? 'area' : e.key === 'End' ? 'favs' : sheet.tab === 'area' ? 'favs' : 'area', true);
+});
+
+// Righe di «Le mie navi» (al più 49: sempre ridisegnate, scritte solo se cambiano; il focus resta sulla stessa nave)
+let favHtml = null;
+function renderFavs() {
+  $('fav-count').textContent = String(favList.length);
+  const now = clock.now();
+  const html = !favList.length ? '<li class="empty">Tocca ☆ nella scheda di una nave per aggiungerla.</li>' : favList.map(f => {
+    const v = meta.get(f.mmsi) || {}, p = markers.get(f.mmsi)?.props || favSeen.get(f.mmsi) || null, a = p && ageOf(p, now);
+    const line = favLine({ age: a?.age, gone: a?.gone, navStat: p?.navStat, destination: v.destination });
+    return `<li><button type="button" class="row" data-fav="${f.mmsi}">${a && !a.gone ? ageDot(p, now) : ''}`
+      + `${f.emoji ? `<span class="favemo" aria-hidden="true">${esc(f.emoji)}</span>` : ''}<b>${esc(f.alias || v.name || 'Senza nome')}</b>`
+      + `<small>${esc((f.alias && v.name ? v.name + ' · ' : '') + line)}</small></button></li>`;
+  }).join('');
+  if (html === favHtml) return;
+  const a = document.activeElement, keep = a && a !== $('fav-list') && $('fav-list').contains(a) ? a.dataset?.fav : null;
+  $('fav-list').innerHTML = favHtml = html;
+  if (keep) ($('fav-list').querySelector?.(`[data-fav="${keep}"]`) || $('tab-favs')).focus();
+}
+$('fav-list').addEventListener('click', e => {
+  const mmsi = Number(e.target?.closest?.('[data-fav]')?.dataset.fav), m = markers.get(mmsi);
+  if (!validMmsi(mmsi)) return;
+  if (m) { map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11), { animate: false }); select(mmsi); return; }
+  // non in mappa: scheda con l'ultima posizione vista e la vista sulla nave quando arriva con include= (come i recenti)
+  select(mmsi, favSeen.get(mmsi) || undefined);
+  linkPending = { mmsi, view: null, follow: false, misses: 0 };
+});
+// Fine di ogni giro (loadLocations): dati di viaggio di include= (lotto A: destination, draught, eta) in meta, solo questi
+// (mai staticTs, che farebbe saltare /api/vessel alla scheda); ultima posizione di ogni preferita; righe
+function favRound(merged, inc) {
+  for (const f of inc?.status === 'fulfilled' && Array.isArray(inc.value) ? inc.value : []) {
+    const p = f?.properties || {}, mmsi = Number(f?.mmsi ?? p.mmsi);
+    if (!validMmsi(mmsi)) continue;
+    const voy = Object.fromEntries(['destination', 'draught', 'eta'].filter(k => p[k] !== undefined).map(k => [k, p[k]]));
+    if (Object.keys(voy).length) meta.set(mmsi, { ...meta.get(mmsi), ...voy });
+  }
+  for (const mmsi of favs.keys()) {
+    const f = merged?.get(mmsi), prev = favSeen.get(mmsi);
+    if (!f?.geometry || (prev && isNewer(prev.timestampExternal, f.properties.timestampExternal))) continue;
+    const [lon, lat] = f.geometry.coordinates;
+    favSeen.set(mmsi, { ...f.properties, lat, lon });
+  }
+  renderFavs();
+}
+setSheetTab('area');
 
 async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)

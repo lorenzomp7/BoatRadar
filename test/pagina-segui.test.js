@@ -378,7 +378,7 @@ test('link: segui=1 nell\'indirizzo con «Segui» acceso, tolto spegnendolo e ch
 
 test('marcatura: #follow con aria-pressed prima di «Condividi» in #panel-actions; stato premuto non solo col colore', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'boatradar.html'), 'utf8');
-  assert.match(html, /<div id="panel-head"><\/div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false"[^>]*>Segui<\/button><button type="button" id="share" class="pbtn">Condividi<\/button><\/div>/);
+  assert.match(html, /<div id="panel-head"><\/div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false"[^>]*>Segui<\/button><button type="button" id="share" class="pbtn">Condividi<\/button>(<button type="button" id="(fav|alerts-btn)"[^>]*>.*?<\/button>)*<\/div>/);   // lotto B (media-3): ☆ e 🔔 dopo
   assert.match(html, /#panel-actions \.pbtn\[aria-pressed="true"\] \{[^}]*background:var\(--accent\)/);
   assert.match(html, /#panel-actions \.pbtn\[aria-pressed="true"\]::before \{ content:'✓ '; content:'✓ ' \/ ''; \}/, 'segno di spunta, nascosto ai lettori di schermo');
 });
