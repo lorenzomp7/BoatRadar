@@ -447,6 +447,9 @@ link_check() {
   ok "$name: «Segui»: mappa spostata da script, nave $before → $(js "$zone_js" | tr -d '"') in $ms ms, «Segui» acceso"
   "${AB[@]}" wait 900 >/dev/null   # fine dello spostamento di «Segui» e dell'indirizzo
   follow_requests_check "$name"
+  # legenda chiusa: il punto del trascinamento (a sinistra, a un terzo dell'area libera) non deve cadere sulla legenda,
+  # che i controlli di prima (filtri, preferite, nastro) possono aver lasciato aperta
+  js "(document.getElementById('legend').open = false, true)" >/dev/null
   local hash0; hash0=$(js "location.hash" | tr -d '"')
   local dx dy
   read -r dx dy <<<"$(js "(() => { const m = document.getElementById('map').getBoundingClientRect(), { size, top, bottom, right } = freeArea();
@@ -595,7 +598,9 @@ favs_check() {
   ok "$name: «Solo le mie navi» con un clic vero → in mappa solo $fav, nessuna /locations?bbox in 2 giri, «$(js "document.getElementById('status').textContent" | tr -d '"')»"
   click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi» (spegnere): $CLICK_WHY"
   "${AB[@]}" wait --fn "favOnly === false" >/dev/null || fail "$name: «Solo le mie navi» non si spegne"
-  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(document.getElementById('legend').open = false, true)" >/dev/null; fi
+  # legenda e «Filtri» di nuovo chiusi, come prima (anche su computer: con il nastro dei filtri l'header è più alto e
+  # il trascinamento vero di «Segui», più avanti, cadrebbe sulla legenda aperta)
+  js "(document.getElementById('filters').open = false, document.getElementById('legend').open = false, true)" >/dev/null
   # avviso «va oltre 5 kn» (LAGUNA PRIMA va a 11,2 kn) con clic veri nel dialog
   js "(select($fav), true)" >/dev/null
   "${AB[@]}" wait 400 >/dev/null
