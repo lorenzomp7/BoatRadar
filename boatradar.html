@@ -186,6 +186,17 @@
   #notice .nbtn:hover { border-color:var(--accent); }
   #notice .nbtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
   body.vf #notice { display:none !important; }
+  /* punto 76: barre grigie al posto dei dati in arrivo (scheda, elenco, riga di stato); il testo «in caricamento» resta
+     per i lettori di schermo. Pulsazione lenta (mai più di 3 volte al secondo), ferma con prefers-reduced-motion */
+  .sk { display:inline-block; width:7em; max-width:100%; height:.85em; border-radius:4px; background:#2e3e50; vertical-align:middle;
+    animation:sk-pulse 1.2s ease-in-out infinite alternate; }
+  @keyframes sk-pulse { from { opacity:.5; } to { opacity:1; } }
+  #status .sk-status { width:14em; height:.8em; }
+  #panel h2 .sk-title { width:9em; height:.8em; }
+  #list .skrow { display:block; min-height:44px; margin:0 0 4px; padding:8px 10px; background:#0f1720; border:1px solid var(--line); border-radius:8px; }
+  #list .skrow .sk { display:block; width:9em; }
+  #list .skrow .sk + .sk { width:14em; height:.7em; margin-top:7px; }
+  @media (prefers-reduced-motion: reduce) { .sk { animation:none; } }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
@@ -260,7 +271,8 @@
     aria-expanded="false" aria-controls="results" aria-label="Cerca una nave per nome, MMSI, IMO o nominativo radio">
   <div id="results" role="listbox" aria-label="Risultati della ricerca"></div>
   <div id="search-live" class="sr-only" aria-live="polite" role="status"></div>
-  <span id="status">Caricamento…</span>
+  <!-- punto 76: barra grigia finché il primo giro non scrive la riga (textContent la sostituisce) -->
+  <span id="status"><span class="sk sk-status" aria-hidden="true"></span><span class="sr-only">Carico le navi…</span></span>
   <!-- punto 9: filtri che svuotano la mappa (« · nessuna nave con questi filtri»): un clic li toglie tutti -->
   <button type="button" id="status-reset" class="linkbtn" hidden>Mostra tutte</button>
   <!-- punto 71: elenco delle navi in quest'area (solo computer; su telefono il pannello in basso c'è sempre) -->
@@ -311,7 +323,7 @@
 </details>
 <!-- punto 71: navi in quest'area. Telefono: maniglia (tocco, frecce, trascinamento) a tre altezze; computer: a destra -->
 <section id="sheet" aria-label="Navi in quest'area">
-  <button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false"><span class="grip" aria-hidden="true"></span><span><span class="sr-only">Elenco: </span><span id="sheet-count">Caricamento…</span></span></button>
+  <button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false"><span class="grip" aria-hidden="true"></span><span><span class="sr-only">Elenco: </span><span id="sheet-count">Carico le navi…</span></span></button>
   <div id="sheet-body">
     <p id="list-count"></p>
     <div class="sheet-tools">
@@ -912,10 +924,19 @@ if (typeof renderer._redraw === 'function') {
   };
 }
 
-async function loadDetail(mmsi) {
+// Punto 76: stato della richiesta dei dati statici per nave (detailState: 'loading' | 'done' | 'failed'). 'loading' alla
+// prima richiesta o quando l'utente apre la scheda (fresh); i tentativi dei giri dopo un errore non tornano a 'loading'
+// (niente barre che lampeggiano a ogni giro). Con 'loading' e senza staticTs la scheda mostra barre grigie (facts, render).
+const detailState = new Map();
+async function loadDetail(mmsi, fresh = false) {
+  if (fresh || !detailState.has(mmsi)) detailState.set(mmsi, 'loading');
   const v = await fetch(`${api()}/vessel?mmsi=${mmsi}`).then(r => r.ok ? r.json() : null).catch(() => null);
   if (v) meta.set(mmsi, { ...meta.get(mmsi), ...v });
+  detailState.set(mmsi, v ? 'done' : 'failed');
 }
+// barra grigia di un valore in arrivo, con il testo per i lettori di schermo
+const SK_HTML = '<span class="sk" aria-hidden="true"></span><span class="sr-only">in caricamento</span>';
+const detailLoading = (mmsi, v = meta.get(mmsi)) => detailState.get(mmsi) === 'loading' && !v?.staticTs;
 
 function viewBox() {
   const b = map.getBounds().pad(0.2);
@@ -1234,6 +1255,8 @@ function select(mmsi, props) {
   const m = markers.get(mmsi);
   selectedProps = m?.props || props || null;
   if (m) { m.marker.setStyle(markerStyle(m.props, true)).bringToFront(); }
+  // punto 76: la richiesta dei dati statici parte prima di render, che così mostra già le barre grigie
+  const detail = meta.get(mmsi)?.staticTs ? null : loadDetail(mmsi, true);
   render(mmsi);
   openPanel();
   keepVisible(mmsi);   // punto 71: la nave non resta sotto la scheda (in basso su telefono, a destra su computer)
@@ -1241,7 +1264,7 @@ function select(mmsi, props) {
   // selezionata non si filtra), invece di aspettare il prossimo aggiornamento
   if (!m) scheduleTick();
   linkDead = null;   // punto 25: scelta dall'utente, anche la nave di un link chiuso si chiede di nuovo
-  if (!meta.get(mmsi)?.staticTs) loadDetail(mmsi).then(() => selected === mmsi && render(mmsi));
+  detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
   syncUrl();
 }
@@ -1373,7 +1396,10 @@ function facts(mmsi) {
   // punto 23: «n.d.» (non disponibile) per ogni valore mancante; row() passa i dati AIS da esc(), html() è markup nostro
   const row = (k, val) => `<tr><td>${k}</td><td>${orNdHtml(val)}</td></tr>`;
   const html = (k, markup) => `<tr><td>${k}</td><td>${markup}</td></tr>`;
-  const waiting = !v.staticTs && !imo && !v.callSign && v.shipType == null;
+  // punto 76: dati statici in arrivo da /api/vessel → barre grigie al posto dei valori mancanti (non del testo d'attesa)
+  const loading = detailLoading(mmsi, v);
+  const lrow = (k, val) => (loading && (val == null || val === '') ? html(k, SK_HTML) : row(k, val));
+  const waiting = !loading && !v.staticTs && !imo && !v.callSign && v.shipType == null;
   const now = clock.now(), eta = etaWords(v.eta, now), draught = v.draught ? oneDecimal(v.draught) + ' m' : null;
   const hazard = hazardCategory(v.shipType);
   // gruppo «Viaggio» (punto 23): dati del messaggio statico dichiarati dall'equipaggio, con la loro età; ETA con l'anno.
@@ -1381,7 +1407,8 @@ function facts(mmsi) {
   const notSent = 'Dati di viaggio non trasmessi dalla nave' + (v.aisClass === 'B' ? ' (le navi di classe B non li trasmettono)' : '');
   const voyage = (v.destination || eta || draught
     ? row('Prossimo porto', v.destination) + row('ETA', eta && `${eta.date} (${eta.rel})`) + row('Pescaggio', draught)
-    : v.staticTs ? `<tr><td colspan="2" class="wait">${esc(notSent)}</td></tr>` : '')
+    : v.staticTs ? `<tr><td colspan="2" class="wait">${esc(notSent)}</td></tr>`
+    : loading ? html('Prossimo porto', SK_HTML) + html('ETA', SK_HTML) : '')
     + (hazard ? row('Carico', `pericoloso o inquinante, categoria ${hazard} (dichiarato)`) : '');
   // ogni gruppo nel suo <tbody>, con il titolo in <th scope="rowgroup"> (le righe del primo, chi è la nave, sotto il titolo h2)
   const group = (title, rows) => `<tbody><tr class="group"><th colspan="2" scope="rowgroup">${esc(title)}</th></tr>${rows}</tbody>`;
@@ -1389,14 +1416,14 @@ function facts(mmsi) {
   return `<tbody>
       ${savedOwner(mmsi) ? `<tr class="owned"><td>Proprietario</td><td>${esc(savedOwner(mmsi))}</td></tr>` : ''}
       ${waiting ? '<tr><td colspan="2" class="wait">Tipo, IMO, dimensioni e porto di arrivo non sono ancora arrivati: le navi li trasmettono ogni 6 minuti, la scheda si completa da sola.</td></tr>' : ''}
-      ${row('Tipo', typeName(v.shipType) || typeOf(v.shipType).label)}
-      ${html('Dimensioni', !v.length ? ND_HTML : v.width ? esc(`${v.length} × ${v.width} m`) : `${esc(v.length)} m (larghezza ${ND_HTML})`)}
+      ${loading && v.shipType == null ? html('Tipo', SK_HTML) : row('Tipo', typeName(v.shipType) || typeOf(v.shipType).label)}
+      ${html('Dimensioni', !v.length ? (loading ? SK_HTML : ND_HTML) : v.width ? esc(`${v.length} × ${v.width} m`) : `${esc(v.length)} m (larghezza ${ND_HTML})`)}
       ${hasFlag(mmsi) || anomalous ? row('Bandiera', flagWords(mmsi)) : ''}
       ${hasFlag(mmsi) ? '' : row('Tipo di MMSI', mmsiWords(mmsi))}
-      ${row('IMO', imo)}
+      ${lrow('IMO', imo)}
       ${row('MMSI', mmsi)}
-      ${row('Nominativo', v.callSign)}</tbody>
-      ${voyage ? group(voyageTitle(v.staticTs, now), voyage) : ''}
+      ${lrow('Nominativo', v.callSign)}</tbody>
+      ${voyage ? group(loading ? 'Viaggio' : voyageTitle(v.staticTs, now), voyage) : ''}
       ${group('Movimento', `
       ${html('Velocità / Rotta', sog || cog ? `${orNdHtml(sog)} / ${orNdHtml(cog)}` : ND_HTML)}
       ${row('Prua', hdg != null ? hdg + '°' : null)}
@@ -1408,19 +1435,38 @@ function facts(mmsi) {
 
 // dati che decidono sottotitolo, carico pericoloso e registri della scheda: se cambiano, render() la rifà tutta
 const knownKey = v => `${v?.imo > 0 ? v.imo : ''}|${Number.isInteger(v?.shipType) ? v.shipType : ''}`;
-function render(mmsi) {
-  // Aggiornamento periodico della stessa nave: rinnovo solo i dati, senza toccare campo e sezioni aperte
-  if ($('content').dataset.mmsi === String(mmsi) && $('facts')) {
-    // se nel frattempo sono arrivati IMO o tipo (sottotitolo, carico pericoloso, registri) rifaccio la scheda,
-    // conservando il nome annotato; altrimenti solo la tabella
-    if ($('content').dataset.known === knownKey(meta.get(mmsi))) { $('facts').innerHTML = facts(mmsi); return; }
-  }
-  const v = meta.get(mmsi) || {};
+// Titolo e sottotitolo della scheda (#panel-head). Punto 76: mentre arrivano i dati statici, barra grigia al posto del nome
+// mancante («Nome in caricamento») e del tipo; riscritto solo se cambia (headHtml), anche negli aggiornamenti periodici
+let headHtml = '';
+function headOf(mmsi, v) {
+  const loading = detailLoading(mmsi, v);
   // sottotitolo: bandiera per le navi (dal MID, con l'avviso, per gli MMSI anomali), tipo di MMSI per il resto
   const flagText = flagWords(mmsi);
   const flag = hasFlag(mmsi) || (anomalousMmsi(mmsi) && flagText) ? 'bandiera ' + orNdHtml(flagText) : esc(mmsiWords(mmsi));
   // punto 46: carico pericoloso anche in testo, non solo con un colore
   const hazard = hazardCategory(v.shipType) ? ` · ⚠ Carico pericoloso cat. ${hazardCategory(v.shipType)}` : '';
+  const name = v.name ? esc(v.name) : loading ? '<span class="sk sk-title" aria-hidden="true"></span><span class="sr-only">Nome in caricamento</span>' : 'Senza nome';
+  const type = loading && v.shipType == null ? SK_HTML : esc(typeName(v.shipType) || typeOf(v.shipType).label);
+  return `<h2>${name}</h2>
+    <div class="sub" id="sub">${type} · ${flag}${esc(hazard)}</div>`;
+}
+function writeHead(mmsi, v) {
+  const h = headOf(mmsi, v);
+  if (h !== headHtml) $('panel-head').innerHTML = headHtml = h;
+}
+// tabella della scheda; #facts con aria-busy mentre arrivano i dati statici (punto 76)
+function writeFacts(mmsi) {
+  $('facts').innerHTML = facts(mmsi);
+  $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
+}
+function render(mmsi) {
+  const v = meta.get(mmsi) || {};
+  // Aggiornamento periodico della stessa nave: rinnovo solo i dati, senza toccare campo e sezioni aperte
+  if ($('content').dataset.mmsi === String(mmsi) && $('facts')) {
+    // se nel frattempo sono arrivati IMO o tipo (sottotitolo, carico pericoloso, registri) rifaccio la scheda,
+    // conservando il nome annotato; altrimenti solo titolo (se cambia) e tabella
+    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); return; }
+  }
   const imo = v.imo && v.imo > 0 ? v.imo : null;
   const ids = { IMO: imo, MMSI: mmsi, Nome: v.name };
   const yacht = v.shipType === 36 || v.shipType === 37 || !imo;
@@ -1431,8 +1477,7 @@ function render(mmsi) {
   $('content').dataset.known = knownKey(v);
   // titolo e sottotitolo in #panel-head, prima dei pulsanti «Segui» e «Condividi» (#panel-actions): per i lettori di
   // schermo prima il nome della nave, poi le azioni, poi i dati; #content si riscrive senza toccare i pulsanti
-  $('panel-head').innerHTML = `<h2>${esc(v.name || 'Senza nome')}</h2>
-    <div class="sub" id="sub">${esc(typeName(v.shipType) || typeOf(v.shipType).label)} · ${flag}${esc(hazard)}</div>`;
+  writeHead(mmsi, v);
   $('content').innerHTML = `
     <table id="facts">${facts(mmsi)}</table>
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
@@ -1463,6 +1508,7 @@ function render(mmsi) {
         <small>Scheda nave, foto, storico scali</small></a></details>
     ${group('Servizi a pagamento (armatore e gruppo già pronti)', ['seaweb', 'clarksons', 'kpler', 'vfpro', 'datalastic'])}
     ${!italian ? group('Barche da diporto in Italia', ['sted', 'guardiacostiera']) : ''}`;
+  $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
 }
 
 // Pagina con tutti i registri, apribile dal pulsante in alto anche senza aver scelto una nave
@@ -1470,6 +1516,7 @@ function showRegistries() {
   setFollow(false);   // punto 24
   deselect();
   $('content').dataset.mmsi = '';
+  headHtml = '';
   $('panel-head').innerHTML = `<h2>Registri</h2>
     <div class="sub">Dove cercare proprietari e armatori. Dalla scheda di una nave gli stessi registri si aprono con IMO o MMSI già copiato.</div>`;
   $('content').innerHTML = registryList();
@@ -1586,7 +1633,7 @@ function copyAndTell(label, id, how = '') {
 $('content').addEventListener('input', e => {
   if (e.target.id !== 'company' || !selected) return;
   saveOwner(selected, e.target.value.trim());
-  $('facts').innerHTML = facts(selected);
+  writeFacts(selected);
 });
 
 // Avviso in basso per TOAST_MS. Il testo va anche in #toast-live (sr-only, role="status", sempre presente): una regione
@@ -1846,6 +1893,9 @@ window.addEventListener('pointercancel', listRelease);
 // Conteggio (sempre) e righe (solo se l'elenco si vede). Navi in mappa nella vista non allargata, alla posizione mostrata.
 // Nota del campione: il server ha mandato meno navi (worldShown) di quante ne ha nei dintorni (worldTotal, vista
 // allargata), per il filtro di adesso (worldKey); le navi del Baltico non contano.
+// Punto 76: prima del primo giro finito (loadedOnce, scritto da roundDone) «Carico le navi…» e 5 righe grigie (aria-busy)
+let loadedOnce = false;
+const SKELETON_ROWS = '<li class="skrow" aria-hidden="true"><span class="sk"></span><span class="sk"></span></li>'.repeat(5);
 function renderList() {
   const t0 = perfNow(), b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
   const visible = listVisible(), inView = [];
@@ -1857,7 +1907,7 @@ function renderList() {
     if (visible) inView.push([mmsi, m]);
   }
   const sampled = worldKey === activeFilterKey() && worldTotal > worldShown;
-  const text = (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
+  const text = !loadedOnce ? 'Carico le navi…' : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
     + (sampled ? ` · ${worldShown} di ${worldTotal} nei dintorni: avvicina per vederle tutte` : '');
   if ($('sheet-count').textContent !== text) { $('sheet-count').textContent = text; $('list-count').textContent = text; }
   if (!visible) return;
@@ -1869,7 +1919,8 @@ function renderList() {
       type: v?.shipType == null ? null : typeOf(v.shipType).label };
   });
   const { rows, more } = listRows(items, sortKey, LIST_MAX), now = clock.now();
-  const html = !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
+  $('list').setAttribute('aria-busy', String(!loadedOnce));
+  const html = !loadedOnce ? SKELETON_ROWS : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
     const sog = validSog(r.sog) ? r.sog.toFixed(1).replace('.', ',') + ' kn' : 'velocità n.d.', age = ageWords(r.p, now);
     return `<li><button type="button" class="row" data-mmsi="${r.mmsi}">`
       + `${ageDot(r.p, now)}<b>${esc(r.name || 'Senza nome')}</b><small>${esc(`${r.type ?? typeOf().label} · ${sog}${age ? ' · ' + age : ''}`)}</small></button></li>`;
@@ -2116,6 +2167,7 @@ let loadedSeq = -1, lastDataAt = null, lastRound = { worldFailed: false, balticF
 // esito del giro seq (non superato): vista e Baltico in errore (senza vista per i filtri nessuno dei due), ora dell'ultimo dato
 function roundDone(seq, noView, worldFailed, balticFailed) {
   loadedSeq = seq;
+  loadedOnce = true;   // punto 76: niente più righe grigie nell'elenco
   lastRound = { worldFailed: !noView && worldFailed, balticFailed: !noView && balticFailed };
   if (!noView && (!worldFailed || !balticFailed)) lastDataAt = clock.now();
 }

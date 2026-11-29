@@ -9,7 +9,9 @@
 #      il nominativo, il gruppo «Viaggio (dichiarato dalla nave, …)» (prossimo porto, ETA completa dell'anno, pescaggio) e
 #      poi «Movimento», ognuno nel suo <tbody> con <th scope="rowgroup">, «Bandiera» Italia, decimali con la virgola e
 #      nessun «—», e che il prossimo porto si veda senza scorrere, anche su telefono con la scheda a metà (screenshot
-#      $name-scheda.png senza scorrere);
+#      $name-scheda.png senza scorrere); poi (punto 76), con /api/vessel rallentato di 1,5 s e i dati statici dimenticati,
+#      barre grigie in Tipo, Dimensioni, IMO, Nominativo e Prossimo porto, #facts con aria-busy, velocità subito e × libera,
+#      poi i dati (screenshot $name-scheda-caricamento.png);
 #   3. (punto 10) un clic vero sulle due navi sovrapposte della fixture (GEMELLA, 247555001 e 247555002, a 10 m a
 #      Genova) apra il popup «2 navi qui» con due righe e la × da almeno 44 px e il focus sulla prima, Esc lo chiuda, e un clic
 #      vero sulla seconda riga apra la scheda di 247555002; la nave isolata del punto 2 apre la scheda senza popup; poi,
@@ -554,6 +556,30 @@ check() {
     "${AB[@]}" wait 200 >/dev/null
     "${AB[@]}" screenshot "$OUT/$name-scheda.png" >/dev/null
     ok "$name: scheda di LAGUNA PRIMA con «${card#ok }» in vista senza scorrere, gruppi Viaggio e Movimento, bandiera Italia, ETA con l'anno e nessun «—»"
+
+    # punto 76: /api/vessel rallentato di 1,5 s (fetch della pagina avvolta: agent-browser non sa ritardare una route) e
+    # dati statici di LAGUNA PRIMA dimenticati: la scheda riaperta mostra le barre grigie (Tipo, Dimensioni, IMO,
+    # Nominativo, Viaggio; #facts aria-busy), la velocità subito e la × libera; poi i dati. Screenshot $name-scheda-caricamento.png
+    js "(() => { if (!window.__fetchVero) { const f = window.__fetchVero = window.fetch;
+        window.fetch = (u, o) => (/\\/vessel\\?/.test(String(u)) ? new Promise(r => setTimeout(r, 1500)).then(() => f(u, o)) : f(u, o)); }
+      meta.set($mmsi, { name: meta.get($mmsi)?.name }); detailState.delete($mmsi); select($mmsi); return true; })()" >/dev/null
+    local sk
+    sk=$(js "(() => { const f = document.getElementById('facts'), out = [], rows = [...f.querySelectorAll('tr')];
+      const cellOf = k => rows.find(r => r.cells[0]?.textContent === k)?.cells[1];
+      if (f.getAttribute('aria-busy') !== 'true') out.push('#facts senza aria-busy');
+      for (const k of ['Tipo', 'Dimensioni', 'IMO', 'Nominativo', 'Prossimo porto']) if (!cellOf(k)?.querySelector('.sk')) out.push(k + ' senza barra');
+      for (const k of ['Tipo', 'IMO']) if (cellOf(k)?.textContent !== 'in caricamento') out.push(k + ': «' + cellOf(k)?.textContent + '» per i lettori di schermo');
+      if (!/kn/.test(cellOf('Velocità / Rotta')?.textContent || '')) out.push('velocità non subito');
+      const c = document.getElementById('close').getBoundingClientRect(), hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+      if (hit?.id !== 'close') out.push('sopra la × c\'è ' + (hit?.id || hit?.tagName));
+      return out.length ? out.join('; ') : 'ok ' + f.querySelectorAll('.sk').length + ' barre'; })()" | tr -d '"')
+    "${AB[@]}" screenshot "$OUT/$name-scheda-caricamento.png" >/dev/null
+    case "$sk" in ok*) ;; *) js "(window.fetch = window.__fetchVero, delete window.__fetchVero, true)" >/dev/null; fail "$name: scheda in caricamento: $sk (screenshot in $OUT/)" ;; esac
+    "${AB[@]}" wait --fn "!document.querySelector('#facts .sk') && document.getElementById('facts').getAttribute('aria-busy') === 'false'
+      && document.getElementById('content').textContent.includes('Viaggio (dichiarato dalla nave')" >/dev/null \
+      || { js "(window.fetch = window.__fetchVero, delete window.__fetchVero, true)" >/dev/null; fail "$name: dopo /api/vessel lento la scheda non si completa"; }
+    js "(window.fetch = window.__fetchVero, delete window.__fetchVero, true)" >/dev/null
+    ok "$name: /api/vessel lento → scheda con ${sk#ok } (aria-busy), velocità subito, × libera; poi i dati e aria-busy false"
   fi
 
   # × della scheda: almeno 44×44 px, raggiungibile con un clic vero anche con una riga di stato lunga

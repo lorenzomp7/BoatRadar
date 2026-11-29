@@ -222,7 +222,10 @@ test('pagina: senza destinazione, ETA né pescaggio → «Dati di viaggio non tr
   assert.match(html, /Viaggio \(dichiarato dalla nave, 1 h fa\)/);
   assert.match(html, /<td colspan="2" class="wait">Dati di viaggio non trasmessi dalla nave<\/td>/);
   assert.equal(cell(html, 'Prossimo porto'), undefined);
-  html = card(page, LIBERIA, { name: 'MONROVIA' });
+  card(page, LIBERIA, { name: 'MONROVIA' });
+  // punto 76: mentre /api/vessel risponde ci sono le barre grigie; il testo d'attesa dopo la risposta senza dati
+  await until(() => page.get(`detailState.get(${LIBERIA})`) === 'failed', 'risposta di /api/vessel');
+  html = shown(page);
   assert.doesNotMatch(html, /non trasmessi/, 'dati statici non ancora arrivati');
   assert.doesNotMatch(html, /Viaggio \(/);
   assert.match(html, /non sono ancora arrivati/);

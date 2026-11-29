@@ -192,6 +192,14 @@ Lavora su `main_claude` salvo indicazione diversa.
   se cambia, il focus resta sullo stesso pulsante o va alla mappa. [Riprova] = `backends.networkBack` + `tick()`;
   [Allarga la vista] = zoom − 2; [Togli filtri] = `setFilter(null)` («Mostra tutte» accanto alla riga di stato resta). Il
   testo della riga di stato dopo l'ora è `statusNote` (stessi testi di prima).
+  Caricamento (punto 76, test in `test/pagina-caricamento.test.js`): `detailState` (Map mmsi → 'loading' | 'done' |
+  'failed', scritta da `loadDetail`; 'loading' solo alla prima richiesta o aprendo la scheda, `select` la fa partire
+  prima di `render`); con 'loading' e senza `staticTs` barre grigie (`.sk` con «in caricamento» sr-only) in Tipo,
+  Dimensioni, IMO, Nominativo, gruppo «Viaggio», tipo del sottotitolo e titolo senza nome («Nome in caricamento»),
+  `#facts` con `aria-busy`; con 'done'/'failed' senza dati statici il testo d'attesa. Titolo e sottotitolo da `headOf`,
+  riscritti solo se cambiano. Prima del primo giro finito (`loadedOnce`, da `roundDone`) «Carico le navi…» e 5 righe
+  grigie in `#list` (`aria-busy`); riga di stato iniziale con una barra e «Carico le navi…» sr-only (`textContent` la
+  sostituisce). `.sk` pulsa piano, ferma con `prefers-reduced-motion`.
 - Link condivisibili (punto 25): `?mmsi=…&segui=1#lat,lon,zoom` (`parseLink`, `viewHash`, `linkUrl` di
   `public/ais-logic.js`: numeri senza esponente, al più 4 cifre intere e 10 decimali (zoom 2 intere), lat, lon e zoom
   finiti; lat oltre ±90 = vista non valida, altrimenti entro ±85,0511; lon normalizzata; zoom intero 1–18; MMSI 1–9 cifre
@@ -350,7 +358,8 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   primo buono non chieda nulla al secondo; e che dal secondo, con il primo tornato e l'orologio 5 min avanti, la
   pagina provi il primo con la stessa vista e ci torni (punto 86); dopo il link, rete tolta con CDP (`set offline on`) →
   avviso «Sei offline: mostro i dati delle HH:MM.» con la × della scheda libera e «Riprova» ≥ 44 px su telefono (clic
-  vero, focus sul pulsante), rete tornata → giro nuovo e avviso tolto senza ricaricare (punto 75). Esce con 1 al primo
+  vero, focus sul pulsante), rete tornata → giro nuovo e avviso tolto senza ricaricare (punto 75); nel passo 2 bis
+  `/api/vessel` rallentato (fetch della pagina avvolta) → barre grigie e `aria-busy`, poi i dati (punto 76). Esce con 1 al primo
   problema; screenshot in `diagnosi/smoke/`.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
