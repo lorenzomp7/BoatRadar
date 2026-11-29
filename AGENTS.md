@@ -140,6 +140,25 @@ Lavora su `main_claude` salvo indicazione diversa.
   tipi e movimento del filtro salvato (`applyLinkFilter`, dal blocco di avvio dei filtri; gli altri criteri restano, e si
   salva); senza, il filtro salvato resta com'è. L'indirizzo segue il filtro (`currentLink`), anche «Condividi». Test in
   `test/nastro-logica.test.js`, `test/link-logica.test.js` e `test/pagina-nastro.test.js`.
+  Punto 74: ultima pillola del nastro «Filtri · N» (`#rb-panel`, N come il conteggio della legenda) che apre
+  `<dialog id="fpanel">` con `showModal()` (top layer, il resto inerte; senza `showModal`, nei test, `hidden = false`; stato
+  in `fp`, mai in `element.open`): una bozza (`fp.draft`, `fp.none`) presa dal filtro all'apertura, controlli in
+  `<fieldset>` (tipi, movimento, velocità, ricevute negli ultimi, stato di navigazione, carichi pericolosi; id `fp-…`),
+  piè fisso con «Cancella tutto» (bozza vuota, resta aperto) e «Mostra N navi» (`setFilter` e chiude). Il numero
+  (`previewCount` sulle navi in mappa nella vista, senza richieste; `filterWithin(a, b)`: esatto se la bozza è uguale o
+  più stretta del filtro applicato o non mostra niente, altrimenti «Mostra almeno N navi»; «almeno» anche con un campione
+  del server) si ricalcola a ogni modifica e alla fine di ogni giro mentre è aperto (riga dopo `renderList()` di
+  `loadLocations`); `#fpanel-live` (sr-only, `aria-live`) lo annuncia dopo 400 ms di quiete. `showLabel`, `formatCount`
+  (punto delle migliaia senza `Intl`). Focus sul primo controllo all'apertura, sulla pillola «Filtri» alla chiusura; Esc
+  (listener `keydown` in capture, `preventDefault` + `stopPropagation`: prima di popup, legenda e scheda), × , clic sullo
+  sfondo e `cancel` chiudono senza applicare. Su computer 380 px a destra, su telefono a tutta altezza con controlli da
+  44 px. La legenda e il suo «Filtri» restano com'erano (effetto immediato). Filtri attivi `#chips` (`role="group"`)
+  sotto il nastro (`order: 8`, stessa tecnica per la larghezza, va a capo): `activeChips(filter, none)` → un pulsante per
+  criterio («Petroliera», «Da 5 a 20 kn», «Ultimi 15 min», «Ferme», «Carichi pericolosi», «Nessun tipo»…, nome
+  accessibile «Togli il filtro: …»), `withoutChip` lo toglie (velocità da e a insieme); con 2 o più «Cancella tutto»
+  (`setFilter(null)`); nascosta senza filtri; dopo il tocco il focus va al pulsante che ha preso il posto, altrimenti alla
+  pillola «Filtri». Test in `test/pannello-filtri-logica.test.js` e `test/pagina-filtri-pannello.test.js`. Da fare dopo
+  l'unione col lotto B (commit d'integrazione): pillola «★ Le mie navi», chip «Solo le mie navi ×» e casella nella bozza.
 - Movimento fluido (punti 13, 63, 42): ogni marker tiene gli ultimi 3 fix (`m.track`, `pushFix`: stessa ora con
   coordinate diverse sostituisce l'ultimo, come `m.props`) e la posizione disegnata (`m.shown`); la mappa mostra le navi
   all'ora di riproduzione (ora corretta − 15 s, `ANIM_DELAY_MS`; `playbackTime` riparte dall'ora vera se è avanti più di
@@ -548,7 +567,11 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   largo dello schermo, scorso con la rotella vera di agent-browser (`mouse wheel 0 150` orizzontale, `mouse wheel 150`
   verticale → `scrollLeft > 0`; agent-browser 0.44.0 ha lo swipe touch solo con `-p ios`); frecce vere; clic veri su
   «Cargo» (solo cargo, KIELER no, `tipi=cargo` nell'indirizzo), «Tutte», «Ferme» (solo navi ferme); `?tipi=pleasure` →
-  solo KIELER; × della scheda libera. Screenshot `<dim>-nastro.png`.
+  solo KIELER; × della scheda libera. Pannello (punto 74): clic vero su «Filtri» → `<dialog>` modale (`:modal`, 380 px a
+  destra o a tutta larghezza a 390, piè visibile, pulsanti ≥ 44 px a 390) con «Mostra N navi» = navi in mappa nella
+  vista, clic vero su «Ferme» nella bozza → il numero delle ferme, «Cancella tutto» → N, Esc chiude senza applicare,
+  «Mostra» → nella vista le navi annunciate, clic vero su «Ferme ×» lo toglie. Screenshot `<dim>-nastro.png`,
+  `<dim>-filtri-pannello.png`.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 
 ## Prestazioni (flameox)

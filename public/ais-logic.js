@@ -1497,6 +1497,66 @@
     return { q, none };
   }
 
+  // Punto 74: pannello dei filtri con il conteggio. filterWithin(a, b): ogni nave che passa a passa anche b (null = nessun
+  // vincolo): tipi e stati di a dentro quelli di b, minimo di a ≥ quello di b, massimo ≤, «ricevute negli ultimi» ≤,
+  // movimento uguale o libero in b, carichi pericolosi di b ⇒ di a.
+  const within = (a, b) => b == null || (a != null && a.every(k => b.includes(k)));
+  function filterWithin(a, b) {
+    if (!b) return true;
+    if (!a) return false;
+    return within(a.types, b.types) && within(a.status, b.status)
+      && (b.minSog == null || (a.minSog != null && a.minSog >= b.minSog))
+      && (b.maxSog == null || (a.maxSog != null && a.maxSog <= b.maxSog))
+      && (b.seen == null || (a.seen != null && a.seen <= b.seen))
+      && (b.moving == null || a.moving === b.moving) && (!b.hazard || !!a.hazard);
+  }
+  // Navi che la bozza mostrerebbe fra quelle in mappa: items = [{ p: { sog, navStat, ts }, v: { shipType }, selected }]
+  // (la selezionata conta sempre). Le navi in mappa sono già filtrate col filtro applicato (anche dal server): il numero è
+  // esatto (exact) se la bozza è uguale o più stretta (filterWithin), o se non mostra niente (nessun tipo o nessuno stato
+  // acceso); altrimenti è un minimo. draftNone/appliedNone: { types, status } = nessuno acceso.
+  function previewCount({ items = [], draft = null, draftNone = {}, applied = null, appliedNone = {}, now = 0 } = {}) {
+    const nothing = !!(draftNone?.types || draftNone?.status);
+    let n = 0;
+    for (const it of items || []) if (it?.selected || (!nothing && passesFilter(it?.p || {}, it?.v, draft, now))) n++;
+    const exact = nothing || (!(appliedNone?.types || appliedNone?.status) && filterWithin(draft, applied));
+    return { n, exact };
+  }
+  // 1240 → '1.240' (punto delle migliaia; senza Intl, uguale ovunque); non valido o negativo → '0'
+  const formatCount = n => (Number.isFinite(n) && n > 0 ? String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '0');
+  // Testo del pulsante che applica la bozza
+  function showLabel(n, exact) {
+    if (!(n > 0)) return exact ? 'Nessuna nave con questi filtri' : 'Mostra le navi con questi filtri';
+    return `Mostra ${exact ? '' : 'almeno '}${formatCount(n)} ${n === 1 ? 'nave' : 'navi'}`;
+  }
+  // Punto 74: filtri attivi sotto il nastro, un pulsante per criterio [{ key, label }] nell'ordine del filtro; none =
+  // { types, status } nessuno acceso
+  const kn1 = x => String(x).replace('.', ',');
+  const listLabel = (keys, table, plural) => keys.length === 1 ? table.find(t => t.key === keys[0])?.label || keys[0]
+    : keys.length === 2 && plural === 'tipi' ? keys.map(k => table.find(t => t.key === k)?.label || k).join(', ') : `${keys.length} ${plural}`;
+  function activeChips(f, none = {}) {
+    const out = [];
+    if (none?.types) out.push({ key: 'types', label: 'Nessun tipo' });
+    else if (f?.types) out.push({ key: 'types', label: listLabel(f.types, TYPES, 'tipi') });
+    if (none?.status) out.push({ key: 'status', label: 'Nessuno stato' });
+    else if (f?.status) out.push({ key: 'status', label: listLabel(f.status, NAV_GROUPS, 'stati') });
+    if (f?.minSog != null || f?.maxSog != null) out.push({ key: 'sog', label: f.minSog != null && f.maxSog != null
+      ? `Da ${kn1(f.minSog)} a ${kn1(f.maxSog)} kn` : f.minSog != null ? `Da ${kn1(f.minSog)} kn` : `Fino a ${kn1(f.maxSog)} kn` });
+    if (f?.seen != null) out.push({ key: 'seen', label: f.seen < 60 ? `Ultimi ${kn1(f.seen)} min` : f.seen === 60 ? 'Ultima ora'
+      : `Ultime ${kn1(roundTo(f.seen / 60, 100))} h` });
+    if (f?.moving != null) out.push({ key: 'moving', label: f.moving ? 'In moto' : 'Ferme' });
+    if (f?.hazard) out.push({ key: 'hazard', label: 'Carichi pericolosi' });
+    return out;
+  }
+  // Il filtro senza il criterio key di activeChips → { q, none } per setFilter(parseFilter(q), none)
+  function withoutChip(f, none = {}, key) {
+    const q = filterQuery(f), n = { types: !!none?.types, status: !!none?.status };
+    if (key === 'types') { q.types = ''; n.types = false; }
+    else if (key === 'status') { q.status = ''; n.status = false; }
+    else if (key === 'sog') q.minSog = q.maxSog = '';
+    else if (key === 'seen' || key === 'moving' || key === 'hazard') q[key] = '';
+    return { q, none: n };
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -1511,5 +1571,5 @@
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
-    filterQuery, RIBBON, ribbonState, ribbonApply };
+    filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip };
 });
