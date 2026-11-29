@@ -622,6 +622,23 @@
     return segs;
   }
 
+  // Punto 45: perché una nave non si vede più (come Boat Watch). p: { ts o timestampExternal (ms), sog, navStat }. Oltre 48 h
+  // fuori copertura; da più di 1 h con una velocità nota oltre 0,583 kn (0,3 m/s) fuori copertura mentre navigava; ferma
+  // (isStill, punto 8) AIS spento in porto o all'ancora; altrimenti non si sa. Ora non valida → null.
+  const GONE_LONG_MS = 48 * HOUR_MS, GONE_SOG_KN = 0.3 / KN;
+  function whyGone(p, now) {
+    if (!p || typeof p !== 'object' || !finite(now)) return null;
+    const ts = toMs(p.ts ?? p.timestampExternal);
+    if (!Number.isFinite(ts)) return null;
+    const age = Math.max(0, now - ts);
+    if (age > GONE_LONG_MS) return { kind: 'coverage-48h', text: 'Nessun segnale da più di 48 h: probabilmente fuori dalla copertura delle stazioni' };
+    if (age > HOUR_MS && validSog(p.sog) && p.sog > GONE_SOG_KN)
+      return { kind: 'coverage', text: `Probabilmente fuori dalla copertura delle stazioni (andava a ${p.sog.toFixed(1).replace('.', ',')} kn)` };
+    if (isStill(p)) return { kind: 'off', text: 'Ultima posizione nota: probabilmente AIS spento in porto o all\'ancora' };
+    const words = age < HOUR_MS ? `${Math.max(1, Math.floor(age / MIN_MS))} min` : `${Math.floor(age / HOUR_MS)} h`;
+    return { kind: 'unknown', text: `Nessun segnale da ${words}: fuori copertura o AIS spento` };
+  }
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -1574,7 +1591,7 @@
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
     SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords,
-    TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian,
+    TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

@@ -67,6 +67,13 @@
 #      /locations?bbox in 1 s; due cambi di vista ravvicinati (zoom −1 e −2) ne fanno una; il secondo di due tick() chiede un
 #      aggiornamento incrementale (since=, boot=); peso trasferito (transferSize) della vista completa e del delta
 #      stampato, a desktop e telefono. Negli script degli orologi spostati (4 e 6) anche X-Server-Time di /api/locations è spostato.
+#   8. (solo con il server locale, lotto A, media-3, punti 20, 65, 45; vedi trail_check e la sezione «storico») aprendo LAGUNA
+#      PRIMA una sola richiesta /api/track (window.fetch avvolto) e nessuna nei 2 giri dopo; poi, con un server tutto suo
+#      (smoke-server.js --storico, porta + 2: scia con un fix ogni 5 s, la nave SPARITA mandata una volta sola), a 1280 e
+#      390: dopo 30 s la scia di LAGUNA PRIMA ha almeno 3 punti, il pane trail sta sotto le navi (zIndex) e la riga «Scia»
+#      della scheda li conta (screenshot <dim>-scia.png); un clic vero sulla riga «Navi sparite» (≥ 44 px a 390) mostra
+#      SPARITA come pallino sbiadito (opacità 0,4); un clic vero sul pallino apre la scheda con «Perché non si vede»
+#      (screenshot <dim>-sparite.png); nessun errore JavaScript.
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -86,13 +93,15 @@ PORT="${SMOKE_PORT:-8799}"
 OUT="diagnosi/smoke"
 mkdir -p "$OUT"
 SERVER_PID=""
+STORICO_PID=""
 TMP="$(mktemp -d)"
 
 cleanup() {
   agent-browser --session "$SESSION" close >/dev/null 2>&1 || true
   agent-browser --session "$SESSION-40min" close >/dev/null 2>&1 || true
-  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
+  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+  [ -n "$STORICO_PID" ] && kill "$STORICO_PID" 2>/dev/null || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -120,7 +129,9 @@ ok "pagina: $URL"
 # --- Leaflet senza unpkg (punto 85) ----------------------------------------
 # La pagina carica Leaflet 1.9.4 da vendor/leaflet/: le richieste a unpkg.com si annullano in ogni sessione, prima di
 # aprire la pagina (il browser parte qui, con gli init script della sessione già in AB).
-block_unpkg() { "${AB[@]}" network route "https://unpkg.com/**" --abort >/dev/null || fail "non riesco a bloccare unpkg.com"; }
+# (lotto A, media-3: un secondo tentativo dopo 2 s, il demone di agent-browser con molte sessioni a volte non risponde)
+block_unpkg() { "${AB[@]}" network route "https://unpkg.com/**" --abort >/dev/null \
+  || { sleep 2; "${AB[@]}" network route "https://unpkg.com/**" --abort >/dev/null; } || fail "non riesco a bloccare unpkg.com"; }
 
 # Clic vero del mouse nel punto x y della pagina
 click_at() { "${AB[@]}" mouse move "$1" "$2" >/dev/null; "${AB[@]}" mouse down >/dev/null; "${AB[@]}" mouse up >/dev/null; }
@@ -307,6 +318,23 @@ sheet_desktop() {
   "${AB[@]}" wait --fn "!document.body.classList.contains('list-open') && document.activeElement?.id === 'listbtn'
     && getComputedStyle(document.getElementById('sheet')).display === 'none'" >/dev/null || fail "$name: secondo Esc non chiude l'elenco"
   ok "$name: riga → scheda sopra l'elenco; Esc → elenco (focus sulla riga); Esc → chiuso (focus su «Elenco»)"
+}
+
+# --- scia della nave scelta (lotto A, media-3, punti 20, 65) -----------------
+# Aprendo LAGUNA PRIMA una sola richiesta /api/track (contata avvolgendo window.fetch da qui), nessuna nei due giri dopo.
+trail_check() {
+  local name="$1"
+  js "(() => { if (!window.__trailFetch) { const f = window.fetch; window.__trailFetch = 0;
+    window.fetch = function (i) { if (String(i && i.url || i).includes('/track?')) window.__trailFetch++; return f.apply(this, arguments); }; }
+    window.__trailFetch = 0; if (document.getElementById('panel').style.display === 'block') closePanel(); return true; })()" >/dev/null
+  js "(select(247123450), true)" >/dev/null
+  "${AB[@]}" wait --fn "trail.state === 'done' || trail.state === 'none'" >/dev/null || fail "$name: la scia di LAGUNA PRIMA non arriva (stato $(js "trail.state"))"
+  js "tick().then(() => tick()).then(() => true)" >/dev/null
+  local n
+  n=$(js "window.__trailFetch")
+  [ "$n" = 1 ] || fail "$name: $n richieste /api/track aprendo la scheda e nei due giri dopo (attesa 1)"
+  ok "$name: scia di LAGUNA PRIMA con una sola richiesta /api/track, nessuna nei 2 giri dopo · riga «Scia»: $(js "liveParts(247123450)['trail-info']" | tr -d '"')"
+  js "(closePanel(), true)" >/dev/null
 }
 
 # --- link condivisibili e «Segui» (punti 25 e 24) ---------------------------
@@ -969,6 +997,9 @@ check() {
     ok "$name: #smooth spento → nave ferma sull'ultimo fix per 2 s; riacceso → animazione ripartita · scheda «Posizione»: $(js "/<td>Posizione<\/td><td[^>]*>([^<]*)/.exec(fillLive(facts(247123450), liveParts(247123450)))[1]" | tr -d '"')"
   fi
 
+  # scia (lotto A, media-3, punto 20): una richiesta /api/track all'apertura, nessuna ai giri
+  [ -n "${SMOKE_URL:-}" ] || trail_check "$name"
+
   # ricerca (punto 12): «GEMELLA» scritta con tasti veri → dopo l'attesa 2 righe role="option", entrambe con «2 navi
   # con questo nome» (le due omonime della fixture), righe da almeno 44 px su telefono; freccia giù rende attiva la
   # prima (aria-activedescendant), Invio apre la sua scheda e chiude l'elenco, Esc chiude la scheda. Solo con il server locale.
@@ -1382,6 +1413,92 @@ JS
     ok "traffico $1: secondo giro incrementale (since=, boot=) · peso trasferito: $sizes"
     problems=$(page_problems)
     [ -z "$problems" ] || fail "traffico $1: $problems"
+  done
+
+  # --- storico (lotto A, media-3, punti 20, 65, 45) ----------------------------
+  # Server tutto suo (smoke-server.js --storico, porta + 2): scia con un fix ogni 5 s, SPARITA (247000999) mandata una
+  # volta sola, che dopo circa 20 s diventa una nave sparita. A 1280 e 390: scia di LAGUNA PRIMA con almeno 3 punti sotto
+  # le navi, clic vero sull'interruttore «Navi sparite» e sul pallino di SPARITA.
+  # le sessioni di prima si chiudono qui: con troppi browser aperti il demone di agent-browser smette di rispondere
+  for s in "" -40min riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono; do
+    agent-browser --session "$SESSION$([ -n "$s" ] && [ "$s" != -40min ] && echo "-$s" || echo "$s")" close >/dev/null 2>&1 || true
+  done
+  SPORT=$((PORT + 2))
+  node tools/smoke-server.js "$SPORT" --storico > "$TMP/storico.log" 2>&1 &
+  STORICO_PID=$!
+  for _ in $(seq 1 150); do
+    grep -q '^pronto ' "$TMP/storico.log" && break
+    kill -0 "$STORICO_PID" 2>/dev/null || { cat "$TMP/storico.log" >&2; fail "il server dello storico si è fermato"; }
+    sleep 0.1
+  done
+  grep -q '^pronto ' "$TMP/storico.log" || { cat "$TMP/storico.log" >&2; fail "il server dello storico non è pronto dopo 15 s"; }
+  SURL="http://127.0.0.1:$SPORT/"
+  # condizione (espressione con await) chiesta al server dalla pagina una volta al secondo, al massimo 45 volte
+  wait_server() {
+    local i
+    for i in $(seq 1 45); do
+      [ "$(js "(async () => { try { return !!($1); } catch { return false; } })()")" = true ] && return 0
+      sleep 1
+    done
+    return 1
+  }
+  for size in "desktop 1280 800" "telefono 390 844"; do
+    set -- $size
+    name="$1"
+    AB=(agent-browser --session "$SESSION-storico-$1")
+    block_unpkg
+    "${AB[@]}" set viewport "$2" "$3" >/dev/null
+    "${AB[@]}" open "$SURL" >/dev/null || fail "storico $1: la pagina non si apre"
+    js "(localStorage.clear(), true)" >/dev/null
+    "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.has(247123450)" >/dev/null || fail "storico $1: LAGUNA PRIMA non arriva"
+    # il server ha almeno 3 fix di LAGUNA PRIMA (uno ogni 5 s): poi la scheda (al massimo 40 s)
+    wait_server "(await (await fetch('/api/track?mmsi=247123450')).json()).rows.length >= 3" \
+      || fail "storico $1: il server non ha 3 fix di LAGUNA PRIMA in 45 s"
+    js "(map.setView(markers.get(247123450).marker.getLatLng(), 15, { animate: false }), select(247123450), true)" >/dev/null
+    "${AB[@]}" wait --fn "trail.state === 'done' && trail.layers.length > 0" >/dev/null || fail "storico $1: la scia non si disegna (stato $(js "trail.state"))"
+    tr=$(js "(() => { const z = p => Number(getComputedStyle(map.getPane(p)).zIndex);
+      return trailPoints().length + ' ' + z('trail') + ' ' + z('overlayPane') + ' ' + trail.layers.length; })()" | tr -d '"')
+    read -r npts ztrail zover nlayers <<<"$tr"
+    [ "$npts" -ge 3 ] || fail "storico $1: la scia ha $npts punti (almeno 3)"
+    [ "$ztrail" -lt "$zover" ] || fail "storico $1: il pane trail (zIndex $ztrail) non sta sotto le navi ($zover)"
+    "${AB[@]}" wait --fn "/punti/.test(document.getElementById('trail-info')?.textContent || '')" >/dev/null || fail "storico $1: la riga «Scia» non conta i punti"
+    "${AB[@]}" screenshot "$OUT/$1-scia.png" >/dev/null
+    ok "storico $1: scia di LAGUNA PRIMA con $npts punti ($nlayers tratti e frecce), pane trail $ztrail sotto le navi $zover · «$(js "document.getElementById('trail-info').textContent" | tr -d '"')»"
+    js "(closePanel(), true)" >/dev/null
+    # SPARITA diventa nave sparita sul server (circa 20 s dopo l'avvio, pulizia ogni 2 s)
+    wait_server "(await (await fetch('/api/ghosts?bbox=12,45,13,46')).json()).rows.some(x => x[0] === 247000999)" \
+      || fail "storico $1: SPARITA non diventa nave sparita in 45 s"
+    js "(map.setView([45.40, 12.40], 12, { animate: false }), true)" >/dev/null
+    # legenda aperta (su telefono parte chiusa) e clic vero sulla riga «Navi sparite»
+    if [ "$(js "document.getElementById('legend').open")" != true ]; then
+      read -r lx ly <<<"$(js "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
+      click_at "$lx" "$ly"
+      "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "storico $1: la legenda non si apre"
+    fi
+    read -r gx gy gh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#ghosts)'); b.scrollIntoView({ block: 'nearest' });
+      const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
+    [ "$(js "document.elementFromPoint($gx, $gy)?.closest('label')?.contains(document.getElementById('ghosts')) === true")" = true ] \
+      || fail "storico $1: sopra la riga «Navi sparite» ($gx $gy) c'è altro"
+    if [ "$1" = telefono ]; then [ "$gh" -ge 44 ] || fail "storico $1: la riga «Navi sparite» è alta $gh px, meno di 44"; fi
+    click_at "$gx" "$gy"
+    "${AB[@]}" wait --fn "ghost.on && localStorage.getItem('boatradar:fantasmi') === '1'
+      && ghost.layer?.getLayers().some(l => l.options.ghost === 247000999)" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-sparite-errore.png" >/dev/null || true; fail "storico $1: SPARITA non compare come nave sparita"; }
+    op=$(js "ghost.layer.getLayers().find(l => l.options.ghost === 247000999).options.fillOpacity")
+    [ "$op" = 0.4 ] || fail "storico $1: il pallino di SPARITA ha opacità $op (attesa 0,4)"
+    js "(document.getElementById('legend').open = false, true)" >/dev/null
+    "${AB[@]}" wait 300 >/dev/null
+    read -r px py <<<"$(js "(() => { const r = document.getElementById('map').getBoundingClientRect(), c = map.latLngToContainerPoint([45.40, 12.40]);
+      return Math.round(r.left + c.x) + ' ' + Math.round(r.top + c.y); })()" | tr -d '"')"
+    click_at "$px" "$py"
+    "${AB[@]}" wait --fn "selected === 247000999 && /Perché non si vede/.test(document.getElementById('content').textContent)
+      && !!document.getElementById('why-gone')?.textContent" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-sparite-errore.png" >/dev/null || true; fail "storico $1: il clic sul pallino di SPARITA non apre la scheda con «Perché non si vede»"; }
+    "${AB[@]}" screenshot "$OUT/$1-sparite.png" >/dev/null
+    ok "storico $1: clic veri su «Navi sparite» (riga alta $gh px) e sul pallino di SPARITA (opacità $op) → «$(js "document.getElementById('why-gone').textContent" | tr -d '"')»"
+    problems=$(page_problems)
+    [ -z "$problems" ] || fail "storico $1: $problems"
+    "${AB[@]}" close >/dev/null 2>&1 || true
   done
 fi
 echo "Verifica nel browser riuscita · screenshot in $OUT/"

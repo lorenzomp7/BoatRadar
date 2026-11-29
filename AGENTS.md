@@ -95,6 +95,20 @@ Lavora su `main_claude` salvo indicazione diversa.
   dell'ambiente, come `tools/carico.js`: chi le vuole le passa esplicitamente. Misura con `tools/carico.js --snapshot`
   (`docs/prestazioni.md`); costi delle alternative e comportamento con file non validi in `deploy/README.md`, «Dati
   statici dopo un riavvio». In locale: `SNAPSHOT_FILE=diagnosi/vessels.json.gz node server.js`.
+- `track.js` (lotto A, media-3, punti 20, 65, 45): storico in memoria, funzioni e classi pure. `TrackStore` (scia campionata
+  di ogni nave: un `Int32Array` per nave con 4 interi per fix, `packFix`/`unpackFix`: secondi da `T0_SEC` 1.700.000.000,
+  lat e lon × 1e5, `sog×10 | cog×10 << 11` con 1023 e 3600 = n.d.; buffer circolare con capacità `CAPACITIES` 4 → 8 → 16 →
+  32 → 60 e il report precedente nell'ultimo slot, che serve all'accostata; `add` chiama `sampleStep` di
+  `public/ais-logic.js`, ordine della Map = ultimo fix conservato con `delete` + `set`; oltre `maxSlots` slot *allocati* o
+  `maxShips` navi escono intere le aggiornate meno di recente, `evicted`; fix più vecchi di `maxAgeMs` tolti scrivendo e
+  saltati leggendo, `prune(now)` dall'inizio della Map; `rows(mmsi, since, now)` → `[t, lon, lat, sog, cog]`; `stats()` →
+  `{ ships, fixes, slots, bytes, evicted }`) e `ghostSelect` (navi sparite nel riquadro, le più recenti prima, raccolte e
+  ordinate: un inserimento ordinato costava 126 ms con 30.000). `server.js`: `TRACK_MAX_SLOTS` (2.000.000), `TRACK_MAX_SHIPS`
+  (60.000), `TRACK_MAX_AGE_MS` (12 h), `TRACK_MIN_GAP_MS`/`TRACK_MOVING_MS` (solo test, smoke e misure; `0` = ogni report in
+  moto è un fix); scia scritta a ogni posizione accettata, `prune` nella pulizia, `track` in `/api/status`. Va nella `COPY` del
+  `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml` (con gli envVars
+  `TRACK_MAX_SLOTS=600000`, `TRACK_MAX_SHIPS=20000`, `GHOSTS_MAX=30000` per i 512 MB di Render), in `node --check` di
+  `test.yml` e nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/track.test.js`).
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
 - `public/ais-logic.js`: funzioni pure della pagina (tipi di nave, ETA, ricerca locale, età della posizione, filtri…), modulo UMD
   (`window.AisLogic` nel browser, `require` in Node) con test in `test/ais-logic.test.js` (filtri: `test/filtri-logica.test.js`).
@@ -391,6 +405,51 @@ Lavora su `main_claude` salvo indicazione diversa.
   `docs/prestazioni.md`, «Aggiornamenti incrementali». Smoke: sezione «traffico» di `tools/smoke-browser.sh` (fmt=2,
   `/api/status` una volta, 30 px senza richieste, due cambi di vista = una, secondo `tick()` con `since=`, `transferSize`);
   negli script degli orologi spostati anche `X-Server-Time` è spostato.
+- Storico (lotto A, media-3, punti 20, 65, 45; funzioni pure nella sezione «Lotto A (media-3…)» dopo `inViewBox` in
+  `public/ais-logic.js`, test in `test/scia-logica.test.js`, `test/track.test.js`, `test/sparite-logica.test.js`,
+  `test/storico-server.test.js`, `test/pagina-scia.test.js`, `test/pagina-sparite.test.js`). Punto 20: `SAMPLER` (regole di
+  FixSampler di AIS-catcher: primo report sempre, mai due fix a meno di 30 s; in moto il report *precedente* se dista più
+  di 50 m dalla linea ultimo conservato → attuale, cioè il punto di svolta, e l'attuale con un cambio di velocità ≥ 2 kn o
+  dopo 10 min; da ferma, `isStill`, solo con una deriva oltre `idleBand`, ormeggiata 50 m, all'ancora 200 m, altrimenti 100 m,
+  o dopo 6 h), `crossTrackM`, `sampleStep` (mai eccezioni, ora non finita o all'indietro = ignorato), `mergeTrack` (t
+  crescente, stesso t → la riga nuova), `speedColor`/`SPEED_COLORS` (`#6886e0` < 1 kn, `#4f9fc8` 1-5, `#3fbfa6` 5-10,
+  `#7fd77a` 10-15, `#c9e35a` 15-20, `#fff3a0` > 20, `SPEED_ND` `#868b93`: luminosità crescente, ≥ 3:1 anche sulla mappa
+  invertita) e `trailWords` («34 punti nelle ultime 9 h · 1 buco»). `/api/track?mmsi=N[&since=T&boot=B]` → `{ mmsi, boot,
+  time, full, since, cols: ['t','lon','lat','sog','cog'], rows }` (t in ms, 5 decimali, sog 1 decimale, cog intero, null per
+  n.d.; con `since` e il `boot` di questo avvio solo `t > since` e `full: false`; MMSI non valido → 400 `{ error }`; nave
+  senza scia → `rows: []`; gzip, fuori cache, `X-Server-Time`). Pagina: `trail` (`{ mmsi, server, boot, rows, local,
+  localSt, state, seq, ctl, fetchedAt, layers, head }`), `trailOpen` da `select` (una richiesta a scheda del browser
+  visibile; 404 o errore = `state: 'none'`, nessun nuovo tentativo fino alla prossima scelta), `trailClear` da `deselect`,
+  `drawTrail` (pane `trail` zIndex 380 sotto le navi e `L.canvas({ pane: 'trail' })` creati alla prima scia; un tratto per
+  colore, opacità da 0,35 a 0,9 in 4 gradini e tratteggio; tratto finale fino alla posizione mostrata, `syncTrailHead` da
+  `draw`), `trailRound` a fine giro (navi solo del Baltico senza scia dal server: `sampleStep` sui giri, `trail.local`), riga
+  «Scia» in scheda (segnaposto `trail-info` di `liveParts`) e riga in legenda. Punto 65: `arrowIntervalMs` (5760 ×
+  (1/5760)^(z/15) min: 4 giorni a zoom 0, ~5,4 h a zoom 5, 1 min da zoom 15), `thinTrack` (frecce diradate, direzione in 64
+  passi dalla rotta o dal punto vicino), `segmentStyle` (tratteggio oltre `TRAIL_GAP_MS`, 2 h), `splitAntimeridian`
+  (punto di passaggio interpolato a ±180); nella pagina aggiornamento ogni `TRACK_REFRESH_MS` (60 s) da `trailRound` con
+  `since` = t dell'ultima riga e `boot` (solo scheda aperta su quella nave e scheda del browser visibile: tornando visibile il
+  giro subito lo fa se il tempo è passato), `full` o `boot` diverso → sostituisce, cambio di server → completa; frecce come
+  triangoli pieni nel pane `trail`, ridisegnate a `zoomend`; tratteggio `6 6`. Punto 45: `whyGone(p, now)` (`coverage-48h`,
+  `coverage` da più di 1 h con velocità nota oltre 0,583 kn, `off` se `isStill`, `unknown` «Nessun segnale da N min»; ora non
+  valida → null). `server.js`: `ghosts` (alla pulizia la posizione scaduta passa da `positions` a `ghosts`, lo stesso oggetto
+  con `gType`, ordine di scadenza; via oltre `p.ts + GHOST_MS`, 48 h, e oltre `GHOSTS_MAX`, 100.000, la più vecchia,
+  `ghostStats.evicted`; una posizione nuova accettata la toglie); `/api/ghosts?bbox=…&limit=…` (limit 1-2000, default 1500,
+  `roundBox` e `inBox` come `/api/locations`) → `{ time, total, cols: ['mmsi','lon','lat','ago','sog','navStat','shipType'],
+  rows }` con una cache di `GHOSTS_CACHE_MS` (30 s; senza, p95 29 ms con 30.000 fantasmi) per bbox arrotondato e limit (20
+  voci, `X-Cache`); `ghosts: { size, evicted }` in `/api/status`. Contratto con il lotto B: `included()` chiama
+  `shipFeature(…, { dim: true, voyage: true })`, quindi `include=` porta anche `destination`, `draught`, `eta`, `aisClass`
+  (mai la vista, `fmt=2` o la cache). Scia e fantasmi non vanno nello snapshot. Pagina: interruttore `#ghosts` «Navi sparite
+  (ultime 48 h, zoom ≥ 7)» (`localStorage['boatradar:fantasmi']` '1'/'0', spento di default; nota `#ghosts-note` con un 404:
+  nessun'altra richiesta a quel server); `ghost` (`{ on, rows, local, key, server, fetchedAt, unavailable, busy, layer, shown }`),
+  `syncGhosts` da `moveend` e dalla fine di `loadLocations` (solo a scheda visibile e da `GHOST_ZOOM` 7; richiesta con
+  `boxParam(lastAsked)` solo quando cambia, cambia il server o ogni 5 min), `drawGhosts` (`L.layerGroup` di `L.circleMarker`
+  raggio 3, opacità 0,4, senza bordo, pane `ghosts` zIndex 350 sotto scia e navi; esclusi gli MMSI vivi e i tipi spenti; la
+  selezionata con l'anello giallo), `ghostLocal` (una nave che scade nella pagina diventa subito fantasma, dal ciclo di
+  rimozione di `loadLocations`), `pickGhost` da `pick` dopo le vive (`select(mmsi, { ...props, ghost: true })`), riga «Perché
+  non si vede» in scheda (segnaposto `why-gone`, anche per la selezionata che scade). Le navi sparite non entrano nella ricerca
+  né nell'elenco. Misure: `tools/carico.js --scia R` e `--fantasmi` (`docs/prestazioni.md`, «Storico»); memoria e traffico in
+  `deploy/README.md`, «Storico: memoria e traffico». Smoke: `trail_check` e la sezione «storico» di `tools/smoke-browser.sh`
+  con `tools/smoke-server.js --storico` (nave SPARITA, 247000999).
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`
   (`{url, name, sleeps}`, prima la VM poi Render) e il primo in `window.BOATRADAR_API`. Servito vuoto da
@@ -519,6 +578,11 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   ricerche recenti e le navi aperte (righe ≥ 44 px a 390), freccia giù + Invio rifà la ricerca, «Cancella recenti» →
   avviso con «Annulla» (≥ 44 px a 390) e un clic vero su «Annulla» li riporta (punto 72). Esce con 1 al primo
   problema; screenshot in `diagnosi/smoke/`.
+- Storico (lotto A, media-3, punti 20, 65, 45): aprendo LAGUNA PRIMA una sola richiesta `/api/track` e nessuna nei 2 giri
+  dopo (`trail_check`, `window.fetch` avvolto); poi la sezione «storico», con un server tutto suo (`tools/smoke-server.js
+  --storico`, porta + 2), a 1280 e 390: scia di LAGUNA PRIMA con almeno 3 punti, pane `trail` sotto le navi e riga «Scia»
+  (screenshot `<dim>-scia.png`); clic vero sulla riga «Navi sparite» (≥ 44 px a 390) → SPARITA come pallino con opacità 0,4;
+  clic vero sul pallino → scheda con «Perché non si vede» (screenshot `<dim>-sparite.png`); nessun errore JavaScript.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
   (`agent-browser network route … --abort`, `block_unpkg`) e la verifica controlla `L.version === '1.9.4'`, il CSS

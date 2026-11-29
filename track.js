@@ -119,4 +119,15 @@ class TrackStore {
   }
 }
 
-module.exports = { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC };
+// Navi sparite (punto 45): fantasmi (Map mmsi → posizione scaduta { lat, lon, ts, … }) nel riquadro box con inBox(box, p),
+// non più vecchi di maxAgeMs, i più recenti prima (a parità l'MMSI più basso), al massimo limit. total = tutti quelli che
+// passano. Raccolti in un array e ordinati: con 30.000 fantasmi nella vista costa meno (8 ms contro 126) di un inserimento
+// ordinato nei primi limit come insertTop, perché la Map è in ordine di scadenza e quasi ogni fantasma andrebbe in testa.
+function ghostSelect(ghosts, { box = null, limit = 1500, now = Date.now(), maxAgeMs = 48 * 3600e3, inBox = () => true } = {}) {
+  const hits = [], from = now - maxAgeMs;
+  for (const [mmsi, p] of ghosts) if (p.ts >= from && inBox(box, p)) hits.push([mmsi, p]);
+  hits.sort((a, b) => b[1].ts - a[1].ts || a[0] - b[0]);
+  return { total: hits.length, rows: hits.length > limit ? hits.slice(0, limit) : hits };
+}
+
+module.exports = { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC, ghostSelect };

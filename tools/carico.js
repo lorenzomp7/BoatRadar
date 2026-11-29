@@ -6,6 +6,15 @@
 //
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
+//                        [--scia R] [--fantasmi]
+//
+// --scia R (lotto A, media-3, punto 20): dopo la prima ricezione R giri di posizioni per nave (tutte in moto, rotte che
+// cambiano a ogni giro) con TRACK_MIN_GAP_MS=0 e TRACK_MOVING_MS=0, così ogni report è un fix: con R = 61 scia piena (60
+// fix per nave). Le viste si misurano dopo; stampa la memoria in più per la scia (heap + arrayBuffers, dove stanno gli
+// Int32Array: MB ogni 1000 navi, misurata anche ogni 1000 navi con scia nel primo giro), track di /api/status e /api/track
+// ms mediana / p95 su navi a caso. RSS comprende anche il generatore (1,8 M messaggi nello stesso processo).
+// --fantasmi (punto 45): STALE_MOVING_MS e STALE_STILL_MS di 20 s, pulizia ogni secondo: dopo le viste tutte le navi
+// diventano navi sparite; heap con i fantasmi, /api/ghosts del porto e del mondo (ms mediana / p95, KB gzip).
 //
 // --delta (lotto C, punti 21 e 66): dopo le viste prende la risposta completa fmt=2 di porto, regione (Europa, senza
 // campione) e mondo, sposta il 5 % delle navi (un nuovo PositionReport ciascuna) e misura N richieste since= della stessa
@@ -49,12 +58,13 @@ const NARROW_BBOX = '4.0,51.93,4.1,51.97';             // porto affollato a zoom
 const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
-  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false };
+  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
+    scia: 0, fantasmi: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
-    if (k === 'snapshot' || k === 'delta' || k === 'dim') { o[k] = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste', 'formato', 'spostate'].includes(k) ? Number(argv[++i]) : argv[++i];
+    if (k === 'snapshot' || k === 'delta' || k === 'dim' || k === 'fantasmi') { o[k] = true; continue; }   // senza valore
+    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -62,6 +72,7 @@ function args(argv) {
   if (!(o.navi > 0) || !(o.richieste > 0)) throw new Error('--navi e --richieste devono essere numeri positivi');
   if (o.filtro !== null && !o.filtro) throw new Error('--filtro vuole i parametri, es. --filtro "types=tanker"');
   if (o.cerca !== null && !o.cerca) throw new Error('--cerca vuole il testo da cercare, es. --cerca "NAVE 1"');
+  if (!(Number.isInteger(o.scia) && o.scia >= 0 && o.scia <= 200)) throw new Error('--scia vuole il numero di giri, da 1 a 200');
   return o;
 }
 
@@ -196,6 +207,72 @@ async function snapshotTimes(server, file) {
     salvataggio: { ms: save.ms, bloccoMaxMs: save.maxBlockMs }, ripristino: { ms: restore.ms, bloccoMaxMs: restore.maxBlockMs } };
 }
 
+// Lotto A, --scia: R giri di una posizione per nave, tutte in moto (almeno 5 kn) con la rotta che cambia a ogni giro;
+// spostamento di 0,001° di longitudine per giro (al massimo 111 m) (sotto il salto di position-check.js). Memoria (heap dopo gc) misurata
+// ogni 1000 navi del primo giro (curva) e alla fine.
+async function sciaRounds(port, ws, list, o, base) {
+  const waitMessages = async n => {
+    for (;;) {
+      if (JSON.parse((await request(port, '/api/status', false)).body).messages >= n) return;
+      await new Promise(r => setTimeout(r, 20));
+    }
+  };
+  let sent = JSON.parse((await request(port, '/api/status', false)).body).messages;
+  const curva = [];
+  for (let k = 1; k <= o.scia; k++) {
+    for (let i = 0; i < list.length; i++) {
+      const m = JSON.parse(JSON.stringify(list[i].position)), p = m.Message.PositionReport;
+      p.Longitude = ((p.Longitude + 180 + 0.001 * k) % 360) - 180;
+      p.Sog = Math.max(5, p.Sog); p.NavigationalStatus = 0; p.Cog = (p.Cog + k * 7) % 360;
+      ws.send(JSON.stringify(m)); sent++;
+      if (k === 1 && (i + 1) % 1000 === 0 && (i + 1) <= 10000) {
+        await waitMessages(sent); global.gc?.();
+        const m = process.memoryUsage();
+        curva.push(round((m.heapUsed + m.arrayBuffers - base.heapUsed - base.arrayBuffers) / 1048576 / (i + 1) * 1000, 2));
+      }
+    }
+    await waitMessages(sent);
+  }
+  global.gc?.();
+  const memAfter = process.memoryUsage();
+  // i buffer delle scie (Int32Array) stanno fuori dall'heap di V8: contano in arrayBuffers
+  return { memAfter, curva, mbOgni1000: round((memAfter.heapUsed + memAfter.arrayBuffers - base.heapUsed - base.arrayBuffers) / 1048576 / list.length * 1000, 2) };
+}
+// /api/track su n navi a caso (seme fisso): righe, KB gzip, ms mediana e p95
+async function trackTimes(port, list, n) {
+  const r = rng(7), times = [];
+  let righe = 0, gz = 0;
+  for (let i = 0; i < n; i++) {
+    const mmsi = list[Math.floor(r() * list.length)].position.MetaData.MMSI;
+    const res = await request(port, `/api/track?mmsi=${mmsi}`, true);
+    times.push(res.ms); gz = res.body.length;
+    righe = JSON.parse(require('node:zlib').gunzipSync(res.body).toString('utf8')).rows.length;
+  }
+  return { righe, kbGzip: round(gz / 1024, 2), msMediana: round(percentile(times, 0.5), 2), msP95: round(percentile(times, 0.95), 2) };
+}
+// Lotto A, --fantasmi: aspetta che tutte le navi siano sparite, poi /api/ghosts del porto e del mondo
+async function ghostTimes(port, o) {
+  const t0 = Date.now();
+  for (;;) {
+    const st = JSON.parse((await request(port, '/api/status', false)).body);
+    if (st.ghosts.size >= o.navi) break;
+    if (Date.now() - t0 > 120000) throw new Error(`dopo 2 minuti solo ${st.ghosts.size} navi sparite su ${o.navi}`);
+    await new Promise(r => setTimeout(r, 200));
+  }
+  global.gc?.();
+  const mem = process.memoryUsage(), st = JSON.parse((await request(port, '/api/status', false)).body);
+  const one = async bbox => {
+    const url = `/api/ghosts?bbox=${bbox}&limit=1500`, times = [];
+    const body = JSON.parse((await request(port, url, false)).body.toString('utf8'));
+    let gz = 0;
+    for (let i = 0; i < o.richieste; i++) { const r = await request(port, url, true); times.push(r.ms); gz = r.body.length; }
+    return { righe: body.rows.length, totale: body.total, kbGzip: round(gz / 1024), msMediana: round(percentile(times, 0.5), 2),
+      msP95: round(percentile(times, 0.95), 2) };
+  };
+  return { navi: o.navi, size: st.ghosts.size, evicted: st.ghosts.evicted, heapMb: mb(mem.heapUsed), rssMb: mb(mem.rss),
+    porto: await one(PORT_BBOX), mondo: await one(WORLD_BBOX) };
+}
+
 function appendRow(label, res) {
   const file = path.join(ROOT, 'docs', 'prestazioni.md');
   const text = fs.readFileSync(file, 'utf8');
@@ -221,6 +298,10 @@ async function main(argv) {
   for (const k of Object.keys(process.env)) if (/^SNAPSHOT_/i.test(k)) delete process.env[k];
   const snapDir = o.snapshot ? fs.mkdtempSync(path.join(os.tmpdir(), 'boatradar-carico-')) : null;
   if (snapDir) Object.assign(process.env, { SNAPSHOT_FILE: path.join(snapDir, 'vessels.json.gz'), SNAPSHOT_INTERVAL_MS: '3600000' });
+  // lotto A: campionamento che conserva ogni report (scia piena) e posizioni che scadono presto (navi sparite)
+  for (const k of ['TRACK_MIN_GAP_MS', 'TRACK_MOVING_MS', 'STALE_MOVING_MS', 'STALE_STILL_MS', 'POSITIONS_CLEANUP_MS']) delete process.env[k];
+  if (o.scia) Object.assign(process.env, { TRACK_MIN_GAP_MS: '0', TRACK_MOVING_MS: '0' });
+  if (o.fantasmi) Object.assign(process.env, { STALE_MOVING_MS: '20000', STALE_STILL_MS: '20000', POSITIONS_CLEANUP_MS: '1000' });
 
   const subscribed = new Promise(resolve => fake.on('connection', ws => ws.once('message', () => resolve(ws))));
   const log = console.log; console.log = () => {};      // i messaggi di server.js non servono qui
@@ -239,7 +320,9 @@ async function main(argv) {
   }
   const ingestMs = Date.now() - t0;
   global.gc?.();
-  const after = process.memoryUsage();
+  let after = process.memoryUsage();
+  const sciaRes = o.scia ? await sciaRounds(port, ws, list, o, after) : null;
+  if (sciaRes) after = sciaRes.memAfter;
 
   const res = {
     data: new Date().toISOString(), node: process.version, navi: o.navi, richieste: o.richieste, formato: o.formato,
@@ -250,6 +333,11 @@ async function main(argv) {
     mondo: await view(port, WORLD_BBOX, o.richieste, o.formato),
     porto: await view(port, PORT_BBOX, o.richieste, o.formato),
   };
+  if (sciaRes) {
+    const st = JSON.parse((await request(port, '/api/status', false)).body);
+    res.scia = { giri: o.scia, mbOgni1000: sciaRes.mbOgni1000, curva: sciaRes.curva, track: st.track,
+      api: await trackTimes(port, list, o.richieste) };
+  }
   if (o.filtro) res.mondoFiltrata = { filtro: o.filtro, ...await view(port, `${WORLD_BBOX}&${o.filtro}`, o.richieste, o.formato) };
   if (o.cerca) res.ricerca = { testo: o.cerca, ...await searchTimes(port, o.cerca, o.richieste) };
   if (o.delta) {
@@ -272,6 +360,7 @@ async function main(argv) {
     }
     res.delta = { spostate: moved.length, percento: o.spostate, ...await deltaTimes(port, before, o.richieste) };
   }
+  if (o.fantasmi) res.fantasmi = await ghostTimes(port, o);
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
   }
@@ -298,6 +387,14 @@ async function main(argv) {
         + (x.delta ? `, ${x.tolteInutili} tolte inutili` : ''));
     }
   }
+  const sc = res.scia;
+  if (sc) console.log(`Scia (${sc.giri} giri): ${sc.mbOgni1000} MB ogni 1000 navi in più (ogni 1000 navi con scia: ${sc.curva.join(', ')}) · `
+    + `${sc.track.fixes} fix, ${sc.track.slots} slot, ${round(sc.track.bytes / 1048576)} MB stimati, ${sc.track.evicted} uscite · `
+    + `/api/track ${sc.api.righe} righe, ${sc.api.kbGzip} KB gzip, ${sc.api.msMediana} ms mediana, ${sc.api.msP95} ms p95`);
+  const fa = res.fantasmi;
+  if (fa) console.log(`Navi sparite: ${fa.size} (uscite ${fa.evicted}) · heap ${fa.heapMb} MB, RSS ${fa.rssMb} MB · `
+    + `/api/ghosts porto ${fa.porto.righe} di ${fa.porto.totale}, ${fa.porto.kbGzip} KB gzip, ${fa.porto.msMediana} / ${fa.porto.msP95} ms · `
+    + `mondo ${fa.mondo.righe} di ${fa.mondo.totale}, ${fa.mondo.kbGzip} KB gzip, ${fa.mondo.msMediana} / ${fa.mondo.msP95} ms`);
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);

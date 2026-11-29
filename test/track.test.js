@@ -117,4 +117,5 @@ test('track.js è nell\'immagine Docker, nei paths dei workflow, nel buildFilter
   const y = read('render.yaml');
   assert.match(y, /- key: TRACK_MAX_SLOTS\s+value: "600000"/);
   assert.match(y, /- key: TRACK_MAX_SHIPS\s+value: "20000"/);
+  assert.match(y, /- key: GHOSTS_MAX\s+value: "30000"/);
 });

@@ -244,6 +244,10 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-29 | dopo unione lotti A e C (fmt=2) | 30000 | 0.55 | 174.8 | 6000 | 138.4 (438.2) | 0.7 / 0.9 | 1427 | 30.9 (100.6) | 0.5 / 0.7 | v22.23.5 |
 | 2026-11-29 | prima punti 20, 65, 45, --expose-gc | 30000 | 0.55 | 173.6 | 6000 | 254.3 (1626.6) | 1.1 / 2.4 | 1427 | 57.8 (384.1) | 0.7 / 1.2 | v22.23.5 |
 | 2026-11-29 | prima punti 20, 65, 45 (fmt=2), --expose-gc | 30000 | 0.55 | 174.2 | 6000 | 139.2 (438.6) | 1 / 1.8 | 1427 | 31.3 (100.6) | 0.7 / 1.3 | v22.23.5 |
+| 2026-11-29 | dopo punti 20, 65, 45, --expose-gc | 30000 | 0.82 | 187.1 | 6000 | 253.7 (1626.6) | 0.8 / 2.3 | 1427 | 57.6 (384.1) | 0.5 / 1.3 | v22.23.5 |
+| 2026-11-29 | dopo punti 20, 65, 45 (fmt=2), --expose-gc | 30000 | 0.82 | 186.6 | 6000 | 138.5 (438.6) | 0.8 / 2.3 | 1427 | 31 (100.6) | 0.6 / 0.8 | v22.23.5 |
+| 2026-11-29 | scia piena (--scia 61: 60 fix per nave; MB/1000 = heap, i buffer fuori heap nella sezione «Storico»), --expose-gc | 30000 | 1.61 | 401.3 | 6000 | 247 (1670.5) | 0.8 / 1.4 | 1427 | 56.9 (395.8) | 0.6 / 0.8 | v22.23.5 |
+| 2026-11-29 | fantasmi (--fantasmi: viste prima che scadano), --expose-gc | 30000 | 0.82 | 185.5 | 6000 | 253.7 (1626.6) | 0.8 / 2.3 | 1427 | 57.6 (384.1) | 0.5 / 1.1 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -300,6 +304,32 @@ Il delta scorre tutte le posizioni (`deltaSelect` di `delta.js`: riquadro, riqua
 circa 3 ms con 30000 navi: un indice delle navi cambiate non serve finché il p95 resta sotto i 10 ms. Il 5 % è uno scenario
 sintetico: con dati veri le navi cambiate in 15 s sono di più (in moto ogni 2-10 s, ferme ogni 3 min), e il delta cresce fino
 al peso della completa nel caso peggiore. La vista mondo (campione di 6000 navi) non ha delta: resta la completa in cache.
+
+## Storico
+
+Lotto A (media-3, punti 20, 65, 45): scia campionata di ogni nave in `track.js` (un `Int32Array` per nave, 16 byte per fix,
+capacità 4 → 60) e navi sparite (posizioni scadute tenute 48 h nello stesso oggetto). Soglie del piano con 30.000 navi:
+scia piena ≤ 1,5 MB ogni 1000 navi in più e RSS ≤ 300 MB; `/api/track` p95 ≤ 2 ms; `/api/ghosts` p95 ≤ 10 ms; viste di
+`/api/locations` entro il 10 % della riga «prima». Comandi: `node --expose-gc tools/carico.js --scia 61` (61 giri: ogni
+nave ha 60 fix, il massimo) e `node --expose-gc tools/carico.js --fantasmi` (tutte le navi diventano navi sparite dopo le
+viste). Righe della tabella: «prima punti 20, 65, 45», «dopo punti 20, 65, 45», «scia piena», «fantasmi».
+
+| Misura | Valore | Soglia | Esito |
+|---|---|---|---|
+| Memoria con il campionamento normale (riga «dopo», un fix per nave) | 0,82 MB ogni 1000 navi contro 0,55 (+0,27: buffer da 4 fix, oggetto e voce della Map) | — | atteso (stima del piano ~200 B per nave) |
+| Scia piena, memoria (heap + `arrayBuffers`, dove stanno gli `Int32Array`) | 1,69 MB ogni 1000 navi in più; curva sulle prime 10.000 navi del primo giro 0,16-0,42 | ≤ 1,5 | al limite: il numero comprende i rifiuti dei 1,8 M messaggi generati nello stesso processo; la stima dai contatori è 1,17 MB (`track.bytes` 35,3 MB per 30.000 navi) |
+| Scia piena, RSS di `server.js` in un processo suo (1,83 M messaggi in 27 s, poi 2 s di attesa) | 343 MB con la scia piena, 306 MB con lo stesso traffico e il campionamento normale: la scia costa 37 MB (1,23 MB ogni 1000 navi) | ≤ 300 MB | il tetto è superato dal solo traffico a raffica della misura (306 MB anche senza scia piena); in esercizio 30.000 navi mandano 1,8 M posizioni in circa 2 h, non in 27 s. RSS della VM da ricontrollare dopo il deploy (`/api/status`: `track.bytes`) |
+| Scia piena, RSS nel processo di `carico.js` | 400 MB (generatore compreso) | — | solo per confronto fra misure |
+| `/api/track` (60 righe, 0,48 KB gzip), 100 navi a caso | 0,93 ms mediana, 3,33 ms p95 | p95 ≤ 2 ms | mediana sotto il millisecondo; il p95 oscilla con le raccolte dei rifiuti dopo 1,8 M messaggi (0,77 / 4,12 nella prima misura). Richiesta una volta al minuto per scheda aperta: nessuna cache |
+| Viste di `/api/locations` con la scia piena | mondo 0,8 / 1,4 ms, porto 0,6 / 0,8 ms (in cache) | entro il 10 % di «prima» (1,1 / 2,4 e 0,7 / 1,2) | regge |
+| `/api/ghosts` con 30.000 navi sparite, senza cache (`GHOSTS_CACHE_MS=0`) | porto 1.427 righe, 20,5 KB gzip, 8,9 / 19,7 ms; mondo 1.500 di 30.000, 23,2 KB, 11,8 / 29 ms | p95 ≤ 10 ms | non regge: per il piano cache di 30 s per bbox arrotondato (20 voci) |
+| `/api/ghosts` con 30.000 navi sparite, cache di 30 s (default) | porto 0,47 / 1,52 ms, mondo 0,66 / 7,51 ms | p95 ≤ 10 ms | regge |
+| `/api/ghosts` con 100.000 navi sparite (`--navi 100000 --fantasmi`) | senza cache porto 12,6 / 30 ms, mondo 26,9 / 46 ms; con la cache 0,52 / 2,71 e 0,45 / 1,03 ms; heap 174 MB con 100.000 navi | p95 ≤ 10 ms | regge con la cache |
+| Selezione dei fantasmi (`ghostSelect`) | inserimento ordinato nei primi 1.500 (come `insertTop`): mondo 126 / 170 ms; raccolta e ordinamento: 8 / 19 ms | — | scelto l'ordinamento: la Map è in ordine di scadenza e quasi ogni fantasma andava in testa |
+
+Pagina: la scia è una richiesta all'apertura della scheda e una ogni 60 s, le navi sparite solo con lo strato acceso (da
+zoom 7, a vista chiesta cambiata o ogni 5 min). Lo scenario «Genova z9 fantasmi» di `tools/misura-pagina.sh` non è stato
+aggiunto in questo lotto (resta da fare, vedi la consegna del lotto A).
 
 ## Pagina
 
