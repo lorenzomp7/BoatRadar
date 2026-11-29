@@ -24,7 +24,9 @@
 #      secondo clic la riporti e svuoti localStorage. Prima della passata telefono localStorage si svuota;
 #   3a bis. (solo con il server locale, punto 12) la ricerca «GEMELLA» scritta con tasti veri dia 2 righe con «2 navi con
 #      questo nome» (almeno 44 px su telefono, nome accessibile = solo il nome), «2 risultati» nella regione aria-live
-#      nascosta, freccia giù + Invio apra la scheda della prima e Esc la chiuda;
+#      nascosta, freccia giù + Invio apra la scheda della prima e Esc la chiuda; poi (punto 72) il focus sul campo vuoto
+#      mostri «Ricerche recenti» con «GEMELLA», «Navi aperte di recente» con la nave aperta e «Cancella recenti» (righe ≥ 44 px
+#      su telefono, screenshot $name-recenti.png), e freccia giù + Invio rifaccia la ricerca «GEMELLA»;
 #   3b. la pagina non abbia errori JavaScript né messaggi console.error;
 #   3b bis. (punto 71, vedi sheet_phone e sheet_desktop) a 390×844 il pannello in basso parta chiuso (72 px) con il numero
 #      di navi e l'attribuzione visibile sopra, si trascini con il mouse vero chiuso → metà → aperto → chiuso (± 8 px,
@@ -910,6 +912,40 @@ check() {
     "${AB[@]}" wait --fn "document.getElementById('panel').style.display === 'none'" >/dev/null || fail "$name: Esc non chiude la scheda aperta dalla ricerca"
     ok "$name: Esc chiude la scheda aperta dalla ricerca"
     "${AB[@]}" fill "#q" "" >/dev/null
+
+    # ricerche recenti (punto 72): focus sul campo vuoto → «Ricerche recenti» con «GEMELLA» in cima, «Navi aperte di
+    # recente» con la nave appena aperta, «Cancella recenti» in fondo, righe ≥ 44 px su telefono; freccia giù + Invio
+    # sulla ricerca → campo «GEMELLA» e di nuovo i 2 risultati. Screenshot $name-recenti.png
+    js "(document.getElementById('q').blur(), true)" >/dev/null
+    "${AB[@]}" focus "#q" >/dev/null
+    "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('results')).display !== 'none' && !!document.getElementById('rec-gq')" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-recenti-errore.png" >/dev/null || true
+           fail "$name: focus sul campo vuoto: niente ricerche recenti («$(js "document.getElementById('results').textContent")», salvate $(js "localStorage.getItem('boatradar:recenti')"))"; }
+    local rec
+    rec=$(js "(() => { const out = [], box = document.getElementById('results'), opts = [...box.querySelectorAll('[role=option]')];
+      const gq = box.querySelector('[aria-labelledby=rec-gq]'), gs = box.querySelector('[aria-labelledby=rec-gs]');
+      if (document.getElementById('rec-gq').textContent !== 'Ricerche recenti') out.push('titolo «' + document.getElementById('rec-gq').textContent + '»');
+      if (gq?.querySelector('[role=option]')?.textContent.replace(/^↺ /, '') !== 'GEMELLA') out.push('prima ricerca «' + gq?.querySelector('[role=option]')?.textContent + '»');
+      if (!gs || !/$first/.test(gs.textContent)) out.push('nave $first non fra le navi aperte di recente');
+      if (opts.at(-1)?.textContent !== 'Cancella recenti') out.push('ultima riga «' + opts.at(-1)?.textContent + '»');
+      if (matchMedia('(max-width: 640px)').matches) for (const o of opts) if (o.getBoundingClientRect().height < 44) out.push(o.id + ' alta ' + Math.round(o.getBoundingClientRect().height) + ' px');
+      for (const o of opts) { const r = o.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (e?.closest('[role=option]') !== o) out.push('sopra ' + o.id + ' c\'è ' + (e?.id || e?.className || e?.tagName)); }
+      return out.length ? out.join('; ') : 'ok ' + opts.length + ' righe: ' + opts.map(o => o.textContent.replace(/^↺ /, '') + ' (' + Math.round(o.getBoundingClientRect().height) + ' px)').join(' · '); })()" | tr -d '"')
+    "${AB[@]}" screenshot "$OUT/$name-recenti.png" >/dev/null
+    case "$rec" in ok*) ;; *) fail "$name: ricerche recenti: $rec (screenshot in $OUT/)" ;; esac
+    ok "$name: focus sul campo vuoto → ${rec#ok }"
+    "${AB[@]}" press ArrowDown >/dev/null
+    [ "$(js "document.getElementById('q').getAttribute('aria-activedescendant')")" = '"rec-0"' ] || fail "$name: recenti: freccia giù non rende attiva la prima riga"
+    "${AB[@]}" press Enter >/dev/null
+    "${AB[@]}" wait --fn "document.getElementById('q').value === 'GEMELLA' && document.querySelectorAll('#results [role=option][data-mmsi]').length === 2" >/dev/null \
+      || fail "$name: recenti: Invio su «GEMELLA» non rifà la ricerca (campo «$(js "document.getElementById('q').value")»)"
+    ok "$name: recenti: freccia giù + Invio su «GEMELLA» → campo riempito e 2 risultati"
+    "${AB[@]}" press Escape >/dev/null
+    "${AB[@]}" fill "#q" "" >/dev/null
+    "${AB[@]}" press Escape >/dev/null
+    js "(document.getElementById('q').blur(), true)" >/dev/null
+    [ "$(js "getComputedStyle(document.getElementById('results')).display")" = '"none"' ] || fail "$name: recenti: l'elenco resta aperto dopo Esc"
   fi
 
   # pannello con l'elenco (punto 71): trascinamento vero a telefono, pulsante «Elenco» a computer

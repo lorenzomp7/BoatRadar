@@ -989,6 +989,38 @@
       + (fromBackup ? ' · ' + fromBackup : '');
   }
 
+  // Lotto B, punto 72 (test in test/recenti-logica.test.js): ricerche recenti e navi aperte di recente, solo nel browser
+  // (localStorage['boatradar:recenti'] = { v: 1, q: [testi], ships: [{ mmsi, name }] }). parseRecent(raw) → { q, ships }:
+  // JSON non valido, versione diversa o forma sbagliata = vuoto; testi ripuliti (cleanText) da 2 a 64 caratteri, senza
+  // doppioni per norm; MMSI interi 1–999999999 senza doppioni, nome ripulito e tagliato a 64 (o null); al massimo
+  // RECENT_MAX per tipo; mai eccezioni. pushRecent(list, item, { max, same }) → nuova lista con item in cima, senza le voci
+  // uguali (same, di default ===), al massimo max.
+  const RECENT_MAX = 8;
+  const validMmsiNum = m => Number.isInteger(m) && m > 0 && m <= 999999999;
+  function parseRecent(raw) {
+    const out = { q: [], ships: [] };
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1) return out;
+      const seenQ = new Set(), seenS = new Set();
+      for (const x of Array.isArray(d.q) ? d.q : []) {
+        const t = cleanText(x), k = norm(t);
+        if (t.length < 2 || t.length > 64 || seenQ.has(k) || out.q.length >= RECENT_MAX) continue;
+        seenQ.add(k); out.q.push(t);
+      }
+      for (const x of Array.isArray(d.ships) ? d.ships : []) {
+        if (!x || typeof x !== 'object' || !validMmsiNum(x.mmsi) || seenS.has(x.mmsi) || out.ships.length >= RECENT_MAX) continue;
+        seenS.add(x.mmsi);
+        out.ships.push({ mmsi: x.mmsi, name: cleanText(x.name).slice(0, 64) || null });
+      }
+      return out;
+    } catch { return { q: [], ships: [] }; }
+  }
+  function pushRecent(list, item, { max = RECENT_MAX, same = (a, b) => a === b } = {}) {
+    const rest = Array.isArray(list) ? list.filter(x => { try { return !same(x, item); } catch { return true; } }) : [];
+    return [item, ...rest].slice(0, Math.max(1, finite(max) ? max : RECENT_MAX));
+  }
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -1126,7 +1158,7 @@
     apiList, createRecheck, createFailover, networkDown,
     pickRadius, canvasTolerance, nearbyMarkers, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
-    noticeState, statusNote,
+    noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan };
 });

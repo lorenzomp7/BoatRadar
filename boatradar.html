@@ -34,6 +34,13 @@
   #results .twins { color:var(--accent); }
   #results .none { cursor:default; color:var(--muted); }
   #results .none:hover { background:none; }
+  /* punto 72: gruppi dell'elenco (risultati «Navi», «Ricerche recenti», «Navi aperte di recente») con l'intestazione */
+  #results [role="group"] { padding:0; border-bottom:0; cursor:default; min-height:0; }
+  #results [role="group"]:hover, #results .ghead:hover { background:none; }
+  #results .ghead { padding:8px 12px 4px; min-height:0; border-bottom:0; cursor:default; font-size:11px; font-weight:600;
+    letter-spacing:.6px; text-transform:uppercase; color:var(--muted); }
+  #results .rq::before { content:'↺ '; content:'↺ ' / ''; color:var(--muted); }
+  #results .rclear { color:var(--accent); }
   /* testo solo per i lettori di schermo (regione che annuncia i risultati, etichetta «MMSI») */
   .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0);
     clip-path:inset(50%); white-space:nowrap; border:0; }
@@ -1243,7 +1250,10 @@ function closePanel() {
   const mmsi = opener?.dataset?.mmsi, again = !focusable(opener) && mmsi ? $('list').querySelector?.(`[data-mmsi="${mmsi}"]`) : null;
   const back = focusable(opener) ? opener : focusable(again) ? again : $('q');
   opener = null;
+  // punto 72: focus rimesso dalla pagina, non dall'utente: niente recenti (l'evento focus arriva dentro focus())
+  qQuiet = back === $('q');
   back.focus();
+  qQuiet = false;
   syncUrl();   // punto 25: l'indirizzo senza ?mmsi=
 }
 
@@ -1264,6 +1274,7 @@ function select(mmsi, props) {
   // selezionata non si filtra), invece di aspettare il prossimo aggiornamento
   if (!m) scheduleTick();
   linkDead = null;   // punto 25: scelta dall'utente, anche la nave di un link chiuso si chiede di nuovo
+  rememberShip(mmsi);   // punto 72: navi aperte di recente
   detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
   syncUrl();
@@ -2238,6 +2249,7 @@ window.addEventListener('online', syncNotice);
 // e come descrizione resultLine, «N navi con questo nome» e MMSI; frecce, Invio (riga attiva, altrimenti la prima) ed
 // Esc dal campo (#q, combobox). #search-live (aria-live) annuncia quanti risultati ci sono.
 const { norm, normQuery, searchScore, compareSearch, homonymCounts, resultLine, twinsText } = AisLogic;
+const { parseRecent, pushRecent, cleanText } = AisLogic;   // punto 72
 const SEARCH_WAIT_MS = 250, SEARCH_MAX = 25;
 const found = new Map(); // mmsi -> [lat, lon] dei risultati di ricerca
 const foundProps = new Map(); // mmsi -> properties della posizione (orario, velocità, stato) dei risultati
@@ -2249,6 +2261,7 @@ const validMmsi = m => Number.isInteger(m) && m > 0 && m <= 999999999;
 
 function showResults() { $('results').style.display = 'block'; $('q').setAttribute('aria-expanded', 'true'); }
 function hideResults() {
+  recentOpen = false;   // punto 72
   $('results').style.display = 'none';
   $('q').setAttribute('aria-expanded', 'false');
   $('q').removeAttribute('aria-activedescendant');
@@ -2269,7 +2282,11 @@ function renderResults() {
     return;
   }
   const counts = homonymCounts(searchHits.map(h => meta.get(h.mmsi) || {})), q = normQuery($('q').value);
-  box.innerHTML = searchHits.map((h, i) => {
+  // punto 72: righe in gruppi con l'intestazione (per ora solo «Navi»; porti e zone, punti 37 e 47, avranno i loro)
+  const groups = [{ key: 'ships', title: 'Navi', hits: searchHits }];
+  box.innerHTML = groups.map(g => `<div role="group" aria-labelledby="res-g-${g.key}"><div class="ghead" id="res-g-${g.key}" role="presentation">`
+    + `${esc(g.title)}</div>` + g.hits.map(h => {
+    const i = searchHits.indexOf(h);
     const v = meta.get(h.mmsi) || {}, name = norm(v.name), id = esc('res-' + h.mmsi);
     // conteggio esatto solo se il nome stesso corrisponde (allora le omonime hanno lo stesso punteggio) e il tetto non c'è
     const twins = twinsText(counts.get(name) || 0, searchComplete && name.includes(q));
@@ -2281,7 +2298,7 @@ function renderResults() {
       + ` aria-describedby="${described}">${ageDot(h.props, now)}<b id="${id}-n">${esc(v.name || 'Senza nome')}</b>`
       + `<span class="mmsi" id="${id}-m"><span class="sr-only">MMSI </span>${esc(h.mmsi)}</span>`
       + `${line ? `<small id="${id}-d">${esc(line)}</small>` : ''}${twins ? `<small class="twins" id="${id}-t">${esc(twins)}</small>` : ''}</div>`;
-  }).join('');
+  }).join('') + '</div>').join('');
 }
 
 function setActive(i) {
@@ -2341,7 +2358,7 @@ async function runSearch(text) {
   if (enter && n) return openResult(searchHits[0].mmsi);   // Invio premuto mentre si aspettava
 }
 
-function scheduleSearch() {
+function scheduleSearch(wait = SEARCH_WAIT_MS) {
   clearTimeout(searchTimer);
   searchTimer = null;
   searchCtl?.abort();
@@ -2355,23 +2372,44 @@ function scheduleSearch() {
   searchActive = -1;
   $('q').removeAttribute('aria-activedescendant');
   const q = normQuery($('q').value);
-  if (q.length < 2) { searchPending = false; $('search-live').textContent = ''; hideResults(); return; }
+  if (q.length < 2) {
+    searchPending = false; $('search-live').textContent = '';
+    if (document.activeElement !== $('q') || !showRecent()) hideResults();   // punto 72: campo corto → i recenti
+    return;
+  }
+  recentOpen = false;
   searchPending = true;
   renderResults();
-  searchTimer = setTimeout(() => { searchTimer = null; runSearch(q); }, SEARCH_WAIT_MS);
+  searchTimer = setTimeout(() => { searchTimer = null; runSearch(q); }, wait);
 }
 
 async function openResult(mmsi) {
   if (!mmsi || !found.has(mmsi)) return;
+  rememberQuery($('q').value);   // punto 72: il testo con cui è stato scelto il risultato
   hideResults();
   map.setView(found.get(mmsi), Math.max(map.getZoom(), 11), { animate:false });
   await tick();
   select(mmsi, foundProps.get(mmsi));   // senza marker (es. posizione scaduta) la scheda usa la posizione del risultato
 }
 
-$('q').addEventListener('input', scheduleSearch);
+$('q').addEventListener('input', () => scheduleSearch());
 $('q').addEventListener('keydown', e => {
   const open = $('results').style.display === 'block';
+  // punto 72: elenco dei recenti aperto (frecce come i risultati, Invio sulla riga attiva); freccia giù con il campo corto
+  // lo riapre con la prima riga attiva
+  if (recentOpen && open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault();
+    const n = recentItems.length;
+    return setRecentActive(e.key === 'ArrowDown' ? (recentActive + 1) % n : recentActive <= 0 ? n - 1 : recentActive - 1);
+  }
+  if (recentOpen && open && e.key === 'Enter') {
+    e.preventDefault();
+    return recentActive >= 0 ? activateRecent(recentActive) : undefined;
+  }
+  if (e.key === 'ArrowDown' && !open && normQuery($('q').value).length < 2) {
+    if (showRecent()) { e.preventDefault(); setRecentActive(0); }
+    return;
+  }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     if (!searchHits.length || searchPending) return;
     e.preventDefault();   // la freccia non sposta il cursore nel campo
@@ -2386,7 +2424,101 @@ $('q').addEventListener('keydown', e => {
     return openResult(searchHits[Math.max(searchActive, 0)].mmsi);
   }
 });
-$('results').addEventListener('click', e => openResult(Number(e.target.closest('[data-mmsi]')?.dataset.mmsi)));
+// --- Ricerche recenti (punto 72) --------------------------------------------------------------------------------------
+// Solo nel browser: localStorage['boatradar:recenti'] = { v: 1, q, ships } (parseRecent/pushRecent di ais-logic.js, al
+// massimo 8 per tipo; con localStorage che lancia valgono in memoria). La ricerca si salva in openResult (il testo con
+// cui è stato scelto il risultato), la nave in select. Campo con il focus (dato dall'utente: non quando la pagina ce lo
+// rimette chiudendo la scheda, qQuiet; un tocco sul campo sì) e meno di 2 caratteri: l'elenco (#results, listbox) mostra
+// i gruppi «Ricerche recenti» e «Navi aperte di recente» (role="group" con l'intestazione) e in fondo l'opzione «Cancella
+// recenti»; frecce, Invio, clic ed Esc come i risultati. Invio su una ricerca: riempie il campo e la ricerca parte subito;
+// su una nave: in mappa → vista a zoom almeno 11 e scheda, come openResult; altrimenti scheda subito e link in sospeso
+// (linkPending: la vista va sulla nave quando arriva con include=). Con il mouse premuto sull'elenco il campo non perde il
+// focus; uscendo dal campo l'elenco dei recenti si chiude.
+const RECENT_KEY = 'boatradar:recenti';
+let recent = parseRecent((() => { try { return localStorage.getItem(RECENT_KEY); } catch { return null; } })());
+let recentOpen = false, recentItems = [], recentActive = -1, qQuiet = false;
+function saveRecent() {
+  try {
+    if (recent.q.length || recent.ships.length) localStorage.setItem(RECENT_KEY, JSON.stringify({ v: 1, q: recent.q, ships: recent.ships }));
+    else localStorage.removeItem(RECENT_KEY);
+  } catch { /* valgono solo in memoria */ }
+}
+function rememberQuery(text) {
+  const t = cleanText(text);
+  if (t.length < 2 || t.length > 64) return;
+  recent.q = pushRecent(recent.q, t, { same: (a, b) => norm(a) === norm(b) });
+  saveRecent();
+}
+function rememberShip(mmsi) {
+  if (!validMmsi(mmsi)) return;
+  const old = recent.ships.find(x => x.mmsi === mmsi);
+  const name = cleanText(meta.get(mmsi)?.name).slice(0, 64) || old?.name || null;
+  recent.ships = pushRecent(recent.ships, { mmsi, name }, { same: (a, b) => a.mmsi === b.mmsi });
+  saveRecent();
+}
+function renderRecent() {
+  const opt = (i, cls, inner) => `<div role="option" id="rec-${i}" data-rec="${i}" aria-selected="${i === recentActive}"${cls ? ` class="${cls}"` : ''}>${inner}</div>`;
+  let i = 0, html = '';
+  const qs = recentItems.filter(x => x.kind === 'q'), ships = recentItems.filter(x => x.kind === 'ship');
+  if (qs.length) html += '<div role="group" aria-labelledby="rec-gq"><div class="ghead" id="rec-gq" role="presentation">Ricerche recenti</div>'
+    + qs.map(x => opt(i++, 'rq', esc(x.q))).join('') + '</div>';
+  if (ships.length) html += '<div role="group" aria-labelledby="rec-gs"><div class="ghead" id="rec-gs" role="presentation">Navi aperte di recente</div>'
+    + ships.map(x => opt(i++, '', `<b>${esc(meta.get(x.mmsi)?.name || x.name || 'Senza nome')}</b>`
+      + `<span class="mmsi"><span class="sr-only">MMSI </span>${esc(x.mmsi)}</span>`)).join('') + '</div>';
+  $('results').innerHTML = html + opt(i, 'rclear', 'Cancella recenti');
+}
+// apre l'elenco dei recenti (se ce ne sono); false altrimenti
+function showRecent() {
+  if (!recent.q.length && !recent.ships.length) return false;
+  recentItems = [...recent.q.map(q => ({ kind: 'q', q })), ...recent.ships.map(x => ({ kind: 'ship', ...x })), { kind: 'clear' }];
+  const wasOpen = recentOpen && $('results').style.display === 'block';
+  recentOpen = true;
+  recentActive = -1;
+  $('q').removeAttribute('aria-activedescendant');
+  renderRecent();
+  showResults();
+  if (!wasOpen) {
+    const nq = recent.q.length, ns = recent.ships.length;
+    $('search-live').textContent = 'Recenti: ' + [nq && `${nq} ${nq === 1 ? 'ricerca' : 'ricerche'}`, ns && `${ns} ${ns === 1 ? 'nave' : 'navi'}`]
+      .filter(Boolean).join(' e ');
+  }
+  return true;
+}
+function setRecentActive(i) {
+  recentActive = i;
+  renderRecent();
+  $('q').setAttribute('aria-activedescendant', 'rec-' + i);
+  document.getElementById('rec-' + i)?.scrollIntoView?.({ block: 'nearest' });
+}
+function activateRecent(i) {
+  const it = recentItems[i];
+  if (!it || !recentOpen) return;
+  if (it.kind === 'q') { $('q').value = it.q; scheduleSearch(0); return; }
+  hideResults();
+  if (it.kind === 'clear') {
+    recent = { q: [], ships: [] };
+    saveRecent();
+    $('search-live').textContent = 'Ricerche recenti cancellate';
+    return;
+  }
+  const m = markers.get(it.mmsi);
+  if (m) { map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11), { animate: false }); select(it.mmsi); return; }
+  select(it.mmsi);
+  linkPending = { mmsi: it.mmsi, view: null, follow: false, misses: 0 };
+}
+$('q').addEventListener('focus', () => { if (!qQuiet && normQuery($('q').value).length < 2) showRecent(); });
+$('q').addEventListener('pointerdown', () => {
+  if (normQuery($('q').value).length < 2 && $('results').style.display !== 'block') showRecent();
+});
+$('q').addEventListener('blur', () => setTimeout(() => { if (recentOpen && document.activeElement !== $('q')) hideResults(); }, 150));
+// con i recenti aperti il clic su una riga non toglie il focus al campo (che altrimenti li chiuderebbe uscendo)
+$('results').addEventListener('mousedown', e => { if (recentOpen) e.preventDefault(); });
+
+$('results').addEventListener('click', e => {
+  const rec = e.target.closest?.('[data-rec]')?.dataset?.rec;
+  if (rec != null) return activateRecent(Number(rec));   // punto 72
+  return openResult(Number(e.target.closest('[data-mmsi]')?.dataset.mmsi));
+});
 
 async function tick() {
   try { await loadLocations(); }

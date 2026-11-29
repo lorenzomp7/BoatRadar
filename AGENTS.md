@@ -203,6 +203,17 @@ Lavora su `main_claude` salvo indicazione diversa.
   Scheda a ogni giro (punto 56, parte scheda; test in `test/pagina-scheda-giri.test.js`): `facts()` non ha l'età (riga
   «Ultimo segnale» = segnaposto `<tr id="last-seen"></tr>`, riempito da `withLastSeen`/`syncLastSeen`, come `#pos-mode`);
   `writeFacts` riscrive `#facts` solo se `facts()` è cambiato (`factsHtml`), altrimenti aggiorna solo `#last-seen`.
+  Ricerche recenti (punto 72; test in `test/recenti-logica.test.js` e `test/pagina-recenti.test.js`): solo nel browser,
+  `localStorage['boatradar:recenti']` = `{v:1, q, ships:[{mmsi, name}]}` (`parseRecent`/`pushRecent` di
+  `public/ais-logic.js`: testi 2–64 caratteri ripuliti, MMSI validi, al massimo 8 per tipo, senza doppioni, mai
+  eccezioni; con `localStorage` che lancia valgono in memoria). La ricerca si salva in `openResult`, la nave in `select`
+  (`rememberShip`). Campo con il focus dato dall'utente (non quello rimesso da `closePanel`: `qQuiet` attorno a `focus()`;
+  un tocco sul campo sì) e meno di 2 caratteri: `#results` con i gruppi «Ricerche recenti» e «Navi aperte di recente»
+  (`role="group"` con intestazione `.ghead`) e l'opzione «Cancella recenti»; frecce, Invio, clic, Esc; freccia giù con il
+  campo corto li riapre. Invio su una ricerca: campo riempito e `scheduleSearch(0)`; su una nave in mappa `setView` (zoom
+  almeno 11) e `select`, altrimenti `select` e `linkPending`. Uscendo dal campo l'elenco dei recenti si chiude (con i
+  recenti aperti `mousedown` sull'elenco non toglie il focus). I risultati della ricerca stanno sotto l'intestazione
+  «Navi» (struttura `groups` pronta per i punti 37 e 47).
 - Link condivisibili (punto 25): `?mmsi=…&segui=1#lat,lon,zoom` (`parseLink`, `viewHash`, `linkUrl` di
   `public/ais-logic.js`: numeri senza esponente, al più 4 cifre intere e 10 decimali (zoom 2 intere), lat, lon e zoom
   finiti; lat oltre ±90 = vista non valida, altrimenti entro ±85,0511; lon normalizzata; zoom intero 1–18; MMSI 1–9 cifre
@@ -362,7 +373,9 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   pagina provi il primo con la stessa vista e ci torni (punto 86); dopo il link, rete tolta con CDP (`set offline on`) →
   avviso «Sei offline: mostro i dati delle HH:MM.» con la × della scheda libera e «Riprova» ≥ 44 px su telefono (clic
   vero, focus sul pulsante), rete tornata → giro nuovo e avviso tolto senza ricaricare (punto 75); nel passo 2 bis
-  `/api/vessel` rallentato (fetch della pagina avvolta) → barre grigie e `aria-busy`, poi i dati (punto 76). Esce con 1 al primo
+  `/api/vessel` rallentato (fetch della pagina avvolta) → barre grigie e `aria-busy`, poi i dati (punto 76); dopo la
+  ricerca «GEMELLA» il focus sul campo vuoto mostra le ricerche recenti e le navi aperte (righe ≥ 44 px a 390), freccia
+  giù + Invio rifà la ricerca (punto 72). Esce con 1 al primo
   problema; screenshot in `diagnosi/smoke/`.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
