@@ -228,6 +228,19 @@ ricaduta) invece di farla rimbalzare ogni 5 min. La prova pesa sulla VM, non su 
 quota di 5 GB al mese (sotto) non serve chiudere e riaprire le schede dopo un guasto; per tornare subito
 alla VM basta ricaricare la scheda (prova immediata).
 
+#### Le mie navi: traffico di include=
+
+Le navi salvate in «Le mie navi» (lotto B, punto 26, al più 49) vanno sempre nella richiesta `include=` del giro, anche a
+scheda chiusa, insieme alla nave selezionata (al più 50 MMSI, il tetto del server); `include=` è fuori dalla cache e va al
+server attivo come la vista. Con 49 navi la risposta GeoJSON pesa circa 3 KB gzip a giro (un giro ogni 15 s): circa
+0,7 MB all'ora per scheda in primo piano, sulla VM o, durante un guasto della VM, su Render (con la quota di 5 GB al mese
+sono circa 7.000 ore di scheda; senza preferite `include=` c'è solo con la scheda di una nave aperta, come prima). A
+scheda nascosta i giri non chiedono niente a nessun server; solo con una regola di avviso attiva e le notifiche di
+sistema permesse (punto 28) `alertTick` chiede ogni 60 s `include=` delle mie navi e **solo alla VM** (mai a Render, mai la
+vista): circa 0,2 MB all'ora per scheda nascosta con 49 navi, dai 10 TB della VM. «Solo le mie navi» (filtro della sola
+pagina) toglie vista e Baltico: resta solo `include=`. Preferite, regole e storico degli avvisi stanno nel browser
+(`localStorage`): il server non sa niente di chi segue quali navi.
+
 ### Compatibilità fra pagina e server (tipi di nave del lotto A, formato del lotto C)
 
 La pagina su Pages si aggiorna appena il commit è pubblicato; la VM e Render solo con il loro deploy, e una scheda

@@ -156,10 +156,170 @@ test('parseAlerts/saveAlerts: andata e ritorno; regole non valide scartate; al m
   assert.equal(AL.parseAlerts(JSON.stringify({ v: 1, rules: [rules[0], rules[0]] })).length, 1, 'id doppioni');
 });
 
-test('validateRule: almeno un tipo; per una nave un MMSI valido', () => {
-  assert.deepEqual(AL.validateRule({ scope: 'favs', types: ['arrival'] }), { ok: true, reason: null });
+test('validateRule: almeno un tipo; per una nave un MMSI valido; per l\'area un riquadro e al più 200 navi; soglie valide', () => {
+  assert.deepEqual(AL.validateRule({ scope: 'favs', types: ['arrival'] }), { ok: true, reason: null, text: null });
   assert.equal(AL.validateRule({ scope: 'favs', types: [] }).reason, 'no-types');
+  assert.equal(AL.validateRule({ scope: 'favs', types: [] }).text, 'Scegli almeno un tipo di avviso.');
   assert.equal(AL.validateRule({ scope: 'ship', types: ['arrival'] }).reason, 'no-target');
   assert.equal(AL.validateRule(null).reason, 'no-target');
-  assert.ok(AL.ALERT_REASONS['no-types'].length > 10);
+  const box = [8.5, 44, 9.5, 44.6];
+  assert.equal(AL.validateRule({ scope: 'area', types: ['arrival'] }, { count: 3 }).reason, 'no-target', 'area senza riquadro');
+  assert.equal(AL.validateRule({ scope: 'area', box, types: ['arrival'] }, { count: 200 }).ok, true, '200 navi: accettata');
+  const broad = AL.validateRule({ scope: 'area', box, types: ['arrival'] }, { count: 201 });
+  assert.equal(broad.reason, 'too-broad');
+  assert.equal(AL.validateRule({ scope: 'area', box, types: ['arrival'] }, { count: 1240 }).text,
+    'Regola troppo ampia: 1.240 navi. Avvicina la mappa o usa i filtri.');
+  assert.equal(AL.validateRule({ scope: 'favs', types: ['speed'] }).reason, 'bad-speed');
+  assert.equal(AL.validateRule({ scope: 'favs', types: ['speed'], speedKn: 0 }).reason, 'bad-speed');
+  assert.equal(AL.validateRule({ scope: 'favs', types: ['speed'], speedKn: 20 }).ok, true);
+  assert.equal(AL.validateRule({ scope: 'favs', types: ['reappear'], silentH: 5 }).reason, 'bad-silent');
+  assert.equal(AL.validateRule({ scope: 'favs', types: ['reappear'], silentH: 6 }).ok, true);
+  for (const r of Object.keys(AL.ALERT_REASONS)) assert.ok(AL.ALERT_REASONS[r].length > 10, r);
+});
+
+// --- Punto 48: tipi in più, porti, regole troppo ampie, storico ---------------------------------------------------------
+const XT = { types: ['draught', 'status', 'eta', 'position', 'reappear', 'speed'], speedKn: 20, silentH: 6 };
+
+test('ALERT: soglie dei tipi del punto 48 e 200 navi per regola d\'area', () => {
+  assert.equal(AL.ALERT.draughtM, 0.2);
+  assert.equal(AL.ALERT.etaMs, 30 * MIN);
+  assert.equal(AL.ALERT.positionMs, 30 * MIN);
+  assert.equal(AL.ALERT.speedHystKn, 1);
+  assert.equal(AL.ALERT.maxShips, 200);
+  assert.deepEqual([...AL.SILENT_HOURS], [1, 3, 6, 12, 24]);
+  assert.deepEqual([...AL.ALERT_TYPES], ['departure', 'arrival', 'destination', 'draught', 'status', 'eta', 'position', 'reappear', 'speed']);
+});
+
+test('pescaggio: 8,0 → 8,1 nessun avviso, → 8,4 sì (dal valore di riferimento), da e a', () => {
+  const r = run([{ dt: 0, sog: 10, draught: 8.0 }, { dt: 20 * S, sog: 10, draught: 8.1 }, { dt: 40 * S, sog: 10, draught: 8.4 }], { types: ['draught'] });
+  assert.deepEqual(r.types, ['draught']);
+  assert.deepEqual([r.events[0].from, r.events[0].to], [8.0, 8.4]);
+  assert.deepEqual(run([{ dt: 0, sog: 10, draught: 8.0 }, { dt: 20 * S, sog: 10, draught: 8.2 }], { types: ['draught'] }).types, ['draught'], '0,2 m esatti');
+});
+
+test('stato di navigazione: cambio confermato dal secondo report; uno solo non basta', () => {
+  const one = run([{ dt: 0, sog: 10, navStat: 0 }, { dt: 20 * S, sog: 0.2, navStat: 5 }, { dt: 40 * S, sog: 10, navStat: 0 }], { types: ['status'] });
+  assert.deepEqual(one.types, []);
+  const two = run([{ dt: 0, sog: 10, navStat: 0 }, { dt: 20 * S, sog: 0.2, navStat: 5 }, { dt: 40 * S, sog: 0.2, navStat: 5 }], { types: ['status'] });
+  assert.deepEqual(two.types, ['status']);
+  assert.deepEqual([two.events[0].from, two.events[0].to], ['underway', 'moored']);
+});
+
+test('ETA: spostata di 20 min nessun avviso, di 2 h sì', () => {
+  const eta = (d, h, m) => ({ month: 12, day: d, hour: h, minute: m });
+  const r = run([{ dt: 0, sog: 10, eta: eta(2, 8, 0) }, { dt: 20 * S, sog: 10, eta: eta(2, 8, 20) }, { dt: 40 * S, sog: 10, eta: eta(2, 10, 20) }], { types: ['eta'] });
+  assert.deepEqual(r.types, ['eta']);
+  assert.equal(r.events[0].to - r.events[0].from, 2 * H + 20 * MIN, 'dal riferimento, non dall\'ultima');
+  assert.deepEqual(run([{ dt: 0, sog: 10, eta: null }, { dt: 20 * S, sog: 10, eta: eta(2, 8, 0) }], { types: ['eta'] }).types, [], 'la prima ETA senza avviso');
+});
+
+test('posizione ricevuta: al più una ogni 30 min (la prima inizializza)', () => {
+  const reports = Array.from({ length: 50 }, (_, i) => ({ dt: i * 2 * MIN, sog: 10 }));   // 98 min
+  const r = run(reports, { types: ['position'] });
+  assert.deepEqual(r.events.map(e => (e.ts - T0) / MIN), [30, 60, 90]);
+});
+
+test('ricomparsa: silenzio di 7 h con soglia 6 → reappear (con le ore); 5 h no', () => {
+  const r = run([{ dt: 0, sog: 10 }, { dt: 7 * H, sog: 10 }], { types: ['reappear'], silentH: 6 });
+  assert.deepEqual(r.types, ['reappear']);
+  assert.equal(r.events[0].hours, 7);
+  assert.deepEqual(run([{ dt: 0, sog: 10 }, { dt: 5 * H, sog: 10 }], { types: ['reappear'], silentH: 6 }).types, []);
+  assert.deepEqual(run([{ dt: 0, sog: 10 }, { dt: 7 * H, sog: 10 }], { types: ['reappear'] }).types, [], 'senza soglia niente');
+});
+
+test('velocità oltre 20 kn: una volta (anche al primo report), di nuovo solo dopo essere scesa sotto 19', () => {
+  const sp = { types: ['speed'], speedKn: 20 };
+  const r = run([{ dt: 0, sog: 22 }, { dt: 20 * S, sog: 23 }, { dt: 11 * MIN, sog: 19.5 }, { dt: 12 * MIN, sog: 21 },
+    { dt: 13 * MIN, sog: 18.9 }, { dt: 25 * MIN, sog: 20.5 }], sp);
+  assert.deepEqual(r.events.map(e => (e.ts - T0) / MIN), [0, 25]);
+  assert.equal(r.events[0].sog, 22);
+  assert.equal(r.events[0].limit, 20);
+  assert.deepEqual(run([{ dt: 0, sog: 20 }], sp).types, [], 'uguale alla soglia: non oltre');
+  // regola riletta dopo un riavvio della pagina (quiet): il primo report inizializza in silenzio, poi come sempre
+  const q = run([{ dt: 0, sog: 22 }, { dt: MIN, sog: 18 }, { dt: 11 * MIN, sog: 21 }], { ...sp, quiet: true });
+  assert.deepEqual(q.events.map(e => (e.ts - T0) / MIN), [11]);
+});
+
+test('porti: «GENOVA» con «ITGOA, GENOVA» sì, «LIVORNO» no; LOCODE senza spazi; elenco vuoto = tutti', () => {
+  assert.equal(AL.portMatch('GENOVA', 'ITGOA, GENOVA'), true);
+  assert.equal(AL.portMatch('LIVORNO', 'ITGOA, GENOVA'), false);
+  assert.equal(AL.portMatch('IT GOA', ['ITGOA']), true);
+  assert.equal(AL.portMatch('NL RTM > IT GOA', 'itgoa'), true);
+  assert.equal(AL.portMatch('Genova', ['genova']), true);
+  assert.equal(AL.portMatch('GENOVA', []), true);
+  assert.equal(AL.portMatch('GENOVA', ''), true);
+  assert.equal(AL.portMatch(null, ['GENOVA']), false);
+  // nella regola: gli avvisi valgono solo con la destinazione (o da/a del cambio) in uno dei porti
+  const rule = { types: ['arrival', 'destination'], ports: ['GENOVA'] };
+  const a = run([{ dt: 0, sog: 10, destination: 'LIVORNO' }, { dt: 30 * S, sog: 0, destination: 'LIVORNO' }, { dt: 60 * S, sog: 0 },
+    { dt: 95 * S, sog: 0 }], rule);
+  assert.deepEqual(a.types, [], 'arrivata a LIVORNO: fuori dai porti');
+  const b = run([{ dt: 0, sog: 10, destination: 'LIVORNO' }, { dt: 30 * S, sog: 10, destination: 'GENOVA' }], rule);
+  assert.deepEqual(b.types, ['destination']);
+});
+
+test('alertText dei tipi del punto 48', () => {
+  const ev = (type, x) => ({ mmsi: MMSI, type, ts: T0, ...x });
+  assert.equal(AL.alertText(ev('draught', { from: 8, to: 8.4 }), 'LAGUNA PRIMA'), 'LAGUNA PRIMA · Pescaggio cambiato: 8,0 → 8,4 m');
+  assert.equal(AL.alertText(ev('status', { from: 'underway', to: 'moored' }), 'LAGUNA PRIMA'), 'LAGUNA PRIMA · Stato: In navigazione → Ormeggiata');
+  assert.equal(AL.alertText(ev('eta', { from: Date.UTC(2026, 11, 2, 8, 0), to: Date.UTC(2026, 11, 2, 10, 20) }), 'LAGUNA PRIMA'),
+    'LAGUNA PRIMA · ETA cambiata: 2 dic 2026, 10:20 UTC');
+  assert.equal(AL.alertText(ev('position', {}), 'LAGUNA PRIMA'), 'LAGUNA PRIMA · Posizione ricevuta');
+  assert.equal(AL.alertText(ev('reappear', { hours: 7 }), 'LAGUNA PRIMA'), 'LAGUNA PRIMA è ricomparsa dopo 7 h senza segnale');
+  assert.equal(AL.alertText(ev('speed', { sog: 22.5, limit: 20 }), 'LAGUNA PRIMA'), 'LAGUNA PRIMA va oltre 20 kn (22,5 kn)');
+});
+
+test('parseAlerts: regole d\'area (riquadro e filtro), soglie e porti ripuliti; tipi senza soglia tolti', () => {
+  const box = [8.5, 44, 9.5, 44.6];
+  const back = AL.parseAlerts(AL.saveAlerts([
+    { id: 'a1', scope: 'area', box, fkey: 'types=cargo', types: ['arrival'], ports: [' GENOVA ', 'x', 'ITGOA', 42] },
+    { id: 'a2', scope: 'favs', types: ['speed', 'arrival'], speedKn: 'veloce' },
+    { id: 'a3', scope: 'favs', types: ['speed', 'reappear'], speedKn: 15, silentH: 12 },
+    { id: 'a4', scope: 'area', types: ['arrival'] }, { id: 'a5', scope: 'area', box: [8, 46, 9, 45], types: ['arrival'] }]));
+  assert.deepEqual(back.map(r => r.id), ['a1', 'a2', 'a3']);
+  assert.deepEqual(back[0].box, box);
+  assert.equal(back[0].fkey, 'types=cargo');
+  assert.deepEqual(back[0].ports, ['GENOVA', 'ITGOA']);
+  assert.deepEqual(back[1].types, ['arrival'], 'velocità senza soglia tolta');
+  assert.deepEqual([back[2].speedKn, back[2].silentH], [15, 12]);
+});
+
+test('storico: pushHistory senza doppioni per id, dal più recente, al più 500 e 30 giorni; parseHistory mai eccezioni', () => {
+  const now = T0, ev = (i, ago = i * MIN) => ({ id: `${MMSI}:arrival:${now - ago}`, mmsi: MMSI, type: 'arrival', ts: now - ago, text: 'X è arrivata', name: 'X' });
+  let list = [];
+  for (let i = 0; i < 600; i++) list = AL.pushHistory(list, ev(i), { now });
+  assert.equal(list.length, 500);
+  assert.equal(list[0].ts, now);
+  assert.ok(list.every((e, i) => !i || list[i - 1].ts >= e.ts), 'dal più recente');
+  assert.equal(AL.pushHistory(list, ev(3), { now }).length, 500, 'doppione (altra scheda): uno solo');
+  const old = AL.pushHistory([ev(0, 31 * 24 * H), ev(1, 2 * H)], ev(2, 3 * H), { now });
+  assert.deepEqual(old.map(e => e.ts), [now - 2 * H, now - 3 * H], 'oltre 30 giorni tagliato');
+  const raw = JSON.stringify({ v: 1, events: [...list.slice(0, 3), { id: '<x>', mmsi: 1, type: 'arrival', ts: now }, { id: 'a:b', mmsi: 'x' }, null] });
+  assert.deepEqual(AL.parseHistory(raw).map(e => e.id), list.slice(0, 3).map(e => e.id));
+  for (const r of [null, '', 'x', '[]', '{"v":2,"events":[]}', 42]) assert.deepEqual(AL.parseHistory(r), [], String(r));
+  assert.ok(!AL.parseHistory(JSON.stringify({ v: 1, events: [{ ...ev(0), text: '<b>x</b>\u0000' }] }))[0].text.includes('\u0000'), 'testo ripulito');
+});
+
+test('historyGroups: per giorno (fuso del browser: Oggi, Ieri, «27 nov») e per nave, con il riassunto GENOVA → LIVORNO', () => {
+  const local = (d, h) => new Date(2026, 10, d, h, 0).getTime();
+  const now = local(29, 18);
+  const e = (mmsi, type, t, x = {}) => ({ id: `${mmsi}:${type}:${t}`, mmsi, type, ts: t, text: type, ...x });
+  const events = [
+    e(MMSI, 'departure', local(29, 9), { dest: 'GENOVA' }),
+    e(MMSI, 'destination', local(29, 12), { from: 'GENOVA', to: 'LIVORNO' }),
+    e(MMSI, 'arrival', local(29, 15), { dest: 'LIVORNO' }),
+    e(636000001, 'speed', local(29, 10), { sog: 25, limit: 20 }),
+    e(MMSI, 'arrival', local(28, 20), { dest: 'GENOVA' }),
+    e(MMSI, 'position', local(27, 8)),
+  ];
+  const g = AL.historyGroups(events, now, new Map([[MMSI, 'LAGUNA PRIMA'], [636000001, 'VELOCE']]));
+  assert.deepEqual(g.map(d => d.label), ['Oggi', 'Ieri', '27 nov']);
+  assert.deepEqual(g[0].ships.map(s => s.mmsi), [MMSI, 636000001], 'la nave con l\'avviso più recente prima');
+  assert.equal(g[0].ships[0].name, 'LAGUNA PRIMA');
+  assert.equal(g[0].ships[0].summary, 'GENOVA → LIVORNO');
+  assert.deepEqual(g[0].ships[0].events.map(x => x.type), ['arrival', 'destination', 'departure'], 'dal più recente');
+  assert.equal(g[0].ships[1].summary, null);
+  assert.equal(g[1].ships[0].summary, 'GENOVA');
+  assert.deepEqual(AL.historyGroups([], now), []);
+  assert.equal(AL.historyGroups([e(MMSI, 'arrival', new Date(2025, 10, 27, 12).getTime())], now)[0].label, '27 nov 2025');
 });

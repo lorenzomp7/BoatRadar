@@ -260,12 +260,27 @@
   #alerts-dialog legend { color:var(--muted); padding:0 4px; font-size:13px; }
   #alerts-dialog label { display:flex; align-items:center; gap:8px; min-height:32px; cursor:pointer; }
   #alerts-dialog label[hidden] { display:none; }
+  #alerts-dialog label.sr-only { min-height:0; }
   #alerts-dialog select, #alerts-dialog input[type="text"] { background:#0f1720; border:1px solid var(--line); color:var(--text);
     border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
   #alerts-error:not(:empty) { margin:8px 0; padding:8px 10px; border:1px solid var(--accent); border-radius:8px; }
   #alerts-error:not(:empty)::before { content:'⚠ '; content:'⚠ ' / ''; }
   #alerts-rules { list-style:none; margin:0; padding:0; }
   #alerts-rules li { display:flex; align-items:center; gap:8px; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  #alerts-dialog .arow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  #alerts-dialog .ablock { display:block; min-height:0; margin:10px 0 4px; color:var(--muted); font-size:13px; }
+  #alerts-dialog input[type="text"] { width:100%; }
+  /* punto 48: storico degli avvisi in «Le mie navi» */
+  #alert-history { margin:14px 0 0; border-top:1px solid var(--line); padding-top:8px; font-size:13px; }
+  #alert-history .ahead { margin:0 0 4px; font-size:11px; font-weight:600; letter-spacing:.6px; text-transform:uppercase; color:var(--muted); }
+  #alert-history h3 { margin:10px 0 4px; font-size:13px; color:var(--text); }
+  #alert-history details { border:1px solid var(--line); border-radius:8px; margin:0 0 4px; background:#0f1720; }
+  #alert-history summary { min-height:36px; padding:8px 10px; cursor:pointer; }
+  #alert-history summary:focus-visible, #ah-clear:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
+  #alert-history ul { margin:0; padding:0 10px 8px 24px; color:var(--muted); }
+  #alert-history li { margin:2px 0; }
+  #alert-history .empty { color:var(--muted); font-size:12.5px; margin:4px 2px; }
+  #ah-clear { margin-top:8px; }
   #alerts-dialog .dbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
   #alerts-dialog .hbtn { min-height:36px; }
   #alerts-dialog .dprimary { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
@@ -273,6 +288,8 @@
     outline:2px solid #7cc4ff; outline-offset:1px; }
   @media (max-width: 640px) {
     #alerts-dialog label, #alerts-dialog .hbtn, #alerts-dialog select, #alerts-dialog input[type="text"] { min-height:44px; }
+    #alerts-dialog .ablock { min-height:0; }
+    #alert-history summary, #ah-clear { min-height:44px; }
     #sheet-tabs [role="tab"] { min-height:44px; }
     #fav-emoji label { width:44px; height:44px; }
     #fav-alias { min-height:44px; }
@@ -447,6 +464,12 @@
     <div id="sheet-favs" role="tabpanel" aria-labelledby="tab-favs" hidden>
       <div class="sheet-tools"><button type="button" id="favs-alerts" class="hbtn"><span aria-hidden="true">🔔</span> Avvisi…</button></div>
       <ul id="fav-list" aria-label="Le mie navi"></ul>
+      <!-- punto 48: storico degli avvisi (ultimi 30 giorni), per giorno e per nave -->
+      <section id="alert-history" aria-labelledby="ah-title">
+        <p id="ah-title" class="ahead">Storico avvisi</p>
+        <div id="ah-list"></div>
+        <button type="button" id="ah-clear" class="hbtn" hidden>Cancella lo storico</button>
+      </section>
     </div>
   </div>
 </section>
@@ -459,14 +482,28 @@
     in secondo piano, come notifiche di sistema (la pagina controlla le tue navi una volta al minuto, solo dal server
     principale). Su iPhone Safari ferma la pagina in secondo piano: lì solo con la pagina davanti.</p>
   <fieldset><legend>Per chi</legend>
-    <label id="al-scope-ship-row"><input type="radio" name="al-scope" id="al-scope-ship" value="ship"> Questa nave: <span id="al-ship-name"></span></label>
-    <label><input type="radio" name="al-scope" id="al-scope-favs" value="favs"> Tutte le mie navi (<span id="al-favs-n">0</span>)</label>
+    <label id="al-scope-ship-row"><input type="radio" name="al-scope" id="al-scope-ship" value="ship"> <span>Questa nave: <span id="al-ship-name"></span></span></label>
+    <label><input type="radio" name="al-scope" id="al-scope-favs" value="favs"> <span>Tutte le mie navi (<span id="al-favs-n">0</span>)</span></label>
+    <!-- punto 48: le navi in mappa nella vista di adesso, con i filtri di adesso; oltre 200 la regola è rifiutata -->
+    <label><input type="radio" name="al-scope" id="al-scope-area" value="area"> <span>Navi in quest'area con i filtri di adesso (al massimo 200): <span id="al-area-n">0 navi</span></span></label>
   </fieldset>
   <fieldset><legend>Quando la nave</legend>
-    <label><input type="checkbox" id="al-t-departure"> parte</label>
-    <label><input type="checkbox" id="al-t-arrival"> arriva (ferma da almeno 1 min)</label>
-    <label><input type="checkbox" id="al-t-destination"> cambia destinazione</label>
+    <label><input type="checkbox" id="al-t-departure"> <span>parte</span></label>
+    <label><input type="checkbox" id="al-t-arrival"> <span>arriva (ferma da almeno 1 min)</span></label>
+    <label><input type="checkbox" id="al-t-destination"> <span>cambia destinazione</span></label>
+    <label><input type="checkbox" id="al-t-draught"> <span>cambia pescaggio (di almeno 0,2 m)</span></label>
+    <label><input type="checkbox" id="al-t-status"> <span>cambia stato di navigazione</span></label>
+    <label><input type="checkbox" id="al-t-eta"> <span>cambia ETA (di almeno 30 min)</span></label>
+    <label><input type="checkbox" id="al-t-position"> <span>manda una posizione (al più un avviso ogni 30 min)</span></label>
+    <div class="arow"><label><input type="checkbox" id="al-t-reappear"> <span>ricompare dopo</span></label>
+      <label class="sr-only" for="al-silent">Ore senza segnale</label><select id="al-silent"><option value="1">1 h</option><option value="3">3 h</option>
+      <option value="6" selected>6 h</option><option value="12">12 h</option><option value="24">24 h</option></select> senza segnale</div>
+    <div class="arow"><label><input type="checkbox" id="al-t-speed"> <span>va oltre</span></label>
+      <label class="sr-only" for="al-speed">Velocità</label><select id="al-speed"><option value="5">5 kn</option><option value="10">10 kn</option>
+      <option value="15">15 kn</option><option value="20" selected>20 kn</option><option value="25">25 kn</option><option value="30">30 kn</option></select></div>
   </fieldset>
+  <label class="ablock" for="al-ports">Solo per i porti (facoltativo): nomi o LOCODE separati da virgola, confrontati con la destinazione dichiarata</label>
+  <input type="text" id="al-ports" autocomplete="off" placeholder="Es. GENOVA, ITGOA">
   <div id="alerts-error" role="alert"></div>
   <p id="alerts-perm" class="anote"></p>
   <button type="button" id="al-notify" class="hbtn">Attiva le notifiche di sistema</button>
@@ -3280,7 +3317,7 @@ $('fav-list').addEventListener('click', e => {
 });
 // Fine di ogni giro (loadLocations): dati di viaggio di include= (lotto A: destination, draught, eta) in meta, solo questi
 // (mai staticTs, che farebbe saltare /api/vessel alla scheda); ultima posizione di ogni preferita; righe
-function favRound(merged, inc) {
+function favRound(merged, inc, background = false) {
   for (const f of inc?.status === 'fulfilled' && Array.isArray(inc.value) ? inc.value : []) {
     const p = f?.properties || {}, mmsi = Number(f?.mmsi ?? p.mmsi);
     if (!validMmsi(mmsi)) continue;
@@ -3294,7 +3331,8 @@ function favRound(merged, inc) {
     favSeen.set(mmsi, { ...f.properties, lat, lon });
   }
   renderFavs();
-  alertRound(merged);   // punto 28
+  alertRound(merged, background);   // punto 28 (background: alertTick, niente regole d'area)
+  renderHistory();   // punto 48 (le etichette «Oggi» e «Ieri» cambiano a mezzanotte)
 }
 setSheetTab('area');
 
@@ -3310,13 +3348,24 @@ setSheetTab('area');
 // al server principale (VM), mai a Render (quota) né la vista. Dialog #alerts-dialog: showModal (top layer, resto inerte),
 // Esc (capture, prima degli altri Esc) o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto; errori in
 // #alerts-error (role="alert"). Togliendo una nave dalle mie navi si tolgono le sue regole.
+// Punto 48: tipi in più con le loro soglie (velocità, ore di silenzio), «Solo per i porti» (testo, separati da virgola),
+// regola «navi in quest'area con i filtri di adesso» (riquadro della vista e activeFilterKey; conteggio delle navi in mappa
+// nella vista dal vivo, oltre ALERT.maxShips rifiutata con il motivo; valutata solo quando quel riquadro è caricato, senza
+// campione del server, con lo stesso filtro e mai a scheda nascosta); storico in localStorage['boatradar:storico-avvisi']
+// (pushHistory: al più 500 e 30 giorni, riletto prima di salvare, così due schede non si cancellano a vicenda) mostrato in
+// «Le mie navi» per giorno (<h3>) e per nave (<details> con il riassunto «GENOVA → LIVORNO»), «Cancella lo storico» con
+// «Annulla» nell'avviso.
 // Test in test/avvisi-logica.test.js e test/pagina-avvisi.test.js.
 const { ALERT, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule } = AisLogic;
+const { pushHistory, parseHistory, historyGroups } = AisLogic;
 const ALERTS_KEY = 'boatradar:avvisi', ALERT_TICK_MS = 60000, NOTIFY_MAX = 5, NOTIFY_WINDOW_MS = 60000, TOAST_ALERTS = 3;
+const HISTORY_KEY = 'boatradar:storico-avvisi';
 // tipi del dialog (caselle #al-t-<tipo>) con il testo della regola nell'elenco «Avvisi attivi»
-const ALERT_LABEL = { departure: 'parte', arrival: 'arriva', destination: 'cambia destinazione' };
+const ALERT_LABEL = { departure: 'parte', arrival: 'arriva', destination: 'cambia destinazione', draught: 'cambia pescaggio',
+  status: 'cambia stato', eta: 'cambia ETA', position: 'posizione', reappear: 'ricompare', speed: 'velocità' };
 let alertRules = parseAlerts((() => { try { return localStorage.getItem(ALERTS_KEY); } catch { return null; } })());
 const alertState = new Map();   // 'regola:mmsi' → stato di alertStep
+const freshRules = new Set();   // regole create in questa pagina (le altre ripartono in silenzio)
 let notifyTimes = [], alertsOpen = false, alertsOpener = null, alertsShip = null, ruleSeq = 0, alertBusy = false;
 function saveRules() {
   try { alertRules.length ? localStorage.setItem(ALERTS_KEY, saveAlerts(alertRules)) : localStorage.removeItem(ALERTS_KEY); }
@@ -3333,19 +3382,40 @@ const notifyApi = () => (typeof Notification === 'function' ? Notification : nul
 const notifyPermission = () => notifyApi()?.permission ?? 'unsupported';
 // nome della nave negli avvisi: alias o emoji delle mie navi, altrimenti il nome AIS
 const shipName = mmsi => favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || meta.get(mmsi)?.name || null;
-const ruleTargets = rule => (rule.scope === 'ship' ? (favs.has(rule.mmsi) ? [rule.mmsi] : []) : favMmsis());
+// navi in mappa nella vista di adesso (già filtrate) e quelle in un riquadro box
+function viewShips(box = (() => { const b = map.getBounds(); return boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()); })()) {
+  const out = [];
+  for (const [mmsi, m] of markers) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) out.push(mmsi); }
+  return out;
+}
+// riquadro di una regola d'area caricato in questo giro: dentro la vista chiesta, senza campione del server, stesso filtro
+function areaLoaded(rule) {
+  if (!lastAsked || worldTotal > worldShown || rule.fkey !== activeFilterKey()) return false;
+  const a = boundsBox(lastAsked.w, lastAsked.s, lastAsked.e, lastAsked.n), [w, s, e, n] = rule.box;
+  return [[s, w], [s, e], [n, w], [n, e]].every(([lat, lon]) => inViewBox(a, lat, lon));
+}
+function ruleTargets(rule, background = false) {
+  if (rule.scope === 'ship') return favs.has(rule.mmsi) ? [rule.mmsi] : [];
+  if (rule.scope === 'favs') return favMmsis();
+  if (background || !areaLoaded(rule)) return [];
+  const list = viewShips(rule.box);
+  return list.length <= ALERT.maxShips ? list : [];
+}
 // report per alertStep: posizione del giro, dati di viaggio da meta (include= del lotto A, /api/vessel, Baltico)
 function reportOf(mmsi, f) {
   const p = f.properties || {}, [lon, lat] = f.geometry?.coordinates || [], v = meta.get(mmsi) || {};
-  return { mmsi, ts: toMs(p.timestampExternal), lat, lon, sog: p.sog, navStat: p.navStat, destination: v.destination };
+  return { mmsi, ts: toMs(p.timestampExternal), lat, lon, sog: p.sog, navStat: p.navStat, destination: v.destination,
+    draught: v.draught, eta: v.eta };
 }
-function alertRound(merged) {
+function alertRound(merged, background = false) {
+  if (alertsOpen) syncAreaCount();   // punto 48: conteggio dal vivo dell'area nel dialog
   if (!alertRules.length) return;
   const now = clock.now(), events = new Map();
-  for (const rule of alertRules) for (const mmsi of ruleTargets(rule)) {
+  for (const rule of alertRules) for (const mmsi of ruleTargets(rule, background)) {
     const f = merged?.get(mmsi);
     if (!f) continue;
-    const key = rule.id + ':' + mmsi, out = alertStep(alertState.get(key), reportOf(mmsi, f), rule, now);
+    // regole rilette all'avvio (non create in questa pagina): ripartono in silenzio anche per la velocità (quiet)
+    const key = rule.id + ':' + mmsi, out = alertStep(alertState.get(key), reportOf(mmsi, f), freshRules.has(rule.id) ? rule : { ...rule, quiet: true }, now);
     alertState.set(key, out.st);
     for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, ev);
   }
@@ -3353,6 +3423,7 @@ function alertRound(merged) {
 }
 function deliverAlerts(list) {
   const texts = list.map(ev => alertText(ev, shipName(ev.mmsi)));
+  addHistory(list.map((ev, i) => ({ ...ev, name: shipName(ev.mmsi), text: texts[i] })));   // punto 48
   toast(texts.slice(0, TOAST_ALERTS).map(esc).join('<br>') + (texts.length > TOAST_ALERTS ? `<br>e altri ${texts.length - TOAST_ALERTS} avvisi` : ''));
   if (notifyPermission() !== 'granted' || !document.hidden) return;
   const now = clock.now();
@@ -3382,13 +3453,15 @@ async function alertTick() {
   alertBusy = true;
   try {
     const list = await features(`${API_LIST[0].url}/locations?${inc}`, fetchApi);
-    favRound(mergeFeatures([{ source: 'aisstream', features: list }]), { status: 'fulfilled', value: list });
+    favRound(mergeFeatures([{ source: 'aisstream', features: list }]), { status: 'fulfilled', value: list }, true);
   } catch { /* la prossima prova fra un minuto */ } finally { alertBusy = false; }
 }
 setInterval(alertTick, ALERT_TICK_MS);
 
 // Dialog degli avvisi (scope: 'ship' dalla scheda, 'favs' da «Le mie navi»)
-const ruleWords = r => `${r.scope === 'ship' ? shipName(r.mmsi) || 'MMSI ' + r.mmsi : 'Tutte le mie navi'}: ${r.types.map(t => ALERT_LABEL[t] || t).join(', ')}`;
+const ruleWords = r => `${r.scope === 'ship' ? shipName(r.mmsi) || 'MMSI ' + r.mmsi : r.scope === 'area' ? 'Navi di un\'area' : 'Tutte le mie navi'}: `
+  + r.types.map(t => (t === 'speed' ? `oltre ${r.speedKn} kn` : t === 'reappear' ? `ricompare dopo ${r.silentH} h` : ALERT_LABEL[t] || t)).join(', ')
+  + (r.ports?.length ? ` (porti: ${r.ports.join(', ')})` : '');
 function renderRules() {
   $('alerts-rules-box').hidden = !alertRules.length;
   $('alerts-rules').innerHTML = alertRules.map(r => `<li><span>${esc(ruleWords(r))}</span><button type="button" class="hbtn" data-rule="${esc(r.id)}">`
@@ -3417,16 +3490,24 @@ function openAlerts(scope = 'favs') {
   $('al-ship-name').textContent = alertsShip == null ? '' : shipName(alertsShip) || `MMSI ${alertsShip}`;
   $('al-favs-n').textContent = String(favList.length);
   $('al-scope-ship').checked = scope === 'ship' && alertsShip != null;
-  $('al-scope-favs').checked = !$('al-scope-ship').checked;
+  $('al-scope-area').checked = scope === 'area';
+  $('al-scope-favs').checked = !$('al-scope-ship').checked && !$('al-scope-area').checked;
   for (const t of Object.keys(ALERT_LABEL)) $('al-t-' + t).checked = false;
+  if (!$('al-speed').value) $('al-speed').value = '20';
+  if (!$('al-silent').value) $('al-silent').value = '6';
+  $('al-ports').value = '';
+  syncAreaCount();
   $('alerts-error').textContent = '';
   syncAlertPerm();
   renderRules();
   const d = $('alerts-dialog');
   d.hidden = false;
   if (typeof d.showModal === 'function') { try { d.showModal(); } catch { /* già aperto */ } }
-  ($('al-scope-ship').checked ? $('al-scope-ship') : $('al-scope-favs')).focus();
+  ($('al-scope-ship').checked ? $('al-scope-ship') : $('al-scope-area').checked ? $('al-scope-area') : $('al-scope-favs')).focus();
 }
+// punto 48: navi in mappa nella vista di adesso (con i filtri di adesso), con il punto delle migliaia
+const thousands = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+function syncAreaCount() { const n = viewShips().length; $('al-area-n').textContent = `${thousands(n)} ${n === 1 ? 'nave' : 'navi'}`; }
 function closeAlerts() {
   if (!alertsOpen) return;
   alertsOpen = false;
@@ -3437,13 +3518,17 @@ function closeAlerts() {
   (focusable(back) ? back : $('panel').style.display === 'block' ? $('close') : $('q')).focus();
 }
 function alertsSave() {
-  const scope = $('al-scope-ship').checked && alertsShip != null ? 'ship' : 'favs';
+  const scope = $('al-scope-ship').checked && alertsShip != null ? 'ship' : $('al-scope-area').checked ? 'area' : 'favs';
+  const b = map.getBounds(), area = scope === 'area' ? { box: boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()), fkey: activeFilterKey() } : {};
   const rule = { id: 'r' + clock.now().toString(36) + (ruleSeq++).toString(36), scope, mmsi: scope === 'ship' ? alertsShip : null,
-    types: Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked), created: clock.now() };
-  const v = validateRule(rule);
-  const error = !v.ok ? ALERT_REASONS[v.reason] : alertRules.length >= ALERT.maxRules ? `Al massimo ${ALERT.maxRules} avvisi: togline uno.` : '';
+    types: Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked), ports: $('al-ports').value.split(','), ...area, created: clock.now() };
+  rule.speedKn = rule.types.includes('speed') ? Number($('al-speed').value) : null;
+  rule.silentH = rule.types.includes('reappear') ? Number($('al-silent').value) : null;
+  const v = validateRule(rule, { count: scope === 'area' ? viewShips(area.box).length : 0 });
+  const error = !v.ok ? v.text : alertRules.length >= ALERT.maxRules ? `Al massimo ${ALERT.maxRules} avvisi: togline uno.` : '';
   if (error) { $('alerts-error').textContent = error; return; }
-  alertRules = [...alertRules, rule];
+  alertRules = parseAlerts(saveAlerts([...alertRules, rule]));   // ripulita come quando si rilegge (porti, soglie)
+  freshRules.add(rule.id);
   saveRules();
   closeAlerts();
   toast('Avviso salvato: ' + esc(ruleWords(rule)) + '.');
@@ -3470,6 +3555,54 @@ document.addEventListener('keydown', e => {
 }, true);
 $('alerts-dialog').addEventListener('cancel', e => { e.preventDefault?.(); closeAlerts(); });
 $('alerts-dialog').addEventListener('close', () => { if (alertsOpen) closeAlerts(); });
+
+// Punto 48: storico degli avvisi (alertHistory: l'ultimo letto o scritto; con localStorage che lancia vale in memoria)
+const readHistory = () => { try { return { raw: localStorage.getItem(HISTORY_KEY) }; } catch { return null; } };
+let alertHistory = parseHistory(readHistory()?.raw ?? null, { now: clock.now() }), clearedHistory = null, historyHtml = null;
+function writeHistory() {
+  try { alertHistory.length ? localStorage.setItem(HISTORY_KEY, JSON.stringify({ v: 1, events: alertHistory })) : localStorage.removeItem(HISTORY_KEY); }
+  catch { /* vale solo in memoria */ }
+}
+function addHistory(list) {
+  const now = clock.now(), stored = readHistory();
+  let base = stored ? parseHistory(stored.raw, { now }) : alertHistory;   // quello che un'altra scheda ha scritto nel frattempo
+  for (const ev of list) base = pushHistory(base, ev, { now });
+  alertHistory = base;
+  writeHistory();
+  renderHistory();
+}
+const hhmm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+function renderHistory() {
+  const names = new Map(alertHistory.map(e => [e.mmsi, shipName(e.mmsi)]).filter(x => x[1]));
+  const html = !alertHistory.length ? '<p class="empty">Nessun avviso negli ultimi 30 giorni.</p>'
+    : historyGroups(alertHistory, clock.now(), names).map(d => `<h3>${esc(d.label)}</h3>` + d.ships.map(s =>
+      `<details><summary>${esc(s.name || 'MMSI ' + s.mmsi)}${s.summary ? ' · ' + esc(s.summary) : ''} (${s.events.length})</summary><ul>`
+      + s.events.map(e => `<li><time datetime="${new Date(e.ts).toISOString()}">${esc(hhmm(e.ts))}</time> ${esc(e.text)}</li>`).join('')
+      + '</ul></details>').join('')).join('');
+  $('ah-clear').hidden = !alertHistory.length;
+  if (html !== historyHtml) $('ah-list').innerHTML = historyHtml = html;
+}
+function undoClearHistory() {
+  if (!clearedHistory) return;
+  const now = clock.now();
+  let base = alertHistory;
+  for (const ev of clearedHistory) base = pushHistory(base, ev, { now });
+  alertHistory = base;
+  clearedHistory = null;
+  writeHistory();
+  renderHistory();
+}
+$('ah-clear').addEventListener('click', () => {
+  clearedHistory = alertHistory;
+  alertHistory = [];
+  writeHistory();
+  renderHistory();
+  clearedRecent = null;   // l'«Annulla» di questo avviso riporta lo storico, non i recenti di un avviso di prima
+  toast('Storico degli avvisi cancellato. <button type="button" class="tbtn" id="history-undo" data-undo="history">Annulla</button>');
+  $('history-undo').focus();   // il pulsante cancellato sparisce: il focus va su «Annulla» (l'avviso resta finché è lì)
+});
+$('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="history"]')) undoClearHistory(); });
+renderHistory();
 
 async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)

@@ -17,7 +17,7 @@ const ship = (mmsi, lat, lon, props) => ({ type: 'Feature', mmsi, geometry: { ty
 // state.sog[mmsi]: velocità di adesso di ogni nave (ferma 0, in moto 10); orario della posizione = ora della risposta
 // down: prefissi dei server che rispondono 503 (es. la VM giù)
 function makeRoutes(state, { down = [] } = {}) {
-  const feats = now => Object.entries(state.sog).map(([mmsi, sog], i) => ship(Number(mmsi), 44.1 + i * 0.01, 11.1,
+  const feats = now => Object.entries(state.sog).map(([mmsi, sog], i) => ship(Number(mmsi), 44.1 + (i % 80) * 0.01, 11.1 + Math.floor(i / 80) * 0.01,
     { name: state.names?.[mmsi] || 'NAVE ' + mmsi, shipType: 70, sog, cog: 90, navStat: 0, timestampExternal: now() - 500 }));
   return (url, now) => {
     if (url.endsWith('/vessels')) return { body: [] };
@@ -179,4 +179,99 @@ test('dialog: «🔔 Avvisi» solo per le mie navi; Salva → regola in localSto
   page.dispatch('fav', 'click');
   assert.equal(page.local.has(RULES), false);
   assert.equal(page.el('alerts-btn').hidden, true);
+});
+
+// --- Punto 48: regole d'area, soglie, porti, storico ---------------------------------------------------------------------
+const HISTORY = 'boatradar:storico-avvisi';
+const manyShips = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [247200000 + i, 0]));
+
+test('regola «navi in quest\'area»: con 250 navi in vista rifiutata (motivo con il numero) e non salvata; con 3 salvata con riquadro e filtro', async () => {
+  const state = { sog: manyShips(250) };
+  const page = startPage({ routes: makeRoutes(state) });
+  await until(() => page.markers().size === 250, '250 navi');
+  page.get('openAlerts("area")');
+  assert.equal(page.el('al-scope-area').checked, true);
+  assert.equal(page.el('al-area-n').textContent, '250 navi');
+  page.el('al-t-arrival').checked = true;
+  page.dispatch('al-save', 'click');
+  assert.equal(page.el('alerts-error').textContent, 'Regola troppo ampia: 250 navi. Avvicina la mappa o usa i filtri.');
+  assert.equal(page.local.has(RULES), false);
+  assert.equal(page.get('alertsOpen'), true);
+  page.get('closeAlerts()');
+  const small = startPage({ routes: makeRoutes({ sog: { [A]: 0, [B]: 0, 247000003: 0 } }), local: { 'boatradar:filtri': 'v=2&types=cargo' } });
+  await until(() => small.markers().size === 3, 'tre navi');
+  small.get('openAlerts("area")');
+  assert.equal(small.el('al-area-n').textContent, '3 navi');
+  small.el('al-t-departure').checked = true;
+  small.el('al-ports').value = 'GENOVA, x';
+  small.dispatch('al-save', 'click');
+  const r = JSON.parse(small.local.get(RULES)).rules[0];
+  assert.deepEqual([r.scope, r.box, r.fkey, r.types, r.ports], ['area', [10, 43, 12, 45], 'types=cargo', ['departure'], ['GENOVA']]);
+});
+
+test('regola d\'area valutata sulle navi in mappa del riquadro (con lo stesso filtro): una parte → avviso', async () => {
+  const state = { sog: { [A]: 0, [B]: 0 } };
+  const rule = { id: 'r1', scope: 'area', box: [10, 43, 12, 45], fkey: '', types: ['departure'] };
+  const page = startPage({ routes: makeRoutes(state), local: { [RULES]: rulesOf(rule) } });
+  await until(() => page.markers().size === 2, 'navi');
+  await round(page);
+  state.sog[B] = 10;
+  await round(page);
+  assert.match(page.el('toast').innerHTML, /NAVE 247000002 è partita/);
+  // con un altro filtro la regola non vale (le navi caricate non sono le stesse)
+  const other = startPage({ routes: makeRoutes({ sog: { [A]: 0 } }), local: { [RULES]: rulesOf({ ...rule, fkey: 'types=tanker' }) } });
+  await until(() => other.markers().size === 1, 'nave');
+  assert.equal(other.get('ruleTargets(alertRules[0]).length'), 0);
+});
+
+test('velocità oltre 5 kn sulla nave in moto → avviso al giro dopo e una voce «Oggi» nello storico, che resta ricaricando; «Cancella lo storico» e «Annulla»', async () => {
+  const state = { sog: { [A]: 11.2 }, names: { [A]: 'LAGUNA PRIMA' } };
+  const page = startPage({ routes: makeRoutes(state), local: { [FAV]: favsOf(A) } });
+  await until(() => page.markers().size === 1, 'nave');
+  page.get(`select(${A})`);
+  page.dispatch('alerts-btn', 'click');
+  page.el('al-t-speed').checked = true;
+  page.el('al-speed').value = '5';
+  page.dispatch('al-save', 'click');
+  assert.deepEqual(JSON.parse(page.local.get(RULES)).rules[0].speedKn, 5);
+  await round(page);
+  assert.match(page.el('toast').innerHTML, /LAGUNA PRIMA va oltre 5 kn \(11,2 kn\)/);
+  const h = JSON.parse(page.local.get(HISTORY));
+  assert.equal(h.events.length, 1, JSON.stringify(h.events));
+  assert.equal(h.events[0].type, 'speed');
+  assert.match(page.el('ah-list').innerHTML, /<h3>Oggi<\/h3><details><summary>LAGUNA PRIMA \(1\)<\/summary>/);
+  assert.equal(page.el('ah-clear').hidden, false);
+  // ricaricando la pagina lo storico c'è ancora; la macchina a stati riparte in silenzio (niente avviso doppio)
+  const again = startPage({ routes: makeRoutes(state), local: { [FAV]: favsOf(A), [RULES]: page.local.get(RULES), [HISTORY]: page.local.get(HISTORY) } });
+  await until(() => again.markers().size === 1, 'nave');
+  await round(again);
+  assert.equal(JSON.parse(again.local.get(HISTORY)).events.length, 1, 'nessun avviso nuovo dopo il riavvio');
+  assert.doesNotMatch(again.el('toast').innerHTML, /va oltre/);
+  assert.match(again.el('ah-list').innerHTML, /<h3>Oggi<\/h3>.*LAGUNA PRIMA va oltre 5 kn/);
+  // cancella e annulla
+  again.dispatch('ah-clear', 'click');
+  assert.equal(again.local.has(HISTORY), false);
+  assert.match(again.el('ah-list').innerHTML, /Nessun avviso/);
+  assert.match(again.el('toast').innerHTML, /data-undo="history"/);
+  again.fireEl('toast', 'click', { target: { closest: sel => (sel === '[data-undo="history"]' ? {} : null) } });
+  assert.equal(JSON.parse(again.local.get(HISTORY)).events.length, 1, 'lo storico torna');
+});
+
+test('dialog: tipi del punto 48 con le soglie e i porti nella regola; senza soglia valida il motivo', async () => {
+  const state = { sog: { [A]: 0 } };
+  const page = startPage({ routes: makeRoutes(state), local: { [FAV]: favsOf(A) } });
+  await until(() => page.markers().size === 1, 'nave');
+  page.get('openAlerts("favs")');
+  for (const t of ['draught', 'status', 'eta', 'position', 'reappear']) page.el('al-t-' + t).checked = true;
+  page.el('al-silent').value = '12';
+  page.el('al-ports').value = 'ITGOA, Genova';
+  page.dispatch('al-save', 'click');
+  const r = JSON.parse(page.local.get(RULES)).rules[0];
+  assert.deepEqual([r.scope, r.types, r.silentH, r.speedKn, r.ports], ['favs', ['draught', 'status', 'eta', 'position', 'reappear'], 12, null, ['ITGOA', 'Genova']]);
+  page.get('openAlerts("favs")');
+  page.el('al-t-speed').checked = true;
+  page.el('al-speed').value = 'molto';
+  page.dispatch('al-save', 'click');
+  assert.equal(page.el('alerts-error').textContent, 'Scegli la velocità oltre la quale avvisare.');
+  assert.match(page.el('alerts-rules').innerHTML, /Tutte le mie navi: cambia pescaggio, cambia stato, cambia ETA, posizione, ricompare dopo 12 h \(porti: ITGOA, Genova\)/);
 });

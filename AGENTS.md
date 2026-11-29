@@ -280,6 +280,62 @@ Lavora su `main_claude` salvo indicazione diversa.
   resta finché il focus è dentro, Esc o un clic lo chiudono e il focus torna su `#share`). Gli avvisi (`toast`) si
   annunciano da `#toast-live` (sr-only, `role="status"`, sempre presente; `#toast` non ha `role`). Test in `test/link-logica.test.js` e
   `test/pagina-link.test.js` (`href`, `nav`, `trackView` di `test/pagina-helpers.js`).
+- Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48; solo pagina, funzioni pure dopo `pushRecent` in
+  `public/ais-logic.js`, sezione della pagina fra i recenti e `tick()`; test in `test/preferiti-logica.test.js`,
+  `test/pagina-preferiti.test.js`, `test/avvisi-logica.test.js`, `test/pagina-avvisi.test.js`, un caso in
+  `test/pagina-confini.test.js`). Punto 26: `localStorage['boatradar:preferite']` = `{v:1, ships:[{mmsi, alias, emoji,
+  added}]}` (`parseFavs`, `setFav` → null oltre `FAV_MAX` 49, `removeFav`; alias `cleanText` ≤ 32 caratteri, emoji solo da
+  `FAV_EMOJI` (12, con `FAV_EMOJI_NAMES`); con `localStorage` che lancia in memoria); `favList`, `favs` (Map mmsi → { alias,
+  emoji }, anche per il lotto C), `favSeen` (ultima posizione vista, in memoria). «☆/★ Tra le mie navi» (`#fav`,
+  `aria-pressed`, ≥ 44 px) in `#panel-actions`; per le preferite `#fav-edit` (fuori da `#content`): «Nome personale»
+  (`#fav-alias`, salvato a `change` e dopo 500 ms, Esc in capture torna al salvato senza chiudere la scheda) e il simbolo
+  (radio native con l'emoji, `role="radiogroup"`). Titolo (`headOf`) e tooltip con `favLabel` («⛵ Barca di Marco»), nome
+  vero nel sottotitolo; il tooltip passa da `esc()` (il contenuto dei tooltip di Leaflet è HTML). Distintivo
+  `options.badge` di `ShipMarker` (emoji o ★ su fondo scuro con l'anello giallo, `_drawBadge`, `badgeAt`, `BADGE_HALF`)
+  in alto a destra del simbolo, dentro `_updateBounds`. Le preferite vanno sempre in `include=` (`const ship` di
+  `worldRequests`: prima la selezionata a scheda aperta, poi `favMmsis()`, `includeParam` toglie i doppioni e taglia a 50)
+  e seguono i filtri come le altre (solo la selezionata no); i dati di viaggio di `include=` (`destination`, `draught`,
+  `eta`, quando il server li manda, lotto A) vanno in `meta` da `favRound` (mai `staticTs`). «Solo le mie navi»
+  (`#f-fav` nel pannello «Filtri», `favOnly`, `setFavOnly`): `fav=1` in coda ad `activeFilterKey` (salvato in
+  `boatradar:filtri`, letto all'avvio con `URLSearchParams`, mai a `viewQuery` né al server), `noView` (niente vista né
+  Baltico), `nothingOn`, « · solo le mie navi» nella riga di stato, conta in `filter-count`; `setFilter(f, none)`:
+  `none.fav` lo imposta, `setFilter(null)` senza `none.types`/`none.status` (Mostra tutte, Togli filtri) lo spegne, il resto
+  lo lascia. `#sheet` con due schede (`#sheet-tabs`, `role="tab"`, `aria-selected`, tabindex mobile, frecce, Home, Fine;
+  `sheet.tab`): «In quest'area» (`#sheet-area`, `renderList` disegna le righe solo con lei; `#sheet-count` resta
+  dell'area) e «Le mie navi (N)» (`#sheet-favs`, `renderFavs`: una riga ≥ 44 px per preferita con `favLine` «12 min fa · ⚓
+  Ormeggiata · → GENOVA» o «non si vede da 7 h», clic → `select` e la vista sulla nave se è in mappa, altrimenti
+  `linkPending`; vuoto «Tocca ☆ nella scheda di una nave per aggiungerla»).
+  Punto 28: `alertStep(st, r, rule, now)` (macchina a stati di DB.cpp di AIS-catcher, per regola e nave, stato nuovo a ogni
+  chiamata): ferma = velocità fino a 0,5 kn o fino a 1,5 kn dichiarando ancora/ormeggio (`ALERT`); sosta dal secondo
+  report fermo, «arrivata» 1 min dopo il primo, «partita» (solo se annunciata) con un report in moto o una deriva oltre
+  200 m; dopo un avviso 10 min di silenzio per tipo (i soppressi aggiornano lo stato); primo report e prima destinazione
+  senza avviso; report non più nuovi ignorati per la posizione; destinazioni non luoghi (`placeLike`) ignorate. Testi
+  `alertText`. Regole in `localStorage['boatradar:avvisi']` (`parseAlerts`/`saveAlerts`, al più 20, `validateRule` →
+  `{ ok, reason, text }`): una delle mie navi («🔔 Avvisi», `#alerts-btn`, solo per le preferite; togliendo la nave si
+  tolgono le sue regole), tutte le mie navi («Avvisi…» in «Le mie navi»). `<dialog id="alerts-dialog">` con `showModal`
+  (dove manca `hidden = false`; lo stato è `alertsOpen`, mai `element.open`), errori in `#alerts-error` (`role="alert"`), Esc
+  in capture prima di ogni altro Esc (chiude senza salvare, la scheda resta, focus a chi l'ha aperto), «Attiva le notifiche
+  di sistema» (`Notification.requestPermission()` solo al clic, stato in testo `#alerts-perm`). `favRound` → `alertRound`
+  a ogni giro (dopo `syncLegendCounts`): avvisi nuovi senza doppioni fra regole → `toast` (annunciato da `#toast-live`) e,
+  con il permesso e la scheda nascosta, `Notification` (solo testo, `tag` `boatradar:<mmsi>:<tipo>`, clic → `focus()` e
+  `select`; può lanciare, es. Chrome su Android: resta l'avviso nella pagina), al più 5 al minuto più «e altri N avvisi».
+  Stato della macchina solo in memoria: le regole rilette all'avvio ripartono in silenzio (`rule.quiet`, anche la velocità;
+  `freshRules` = create in questa pagina). Scheda nascosta: `alertTick` (`setInterval` 60 s) solo con regole, permesso e il
+  server principale attivo chiede `include=` delle mie navi alla VM (mai a Render, mai la vista, niente regole d'area); su
+  iPhone Safari non gira (detto nel dialog).
+  Punto 48: tipi pescaggio (≥ 0,2 m dal riferimento), stato di navigazione (gruppo di `NAV_GROUPS` confermato dal secondo
+  report), ETA (`etaTime`, ≥ 30 min dal riferimento), posizione ricevuta (al più una ogni 30 min), ricomparsa dopo
+  `SILENT_HOURS` (1, 3, 6, 12, 24) ore senza report, velocità oltre soglia (anche al primo report di una regola nuova, con
+  isteresi di 1 kn); «Solo per i porti» (`portMatch`: nomi o LOCODE contro la destinazione dichiarata con `norm`, anche
+  senza spazi; niente banca dati); regola «navi in quest'area con i filtri di adesso» (riquadro `boundsBox` della vista e
+  `fkey` = `activeFilterKey`, conteggio dal vivo nel dialog, oltre `ALERT.maxShips` 200 rifiutata: «Regola troppo ampia:
+  1.240 navi. Avvicina la mappa o usa i filtri.»; valutata sulle navi in mappa del riquadro solo se `lastAsked` lo copre,
+  senza campione del server e con lo stesso filtro). Storico in `localStorage['boatradar:storico-avvisi']` (`pushHistory`:
+  ≤ 500, ≤ 30 giorni, senza doppioni di id `mmsi:tipo:ts`, riletto prima di salvare così due schede non si cancellano;
+  `parseHistory`) in «Le mie navi»: `historyGroups` per giorno (fuso del browser: «Oggi», «Ieri», «27 nov»; `<h3>`) e per
+  nave (`<details>` con il riassunto «GENOVA → LIVORNO»), «Cancella lo storico» → avviso con «Annulla» (`data-undo="history"`,
+  focus sul pulsante). Traffico in `deploy/README.md`, «Le mie navi: traffico di include=». Smoke: `favs_check` di
+  `tools/smoke-browser.sh`.
 - «Segui» (punto 24): `#follow` (`aria-pressed`, acceso = pieno giallo con «✓») in `#panel-actions`; `setFollow(on, why)`,
   `followCheck(force)`: con la nave selezionata fuori dalla zona centrale (25 % per lato) dell'area libera (`freeArea()`,
   estratta da `keepVisible`: sotto l'header, sopra la scheda su telefono, a sinistra della scheda su computer)
@@ -520,6 +576,13 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   avviso con «Annulla» (≥ 44 px a 390) e un clic vero su «Annulla» li riporta (punto 72). Esce con 1 al primo
   problema; screenshot in `diagnosi/smoke/`.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
+- Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48): `favs_check` (solo server locale, 1280 e 390) dopo il
+  pannello: clic vero su «☆ Tra le mie navi» nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; «Prova» con tasti veri
+  ed emoji ⛵ con un clic vero → titolo «⛵ Prova» e `options.badge`; «Le mie navi» con una riga (≥ 44 px) che riapre la
+  scheda; «Solo le mie navi» → solo lei in mappa e nessuna `/locations?bbox` in 2 giri; «🔔 Avvisi» → «va oltre» 5 kn e
+  «Salva» con clic veri (dialog modale: la × della scheda non si raggiunge) → al giro dopo «⛵ Prova va oltre 5 kn (11,2
+  kn)» e «Oggi» nello storico; Esc chiude il dialog e non la scheda; alla fine `localStorage` pulito (screenshot
+  `<dim>-preferite.png`, `<dim>-avvisi.png`).
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
   (`agent-browser network route … --abort`, `block_unpkg`) e la verifica controlla `L.version === '1.9.4'`, il CSS
   applicato (`.leaflet-pane` con `position: absolute`) e nessuna richiesta a unpkg.com: la pagina usa solo
