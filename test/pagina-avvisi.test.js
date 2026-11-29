@@ -1,0 +1,182 @@
+// Lotto B (media-3, punti 28 e 48): avvisi sulle mie navi nella pagina (boatradar.html) senza browser
+// (test/pagina-helpers.js, con Notification finta). Regole in localStorage['boatradar:avvisi'], dialog #alerts-dialog
+// (showModal dove c'è, Esc chiude senza salvare né chiudere la scheda), macchina a stati a ogni giro (favRound), avviso
+// nella pagina sempre e notifica di sistema solo con il permesso dato (chiesto solo con un clic) e la scheda nascosta;
+// alertTick a scheda nascosta: solo include= delle preferite e solo al server principale. Logica in test/avvisi-logica.test.js.
+const { test, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { startPage: start, until, sleep } = require('./pagina-helpers');
+
+const open = [];
+const startPage = opts => { const p = start(opts); open.push(p); return p; };
+afterEach(() => { while (open.length) open.pop().stop(); });
+
+const FAV = 'boatradar:preferite', RULES = 'boatradar:avvisi', API_KEY = 'boatradar:api';
+const ship = (mmsi, lat, lon, props) => ({ type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [lon, lat] },
+  properties: { mmsi, ...props } });
+// state.sog[mmsi]: velocità di adesso di ogni nave (ferma 0, in moto 10); orario della posizione = ora della risposta
+// down: prefissi dei server che rispondono 503 (es. la VM giù)
+function makeRoutes(state, { down = [] } = {}) {
+  const feats = now => Object.entries(state.sog).map(([mmsi, sog], i) => ship(Number(mmsi), 44.1 + i * 0.01, 11.1,
+    { name: state.names?.[mmsi] || 'NAVE ' + mmsi, shipType: 70, sog, cog: 90, navStat: 0, timestampExternal: now() - 500 }));
+  return (url, now) => {
+    if (url.endsWith('/vessels')) return { body: [] };
+    if (url.includes('digitraffic')) return { body: { type: 'FeatureCollection', features: [] } };
+    if (down.some(d => url.startsWith(d))) return { status: 503 };
+    if (url.endsWith('/status')) return { body: () => ({ hasKey: true, connected: true, vessels: 2, serverTime: now() }) };
+    if (url.includes('/vessel?')) return { body: null };
+    if (url.includes('/locations?include=')) {
+      const ids = url.split('include=')[1].split('&')[0].split(',').map(Number);
+      return { body: () => ({ type: 'FeatureCollection', total: ids.length, features: feats(now).filter(f => ids.includes(f.mmsi)) }) };
+    }
+    if (url.includes('/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 2, features: state.view === false ? [] : feats(now) }) };
+  };
+}
+const favsOf = (...ids) => JSON.stringify({ v: 1, ships: ids.map(mmsi => ({ mmsi })) });
+const rulesOf = (...rules) => JSON.stringify({ v: 1, rules });
+const A = 247000001, B = 247000002;
+const round = async page => { await sleep(5); await page.tick(); };
+
+test('regola «tutte le mie navi: parte»: ferma, ferma, in moto → avviso nella pagina (annunciato), uno solo', async () => {
+  const state = { sog: { [A]: 0, [B]: 0 }, names: { [A]: 'LAGUNA PRIMA' } };
+  const page = startPage({ routes: makeRoutes(state), local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'r1', scope: 'favs', types: ['departure'] }) } });
+  await until(() => page.markers().size === 2, 'navi');
+  await round(page);
+  assert.ok(!/partita/.test(page.el('toast').innerHTML), 'ferma: niente');
+  state.sog[A] = 10; state.sog[B] = 10;
+  await round(page);
+  assert.match(page.el('toast').innerHTML, /LAGUNA PRIMA è partita/);
+  assert.ok(!/NAVE 247000002/.test(page.el('toast').innerHTML), 'solo le mie navi');
+  await until(() => /LAGUNA PRIMA è partita/.test(page.el('toast-live').textContent), 'annunciato da #toast-live');
+  page.el('toast').innerHTML = '';
+  await round(page);
+  assert.equal(page.el('toast').innerHTML, '', 'una volta sola');
+});
+
+test('permesso «granted» e scheda nascosta: alertTick → solo include= al primo server e una Notification con il tag', async () => {
+  const state = { sog: { [A]: 0 }, names: { [A]: 'LAGUNA PRIMA' } };
+  const notification = { permission: 'granted', log: [] };
+  const page = startPage({ routes: makeRoutes(state), notification,
+    local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'r1', scope: 'ship', mmsi: A, types: ['departure', 'arrival'] }) } });
+  await until(() => page.markers().size === 1, 'nave');
+  page.setHidden(true);
+  await sleep(5);
+  const before = page.requests.length;
+  state.sog[A] = 10;
+  await page.get('alertTick()');
+  const reqs = page.requests.slice(before).map(r => r.url);
+  assert.deepEqual(reqs, [`/api/locations?include=${A}`], 'solo include= delle preferite, niente vista né Baltico');
+  assert.equal(notification.log.length, 1, JSON.stringify(notification.log));
+  assert.equal(notification.log[0].title, 'LAGUNA PRIMA è partita');
+  assert.equal(notification.log[0].tag, `boatradar:${A}:departure`);
+  assert.ok(!notification.log.includes('request'), 'mai una richiesta di permesso senza un clic');
+});
+
+test('scheda visibile: avviso nella pagina ma nessuna notifica di sistema; permesso «default»: nessuna notifica né richiesta', async () => {
+  const state = { sog: { [A]: 0 } };
+  const notification = { permission: 'default', log: [] };
+  const page = startPage({ routes: makeRoutes(state), notification,
+    local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'r1', scope: 'favs', types: ['departure'] }) } });
+  await until(() => page.markers().size === 1, 'nave');
+  state.sog[A] = 10;
+  await round(page);
+  assert.match(page.el('toast').innerHTML, /è partita/);
+  assert.deepEqual(notification.log, []);
+  // con la scheda nascosta e senza permesso alertTick non chiede niente
+  page.setHidden(true);
+  const before = page.requests.length;
+  await page.get('alertTick()');
+  assert.equal(page.requests.length, before);
+  // il permesso si chiede solo con il clic su «Attiva le notifiche di sistema» nel dialog
+  page.setHidden(false);
+  page.get('openAlerts("favs")');
+  assert.match(page.el('alerts-perm').textContent, /spente/);
+  notification.permission = 'granted';
+  await page.dispatch('al-notify', 'click').results[0];
+  assert.deepEqual(notification.log, ['request']);
+  assert.match(page.el('alerts-perm').textContent, /attive/);
+  assert.equal(page.el('al-notify').hidden, true);
+});
+
+test('alertTick: niente su un server di riserva, niente senza regole, niente a scheda visibile', async () => {
+  const VM = { url: 'https://vm.example/api', name: 'VM Oracle', sleeps: false };
+  const RENDER = { url: 'https://render.example/api', name: 'Render', sleeps: false };
+  const state = { sog: { [A]: 0 } };
+  const notification = { permission: 'granted', log: [] };
+  const page = startPage({ routes: makeRoutes(state, { down: [VM.url] }), notification, config: { BOATRADAR_APIS: [VM, RENDER] },
+    session: { [API_KEY]: RENDER.url }, local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'r1', scope: 'favs', types: ['departure'] }) } });
+  await until(() => page.markers().size === 1, 'nave da Render');
+  page.setHidden(true);
+  await sleep(20);
+  const before = page.requests.length;
+  await page.get('alertTick()');
+  assert.equal(page.requests.length, before, 'Render: mai alertTick (quota)');
+  const noRules = startPage({ routes: makeRoutes(state), notification, local: { [FAV]: favsOf(A) } });
+  await until(() => noRules.markers().size === 1, 'nave');
+  noRules.setHidden(true);
+  const n = noRules.requests.length;
+  await noRules.get('alertTick()');
+  assert.equal(noRules.requests.length, n, 'nessuna regola');
+  const visible = startPage({ routes: makeRoutes(state), notification, local: { [FAV]: favsOf(A), [RULES]: rulesOf({ id: 'r1', scope: 'favs', types: ['departure'] }) } });
+  await until(() => visible.markers().size === 1, 'nave');
+  const v = visible.requests.length;
+  await visible.get('alertTick()');
+  assert.equal(visible.requests.length, v, 'scheda visibile: ci pensano i giri');
+});
+
+test('al più 5 notifiche al minuto, le altre in una sola «e altri N avvisi»', async () => {
+  const ids = Array.from({ length: 8 }, (_, i) => 247100000 + i);
+  const state = { sog: Object.fromEntries(ids.map(m => [m, 0])) };
+  const notification = { permission: 'granted', log: [] };
+  const page = startPage({ routes: makeRoutes(state), notification,
+    local: { [FAV]: favsOf(...ids), [RULES]: rulesOf({ id: 'r1', scope: 'favs', types: ['departure'] }) } });
+  await until(() => page.markers().size === 8, 'otto navi');
+  page.setHidden(true);
+  for (const m of ids) state.sog[m] = 10;
+  await sleep(5);
+  await page.get('alertTick()');
+  assert.equal(notification.log.length, 6, JSON.stringify(notification.log.map(n => n.title)));
+  assert.equal(notification.log.filter(n => /è partita$/.test(n.title)).length, 5);
+  assert.equal(notification.log[5].title, 'e altri 3 avvisi');
+});
+
+test('dialog: «🔔 Avvisi» solo per le mie navi; Salva → regola in localStorage; senza tipi errore e niente salvato; Esc chiude senza salvare né chiudere la scheda', async () => {
+  const state = { sog: { [A]: 0, [B]: 0 }, names: { [A]: 'LAGUNA PRIMA' } };
+  const page = startPage({ routes: makeRoutes(state), local: { [FAV]: favsOf(A) } });
+  await until(() => page.markers().size === 2, 'navi');
+  page.get(`select(${B})`);
+  assert.equal(page.el('alerts-btn').hidden, true, 'non è tra le mie navi');
+  page.get(`select(${A})`);
+  assert.equal(page.el('alerts-btn').hidden, false);
+  page.el('alerts-btn').focus();
+  page.dispatch('alerts-btn', 'click');
+  assert.equal(page.get('alertsOpen'), true);
+  assert.equal(page.el('alerts-dialog').hidden, false, 'senza showModal: hidden = false');
+  assert.equal(page.el('al-scope-ship').checked, true, 'per questa nave');
+  assert.match(page.el('al-ship-name').textContent, /LAGUNA PRIMA/);
+  // senza tipi: errore in role="alert", niente salvato, resta aperto
+  page.dispatch('al-save', 'click');
+  assert.match(page.el('alerts-error').textContent, /Scegli almeno un tipo di avviso/);
+  assert.equal(page.local.has(RULES), false);
+  assert.equal(page.get('alertsOpen'), true);
+  page.el('al-t-arrival').checked = true;
+  page.dispatch('al-save', 'click');
+  const saved = JSON.parse(page.local.get(RULES));
+  assert.equal(saved.rules.length, 1);
+  assert.deepEqual([saved.rules[0].scope, saved.rules[0].mmsi, saved.rules[0].types], ['ship', A, ['arrival']]);
+  assert.equal(page.get('alertsOpen'), false);
+  assert.equal(page.document.activeElement, page.el('alerts-btn'), 'focus a chi l\'ha aperto');
+  // Esc: chiude il dialog senza salvare (capture, prima degli altri Esc) e la scheda resta aperta
+  page.dispatch('alerts-btn', 'click');
+  page.el('al-t-departure').checked = true;
+  const e = page.keydown('Escape', page.el('al-t-departure'));
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(e.stopped, true);
+  assert.equal(page.get('alertsOpen'), false);
+  assert.equal(page.el('panel').style.display, 'block', 'la scheda resta aperta');
+  assert.equal(JSON.parse(page.local.get(RULES)).rules.length, 1, 'niente salvato');
+  // togliere la nave dalle mie navi toglie le sue regole
+  page.dispatch('fav', 'click');
+  assert.equal(page.local.has(RULES), false);
+  assert.equal(page.el('alerts-btn').hidden, true);
+});

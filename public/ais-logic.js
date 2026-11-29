@@ -1373,6 +1373,109 @@
     return [s.gone ? 'non si vede da ' + age.replace(/ fa$/, '') : age, st && ([1, 5].includes(s.navStat) ? '⚓ ' : '') + st,
       dest && '→ ' + dest].filter(Boolean).join(' · ');
   }
+  // Punto 28: avvisi, solo nella pagina e solo per le navi osservate a ogni giro (le mie navi, con include=). alertStep è
+  // la macchina a stati di DB.cpp di AIS-catcher, per nave e regola: st (stato di prima, mai modificato: ne torna uno
+  // nuovo), r = { mmsi, ts, lat, lon, sog, navStat, destination } (il report più recente), rule = { types }, now (ms)
+  // → { st, events }. Ferma = velocità nota fino a stillKn, o fino a stillDeclaredKn se dichiara ancora (1) o ormeggio
+  // (5); velocità non nota = né ferma né in moto. La sosta inizia al secondo report fermo di fila ed è annunciata
+  // (arrival) arriveMs dopo il primo; finisce (departure, solo se era annunciata) con un report in moto o con una
+  // deriva oltre driftM dal punto di sosta. Dopo un avviso settleMs di silenzio per quel tipo: un valore che oscilla non
+  // dà avvisi, e gli avvisi soppressi aggiornano lo stato in silenzio (come i tipi spenti nella regola). Il primo report
+  // e la prima destinazione inizializzano senza avviso; i report con un orario non più nuovo dell'ultimo non contano per
+  // la posizione (la destinazione sì: arriva dai dati statici); destinazioni che non indicano un luogo (placeLike)
+  // ignorate. Evento: { id: 'mmsi:tipo:now', mmsi, type, ts: now, … } (dest, from, to).
+  const ALERT = Object.freeze({ stillKn: 0.5, stillDeclaredKn: 1.5, arriveMs: MIN_MS, driftM: 200, settleMs: 10 * MIN_MS,
+    maxRules: 20 });
+  const ALERT_TYPES = Object.freeze(['departure', 'arrival', 'destination']);
+  const NOT_PLACES = new Set(['UNKNOWN', 'NONE', 'N/A', 'NA', 'TBA', 'TBN', 'FOR ORDERS', 'ORDERS', 'NIL', 'NULL', 'TEST']);
+  // destinazione che indica un luogo: almeno 3 lettere e non una delle parole di NOT_PLACES
+  function placeLike(text) {
+    const t = cleanText(text).toUpperCase();
+    return (t.match(/\p{L}/gu) || []).length >= 3 && !NOT_PLACES.has(t) && !NOT_PLACES.has(norm(t));
+  }
+  const reportStill = r => (!validSog(r.sog) ? null : r.sog <= ALERT.stillKn || ([1, 5].includes(r.navStat) && r.sog <= ALERT.stillDeclaredKn));
+  const metersBetween = (a, b) => { const o = offsetM(a, b); return Math.hypot(o.x, o.y); };
+  function alertStep(st, r, rule, now) {
+    if (!r || !validMmsiNum(r.mmsi)) return { st: st || null, events: [] };
+    const on = new Set(Array.isArray(rule?.types) ? rule.types : []), events = [];
+    const s = st ? { ...st, last: { ...st.last } } : { ts: null, dest: null, last: {} };
+    const emit = (type, extra) => {
+      if (!on.has(type) || (finite(s.last[type]) && now - s.last[type] < ALERT.settleMs)) return;
+      s.last[type] = now;
+      events.push({ id: `${r.mmsi}:${type}:${now}`, mmsi: r.mmsi, type, ts: now, ...extra });
+    };
+    const d = cleanText(r.destination);
+    if (placeLike(d)) {
+      if (s.dest == null) s.dest = d;
+      else if (norm(d) !== norm(s.dest)) { const from = s.dest; s.dest = d; emit('destination', { from, to: d }); }
+    }
+    const t = toMs(r.ts);
+    if (finite(t) && !(s.ts != null && t <= s.ts)) {
+      const first = s.ts == null, still = reportStill(r), pos = finite(r.lat) && finite(r.lon) ? { lat: r.lat, lon: r.lon } : null;
+      s.ts = t;
+      const reset = () => { s.stopped = s.arrived = false; s.stillN = 0; s.stillAt = null; s.stillPos = null; };
+      if (first) {
+        reset();
+        if (still) Object.assign(s, { stopped: true, arrived: true, stillN: 1, stillAt: t, stillPos: pos });
+      } else if (still === true) {
+        if (s.stillN > 0 && pos && s.stillPos && metersBetween(s.stillPos, pos) > ALERT.driftM) {   // deriva: la sosta finisce
+          if (s.arrived) emit('departure', { dest: s.dest });
+          reset();
+        }
+        s.stillN = (s.stillN || 0) + 1;
+        if (s.stillN === 1) { s.stillAt = t; s.stillPos = pos; }
+        if (s.stillN >= 2) s.stopped = true;
+        if (s.stopped && !s.arrived && t - s.stillAt >= ALERT.arriveMs) { s.arrived = true; emit('arrival', { dest: s.dest }); }
+      } else if (still === false) {
+        if (s.arrived) emit('departure', { dest: s.dest });
+        reset();
+      }
+    }
+    return { st: s, events };
+  }
+  // Testo di un avviso (pagina e notifica di sistema); name: alias o nome della nave (senza: «MMSI …»)
+  function alertText(ev, name) {
+    if (!ev) return '';
+    const n = cleanText(name) || `MMSI ${ev.mmsi}`;
+    switch (ev.type) {
+      case 'departure': return `${n} è partita${ev.dest ? ` (destinazione ${ev.dest})` : ''}`;
+      case 'arrival': return `${n} è arrivata${ev.dest ? ` (${ev.dest})` : ''}`;
+      case 'destination': return `${n} · Destinazione cambiata: ${ev.from} → ${ev.to}`;
+      default: return n;
+    }
+  }
+  // Regole in localStorage['boatradar:avvisi'] = { v: 1, rules: [{ id, scope, mmsi, types, created }] } (al più
+  // ALERT.maxRules): scope 'ship' (una delle mie navi, mmsi) o 'favs' (tutte le mie navi). parseAlerts(raw) → regole
+  // valide senza doppioni di id (mai eccezioni); saveAlerts(rules) → il testo da salvare.
+  const RULE_ID = /^[a-z0-9]{1,24}$/i;
+  function normRule(x) {
+    if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !RULE_ID.test(x.id) || !['ship', 'favs'].includes(x.scope)) return null;
+    const types = Array.isArray(x.types) ? [...new Set(x.types.filter(t => ALERT_TYPES.includes(t)))] : [];
+    if (!types.length || (x.scope === 'ship' && !validMmsiNum(x.mmsi))) return null;
+    return { id: x.id, scope: x.scope, mmsi: x.scope === 'ship' ? x.mmsi : null, types, created: finite(x.created) ? x.created : null };
+  }
+  function parseAlerts(raw) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.rules)) return [];
+      const out = [], ids = new Set();
+      for (const x of d.rules) {
+        const r = normRule(x);
+        if (!r || ids.has(r.id) || out.length >= ALERT.maxRules) continue;
+        ids.add(r.id); out.push(r);
+      }
+      return out;
+    } catch { return []; }
+  }
+  const saveAlerts = rules => JSON.stringify({ v: 1, rules: (Array.isArray(rules) ? rules : []).map(normRule).filter(Boolean).slice(0, ALERT.maxRules) });
+  // Regola dal dialog prima di salvarla → { ok, reason } (testo per l'utente in ALERT_REASONS)
+  const ALERT_REASONS = Object.freeze({ 'no-types': 'Scegli almeno un tipo di avviso.',
+    'no-target': 'Scegli per quali navi vale l\'avviso.' });
+  function validateRule(rule) {
+    if (!rule || !['ship', 'favs'].includes(rule.scope) || (rule.scope === 'ship' && !validMmsiNum(rule.mmsi))) return { ok: false, reason: 'no-target' };
+    if (!Array.isArray(rule.types) || !rule.types.some(t => ALERT_TYPES.includes(t))) return { ok: false, reason: 'no-types' };
+    return { ok: true, reason: null };
+  }
 
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
@@ -1515,6 +1618,7 @@
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
     FAV_MAX, FAV_ALIAS_MAX, FAV_EMOJI, FAV_EMOJI_NAMES, parseFavs, setFav, removeFav, favLabel, favLine,
+    ALERT, ALERT_TYPES, placeLike, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan };
 });

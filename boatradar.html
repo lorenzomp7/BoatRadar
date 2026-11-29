@@ -248,7 +248,31 @@
   #fav-emoji .emo.none { font-size:12px; color:var(--muted); }
   #fav-emoji input:checked + .emo { border:2px solid var(--accent); background:#1f2c3b; }
   #fav-emoji input:focus-visible + .emo { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* punti 28, 48: dialog degli avvisi (top layer con showModal); su telefono a tutta larghezza, pulsanti da 44 px */
+  #alerts-dialog { width:min(420px, calc(100% - 24px)); max-height:calc(100% - 24px); overflow:auto; padding:16px; background:var(--panel);
+    color:var(--text); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.4); font-size:14px; }
+  #alerts-dialog[hidden] { display:none; }
+  #alerts-dialog::backdrop { background:rgba(0,0,0,.55); }
+  #alerts-dialog h2 { margin:0 0 6px; font-size:18px; }
+  #alerts-dialog h3 { margin:14px 0 4px; font-size:13px; color:var(--muted); }
+  #alerts-dialog .anote { color:var(--muted); font-size:12.5px; line-height:1.45; margin:6px 0; }
+  #alerts-dialog fieldset { border:1px solid var(--line); border-radius:8px; margin:10px 0; padding:6px 10px 8px; }
+  #alerts-dialog legend { color:var(--muted); padding:0 4px; font-size:13px; }
+  #alerts-dialog label { display:flex; align-items:center; gap:8px; min-height:32px; cursor:pointer; }
+  #alerts-dialog label[hidden] { display:none; }
+  #alerts-dialog select, #alerts-dialog input[type="text"] { background:#0f1720; border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
+  #alerts-error:not(:empty) { margin:8px 0; padding:8px 10px; border:1px solid var(--accent); border-radius:8px; }
+  #alerts-error:not(:empty)::before { content:'⚠ '; content:'⚠ ' / ''; }
+  #alerts-rules { list-style:none; margin:0; padding:0; }
+  #alerts-rules li { display:flex; align-items:center; gap:8px; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  #alerts-dialog .dbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+  #alerts-dialog .hbtn { min-height:36px; }
+  #alerts-dialog .dprimary { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  #alerts-dialog .hbtn:focus-visible, #alerts-dialog input:focus-visible, #alerts-dialog select:focus-visible {
+    outline:2px solid #7cc4ff; outline-offset:1px; }
   @media (max-width: 640px) {
+    #alerts-dialog label, #alerts-dialog .hbtn, #alerts-dialog select, #alerts-dialog input[type="text"] { min-height:44px; }
     #sheet-tabs [role="tab"] { min-height:44px; }
     #fav-emoji label { width:44px; height:44px; }
     #fav-alias { min-height:44px; }
@@ -421,11 +445,34 @@
     <p id="list-more" hidden></p>
     </div>
     <div id="sheet-favs" role="tabpanel" aria-labelledby="tab-favs" hidden>
+      <div class="sheet-tools"><button type="button" id="favs-alerts" class="hbtn"><span aria-hidden="true">🔔</span> Avvisi…</button></div>
       <ul id="fav-list" aria-label="Le mie navi"></ul>
     </div>
   </div>
 </section>
-<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span> Tra le mie navi</button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
+<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span> Tra le mie navi</button><button type="button" id="alerts-btn" class="pbtn" hidden><span aria-hidden="true">🔔</span> Avvisi</button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
+<!-- lotto B (media-3, punti 28, 48): regole degli avvisi. showModal (top layer, il resto della pagina inerte; dove manca
+     hidden = false); Esc o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto -->
+<dialog id="alerts-dialog" aria-labelledby="alerts-title" aria-describedby="alerts-desc" hidden>
+  <h2 id="alerts-title">Avvisi</h2>
+  <p id="alerts-desc" class="anote">Gli avvisi funzionano con la pagina aperta: compaiono nella pagina e, con la scheda del browser
+    in secondo piano, come notifiche di sistema (la pagina controlla le tue navi una volta al minuto, solo dal server
+    principale). Su iPhone Safari ferma la pagina in secondo piano: lì solo con la pagina davanti.</p>
+  <fieldset><legend>Per chi</legend>
+    <label id="al-scope-ship-row"><input type="radio" name="al-scope" id="al-scope-ship" value="ship"> Questa nave: <span id="al-ship-name"></span></label>
+    <label><input type="radio" name="al-scope" id="al-scope-favs" value="favs"> Tutte le mie navi (<span id="al-favs-n">0</span>)</label>
+  </fieldset>
+  <fieldset><legend>Quando la nave</legend>
+    <label><input type="checkbox" id="al-t-departure"> parte</label>
+    <label><input type="checkbox" id="al-t-arrival"> arriva (ferma da almeno 1 min)</label>
+    <label><input type="checkbox" id="al-t-destination"> cambia destinazione</label>
+  </fieldset>
+  <div id="alerts-error" role="alert"></div>
+  <p id="alerts-perm" class="anote"></p>
+  <button type="button" id="al-notify" class="hbtn">Attiva le notifiche di sistema</button>
+  <div id="alerts-rules-box" hidden><h3>Avvisi attivi</h3><ul id="alerts-rules"></ul></div>
+  <div class="dbtns"><button type="button" id="al-cancel" class="hbtn">Annulla</button><button type="button" id="al-save" class="hbtn dprimary">Salva</button></div>
+</dialog>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="config.js"></script>
@@ -3135,6 +3182,7 @@ function syncFavButton(fresh = false) {
   $('fav').setAttribute('aria-pressed', String(on));
   $('fav-icon').textContent = on ? '★' : '☆';
   $('fav-edit').hidden = !on;
+  $('alerts-btn').hidden = !on;   // punto 28: avvisi solo per le mie navi (le sole osservate a ogni giro)
   if (!on) return;
   const f = favs.get(selected);
   if (fresh) { clearTimeout(aliasTimer); aliasTimer = null; }
@@ -3149,8 +3197,10 @@ function syncFavButton(fresh = false) {
 }
 $('fav').addEventListener('click', () => {
   if (selected == null) return;
-  if (favs.has(selected)) favList = removeFav(favList, selected);
-  else {
+  if (favs.has(selected)) {
+    favList = removeFav(favList, selected);
+    removeRules(r => r.scope === 'ship' && r.mmsi === selected);   // punto 28: i suoi avvisi non valgono più
+  } else {
     const next = setFav(favList, { mmsi: selected, added: clock.now() });
     if (!next) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
     favList = next;
@@ -3244,8 +3294,182 @@ function favRound(merged, inc) {
     favSeen.set(mmsi, { ...f.properties, lat, lon });
   }
   renderFavs();
+  alertRound(merged);   // punto 28
 }
 setSheetTab('area');
+
+// Punto 28: avvisi, solo nella pagina e solo per le mie navi (le sole osservate a ogni giro, con include=). Regole in
+// localStorage['boatradar:avvisi'] (parseAlerts, saveAlerts, al più ALERT.maxRules): per una delle mie navi (scope 'ship',
+// dal pulsante «🔔 Avvisi» della scheda) o per tutte (scope 'favs', da «Avvisi…» di «Le mie navi»). A ogni giro
+// (favRound) il report più recente di ogni nave della regola passa da alertStep (macchina a stati per regola e nave, solo in
+// memoria: ricaricando si riparte in silenzio) e gli avvisi nuovi (senza doppioni fra regole) vanno nella pagina (toast,
+// annunciato da #toast-live) e, con il permesso dato e la scheda nascosta, nelle notifiche di sistema (tag
+// boatradar:<mmsi>:<tipo>, clic → pagina davanti e scheda della nave), al più NOTIFY_MAX al minuto più una «e altri N
+// avvisi». Il permesso si chiede solo con il clic su «Attiva le notifiche di sistema» nel dialog. Scheda nascosta (i giri non
+// chiedono niente, lotto C): con regole e permesso, alertTick ogni ALERT_TICK_MS chiede solo include= delle mie navi e solo
+// al server principale (VM), mai a Render (quota) né la vista. Dialog #alerts-dialog: showModal (top layer, resto inerte),
+// Esc (capture, prima degli altri Esc) o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto; errori in
+// #alerts-error (role="alert"). Togliendo una nave dalle mie navi si tolgono le sue regole.
+// Test in test/avvisi-logica.test.js e test/pagina-avvisi.test.js.
+const { ALERT, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule } = AisLogic;
+const ALERTS_KEY = 'boatradar:avvisi', ALERT_TICK_MS = 60000, NOTIFY_MAX = 5, NOTIFY_WINDOW_MS = 60000, TOAST_ALERTS = 3;
+// tipi del dialog (caselle #al-t-<tipo>) con il testo della regola nell'elenco «Avvisi attivi»
+const ALERT_LABEL = { departure: 'parte', arrival: 'arriva', destination: 'cambia destinazione' };
+let alertRules = parseAlerts((() => { try { return localStorage.getItem(ALERTS_KEY); } catch { return null; } })());
+const alertState = new Map();   // 'regola:mmsi' → stato di alertStep
+let notifyTimes = [], alertsOpen = false, alertsOpener = null, alertsShip = null, ruleSeq = 0, alertBusy = false;
+function saveRules() {
+  try { alertRules.length ? localStorage.setItem(ALERTS_KEY, saveAlerts(alertRules)) : localStorage.removeItem(ALERTS_KEY); }
+  catch { /* valgono solo in memoria */ }
+}
+function removeRules(drop) {
+  const gone = new Set(alertRules.filter(drop).map(r => r.id));
+  if (!gone.size) return;
+  alertRules = alertRules.filter(r => !gone.has(r.id));
+  for (const k of [...alertState.keys()]) if (gone.has(k.split(':')[0])) alertState.delete(k);
+  saveRules();
+}
+const notifyApi = () => (typeof Notification === 'function' ? Notification : null);
+const notifyPermission = () => notifyApi()?.permission ?? 'unsupported';
+// nome della nave negli avvisi: alias o emoji delle mie navi, altrimenti il nome AIS
+const shipName = mmsi => favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || meta.get(mmsi)?.name || null;
+const ruleTargets = rule => (rule.scope === 'ship' ? (favs.has(rule.mmsi) ? [rule.mmsi] : []) : favMmsis());
+// report per alertStep: posizione del giro, dati di viaggio da meta (include= del lotto A, /api/vessel, Baltico)
+function reportOf(mmsi, f) {
+  const p = f.properties || {}, [lon, lat] = f.geometry?.coordinates || [], v = meta.get(mmsi) || {};
+  return { mmsi, ts: toMs(p.timestampExternal), lat, lon, sog: p.sog, navStat: p.navStat, destination: v.destination };
+}
+function alertRound(merged) {
+  if (!alertRules.length) return;
+  const now = clock.now(), events = new Map();
+  for (const rule of alertRules) for (const mmsi of ruleTargets(rule)) {
+    const f = merged?.get(mmsi);
+    if (!f) continue;
+    const key = rule.id + ':' + mmsi, out = alertStep(alertState.get(key), reportOf(mmsi, f), rule, now);
+    alertState.set(key, out.st);
+    for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, ev);
+  }
+  if (events.size) deliverAlerts([...events.values()]);
+}
+function deliverAlerts(list) {
+  const texts = list.map(ev => alertText(ev, shipName(ev.mmsi)));
+  toast(texts.slice(0, TOAST_ALERTS).map(esc).join('<br>') + (texts.length > TOAST_ALERTS ? `<br>e altri ${texts.length - TOAST_ALERTS} avvisi` : ''));
+  if (notifyPermission() !== 'granted' || !document.hidden) return;
+  const now = clock.now();
+  notifyTimes = notifyTimes.filter(t => now - t < NOTIFY_WINDOW_MS);
+  let more = 0;
+  list.forEach((ev, i) => {
+    if (notifyTimes.length >= NOTIFY_MAX) { more++; return; }
+    notifyTimes.push(now);
+    notify(texts[i], `boatradar:${ev.mmsi}:${ev.type}`, ev.mmsi);
+  });
+  if (more) notify(`e altri ${more} avvisi`, 'boatradar:altri', null);
+}
+// notifica di sistema, solo testo; new Notification può lanciare (Chrome su Android vuole un service worker): allora resta
+// l'avviso nella pagina
+function notify(title, tag, mmsi) {
+  try {
+    const N = notifyApi();
+    const n = new N(title, { tag, body: 'BoatRadar · ' + new Date(clock.now()).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) });
+    n.onclick = () => { try { window.focus?.(); } catch { /* niente */ } if (mmsi != null) select(mmsi); n.close?.(); };
+  } catch { /* solo nella pagina */ }
+}
+// Scheda nascosta: una prova al minuto delle mie navi, solo con regole e permesso, solo dal server principale
+async function alertTick() {
+  if (!document.hidden || alertBusy || !alertRules.length || notifyPermission() !== 'granted' || backends.current() !== API_LIST[0]) return;
+  const inc = includeParam(favMmsis());
+  if (!inc) return;
+  alertBusy = true;
+  try {
+    const list = await features(`${API_LIST[0].url}/locations?${inc}`, fetchApi);
+    favRound(mergeFeatures([{ source: 'aisstream', features: list }]), { status: 'fulfilled', value: list });
+  } catch { /* la prossima prova fra un minuto */ } finally { alertBusy = false; }
+}
+setInterval(alertTick, ALERT_TICK_MS);
+
+// Dialog degli avvisi (scope: 'ship' dalla scheda, 'favs' da «Le mie navi»)
+const ruleWords = r => `${r.scope === 'ship' ? shipName(r.mmsi) || 'MMSI ' + r.mmsi : 'Tutte le mie navi'}: ${r.types.map(t => ALERT_LABEL[t] || t).join(', ')}`;
+function renderRules() {
+  $('alerts-rules-box').hidden = !alertRules.length;
+  $('alerts-rules').innerHTML = alertRules.map(r => `<li><span>${esc(ruleWords(r))}</span><button type="button" class="hbtn" data-rule="${esc(r.id)}">`
+    + `Togli<span class="sr-only"> l'avviso ${esc(ruleWords(r))}</span></button></li>`).join('');
+}
+const PERM_TEXT = { unsupported: 'Notifiche di sistema non disponibili in questo browser: gli avvisi compaiono solo nella pagina.',
+  granted: 'Notifiche di sistema attive: arrivano quando la scheda del browser è in secondo piano.',
+  denied: 'Notifiche di sistema bloccate nelle impostazioni del browser: gli avvisi compaiono solo nella pagina.',
+  default: 'Notifiche di sistema spente: gli avvisi compaiono solo nella pagina.' };
+function syncAlertPerm() {
+  const p = notifyPermission();
+  $('alerts-perm').textContent = PERM_TEXT[p] || PERM_TEXT.unsupported;
+  $('al-notify').hidden = p !== 'default';
+}
+async function askNotify() {
+  try { await notifyApi()?.requestPermission?.(); } catch { /* resta com'è */ }
+  syncAlertPerm();
+}
+function openAlerts(scope = 'favs') {
+  if (alertsOpen) return;
+  if (pickPopup) map.closePopup();
+  alertsOpen = true;
+  alertsOpener = document.activeElement;
+  alertsShip = selected != null && favs.has(selected) ? selected : null;
+  $('al-scope-ship-row').hidden = alertsShip == null;
+  $('al-ship-name').textContent = alertsShip == null ? '' : shipName(alertsShip) || `MMSI ${alertsShip}`;
+  $('al-favs-n').textContent = String(favList.length);
+  $('al-scope-ship').checked = scope === 'ship' && alertsShip != null;
+  $('al-scope-favs').checked = !$('al-scope-ship').checked;
+  for (const t of Object.keys(ALERT_LABEL)) $('al-t-' + t).checked = false;
+  $('alerts-error').textContent = '';
+  syncAlertPerm();
+  renderRules();
+  const d = $('alerts-dialog');
+  d.hidden = false;
+  if (typeof d.showModal === 'function') { try { d.showModal(); } catch { /* già aperto */ } }
+  ($('al-scope-ship').checked ? $('al-scope-ship') : $('al-scope-favs')).focus();
+}
+function closeAlerts() {
+  if (!alertsOpen) return;
+  alertsOpen = false;
+  const d = $('alerts-dialog'), back = alertsOpener;
+  alertsOpener = null;
+  if (typeof d.close === 'function') { try { d.close(); } catch { /* già chiuso */ } }
+  d.hidden = true;
+  (focusable(back) ? back : $('panel').style.display === 'block' ? $('close') : $('q')).focus();
+}
+function alertsSave() {
+  const scope = $('al-scope-ship').checked && alertsShip != null ? 'ship' : 'favs';
+  const rule = { id: 'r' + clock.now().toString(36) + (ruleSeq++).toString(36), scope, mmsi: scope === 'ship' ? alertsShip : null,
+    types: Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked), created: clock.now() };
+  const v = validateRule(rule);
+  const error = !v.ok ? ALERT_REASONS[v.reason] : alertRules.length >= ALERT.maxRules ? `Al massimo ${ALERT.maxRules} avvisi: togline uno.` : '';
+  if (error) { $('alerts-error').textContent = error; return; }
+  alertRules = [...alertRules, rule];
+  saveRules();
+  closeAlerts();
+  toast('Avviso salvato: ' + esc(ruleWords(rule)) + '.');
+}
+$('alerts-btn').addEventListener('click', () => openAlerts('ship'));
+$('favs-alerts').addEventListener('click', () => openAlerts('favs'));
+$('al-save').addEventListener('click', alertsSave);
+$('al-cancel').addEventListener('click', closeAlerts);
+$('al-notify').addEventListener('click', () => askNotify());
+$('alerts-rules').addEventListener('click', e => {
+  const id = e.target?.closest?.('[data-rule]')?.dataset.rule;
+  if (!id) return;
+  removeRules(r => r.id === id);
+  renderRules();
+  $('al-save').focus();
+});
+// Esc con il dialog aperto: prima di tutti gli altri Esc (capture, stopPropagation), chiude senza salvare; il cancel nativo
+// del dialog (Esc del browser) fa lo stesso, e un close da fuori allinea lo stato
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !alertsOpen) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeAlerts();
+}, true);
+$('alerts-dialog').addEventListener('cancel', e => { e.preventDefault?.(); closeAlerts(); });
+$('alerts-dialog').addEventListener('close', () => { if (alertsOpen) closeAlerts(); });
 
 async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)
