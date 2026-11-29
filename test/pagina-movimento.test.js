@@ -274,7 +274,7 @@ test('pagina: riga «Posizione» della scheda: ultimo segnale, fra due segnali, 
   const a = { lat: 44, lon: 11 }, b = east(a, 10 * AL.KN * 15), S = 247100002;
   const state = { features: [fix(A, a.lat, a.lon, T0), fix(S, 44.5, 11.5, T0, { sog: 0, navStat: 5 })] };
   const page = await ready(state);
-  const row = mmsi => /<td>Posizione<\/td><td[^>]*>([^<]*)<\/td>/.exec(page.get(`facts(${mmsi})`))?.[1];
+  const row = mmsi => /<td>Posizione<\/td><td[^>]*>([^<]*)<\/td>/.exec(page.get(`fillLive(facts(${mmsi}), liveParts(${mmsi}))`))?.[1];
   assert.equal(row(A), 'ultimo segnale', 'prima del fix (riproduzione 15 s indietro): l\'ultimo segnale');
   state.features = [fix(A, b.lat, b.lon, T0 + 15000), fix(S, 44.5, 11.5, T0 + 15000, { sog: 0, navStat: 5 })];
   page.setNow(T0 + 20000);
@@ -294,7 +294,7 @@ test('pagina: riga «Posizione» della scheda: ultimo segnale, fra due segnali, 
 
 // --- Correzioni da revisione e QA ---------------------------------------------------------------------------------
 const S = 247100009;
-const row = (page, mmsi) => /<td>Posizione<\/td><td[^>]*>([^<]*)<\/td>/.exec(page.get(`facts(${mmsi})`))?.[1];
+const row = (page, mmsi) => /<td>Posizione<\/td><td[^>]*>([^<]*)<\/td>/.exec(page.get(`fillLive(facts(${mmsi}), liveParts(${mmsi}))`))?.[1];
 
 test('pagina: nave stimata che si ferma (fix ormeggiato dietro la stima) torna al fix senza salti, mai bloccata avanti', async () => {
   const a = { lat: 44, lon: 11 };

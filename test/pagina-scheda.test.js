@@ -186,7 +186,8 @@ test('pagina: gruppi in <tbody> con <th scope="rowgroup">: Viaggio subito dopo i
   const html = card(page, SHIP, { name: 'LAGUNA PRIMA', shipType: 70, destination: 'VENEZIA', draught: 7.4, callSign: 'IABC',
     eta: { month: 11, day: 27, hour: 15, minute: 20 }, staticTs: T0 - 3600000, length: 150, width: 24 });
   assert.doesNotMatch(html, /colgroup/);
-  assert.match(html, /<tbody><tr class="group"><th colspan="2" scope="rowgroup">Viaggio \(dichiarato dalla nave, 1 h fa\)<\/th><\/tr>/);
+  // titolo del viaggio nel segnaposto #voyage-title (cambia col tempo: aggiornato a parte, punto 56)
+  assert.match(html, /<tbody><tr class="group"><th colspan="2" scope="rowgroup" id="voyage-title">Viaggio \(dichiarato dalla nave, 1 h fa\)<\/th><\/tr>/);
   assert.match(html, /<tbody><tr class="group"><th colspan="2" scope="rowgroup">Movimento<\/th><\/tr>/);
   const g = groups(table(html));
   assert.equal(g.length, 3);
@@ -223,7 +224,10 @@ test('pagina: senza destinazione, ETA né pescaggio → «Dati di viaggio non tr
   assert.match(html, /Viaggio \(dichiarato dalla nave, 1 h fa\)/);
   assert.match(html, /<td colspan="2" class="wait">Dati di viaggio non trasmessi dalla nave<\/td>/);
   assert.equal(cell(html, 'Prossimo porto'), undefined);
-  html = card(page, LIBERIA, { name: 'MONROVIA' });
+  card(page, LIBERIA, { name: 'MONROVIA' });
+  // punto 76: mentre /api/vessel risponde ci sono le barre grigie; il testo d'attesa dopo la risposta senza dati
+  await until(() => page.get(`detailState.get(${LIBERIA})`) === 'failed', 'risposta di /api/vessel');
+  html = shown(page);
   assert.doesNotMatch(html, /non trasmessi/, 'dati statici non ancora arrivati');
   assert.doesNotMatch(html, /Viaggio \(/);
   assert.match(html, /non sono ancora arrivati/);
