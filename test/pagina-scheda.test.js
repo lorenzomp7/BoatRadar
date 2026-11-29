@@ -185,7 +185,8 @@ test('pagina: gruppi in <tbody> con <th scope="rowgroup">: Viaggio subito dopo i
   const html = card(page, SHIP, { name: 'LAGUNA PRIMA', shipType: 70, destination: 'VENEZIA', draught: 7.4, callSign: 'IABC',
     eta: { month: 11, day: 27, hour: 15, minute: 20 }, staticTs: T0 - 3600000, length: 150, width: 24 });
   assert.doesNotMatch(html, /colgroup/);
-  assert.match(html, /<tbody><tr class="group"><th colspan="2" scope="rowgroup">Viaggio \(dichiarato dalla nave, 1 h fa\)<\/th><\/tr>/);
+  // titolo del viaggio nel segnaposto #voyage-title (cambia col tempo: aggiornato a parte, punto 56)
+  assert.match(html, /<tbody><tr class="group"><th colspan="2" scope="rowgroup" id="voyage-title">Viaggio \(dichiarato dalla nave, 1 h fa\)<\/th><\/tr>/);
   assert.match(html, /<tbody><tr class="group"><th colspan="2" scope="rowgroup">Movimento<\/th><\/tr>/);
   const g = groups(table(html));
   assert.equal(g.length, 3);

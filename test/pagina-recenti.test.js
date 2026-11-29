@@ -32,7 +32,8 @@ async function ready(opts = {}) {
 }
 const type = (page, text) => { page.el('q').value = text; page.dispatch('q', 'input'); };
 const key = (page, k) => page.dispatch('q', 'keydown', { key: k });
-const focusQ = page => { page.el('q').focus(); page.dispatch('q', 'focus'); };
+// focus dato dall'utente con la tastiera: Tab (keydown sul documento), poi il focus sul campo
+const focusQ = page => { page.keydown('Tab'); page.el('q').focus(); page.dispatch('q', 'focus'); };
 const shown = page => page.el('results').style.display === 'block';
 const saved = page => JSON.parse(page.local.get(KEY) || 'null');
 const recentRows = page => [...page.el('results').innerHTML.matchAll(/<div role="option" id="rec-(\d+)" data-rec="\d+"[^>]*>(.*?)<\/div>/g)]
@@ -125,17 +126,32 @@ test('Invio su una nave recente: in mappa → vista e scheda; non in mappa → s
   assert.equal(page.el('q').value, 'gemella', 'clic sulla prima ricerca recente: campo riempito');
 });
 
-test('Cancella recenti: via da localStorage, elenco chiuso, annuncio', async () => {
+test('Cancella recenti: frecce senza giro (mai sull\'ultima riga con freccia su), via da localStorage, avviso con «Annulla»', async () => {
   const page = await ready({ local: { [KEY]: STORED } });
   focusQ(page);
-  key(page, 'ArrowUp');   // dall'inizio, freccia su = l'ultima riga
-  assert.equal(page.el('q').attributes['aria-activedescendant'], 'rec-4');
+  key(page, 'ArrowUp');   // dall'inizio, freccia su: nessun giro sull'ultima riga («Cancella recenti»)
+  assert.equal(page.el('q').attributes['aria-activedescendant'], undefined, 'nessuna riga attiva');
+  assert.doesNotMatch(page.el('results').innerHTML, /aria-selected="true"/);
+  key(page, 'ArrowDown');
+  key(page, 'ArrowUp');
+  assert.equal(page.el('q').attributes['aria-activedescendant'], 'rec-0', 'dalla prima riga, freccia su resta lì');
+  for (let i = 0; i < 6; i++) key(page, 'ArrowDown');
+  assert.equal(page.el('q').attributes['aria-activedescendant'], 'rec-4', 'in fondo resta in fondo, senza giro');
   await key(page, 'Enter').results[0];
   assert.equal(page.local.has(KEY), false);
   assert.equal(shown(page), false);
-  assert.equal(page.el('search-live').textContent, 'Ricerche recenti cancellate');
+  // avviso «Recenti cancellati» con «Annulla» (annunciato da #toast-live)
+  assert.equal(page.el('toast').style.display, 'block');
+  assert.match(page.el('toast').innerHTML, /^Recenti cancellati\. <button type="button" class="tbtn" id="recent-undo" data-undo="recent">Annulla<\/button>$/);
+  await until(() => page.el('toast-live').textContent === 'Recenti cancellati. Annulla', 'annuncio');
   focusQ(page);
   assert.equal(shown(page), false, 'niente più recenti');
+  // «Annulla»: i recenti tornano (anche in localStorage), avviso chiuso
+  page.el('toast').onclick({ target: { closest: sel => (sel.includes('data-undo') ? { dataset: { undo: 'recent' } } : null) } });
+  assert.equal(page.el('toast').style.display, 'none');
+  assert.deepEqual(saved(page), JSON.parse(STORED));
+  focusQ(page);
+  assert.deepEqual(recentRows(page), ['gemella', 'laguna', 'LAGUNA PRIMA247123450', 'LONTANA636000001', 'Cancella recenti']);
 });
 
 test('localStorage che lancia: i recenti valgono in memoria, senza errori', async () => {
@@ -158,11 +174,43 @@ test('focus rimesso nel campo dalla pagina (chiusura della scheda): niente elenc
   page.get('closePanel()');   // nel DOM finto l'origine del focus non c'è: il focus torna nel campo di ricerca
   assert.equal(page.document.activeElement, page.el('q'));
   assert.equal(shown(page), false);
-  // il focus dato dall'utente (anche più tardi) li mostra
+  // il focus dato dall'utente con la tastiera (Tab, anche più tardi) li mostra
+  page.keydown('Tab');
   page.dispatch('q', 'focus');
   assert.equal(shown(page), true);
   page.keydown('Escape', page.el('q'));
   // un tocco sul campo invece li mostra
   page.dispatch('q', 'pointerdown');
   assert.equal(shown(page), true);
+});
+
+test('focus arrivato dal browser (scheda del browser tornata visibile, senza Tab né tocco): niente elenco dei recenti', async () => {
+  const page = await ready({ local: { [KEY]: STORED } });
+  page.el('q').focus();
+  page.dispatch('q', 'focus');   // il browser rimette il focus sul campo tornando nella scheda
+  assert.equal(shown(page), false);
+  // un Tab vecchio (oltre 1 s prima) non vale
+  page.keydown('Tab');
+  await new Promise(r => setTimeout(r, 150));   // 1,5 s della pagina
+  page.dispatch('q', 'focus');
+  assert.equal(shown(page), false, 'Tab di prima: il focus di adesso non viene da lì');
+  // tasti nel campo: freccia giù li apre; un tocco anche
+  key(page, 'ArrowDown');
+  assert.equal(shown(page), true);
+  page.keydown('Escape', page.el('q'));
+  page.dispatch('q', 'pointerdown');
+  assert.equal(shown(page), true);
+});
+
+test('nome delle navi recenti aggiornato quando arriva da /api/vessel o da un giro', async () => {
+  const vesselName = { value: 'ARRIVATA DOPO' };
+  const r = (url, now) => (url.startsWith('/api/vessel?mmsi=247000777') ? { delay: 30, body: { mmsi: 247000777, name: vesselName.value, staticTs: now() - MIN } } : routes(url, now));
+  const page = startPage({ routes: r, local: { [KEY]: JSON.stringify({ v: 1, q: [], ships: [{ mmsi: 247123450, name: 'NOME VECCHIO' }] }) } });
+  await until(() => page.markers().size === 2, 'due navi in mappa');
+  // dal giro: LAGUNA PRIMA arriva col suo nome
+  assert.equal(saved(page).ships.find(x => x.mmsi === 247123450).name, 'LAGUNA PRIMA', 'nome dal giro');
+  // nave aperta senza nome: il nome arriva da /api/vessel
+  page.get('select(247000777)');
+  assert.equal(saved(page).ships[0].name, null, 'all\'apertura il nome non c\'è');
+  await until(() => saved(page).ships[0].name === 'ARRIVATA DOPO', 'nome da /api/vessel');
 });

@@ -25,32 +25,75 @@ test('noticeState: offline per primo, con l\'ora dell\'ultimo dato e [Riprova]',
   assert.match(n.text, /^Sei offline: mostro i dati delle \d\d:\d\d\.$/);
   assert.deepEqual(n.actions, [{ key: 'retry', label: 'Riprova' }]);
   // nessun dato ancora arrivato: niente ora
-  assert.equal(AL.noticeState({ ...base, online: false, lastDataAt: null }).text, 'Sei offline: nessun dato è ancora arrivato.');
+  assert.equal(AL.noticeState({ ...base, online: false, worldFailed: true, lastDataAt: null }).text, 'Sei offline: nessun dato è ancora arrivato.');
   // online non dichiarato (navigator.onLine assente): non è offline
   assert.equal(AL.noticeState({ ...base, online: undefined }), null);
 });
 
-test('noticeState: server e Baltico giù → all-down con i secondi del prossimo tentativo', () => {
+test('noticeState: server e Baltico giù → all-down, senza i secondi (il testo non cambia a ogni giro)', () => {
   const n = AL.noticeState({ ...base, worldFailed: true, balticFailed: true, retryInS: 12 });
   assert.equal(n.kind, 'all-down');
-  assert.equal(n.text, 'Nessun dato: né il server né il Baltico rispondono. Riprovo da solo tra 12 s.');
+  assert.equal(n.text, 'Nessun dato: né il server né il Baltico rispondono. Riprovo da solo tra poco.');
   assert.deepEqual(keys(n), ['retry']);
-  assert.equal(AL.noticeState({ ...base, worldFailed: true, balticFailed: true, retryInS: 0 }).text,
-    'Nessun dato: né il server né il Baltico rispondono. Riprovo da solo tra poco.');
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, balticFailed: true, retryInS: 3 }).text, n.text, 'stesso testo con altri secondi');
   assert.equal(AL.noticeState({ ...base, worldFailed: true, balticFailed: true, retryInS: NaN }).kind, 'all-down');
   // prima di waking: anche il Baltico manca
   assert.equal(AL.noticeState({ ...base, worldFailed: true, balticFailed: true, waking: true }).kind, 'all-down');
 });
 
 test('noticeState: server di riserva in avvio, poi server mondiale giù (solo Baltico)', () => {
-  const w = AL.noticeState({ ...base, worldFailed: true, waking: true, inView: 0 });
+  const w = AL.noticeState({ ...base, worldFailed: true, waking: true, inView: 0, primary: false });
   assert.equal(w.kind, 'waking');
   assert.equal(w.text, 'Server di riserva in avvio, circa un minuto…');
+  // il server che dorme è il primo dell'elenco: come statusNote, «Server in avvio»
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, waking: true, primary: true }).text, 'Server in avvio, circa un minuto…');
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, waking: true }).text, 'Server in avvio, circa un minuto…', 'primary di default');
   assert.deepEqual(w.actions, []);
   const d = AL.noticeState({ ...base, worldFailed: true, inView: 0 });
   assert.equal(d.kind, 'world-down');
   assert.equal(d.text, 'Il server dei dati mondiali non risponde: vedi solo il Baltico.');
   assert.deepEqual(d.actions, []);
+});
+
+test('noticeState: offline solo se almeno una fonte è fallita (la rete può tornare prima del giro)', () => {
+  assert.equal(AL.noticeState({ ...base, online: false }), null, 'nessuna fonte fallita: niente «Sei offline»');
+  assert.equal(AL.noticeState({ ...base, online: false, inView: 0 }), null, 'neanche «vuota»: senza rete non si sa');
+  assert.equal(AL.noticeState({ ...base, online: false, worldFailed: true }).kind, 'offline');
+  assert.equal(AL.noticeState({ ...base, online: false, balticFailed: true }).kind, 'offline');
+});
+
+test('noticeState: riprova in corso (rete tornata, [Riprova]) → «Riprovo…» con [Riprova], mai all-down né world-down', () => {
+  for (const f of [{ worldFailed: true, balticFailed: true }, { worldFailed: true }, { balticFailed: true }]) {
+    const n = AL.noticeState({ ...base, ...f, retrying: true });
+    assert.equal(n.kind, 'retrying', JSON.stringify(f));
+    assert.equal(n.text, 'Riprovo a scaricare i dati…');
+    assert.deepEqual(keys(n), ['retry'], 'lo stesso pulsante: il focus resta lì');
+  }
+  // senza errori prima niente da dire (e la pagina passa loaded false: niente «vuota»)
+  assert.equal(AL.noticeState({ ...base, retrying: true }), null);
+  assert.equal(AL.noticeState({ ...base, retrying: true, inView: 0, loaded: false }), null);
+  // offline vince ancora: la riprova senza rete fallirà
+  assert.equal(AL.noticeState({ ...base, online: false, worldFailed: true, retrying: true }).kind, 'offline');
+});
+
+test('noticeState: vista fallita ma il prossimo server si prova subito (canTry) → «Provo il …», non «solo Baltico»', () => {
+  const n = AL.noticeState({ ...base, worldFailed: true, canTry: true, primary: false, backupName: 'server di riserva (Render)' });
+  assert.equal(n.kind, 'switching');
+  assert.equal(n.text, 'Provo il server di riserva (Render)…');
+  assert.deepEqual(n.actions, []);
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, canTry: true, primary: true }).text, 'Provo il server principale…');
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, canTry: true, primary: false }).text, 'Provo il server di riserva…', 'nome di default');
+  // senza canTry (attesa prima di riprovare) resta «solo Baltico»; il server in avvio viene prima
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, canTry: false }).kind, 'world-down');
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, canTry: true, waking: true }).kind, 'waking');
+  // anche il Baltico giù: all-down
+  assert.equal(AL.noticeState({ ...base, worldFailed: true, balticFailed: true, canTry: true }).kind, 'all-down');
+});
+
+test('noticeState: nessun tipo o nessuno stato acceso (nothingOn) → solo [Togli filtri], mai [Allarga la vista]', () => {
+  const n = AL.noticeState({ ...base, inView: 0, filtersOn: true, nothingOn: true });
+  assert.equal(n.kind, 'empty-filters');
+  assert.deepEqual(keys(n), ['clear-filters']);
 });
 
 test('noticeState: mappa vuota con i filtri → [Togli filtri] [Allarga la vista]; senza filtri solo da zoom 4', () => {
@@ -81,7 +124,7 @@ test('noticeState: mai eccezioni', () => {
     Object.create(null), { get online() { throw new Error('no'); } }])
     assert.doesNotThrow(() => AL.noticeState(s));
   assert.equal(AL.noticeState(undefined), null);
-  assert.equal(AL.noticeState({ online: false, lastDataAt: 'ieri' }).text, 'Sei offline: nessun dato è ancora arrivato.');
+  assert.equal(AL.noticeState({ online: false, worldFailed: true, lastDataAt: 'ieri' }).text, 'Sei offline: nessun dato è ancora arrivato.');
   assert.equal(AL.noticeState({ get online() { throw new Error('no'); } }), null);
 });
 

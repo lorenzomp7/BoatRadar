@@ -101,3 +101,31 @@ test('riga di stato iniziale: una barra e «Carico le navi…» per i lettori di
   // barre ferme con prefers-reduced-motion
   assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.sk \{ animation:none; \}/);
 });
+
+// --- Correzioni da revisione (lotto B) --------------------------------------------------------------------------------
+test('primo giro fallito (server e Baltico giù): niente barre né aria-busy nell\'elenco, «Nessun dato: …» al posto di «sposta la mappa»', async () => {
+  const down = url => {
+    if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { fail: true };
+    if (url.startsWith('/api/')) return { fail: true };
+  };
+  const page = startPage({ routes: down, manualTime: T0, raf: false });
+  page.get('setList(true)');
+  await until(() => /^Errore dati AIS/.test(page.status()), 'primo giro fallito');
+  assert.equal(page.el('list').attributes['aria-busy'], 'false');
+  assert.doesNotMatch(page.el('list').innerHTML, /skrow/);
+  assert.equal(page.el('list').innerHTML, '<li class="empty">Nessun dato: né il server né il Baltico rispondono.</li>');
+  assert.equal(page.el('sheet-count').textContent, 'Nessun dato');
+  assert.doesNotMatch(page.el('list').innerHTML, /sposta la mappa/);
+});
+
+test('/api/vessel che non risponde: dopo 20 s stato «failed», niente barre né aria-busy per sempre', async () => {
+  const page = await ready(startPage({ routes: routes({ vessel: { hang: true } }), timeScale: 200 }));
+  page.get(`select(${NONAME})`);
+  assert.equal(page.el('facts').attributes['aria-busy'], 'true');
+  const t0 = page.pageNow();
+  await until(() => page.get(`detailState.get(${NONAME})`) === 'failed', 'caricamento non riuscito', 3000);
+  assert.ok(page.pageNow() - t0 >= 20000 - 400, `dopo ~20 s (${page.pageNow() - t0} ms)`);
+  await until(() => page.el('facts').attributes['aria-busy'] === 'false', 'aria-busy tolto');
+  assert.doesNotMatch(page.get(`facts(${NONAME})`), /class="sk"/);
+  assert.ok(page.requests.some(r => r.url.startsWith('/api/vessel?') && r.outcome === 'annullata'), 'richiesta annullata');
+});

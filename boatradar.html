@@ -178,6 +178,10 @@
     background:var(--panel); border:1px solid var(--accent); border-radius:10px; padding:12px 16px; font-size:14px; display:none;
     box-shadow:0 6px 24px rgba(0,0,0,.4); }
   #toast b { color:var(--accent); font-size:18px; letter-spacing:.5px; user-select:all; }
+  /* punto 72: «Annulla» di «Recenti cancellati» */
+  #toast .tbtn { margin-left:8px; min-height:32px; padding:4px 12px; background:#0f1720; border:1px solid var(--accent); border-radius:6px;
+    color:var(--text); font:inherit; cursor:pointer; }
+  #toast .tbtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
   /* punto 75: avviso sotto l'header (offline, nessun dato, solo Baltico, mappa vuota), allineato a sinistra come l'header.
      --header-b: fondo dell'header (ResizeObserver). z-index sotto pannello (990) e scheda (1000): mai sopra la × */
   #notice { position:absolute; top:calc(var(--header-b, 60px) + 8px); left:56px; z-index:980; display:flex; flex-wrap:wrap;
@@ -185,7 +189,8 @@
     border-radius:10px; padding:8px 12px; font-size:13px; box-shadow:0 6px 24px rgba(0,0,0,.4); }
   #notice[hidden] { display:none; }
   /* problemi di rete o del server: bordo giallo come gli avvisi (il testo dice già cosa succede) */
-  #notice[data-kind="offline"], #notice[data-kind="all-down"], #notice[data-kind="world-down"], #notice[data-kind="waking"] { border-color:var(--accent); }
+  #notice[data-kind="offline"], #notice[data-kind="all-down"], #notice[data-kind="world-down"], #notice[data-kind="waking"],
+  #notice[data-kind="switching"] { border-color:var(--accent); }
   #notice .ntext { margin:0; flex:1 1 220px; line-height:1.4; }
   #notice .nact { display:flex; flex-wrap:wrap; gap:8px; }
   #notice .nbtn { min-height:32px; padding:4px 12px; background:#0f1720; border:1px solid var(--line); border-radius:6px; color:var(--text);
@@ -264,6 +269,7 @@
     #legend[open] { padding-bottom:8px; }
     #legend .ltype, #legend .smooth, #filters label, #filters select, #f-reset { min-height:44px; }   /* righe e controlli da 44 px */
     #toast { bottom:calc(var(--sheet-h) + 12px); }
+    #toast .tbtn { min-height:44px; }                   /* punto 72: «Annulla» da 44 px */
     #notice { left:56px; right:8px; max-width:none; }   /* punto 75: largo come l'header */
     #notice .nbtn { min-height:44px; }                  /* bersagli da 44 px */
   }
@@ -287,8 +293,10 @@
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
   <button id="mode" class="hbtn" title="Passa alla mappa di VesselFinder">🌍 VesselFinder</button>
 </header>
-<!-- punto 75: avviso (offline, nessun dato, solo Baltico, mappa vuota) con i suoi pulsanti; scritto da syncNotice -->
-<div id="notice" role="status" hidden></div>
+<!-- punto 75: avviso (offline, nessun dato, solo Baltico, mappa vuota) con i suoi pulsanti; scritto da syncNotice. Non è una
+     regione live (passa da display:none e ha pulsanti): il solo testo si annuncia da #notice-live, sempre presente -->
+<div id="notice" hidden></div>
+<div id="notice-live" class="sr-only" role="status" aria-live="polite"></div>
 <iframe id="vf" title="Mappa VesselFinder"></iframe>
 <div id="toast"></div>
 <div id="toast-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -623,6 +631,7 @@ function setFilter(f, none = {}) {
   if (STATUS_HEAD.test(st)) $('status').textContent = st.replace(STATUS_HEAD, `${markers.size} in mappa${filtersNote()}`);
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco senza le navi appena tolte (e senza la nota del totale del filtro di prima)
+  syncNotice();   // punto 75: via subito un avviso del filtro di prima («con questi filtri», «vuota»); il giro dirà il nuovo
   scheduleTick();
 }
 
@@ -875,8 +884,7 @@ function positionWords(mmsi, now = clock.now()) {
 }
 // la riga della scheda aperta, aggiornata a ogni scelta (3 s) e quando cambia l'interruttore
 function syncPositionRow() {
-  const c = $('pos-mode');
-  if (c && selected != null && $('content').dataset.mmsi === String(selected)) c.textContent = positionWords(selected);
+  if (selected != null && $('content').dataset.mmsi === String(selected)) syncLive(selected, 'pos-mode');
 }
 // Interruttore: spento, ogni nave all'ultimo fix e ciclo fermo; acceso, il ciclo riparte (le navi ripartono dal fix,
 // senza tornare indietro: approach). save: scelta dell'utente (salvata); senza, cambio di prefers-reduced-motion.
@@ -934,12 +942,16 @@ if (typeof renderer._redraw === 'function') {
 // Punto 76: stato della richiesta dei dati statici per nave (detailState: 'loading' | 'done' | 'failed'). 'loading' alla
 // prima richiesta o quando l'utente apre la scheda (fresh); i tentativi dei giri dopo un errore non tornano a 'loading'
 // (niente barre che lampeggiano a ogni giro). Con 'loading' e senza staticTs la scheda mostra barre grigie (facts, render).
+// Senza risposta entro DETAIL_TIMEOUT_MS la richiesta si annulla e vale 'failed': barre e aria-busy non restano per sempre.
+// Il nome arrivato aggiorna anche le navi aperte di recente (punto 72, refreshRecentName).
 const detailState = new Map();
+const DETAIL_TIMEOUT_MS = 20000;
 async function loadDetail(mmsi, fresh = false) {
   if (fresh || !detailState.has(mmsi)) detailState.set(mmsi, 'loading');
-  const v = await fetch(`${api()}/vessel?mmsi=${mmsi}`).then(r => r.ok ? r.json() : null).catch(() => null);
+  const v = await fetchApi(`${api()}/vessel?mmsi=${mmsi}`, DETAIL_TIMEOUT_MS).then(r => r.ok ? r.json() : null).catch(() => null);
   if (v) meta.set(mmsi, { ...meta.get(mmsi), ...v });
   detailState.set(mmsi, v ? 'done' : 'failed');
+  if (v?.name) refreshRecentName(mmsi);
 }
 // barra grigia di un valore in arrivo, con il testo per i lettori di schermo
 const SK_HTML = '<span class="sk" aria-hidden="true"></span><span class="sr-only">in caricamento</span>';
@@ -1052,11 +1064,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Rete tornata (evento online): dopo errori della rete dell'utente, che non contano e aspettano sempre di più (fino a
-// 60 s), la pagina riprova subito invece di aspettare il tentativo programmato
-window.addEventListener('online', () => {
-  if (backends.networkBack(clock.now())) { clearTimeout(retryTimer); retryTimer = null; }
-  tick();
-});
+// 60 s), la pagina riprova subito invece di aspettare il tentativo programmato (retryNow, come [Riprova] dell'avviso)
+window.addEventListener('online', () => retryNow());
 
 // Richieste al server attivo di un giro: vista, include= e /status, tutte a lui. Dopo un errore, fino al tentativo
 // programmato (retryTimer), i giri chiedono solo il Baltico; così anche mentre una vista a Render in avvio aspetta
@@ -1127,7 +1136,7 @@ async function loadLocations() {
   // giro superato da uno più recente: l'esito delle richieste conta (sopra), la mappa no. Se era la vista lunga a Render
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }
-  roundDone(seq, noView, med.status === 'rejected', baltic.status === 'rejected');   // punto 75: esito per l'avviso
+  roundDone(seq, noView, med.status === 'rejected', baltic.status === 'rejected', fkey);   // punto 75: esito per l'avviso
   if (med.status === 'rejected' && baltic.status === 'rejected') throw med.reason;
   const st = statusResult.status === 'fulfilled' ? statusResult.value : null;
   if (st) serverLimits = normLimits(st.limits);
@@ -1145,6 +1154,7 @@ async function loadLocations() {
     const [lon, lat] = f.geometry.coordinates;
     const { name, shipType } = f.properties;
     if (name || shipType != null) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }), ...(shipType != null && { shipType }) });
+    if (name && recentMmsi.has(mmsi)) refreshRecentName(mmsi);   // punto 72: nome delle navi aperte di recente
     const color = typeOf(meta.get(mmsi)?.shipType).color;
     let m = markers.get(mmsi);
     // posizione più vecchia di quella già in mappa (es. l'altra fonte è in ritardo): il marker resta dov'è
@@ -1417,12 +1427,14 @@ function facts(mmsi) {
   // Le navi di classe B (messaggio 24) non trasmettono destinazione, ETA né pescaggio.
   const notSent = 'Dati di viaggio non trasmessi dalla nave' + (v.aisClass === 'B' ? ' (le navi di classe B non li trasmettono)' : '');
   const voyage = (v.destination || eta || draught
-    ? row('Prossimo porto', v.destination) + row('ETA', eta && `${eta.date} (${eta.rel})`) + row('Pescaggio', draught)
+    ? row('Prossimo porto', v.destination) + (eta ? '<tr><td>ETA</td><td id="eta-val"></td></tr>' : row('ETA', null)) + row('Pescaggio', draught)
     : v.staticTs ? `<tr><td colspan="2" class="wait">${esc(notSent)}</td></tr>`
     : loading ? html('Prossimo porto', SK_HTML) + html('ETA', SK_HTML) : '')
     + (hazard ? row('Carico', `pericoloso o inquinante, categoria ${hazard} (dichiarato)`) : '');
   // ogni gruppo nel suo <tbody>, con il titolo in <th scope="rowgroup"> (le righe del primo, chi è la nave, sotto il titolo h2)
-  const group = (title, rows) => `<tbody><tr class="group"><th colspan="2" scope="rowgroup">${esc(title)}</th></tr>${rows}</tbody>`;
+  // title null: titolo che cambia col tempo («Viaggio (…, 2 h fa)»), segnaposto #voyage-title riempito da liveParts
+  const group = (title, rows) => `<tbody><tr class="group"><th colspan="2" scope="rowgroup"${title == null ? ' id="voyage-title">'
+    : '>' + esc(title)}</th></tr>${rows}</tbody>`;
   const anomalous = anomalousMmsi(mmsi);
   return `<tbody>
       ${savedOwner(mmsi) ? `<tr class="owned"><td>Proprietario</td><td>${esc(savedOwner(mmsi))}</td></tr>` : ''}
@@ -1434,12 +1446,12 @@ function facts(mmsi) {
       ${lrow('IMO', imo)}
       ${row('MMSI', mmsi)}
       ${lrow('Nominativo', v.callSign)}</tbody>
-      ${voyage ? group(loading ? 'Viaggio' : voyageTitle(v.staticTs, now), voyage) : ''}
+      ${voyage ? group(loading ? 'Viaggio' : null, voyage) : ''}
       ${group('Movimento', `
       ${html('Velocità / Rotta', sog || cog ? `${orNdHtml(sog)} / ${orNdHtml(cog)}` : ND_HTML)}
       ${row('Prua', hdg != null ? hdg + '°' : null)}
       ${row('Stato', statusWords(p.navStat, p.sog))}
-      <tr><td>Posizione</td><td id="pos-mode">${esc(positionWords(mmsi))}</td></tr>
+      <tr><td>Posizione</td><td id="pos-mode"></td></tr>
       <tr id="last-seen"></tr>
       ${row('Fonte', SOURCE_LABEL[p.source])}`)}`;
 }
@@ -1466,26 +1478,35 @@ function writeHead(mmsi, v) {
   if (h !== headHtml) $('panel-head').innerHTML = headHtml = h;
 }
 // Tabella della scheda; #facts con aria-busy mentre arrivano i dati statici (punto 76). Punto 56 (parte scheda): facts()
-// non ha l'età della posizione (riga «Ultimo segnale», segnaposto <tr id="last-seen">), che cambia a ogni giro e si
-// aggiorna a parte come «Posizione» (#pos-mode); la tabella si riscrive solo se il suo HTML cambia (factsHtml), così
-// lettori di schermo, selezione del testo e scorrimento non si perdono a ogni giro.
-let factsHtml = null, lastSeenHtml = null;
-const LAST_SEEN_ROW = '<tr id="last-seen"></tr>';
-const lastSeenCells = mmsi => { const p = propsOf(mmsi), age = ageText(p);
-  return `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`; };
-// html di facts() con la riga dell'età di adesso
-function withLastSeen(html, mmsi) {
-  lastSeenHtml = lastSeenCells(mmsi);
-  return html.replace(LAST_SEEN_ROW, `<tr id="last-seen">${lastSeenHtml}</tr>`);
+// non ha i testi che cambiano col tempo: età della posizione (riga «Ultimo segnale», segnaposto <tr id="last-seen">),
+// «Posizione» (#pos-mode), ETA relativa (#eta-val) e titolo «Viaggio (…, 2 h fa)» (#voyage-title). Li dà liveParts e si
+// aggiornano a parte (syncLive); la tabella si riscrive solo se il suo HTML cambia (factsHtml), così lettori di schermo,
+// selezione del testo e scorrimento non si perdono a ogni giro.
+let factsHtml = null, liveHtml = {};
+// contenuto dei segnaposto di facts() per la nave mmsi, adesso (HTML già escapato)
+function liveParts(mmsi) {
+  const p = propsOf(mmsi), age = ageText(p), v = meta.get(mmsi) || {}, now = clock.now(), eta = etaWords(v.eta, now);
+  return { 'last-seen': `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`,
+    'pos-mode': esc(positionWords(mmsi)), 'eta-val': eta ? esc(`${eta.date} (${eta.rel})`) : '',
+    'voyage-title': esc(voyageTitle(v.staticTs, now)) };
 }
-function syncLastSeen(mmsi) {
-  const h = lastSeenCells(mmsi);
-  if (h !== lastSeenHtml && $('last-seen')) $('last-seen').innerHTML = lastSeenHtml = h;
+// html di facts() con i segnaposto riempiti (replace con una funzione: i testi non diventano modelli come $&)
+const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title)"><\/\1>/g;
+const fillLive = (html, parts) => html.replace(LIVE_RE, (_, tag, attrs, id) => `<${tag}${attrs} id="${id}">${parts[id]}</${tag}>`);
+// segnaposto della scheda aperta aggiornati a parte, solo quelli cambiati (only: solo quella chiave, es. 'pos-mode')
+function syncLive(mmsi, only = null) {
+  const parts = liveParts(mmsi);
+  for (const id of only ? [only] : Object.keys(parts)) {
+    if (parts[id] === liveHtml[id]) continue;
+    liveHtml[id] = parts[id];
+    const el = $(id);
+    if (el) el.innerHTML = parts[id];
+  }
 }
 function writeFacts(mmsi) {
   const html = facts(mmsi);
-  if (html !== factsHtml) $('facts').innerHTML = withLastSeen(factsHtml = html, mmsi);
-  else syncLastSeen(mmsi);
+  if (html !== factsHtml) { liveHtml = liveParts(mmsi); $('facts').innerHTML = fillLive(factsHtml = html, liveHtml); }
+  else syncLive(mmsi);
   $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
 }
 function render(mmsi) {
@@ -1508,7 +1529,7 @@ function render(mmsi) {
   // schermo prima il nome della nave, poi le azioni, poi i dati; #content si riscrive senza toccare i pulsanti
   writeHead(mmsi, v);
   $('content').innerHTML = `
-    <table id="facts">${withLastSeen(factsHtml = facts(mmsi), mmsi)}</table>
+    <table id="facts">${fillLive(factsHtml = facts(mmsi), liveHtml = liveParts(mmsi))}</table>
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
       <small>Dati che il segnale AIS non trasmette: scheda completa su VesselFinder</small></a>
 
@@ -1693,7 +1714,11 @@ function hideToast() {
 }
 // un clic chiude l'avviso, ma non nel campo con il link da copiare (punto 25); Esc con il focus nell'avviso lo chiude
 // (prima degli altri Esc: la scheda resta aperta)
-$('toast').onclick = e => { if (!e?.target?.closest?.('input')) hideToast(); };
+// «Annulla» di «Recenti cancellati» (punto 72) rimette i recenti
+$('toast').onclick = e => {
+  if (e?.target?.closest?.('[data-undo]')) undoClearRecent();
+  if (!e?.target?.closest?.('input')) hideToast();
+};
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || !toastHasFocus()) return;
   e.preventDefault();
@@ -1936,7 +1961,10 @@ function renderList() {
     if (visible) inView.push([mmsi, m]);
   }
   const sampled = worldKey === activeFilterKey() && worldTotal > worldShown;
-  const text = !loadedOnce ? 'Carico le navi…' : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
+  // vista e Baltico in errore nell'ultimo giro (lastRound di roundDone, che c'è solo dopo il primo giro: loadedOnce)
+  const noData = loadedOnce && !n && lastRound.worldFailed && lastRound.balticFailed;
+  const text = !loadedOnce ? 'Carico le navi…' : noData ? 'Nessun dato'
+    : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
     + (sampled ? ` · ${worldShown} di ${worldTotal} nei dintorni: avvicina per vederle tutte` : '');
   if ($('sheet-count').textContent !== text) { $('sheet-count').textContent = text; $('list-count').textContent = text; }
   if (!visible) return;
@@ -1949,7 +1977,8 @@ function renderList() {
   });
   const { rows, more } = listRows(items, sortKey, LIST_MAX), now = clock.now();
   $('list').setAttribute('aria-busy', String(!loadedOnce));
-  const html = !loadedOnce ? SKELETON_ROWS : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
+  const html = !loadedOnce ? SKELETON_ROWS : noData ? '<li class="empty">Nessun dato: né il server né il Baltico rispondono.</li>'
+    : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
     const sog = validSog(r.sog) ? r.sog.toFixed(1).replace('.', ',') + ' kn' : 'velocità n.d.', age = ageWords(r.p, now);
     return `<li><button type="button" class="row" data-mmsi="${r.mmsi}">`
       + `${ageDot(r.p, now)}<b>${esc(r.name || 'Senza nome')}</b><small>${esc(`${r.type ?? typeOf().label} · ${sog}${age ? ' · ' + age : ''}`)}</small></button></li>`;
@@ -1994,9 +2023,11 @@ $('list-legend').addEventListener('click', () => {
 // Con prefers-reduced-motion senza animazione.
 // freeArea (anche per «Segui», punto 24): dimensioni della mappa, fondo dell'header, altezza coperta in basso (telefono)
 // e larghezza coperta a destra (computer), in px del contenitore della mappa
+// (punto 75: con l'avviso sotto l'header visibile, il suo fondo: la nave non finisce sotto l'avviso)
 function freeArea() {
-  const m = $('map').getBoundingClientRect(), size = map.getSize();
-  const top = document.querySelector('header').getBoundingClientRect().bottom - m.top;
+  const m = $('map').getBoundingClientRect(), size = map.getSize(), notice = $('notice');
+  const top = Math.max(document.querySelector('header').getBoundingClientRect().bottom,
+    notice.hidden ? -Infinity : notice.getBoundingClientRect().bottom) - m.top;
   let bottom = 0, right = 0;
   if (isPhone()) {
     const held = (parseFloat(document.documentElement.style.getPropertyValue('--sheet-h')) || 0) - sheetHeight();
@@ -2192,46 +2223,68 @@ $('map').addEventListener('keydown', e => { if (follow && e.target === $('map') 
 // cambia; il focus su un suo pulsante resta sullo stesso pulsante, o va alla mappa se il pulsante sparisce. «Mostra
 // tutte» accanto alla riga di stato (punto 9) resta. Sta sotto l'header (--header-b, scritto da un ResizeObserver).
 const { noticeState, statusNote } = AisLogic;
-let loadedSeq = -1, lastDataAt = null, lastRound = { worldFailed: false, balticFailed: false }, noticeHtml = '';
-// esito del giro seq (non superato): vista e Baltico in errore (senza vista per i filtri nessuno dei due), ora dell'ultimo dato
-function roundDone(seq, noView, worldFailed, balticFailed) {
+let loadedSeq = -1, lastDataAt = null, lastRound = { worldFailed: false, balticFailed: false }, noticeHtml = '', noticeText = '';
+// riprova in corso (rete tornata o [Riprova]): numero dell'ultimo giro avviato prima della riprova; finché non finisce un
+// giro più nuovo l'esito del giro di prima (offline, nessun dato, solo Baltico) diventa «Riprovo…» e niente «vuota»
+let retryFrom = null;
+// filtro (activeFilterKey) dell'ultimo giro finito: con un filtro cambiato dopo il giro le navi in mappa non dicono se
+// l'area è vuota (un filtro più largo ne mostrerà altre) finché non finisce un giro col filtro nuovo
+let roundKey = null;
+// esito del giro seq (non superato): vista e Baltico in errore (senza vista per i filtri nessuno dei due), ora dell'ultimo
+// dato, filtro del giro
+function roundDone(seq, noView, worldFailed, balticFailed, fkey = '') {
   loadedSeq = seq;
+  roundKey = fkey;
   loadedOnce = true;   // punto 76: niente più righe grigie nell'elenco
   lastRound = { worldFailed: !noView && worldFailed, balticFailed: !noView && balticFailed };
   if (!noView && (!worldFailed || !balticFailed)) lastDataAt = clock.now();
+  if (retryFrom != null && seq > retryFrom) retryFrom = null;
+}
+// un giro subito, senza aspettare il tentativo programmato dopo errori della rete dell'utente (evento online, [Riprova])
+function retryNow() {
+  if (backends.networkBack(clock.now())) { clearTimeout(retryTimer); retryTimer = null; }
+  retryFrom = roundSeq;
+  tick();
+  syncNotice();
 }
 function syncNotice() {
   const t = clock.now(), b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
   let inView = 0;
   for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) inView++; }
+  const retrying = retryFrom != null, nothingOn = noTypes || noStatus;
   const n = document.body.classList.contains('vf') ? null : noticeState({ online: navigator.onLine,
-    worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, waking: backends.waking(),
-    retryInS: backends.retryIn(t) / 1000, inView, filtersOn: filtersOn(), zoom: map.getZoom(), lastDataAt, now: t,
-    // giro finito che copre la vista; senza vista (nessun tipo o stato acceso nei filtri) basta il giro finito
-    loaded: loadedSeq === roundSeq && (lastAsked ? viewCovered(lastAsked) : noTypes || noStatus) });
+    worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, retrying, waking: backends.waking(),
+    canTry: backends.canTry(t), primary: backends.current() === API_LIST[0], backupName: backupName(),
+    inView, filtersOn: filtersOn(), nothingOn, zoom: map.getZoom(), lastDataAt, now: t,
+    // giro finito che copre la vista, senza campione del server (worldShown < worldTotal: le navi mandate non dicono che
+    // qui non ce ne sono, anche se il campione era per un altro filtro); senza vista (nessun tipo o stato acceso nei
+    // filtri) basta il giro finito
+    loaded: !retrying && loadedSeq === roundSeq && roundKey === activeFilterKey() && !(worldTotal > worldShown)
+      && (lastAsked ? viewCovered(lastAsked) : nothingOn) });
   const html = !n ? '' : `<p class="ntext">${esc(n.text)}</p>` + (n.actions.length ? `<span class="nact">${n.actions.map(a =>
     `<button type="button" class="nbtn" id="notice-${a.key}" data-notice="${a.key}">${esc(a.label)}</button>`).join('')}</span>` : '');
+  // stesso testo e stesse azioni: il DOM resta com'è (il pulsante col focus non si ricrea); solo il tipo può cambiare
+  $('notice').dataset.kind = n ? n.kind : '';
   if (html === noticeHtml) return;
   const had = document.activeElement?.dataset?.notice;
   noticeHtml = html;
   $('notice').innerHTML = html;
   $('notice').hidden = !n;
-  $('notice').dataset.kind = n ? n.kind : '';
   if (had) (n?.actions.some(a => a.key === had) ? $('notice-' + had) : $('map')).focus();
+  // annuncio: solo il testo, solo quando cambia (#notice-live sempre presente; un avviso tolto non si annuncia)
+  const text = n ? n.text : '';
+  if (text !== noticeText) { noticeText = text; $('notice-live').textContent = text; }
 }
 $('notice').addEventListener('click', e => {
   const key = e.target?.closest?.('[data-notice]')?.dataset.notice;
   if (key === 'retry') {
     $('notice-retry').focus();
-    // come la rete tornata (evento online): niente attesa del tentativo programmato dopo errori della rete dell'utente
-    if (backends.networkBack(clock.now())) { clearTimeout(retryTimer); retryTimer = null; }
-    tick();
+    retryNow();
   } else if (key === 'clear-filters') setFilter(null);
   else if (key === 'zoom-out') map.setView(map.getCenter(), Math.max(1, map.getZoom() - 2));
 });
 map.on('moveend', syncNotice);
 window.addEventListener('offline', syncNotice);
-window.addEventListener('online', syncNotice);
 {
   const head = document.querySelector('header');
   const syncHeaderVar = () => document.documentElement.style.setProperty('--header-b', Math.round(head.getBoundingClientRect().bottom) + 'px');
@@ -2249,7 +2302,7 @@ window.addEventListener('online', syncNotice);
 // e come descrizione resultLine, «N navi con questo nome» e MMSI; frecce, Invio (riga attiva, altrimenti la prima) ed
 // Esc dal campo (#q, combobox). #search-live (aria-live) annuncia quanti risultati ci sono.
 const { norm, normQuery, searchScore, compareSearch, homonymCounts, resultLine, twinsText } = AisLogic;
-const { parseRecent, pushRecent, cleanText } = AisLogic;   // punto 72
+const { parseRecent, pushRecent, cleanText, RECENT_MAX } = AisLogic;   // punto 72
 const SEARCH_WAIT_MS = 250, SEARCH_MAX = 25;
 const found = new Map(); // mmsi -> [lat, lon] dei risultati di ricerca
 const foundProps = new Map(); // mmsi -> properties della posizione (orario, velocità, stato) dei risultati
@@ -2397,10 +2450,12 @@ $('q').addEventListener('keydown', e => {
   const open = $('results').style.display === 'block';
   // punto 72: elenco dei recenti aperto (frecce come i risultati, Invio sulla riga attiva); freccia giù con il campo corto
   // lo riapre con la prima riga attiva
+  // senza giro: freccia su dall'inizio non porta mai sull'ultima riga («Cancella recenti»), in fondo si resta in fondo
   if (recentOpen && open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     e.preventDefault();
     const n = recentItems.length;
-    return setRecentActive(e.key === 'ArrowDown' ? (recentActive + 1) % n : recentActive <= 0 ? n - 1 : recentActive - 1);
+    if (e.key === 'ArrowUp' && recentActive < 0) return;
+    return setRecentActive(e.key === 'ArrowDown' ? Math.min(recentActive + 1, n - 1) : Math.max(recentActive - 1, 0));
   }
   if (recentOpen && open && e.key === 'Enter') {
     e.preventDefault();
@@ -2437,7 +2492,18 @@ $('q').addEventListener('keydown', e => {
 const RECENT_KEY = 'boatradar:recenti';
 let recent = parseRecent((() => { try { return localStorage.getItem(RECENT_KEY); } catch { return null; } })());
 let recentOpen = false, recentItems = [], recentActive = -1, qQuiet = false;
+let clearedRecent = null;   // recenti appena cancellati, per «Annulla» nell'avviso
+// «Annulla» dell'avviso «Recenti cancellati»: tornano com'erano (con quelli salvati nel frattempo in cima)
+function undoClearRecent() {
+  if (!clearedRecent) return;
+  const old = clearedRecent;
+  clearedRecent = null;
+  for (const q of old.q) if (!recent.q.some(x => norm(x) === norm(q))) recent.q = [...recent.q, q].slice(0, RECENT_MAX);
+  for (const x of old.ships) if (!recent.ships.some(y => y.mmsi === x.mmsi)) recent.ships = [...recent.ships, x].slice(0, RECENT_MAX);
+  saveRecent();
+}
 function saveRecent() {
+  syncRecentMmsi();
   try {
     if (recent.q.length || recent.ships.length) localStorage.setItem(RECENT_KEY, JSON.stringify({ v: 1, q: recent.q, ships: recent.ships }));
     else localStorage.removeItem(RECENT_KEY);
@@ -2454,6 +2520,17 @@ function rememberShip(mmsi) {
   const old = recent.ships.find(x => x.mmsi === mmsi);
   const name = cleanText(meta.get(mmsi)?.name).slice(0, 64) || old?.name || null;
   recent.ships = pushRecent(recent.ships, { mmsi, name }, { same: (a, b) => a.mmsi === b.mmsi });
+  saveRecent();
+}
+// nome di una nave aperta di recente arrivato dopo (da /api/vessel, loadDetail, o da un giro): salvato se è cambiato.
+// recentMmsi: MMSI delle navi recenti, per il controllo veloce del giro (una volta per nave arrivata)
+const recentMmsi = new Set();
+const syncRecentMmsi = () => { recentMmsi.clear(); for (const x of recent.ships) recentMmsi.add(x.mmsi); };
+syncRecentMmsi();
+function refreshRecentName(mmsi) {
+  const it = recent.ships.find(x => x.mmsi === mmsi), name = cleanText(meta.get(mmsi)?.name).slice(0, 64);
+  if (!it || !name || it.name === name) return;
+  it.name = name;
   saveRecent();
 }
 function renderRecent() {
@@ -2496,9 +2573,11 @@ function activateRecent(i) {
   if (it.kind === 'q') { $('q').value = it.q; scheduleSearch(0); return; }
   hideResults();
   if (it.kind === 'clear') {
+    clearedRecent = recent;
     recent = { q: [], ships: [] };
     saveRecent();
-    $('search-live').textContent = 'Ricerche recenti cancellate';
+    // avviso con «Annulla» (annunciato da #toast-live); un clic sull'avviso lo chiude
+    toast('Recenti cancellati. <button type="button" class="tbtn" id="recent-undo" data-undo="recent">Annulla</button>');
     return;
   }
   const m = markers.get(it.mmsi);
@@ -2506,7 +2585,15 @@ function activateRecent(i) {
   select(it.mmsi);
   linkPending = { mmsi: it.mmsi, view: null, follow: false, misses: 0 };
 }
-$('q').addEventListener('focus', () => { if (!qQuiet && normQuery($('q').value).length < 2) showRecent(); });
+// Punto 72 (correzioni): l'elenco si apre solo su un'interazione dell'utente: tocco o clic nel campo (pointerdown), freccia
+// giù nel campo, o un focus arrivato con Tab (keydown Tab sul documento da meno di TAB_FOCUS_MS). Il focus che il browser
+// rimette sul campo tornando nella scheda, o la pagina chiudendo la scheda nave (qQuiet), non lo apre.
+const TAB_FOCUS_MS = 1000;
+let tabAt = -Infinity;
+document.addEventListener('keydown', e => { if (e.key === 'Tab') tabAt = perfNow(); }, true);
+$('q').addEventListener('focus', () => {
+  if (!qQuiet && perfNow() - tabAt <= TAB_FOCUS_MS && normQuery($('q').value).length < 2) showRecent();
+});
 $('q').addEventListener('pointerdown', () => {
   if (normQuery($('q').value).length < 2 && $('results').style.display !== 'block') showRecent();
 });
@@ -2524,6 +2611,7 @@ async function tick() {
   try { await loadLocations(); }
   catch (err) {
     $('status').textContent = 'Errore dati AIS: ' + err.message;
+    renderList();   // punto 76: niente più righe grigie (roundDone è già passato), «Nessun dato» nell'elenco
     syncNotice();   // punto 75: il testo tecnico resta nella riga di stato, l'avviso dice «nessun dato» o «offline»
   }
 }

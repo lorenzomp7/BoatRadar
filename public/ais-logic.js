@@ -936,10 +936,14 @@
   }
 
   // Lotto B, punto 75 (test in test/messaggi-logica.test.js): avviso sotto l'header. s = { online (navigator.onLine),
-  // worldFailed e balticFailed (vista e Baltico dell'ultimo giro), waking (server di riserva in avvio), retryInS (secondi al
-  // prossimo tentativo), inView (navi nella vista), filtersOn, loaded (giro finito che copre la vista), zoom, lastDataAt (ora
-  // corretta dell'ultimo dato arrivato) }. Priorità: offline, nessun dato, server in avvio, solo Baltico, vuota con i
-  // filtri, vuota (mai sotto zoom 4). → { kind, text, actions: [{ key, label }] } o null; mai eccezioni.
+  // worldFailed e balticFailed (vista e Baltico dell'ultimo giro), retrying (riprova in corso dopo la rete tornata o
+  // [Riprova], fino alla fine del giro), waking (server attivo in avvio), canTry (il server attivo si prova subito: dopo un
+  // errore la pagina sta passando a un altro), primary (il server attivo è il primo dell'elenco), backupName, inView (navi
+  // nella vista), filtersOn, nothingOn (nessun tipo o nessuno stato acceso: allargare non serve), loaded (giro finito che
+  // copre la vista, senza campione), zoom, lastDataAt (ora corretta dell'ultimo dato arrivato) }. Priorità: offline (solo
+  // con una fonte fallita), riprova in corso, nessun dato, server in avvio, provo il prossimo server, solo Baltico, vuota con
+  // i filtri, vuota (mai sotto zoom 4). Testi senza secondi: non cambiano a ogni giro (si annunciano solo quando cambiano).
+  // → { kind, text, actions: [{ key, label }] } o null; mai eccezioni.
   const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista' };
   // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
   function clockText(t) {
@@ -951,18 +955,23 @@
     try {
       if (!s || typeof s !== 'object') return null;
       const out = (kind, text, keys = []) => ({ kind, text, actions: keys.map(key => ({ key, label: NOTICE_ACTIONS[key] })) });
+      const failed = !!(s.worldFailed || s.balticFailed), primary = s.primary !== false;
       if (s.online === false) {
+        if (!failed) return null;   // la rete è appena andata via: si aspetta l'esito del giro
         const at = clockText(s.lastDataAt);
         return out('offline', at ? `Sei offline: mostro i dati delle ${at}.` : 'Sei offline: nessun dato è ancora arrivato.', ['retry']);
       }
-      if (s.worldFailed && s.balticFailed) {
-        const n = finite(s.retryInS) && s.retryInS > 0 ? Math.ceil(s.retryInS) : 0;
-        return out('all-down', `Nessun dato: né il server né il Baltico rispondono. Riprovo da solo tra ${n ? n + ' s' : 'poco'}.`, ['retry']);
+      if (s.retrying && failed) return out('retrying', 'Riprovo a scaricare i dati…', ['retry']);
+      if (s.worldFailed && s.balticFailed)
+        return out('all-down', 'Nessun dato: né il server né il Baltico rispondono. Riprovo da solo tra poco.', ['retry']);
+      if (s.waking) return out('waking', `${primary ? 'Server' : 'Server di riserva'} in avvio, circa un minuto…`);
+      if (s.worldFailed && s.canTry) {
+        const name = typeof s.backupName === 'string' && s.backupName ? s.backupName : 'server di riserva';
+        return out('switching', `Provo il ${primary ? 'server principale' : name}…`);
       }
-      if (s.waking) return out('waking', 'Server di riserva in avvio, circa un minuto…');
       if (s.worldFailed) return out('world-down', 'Il server dei dati mondiali non risponde: vedi solo il Baltico.');
       if (!s.loaded || s.inView !== 0 || !finite(s.zoom)) return null;
-      const wider = s.zoom >= 4 ? ['zoom-out'] : [];
+      const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
       if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
       return wider.length ? out('empty', 'Nessuna nave in quest\'area.', wider) : null;
     } catch { return null; }

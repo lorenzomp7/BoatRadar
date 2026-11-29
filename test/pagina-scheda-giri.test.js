@@ -51,3 +51,41 @@ test('scheda: stesso ts → #facts non riscritta e #last-seen aggiornato; posizi
   assert.match(page.el('facts').innerHTML, /<tr id="last-seen"><td>Ultimo segnale<\/td><td><span class="age age-verde" aria-hidden="true"><\/span>adesso \(/,
     'la tabella riscritta porta già l\'età di adesso');
 });
+
+// --- Correzioni da revisione (lotto B) --------------------------------------------------------------------------------
+test('scheda: «Posizione», ETA relativa e «Viaggio (…, N min fa)» fuori dall\'HTML confrontato, aggiornati a parte', async () => {
+  state.ts = T0 - 1000; state.sog = 8;
+  const page = startPage({ routes, manualTime: T0, raf: false });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  page.get(`meta.set(${SHIP}, { name: 'LAGUNA PRIMA', shipType: 70, destination: 'VENEZIA', staticTs: ${T0 - 60 * MIN},
+    eta: { month: 11, day: 29, hour: 15, minute: 20 } }); select(${SHIP})`);
+  page.el('content').dataset.mmsi = String(SHIP);
+  // facts() con i segnaposto, senza i testi che cambiano col tempo
+  const f = page.get(`facts(${SHIP})`);
+  assert.match(f, /<td id="pos-mode"><\/td>/);
+  assert.match(f, /<td>ETA<\/td><td id="eta-val"><\/td>/);
+  assert.match(f, /<th colspan="2" scope="rowgroup" id="voyage-title"><\/th>/);
+  assert.doesNotMatch(f, /tra \d+ h|min fa|ultimo segnale/);
+  // la scheda mostrata li ha già
+  const shown = page.get(`fillLive(facts(${SHIP}), liveParts(${SHIP}))`);
+  assert.match(shown, /<td>ETA<\/td><td id="eta-val">29 nov 2026, 15:20 UTC \(tra 5 h 20 min\)<\/td>/);
+  assert.match(shown, /<th colspan="2" scope="rowgroup" id="voyage-title">Viaggio \(dichiarato dalla nave, 1 h fa\)<\/th>/);
+  assert.match(shown, /<td id="pos-mode">ultimo segnale<\/td>/);
+  await page.tick();
+  page.el('eta-val').innerHTML = page.get(`liveParts(${SHIP})['eta-val']`);
+  const gen = page.el('facts').gen;
+  page.advance(10 * MIN);   // stessa posizione e stessi dati statici, 10 minuti dopo
+  await page.tick();
+  assert.equal(page.el('facts').gen, gen, '#facts non riscritta per l\'ETA o l\'età del viaggio');
+  assert.equal(page.el('eta-val').innerHTML, '29 nov 2026, 15:20 UTC (tra 5 h 10 min)', 'ETA relativa aggiornata a parte');
+  assert.equal(page.el('voyage-title').innerHTML, 'Viaggio (dichiarato dalla nave, 1 h 10 min fa)', 'età del viaggio aggiornata a parte');
+});
+
+test('scheda: i testi dei segnaposto entrano come testo, mai come modelli di replace ($&, $\')', async () => {
+  state.ts = T0 - 1000; state.sog = 8;
+  const page = startPage({ routes, manualTime: T0, raf: false });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  page.get(`positionWords = () => "x $& y $' z"`);
+  const shown = page.get(`fillLive(facts(${SHIP}), liveParts(${SHIP}))`);
+  assert.match(shown, /<td id="pos-mode">x \$&amp; y \$&#39; z<\/td>/);
+});
