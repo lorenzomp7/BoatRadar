@@ -184,6 +184,33 @@ test('revisione 2: nome e tipo cambiati con una posizione scartata → la riga a
   assert.equal(ids(again.d).includes(N1), false);
 });
 
+// Unione dei lotti A e C: con dim=1 la riga porta le dimensioni A-D (dimBits); se cambia solo la posizione dell'antenna
+// (stesse length e width) con una posizione scartata, il cambio va comunque in infoChanged e la riga nel delta
+test('unione A e C: solo le dimensioni A-D cambiate (stesse length e width) → la riga con dim=1 arriva nel delta', async () => {
+  const E2 = 247920033;
+  const extB = (lat, dim) => ({ MessageType: 'ExtendedClassBPositionReport', MetaData: { MMSI: E2, ShipName: 'ANTENNA' },
+    Message: { ExtendedClassBPositionReport: { Latitude: lat, Longitude: 150.07, Sog: 0, Cog: 0, TrueHeading: 10, Type: 37,
+      Dimension: dim } } });
+  await sendAll(extB(-19.96, { A: 10, B: 5, C: 2, D: 2 }));
+  const r = await get(`/api/locations?${BOX}&fmt=2&dim=1`);
+  const col = AL.LOC_COLS.indexOf('dim');
+  assert.deepEqual(r.b.rows.find(x => x[0] === E2)[col], [10, 5, 2, 2]);
+  await sleep(5);
+  await sendAll(extB(91, { A: 5, B: 10, C: 3, D: 1 }));   // latitudine 91: posizione scartata, dimensioni sì
+  const { d } = await get(deltaUrl(r.b, '&dim=1'));
+  assert.equal(d.full, false, 'risposta incrementale');
+  const p = new Map(d.features.map(x => [x.mmsi, x.properties])).get(E2);
+  assert.deepEqual(p?.dim, [5, 10, 3, 1], `righe: ${ids(d)}`);
+  assert.equal(p.length, 15);
+  // un valore non valido (A = 600) non cambia niente: nessuna riga nel delta dopo
+  const after = (await get(deltaUrl(r.b, '&dim=1'))).b;
+  await sleep(5);
+  await sendAll(extB(91, { A: 600, B: 10, C: 3, D: 1 }));
+  const again = await get(deltaUrl(after, '&dim=1'));
+  assert.equal(again.d.full, false);
+  assert.equal(ids(again.d).includes(E2), false);
+});
+
 test('revisione 8: /api/status ha la voce delta (solo numeri)', async () => {
   const before = (await srv.getJson('/api/status')).delta;
   assert.ok(before && typeof before === 'object', 'voce delta');

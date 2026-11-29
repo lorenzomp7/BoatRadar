@@ -228,19 +228,22 @@ ricaduta) invece di farla rimbalzare ogni 5 min. La prova pesa sulla VM, non su 
 quota di 5 GB al mese (sotto) non serve chiudere e riaprire le schede dopo un guasto; per tornare subito
 alla VM basta ricaricare la scheda (prova immediata).
 
-### Compatibilità fra pagina e server (tipi di nave, lotto A)
+### Compatibilità fra pagina e server (tipi di nave del lotto A, formato del lotto C)
 
 La pagina su Pages si aggiorna appena il commit è pubblicato; la VM e Render solo con il loro deploy, e una scheda
-aperta tiene la pagina vecchia finché non si ricarica. Per un po' possono quindi parlarsi versioni diverse. Il filtro dei
-tipi vale sempre anche nella pagina (`passesFilter` su ogni risposta), quindi la mappa non mostra mai navi che il filtro
-esclude; il rischio è solo che il server ne tolga qualcuna che il filtro vorrebbe. Casi, finché pagina e server non sono
-tutti alla stessa versione:
+aperta tiene la pagina vecchia finché non si ricarica. Per un po' possono quindi parlarsi versioni diverse. Il filtro
+vale sempre anche nella pagina (`passesFilter` su ogni risposta), quindi la mappa non mostra mai navi che il filtro
+esclude; il rischio è solo che il server ne tolga qualcuna che il filtro vorrebbe. Ogni risposta della vista dice in
+`filter` il filtro che il server ha applicato: se è diverso da quello mandato (chiavi che il server non conosce), dal
+giro dopo la pagina nuova manda a quel server solo i campi applicati uguali (`acceptedFilterKey`, campo per campo) e il
+resto lo applica da sola; un server ripartito o aggiornato (`boot` diverso) riceve di nuovo il filtro intero. «Vecchio»
+qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = con entrambi.
 
 | Pagina | Server | Cosa succede |
 |---|---|---|
-| nuova (nove categorie) | vecchio (sette) | il server vecchio non conosce `highspeed`, `tug` e `authority` e li scarta: con `types=cargo,tug` restituisce solo i cargo, e rimorchi, piloti e servizi mancano finché il server non è aggiornato. Se nessuna chiave è nota (`types=tug,authority`) il server non filtra e la pagina filtra da sola. `types=…,other` senza `highspeed` al server vecchio porta anche le unità veloci (per lui sono «altro»): la pagina le toglie. |
-| vecchia (sette categorie) | nuovo | la pagina vecchia manda `service`: il server nuovo lo legge come `tug` + `authority` e, con `service` nella richiesta, `other` comprende anche le unità veloci come prima (`legacyTypes`). Senza `service` (es. `types=cargo,other`) il server nuovo non sa che la pagina è vecchia e le unità veloci (20-29, 40-49) mancano. |
-| nuova | nuovo | nessun problema. Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
+| nuova (nove categorie, `fmt=2`) | vecchio | **Formato:** il server ignora `fmt`, `dim`, `since` e `boot` e risponde ogni volta con il GeoJSON completo (`decodeLocations` lo legge); niente `X-Server-Time` né stato nella risposta, quindi `/api/status` a ogni giro come prima; niente `length`, `cls` né `dim` nella vista: simboli a grandezza fissa e sagoma solo per la nave selezionata se `include=` porta le dimensioni (dal server vecchio no). **Tipi:** il server non conosce `highspeed`, `tug` e `authority` e li scarta: con `types=cargo,tug` risponde con `filter: types=cargo`, quindi solo al primo giro mancano rimorchi, piloti e servizi; dal giro dopo la pagina non gli manda più `types` (`acceptedFilterKey`) e filtra da sola (a zoom mondo la vista diventa un campione di tutti i tipi: «M di N nei dintorni»). Se nessuna chiave è nota (`types=tug,authority`) il server non filtra e la pagina filtra da sola. `types=…,other` senza `highspeed` torna uguale (per lui `other` comprende anche le unità veloci): lo accetta e la pagina toglie le unità veloci. |
+| vecchia (sette categorie, GeoJSON) | nuovo | **Formato:** senza `fmt` il server risponde con il GeoJSON di prima, in più `length` e `cls` (la pagina vecchia li ignora). **Tipi:** la pagina vecchia manda `service`: il server nuovo lo legge come `tug` + `authority` e, con `service` nella richiesta, `other` comprende anche le unità veloci come prima (`legacyTypes`). Senza `service` (es. `types=cargo,other`) il server nuovo non sa che la pagina è vecchia e le unità veloci (20-29, 40-49) mancano: la pagina vecchia non ha `acceptedFilterKey` (e `filter` torna uguale a quello mandato), quindi mancano finché non si ricarica. |
+| nuova | nuovo | nessun problema: `filter` torna sempre uguale a quello mandato (la pagina scrive solo chiavi nuove, mai `service`; test in `test/filtri-logica.test.js`). Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
 
 Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisce anche la pagina vecchia, tranne il caso
 `types=…,other` senza `service`), poi Pages. Il periodo misto dura al più fino al deploy dei due backend più il tempo in

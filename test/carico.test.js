@@ -23,6 +23,9 @@ test('opzioni non valide vengono rifiutate', () => {
   assert.equal(args([]).filtro, null);
   assert.throws(() => args(['--cerca']), /--cerca/);
   assert.equal(args(['--cerca', 'NAVE 1']).cerca, 'NAVE 1');
+  assert.throws(() => args(['--dim']), /--dim/, 'dim=1 solo con fmt=2');
+  assert.equal(args(['--formato', '2', '--dim']).dim, true);
+  assert.equal(args(['--delta', '--dim']).dim, true);
 });
 
 // senza variabili di proxy: la misura non deve dipendere dalla macchina che esegue i test

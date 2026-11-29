@@ -240,6 +240,8 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-29 | dopo punti 21, 66 (fmt=2, fase C2) | 30000 | 0.55 | 173.7 | 6000 | 136.2 (415) | 0.8 / 1.6 | 1427 | 30.3 (95) | 0.4 / 0.6 | v22.23.5 |
 | 2026-11-29 | dopo correzioni revisione C | 30000 | 0.55 | 174.7 | 6000 | 255 (1550.5) | 0.8 / 2.7 | 1427 | 57.8 (366) | 0.5 / 1.2 | v22.23.5 |
 | 2026-11-29 | dopo correzioni revisione C (fmt=2) | 30000 | 0.55 | 174.1 | 6000 | 136.4 (415.2) | 0.8 / 4.9 | 1427 | 30.5 (95) | 0.5 / 1.2 | v22.23.5 |
+| 2026-11-29 | dopo unione lotti A e C | 30000 | 0.55 | 174.8 | 6000 | 253.5 (1626.6) | 0.9 / 1.5 | 1427 | 57.5 (384.1) | 0.5 / 0.6 | v22.23.5 |
+| 2026-11-29 | dopo unione lotti A e C (fmt=2) | 30000 | 0.55 | 174.8 | 6000 | 138.4 (438.2) | 0.7 / 0.9 | 1427 | 30.9 (100.6) | 0.5 / 0.7 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -254,6 +256,8 @@ Lotto C (punti 21, 66, 56). Soglie del piano, misurate con `tools/carico.js` (30
 | 2026-11-29 | fase C1, voce in cache (righe «prima punti 21, 66, 56» e «dopo … (fmt=2, fase C1)») | 254.8 → 136.6 (53,6 %) | 57.8 → 30.6 (52,9 %) | regge (≤ 70 %) |
 | 2026-11-29 | fase C1, cache spenta (`LOCATIONS_CACHE_SIZE=0`, 50 richieste): ms mediana / p95 | 51.9 / 63.9 → 35.1 / 43.3 | 13.2 / 20.4 → 7.5 / 9.7 | il formato compatto costa meno anche da calcolare (meno byte da comprimere) |
 | 2026-11-29 | fase C2, voce in cache (righe «… (GeoJSON, fase C2)» e «… (fmt=2, fase C2)») | 254.4 → 136.5 (53,7 %) | 57.7 → 30.3 (52,5 %) | regge |
+| 2026-11-29 | unione lotti A e C, voce in cache (righe «dopo unione lotti A e C» e «… (fmt=2)»: in più `length` in ogni riga; `cls` solo per la classe B, assente nelle navi sintetiche) | 253.5 → 138.4 (54,6 %) | 57.5 → 30.9 (53,7 %) | regge |
+| 2026-11-29 | unione lotti A e C con `dim=1` (`--formato 2 --dim`, come la pagina da zoom 13: dimensioni A-D in ogni riga) | 253.5 → 142 (56 %) | 57.5 → 31.8 (55,3 %) | regge; le navi sintetiche hanno tutte le stesse dimensioni [100, 20, 10, 10], che gzip comprime bene: con dati veri `dim` pesa di più |
 
 Delta (fase C2) con `node --expose-gc tools/carico.js --formato 2 --delta` (30000 navi; dopo la risposta completa il 5 % delle
 navi, 1500, manda una posizione nuova a 100 m; poi N richieste `since=` della stessa vista, fuori dalla cache):
@@ -262,6 +266,8 @@ navi, 1500, manda una posizione nuova a 100 m; poi N richieste `since=` della st
 |---|---|---|---|---|---|---|---|
 | 2026-11-29 | 100 | 80 / 0, 2.1 contro 30.3 (6,9 %) | 2.69 / 3.79 | 257 / 12, 5.96 contro 108.3 (5,5 %) | 3.56 / 4 | campione: completa (136.2 KB) | regge (≤ 15 %, p95 ≤ 10 ms) senza indice delle navi cambiate |
 | 2026-11-29 | 200 | 80 / 0, 2.1 contro 30.4 (6,9 %) | 2.48 / 3.33 | 257 / 12, 5.95 contro 108.4 (5,5 %) | 3.58 / 4.77 | campione: completa (136.2 KB) | regge |
+| 2026-11-29 | 100, unione lotti A e C | 80 / 0, 2.14 contro 31 (6,9 %) | 3.42 / 6.44 | 257 / 0, 6 contro 110.2 (5,4 %) | 4.46 / 5.71 | campione: completa (138.6 KB) | regge |
+| 2026-11-29 | 100, unione lotti A e C, `--dim` (dim=1) | 80 / 0, 2.17 contro 31.8 (6,8 %) | 3.44 / 7.4 | 257 / 0, 6.12 contro 112.7 (5,4 %) | 4.25 / 6.45 | campione: completa (142 KB) | regge |
 
 Correzioni dalla revisione del lotto C (revisioni 1, 7, 9), `node --expose-gc tools/carico.js --formato 2 --delta --spostate P`
 (100 richieste; «stretto» = `4.0,51.93,4.1,51.97`, dentro Rotterdam a zoom 14 circa, 38 navi; «tolte inutili» = MMSI in

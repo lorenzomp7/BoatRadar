@@ -65,7 +65,7 @@ test('punto 18: filtro salvato con la chiave vecchia service → rimorchi e auto
   assert.equal(page.el('lt-authority').attributes['aria-pressed'], 'true');
   assert.equal(page.el('lt-highspeed').attributes['aria-pressed'], 'false');
   const views = page.requests.filter(r => r.url.startsWith('/api/locations?bbox='));
-  assert.match(views.at(-1).url, /&types=cargo,tug,authority$/, 'al server le chiavi nuove');
+  assert.match(views.at(-1).url, /&types=cargo,tug,authority(&fmt=2)?$/, 'al server le chiavi nuove (lotto C: &fmt=2 in coda)');
   clickType(page, 'authority');
   assert.equal(page.local.get(KEY), 'v=2&types=cargo,tug');
 });
@@ -249,6 +249,38 @@ test('revisione 1: rimorchiatore affiancato a una nave di 300 m: il clic sul rim
   click(page, t.x, t.y);
   assert.equal(page.get('pickPopup'), null, 'niente popup «2 navi qui»');
   assert.equal(page.get('selected'), TUG);
+});
+
+// Unione dei lotti A e C: la vista in fmt=2 porta length, cls e (con dim=1, da DIM_ZOOM) dim nelle righe: a zoom 16 la sagoma
+// c'è per tutte le navi lunghe, non solo per la selezionata (che ha dim da include=)
+test('unione A e C: fmt=2 con dim=1 → sagoma per tutte le navi lunghe; classe B vuota', async () => {
+  const B2 = 247555303;
+  const fc = now => ({ filter: '', total: 2, features: [big(now), ship(B2, ...offset(0, 200), { name: 'SECONDA', shipType: 80, sog: 0.2,
+    cog: 0, heading: 0, navStat: 5, length: 200, cls: 'B', dim: [150, 50, 15, 15], timestampExternal: now() - 1000 })] });
+  const asked = [];
+  const routes = (url, now) => {
+    if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
+    if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 2, serverTime: now() }) };
+    if (url.startsWith('/api/vessel?')) return { body: null };
+    if (url.startsWith('/api/locations?')) {
+      asked.push(url);
+      const withDim = /[?&]dim=1(&|$)/.test(url);
+      return { headers: { 'X-Server-Time': t => t() }, body: () => {
+        const f = fc(now);
+        if (!withDim) for (const x of f.features) delete x.properties.dim;   // come shipFeature senza { dim }
+        return AL.encodeLocations(f, { time: now(), boot: 'b1', status: { hasKey: true, connected: true, vessels: 2 } });
+      } };
+    }
+  };
+  const page = startPage({ routes, zoom: 16, project: projectZ16 });
+  await until(() => page.markers().size === 2, 'due navi');
+  const view = asked.find(u => u.startsWith('/api/locations?bbox='));
+  assert.match(view, /&dim=1&fmt=2/, 'da zoom 13 la vista chiede dim=1');
+  assert.equal(page.get('selected'), null, 'nessuna nave selezionata');
+  for (const m of [BIG, B2]) assert.equal(page.markers().get(m).marker._spec.shape, 'hull', `sagoma di ${m}`);
+  assert.equal(page.markers().get(B2).marker._spec.hollow, true, 'classe B (cls dalla riga) vuota');
+  assert.deepEqual(page.markers().get(BIG).props.dim, [250, 50, 22, 23]);
+  assert.equal(page.markers().get(BIG).props.length, 300);
 });
 
 // Revisione del lotto A, 4: dimensioni del Baltico (Digitraffic /vessels, referencePointA-D) in meta con le regole del

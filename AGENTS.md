@@ -50,7 +50,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   con l'ora del cambio: una nave che salta lontano, anche con due salti di fila o dopo una lunga pausa, finisce in `removed`;
   riquadro esterno stretto anche nei porti affollati), `deltaSelect` (righe = navi
   cambiate da `since` compreso, `max(p.ts, staticTs, infoChanged)`, dove `infoChanged` di `server.js` = mmsi → ora di un
-  cambio di nome, tipo o dimensioni senza `ts` né `staticTs` nuovi, potata a `DELTA_MAX_MS` (revisione 2), dentro il
+  cambio di nome, tipo o dimensioni (`length`, `width` e `dimBits`, anche solo l'antenna spostata: la sagoma con `dim=1`)
+  senza `ts` né `staticTs` nuovi, potata a `DELTA_MAX_MS` (revisione 2), dentro il
   riquadro, valide e che passano il filtro; `removed` =
   cambiate nel riquadro esterno ma fuori dal riquadro o dal filtro, più quelle nel riquadro la cui fine, scadenza o `seen`,
   cade fra `since` e `now`; mai un MMSI in entrambi; oltre `limit` `sampled` e niente delta, contando solo fino a `limit + 1`)
@@ -353,8 +354,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   poligono) e `dashed` se la direzione viene dalla rotta (riempimento più leggero e bordo tratteggiato nel colore del
   tipo); niente sagoma senza direzione o senza dimensioni. `hullCenter` non c'è più: `keepVisible` e «Segui» usano
   `shipTarget(mmsi)` (con la sagoma il centro dello scafo e `reach` = `hit`: margine di `keepVisible` allargato e area di
-  «Segui» ristretta di `reach`, così la prua non finisce sotto la scheda; test in `test/pagina-segui.test.js`). Le dimensioni arrivano oggi solo per la nave selezionata
-  (`include=`) e per il Baltico (`dim=1` della vista è del lotto C). Smoke: LAGUNA PRIMA selezionata con la sagoma a
+  «Segui» ristretta di `reach`, così la prua non finisce sotto la scheda; test in `test/pagina-segui.test.js`). Le dimensioni arrivano per la nave selezionata
+  (`include=`), per il Baltico e, da `DIM_ZOOM` (13), per tutte le navi della vista (`dim=1` del lotto C, in `fmt=2`; test
+  «unione A e C» in `test/pagina-simboli.test.js`). Smoke: LAGUNA PRIMA selezionata con la sagoma a
   zoom 14 e 15 con l'animazione accesa (screenshot `<dim>-simboli-z14-sagoma.png`, `-z15.png`: nessuna scia).
   `tools/misura-pagina.sh` misura anche «Rotterdam z15» (sagome, con le dimensioni di `carico.js` nei dati statici della
   pagina) e, con `MISURA_VETTORI=1`, «Rotterdam z13 vettori»; prima degli scenari `MISURA_RIDISEGNI` (40) ridisegni
@@ -385,7 +387,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   `recheckPrimary`), `visibilitychange` → un giro subito. Filtro non applicato dal server (`filter` della risposta diverso
   da quello mandato, es. chiavi nuove su un server vecchio): `filterRejected` (`{ server, boot, key, send }`), a quel server
   si manda solo la parte accettata (`acceptedFilterKey` di `public/ais-logic.js`, campo per campo con `parseFilter`), il
-  resto vale solo nella pagina; una risposta con un altro `boot` (server aggiornato o ripartito) lo azzera. Delta della fase C2: `delta.js` qui sopra. `tools/carico.js --formato 2` e `--delta`; misure e soglie in
+  resto vale solo nella pagina; una risposta con un altro `boot` (server aggiornato o ripartito) lo azzera. Delta della fase C2: `delta.js` qui sopra. `tools/carico.js --formato 2`, `--delta` e `--dim` (viste e delta con `dim=1`); misure e soglie in
   `docs/prestazioni.md`, «Aggiornamenti incrementali». Smoke: sezione «traffico» di `tools/smoke-browser.sh` (fmt=2,
   `/api/status` una volta, 30 px senza richieste, due cambi di vista = una, secondo `tick()` con `since=`, `transferSize`);
   negli script degli orologi spostati anche `X-Server-Time` è spostato.

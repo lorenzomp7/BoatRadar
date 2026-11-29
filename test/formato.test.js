@@ -104,11 +104,9 @@ test('include= ha X-Server-Time e resta GeoJSON', async () => {
   assert.deepEqual(fc.features.map(f => f.mmsi), [A]);
 });
 
-// Revisione 5: prima dell'unione con il lotto A shipFeature ignora il terzo argomento ({ dim }) e questo test controlla solo
-// che non ci siano dimensioni. ALL'UNIONE CON IL LOTTO A: LOTTO_A = true (il test diventa stretto: dim=1 e include= con le
-// dimensioni A-D [100, 20, 10, 8] della nave A). Se il lotto A è unito e LOTTO_A è ancora false, il test fallisce e lo dice.
-const LOTTO_A = false;
-test('dim=1: voce separata; con le dimensioni A-D quando shipFeature le scrive (lotto A); include= sempre con dim', async () => {
+// Revisione 5, unione con il lotto A: shipFeature scrive le dimensioni A-D (dimBits → unpackDim) solo con { dim }: nella riga
+// della vista con dim=1 e sempre in include=
+test('dim=1: voce separata con le dimensioni A-D nella riga; include= sempre con dim', async () => {
   const url = '/api/locations?bbox=137,-43,143,-37&fmt=2';
   assert.equal((await srv.get(url, GZ)).headers['x-cache'], 'miss');
   assert.equal((await srv.get(url + '&dim=1', GZ)).headers['x-cache'], 'miss', 'dim=1 è un\'altra voce');
@@ -118,15 +116,10 @@ test('dim=1: voce separata; con le dimensioni A-D quando shipFeature le scrive (
   const plain = body(await srv.get(url, GZ)), withDim = body(await srv.get(url + '&dim=1', GZ));
   assert.ok(plain.rows.every(r => r[col] == null), 'senza dim=1 nessuna dimensione');
   const rowA = withDim.rows.find(r => r[0] === A);
+  assert.deepEqual(rowA[col], [100, 20, 10, 8], 'dim=1: dimensioni nella riga');
+  assert.equal(rowA[AL.LOC_COLS.indexOf('length')], 120, 'length = A + B anche in fmt=2');
   const inc = body(await srv.get(`/api/locations?include=${A}`)).features[0].properties;
-  const tripwire = 'lotto A unito? metti LOTTO_A = true in test/formato.test.js';
-  if (LOTTO_A) {
-    assert.deepEqual(rowA[col], [100, 20, 10, 8], 'dim=1: dimensioni nella riga');
-    assert.deepEqual(inc.dim, [100, 20, 10, 8], 'include=: shipFeature con { dim: true }');
-  } else {
-    assert.equal(rowA[col] ?? null, null, `prima del lotto A shipFeature ignora { dim } (${tripwire})`);
-    assert.equal(inc.dim ?? null, null, `prima del lotto A include= senza dim (${tripwire})`);
-  }
+  assert.deepEqual(inc.dim, [100, 20, 10, 8], 'include=: shipFeature con { dim: true }');
 });
 
 test('status di fmt=2 cambia dopo la chiusura della connessione con aisstream (dataVersion++)', async () => {

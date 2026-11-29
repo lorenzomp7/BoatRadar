@@ -161,7 +161,8 @@ function handle(msg) {
   const mmsi = md.MMSI;
   if (!Number.isInteger(mmsi) || mmsi <= 0 || mmsi > 999999999) return;
   dataVersion++;
-  const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width;
+  const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
+    oldDim = v.dimBits;
   const oldStaticTs = v.staticTs;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
   if (clean(md.ShipName)) v.name = clean(md.ShipName);
@@ -216,8 +217,10 @@ function handle(msg) {
     v.staticTs = Date.now();
   }
   if (v.name !== oldName || v.callSign !== oldCall) indexNames(mmsi, v);
-  // revisione 2: dati della riga del delta (nome, tipo, dimensioni) cambiati senza ts né staticTs nuovi, di una nave in mappa
-  if (!moved && v.staticTs === oldStaticTs && positions.has(mmsi) && (v.name !== oldName || v.shipType !== oldType || v.length !== oldLen || v.width !== oldWid))
+  // revisione 2: dati della riga del delta (nome, tipo, dimensioni: length, width e dimBits, l'intero di packDim, per la
+  // sagoma con dim=1) cambiati senza ts né staticTs nuovi, di una nave in mappa
+  if (!moved && v.staticTs === oldStaticTs && positions.has(mmsi) && (v.name !== oldName || v.shipType !== oldType || v.length !== oldLen || v.width !== oldWid ||
+      v.dimBits !== oldDim))
     infoChanged.set(mmsi, Date.now());
   // parte statica del punteggio del campione (sample.js), ricalcolata qui perché i dati statici cambiano solo qui
   const cur = positions.get(mmsi);
