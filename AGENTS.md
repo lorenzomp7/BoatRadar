@@ -240,6 +240,16 @@ Lavora su `main_claude` salvo indicazione diversa.
   `_containsPoint` e `_updatePath`; `hitRadius()` (area toccabile, mai sotto il doppio della base) la usa `pick()`
   attorno al centro del simbolo. Test in `test/dimensioni.test.js`; nel browser il passo 3a bis di
   `tools/smoke-browser.sh` (Genova a zoom 6, 10, 14, screenshot `<dim>-simboli-z<zoom>.png`).
+  Punto 14: `turnRate(rot)` (°/min = segno × (|ROT| / 4,733)²; −128, ±127, non interi → null), `turnSide(rot)` (lato
+  anche con ±127) e `predictorPath(fix, { minutes: 6, stepS: 10, rate })` (passi lungo la lossodromia, con `rate` la
+  rotta cresce di rate/6° a passo e si ferma a 180° di accostata; una tacca al minuto; vuoto se la nave non è in moto o
+  mancano rotta o velocità). Vettore di rotta sempre per la selezionata (con l'arco del ROT e una bandierina di 5 px sul
+  lato dell'accostata, giallo) e, con l'interruttore `#vectors` «Vettori di rotta di tutte le navi (zoom ≥ 12)»
+  (`localStorage['boatradar:vettori']` '1'/'0', spento di default), per tutte da zoom 12 (linee dritte, `#c9d4e0`);
+  parte dalla posizione mostrata (quella dell'animatore) con rotta, velocità e ROT dell'ultimo fix, disegnato sotto il
+  simbolo solo se lungo almeno 8 px, tacche di 3 px per lato; percorso in metri ricalcolato solo quando cambiano rotta,
+  velocità o accostata (`vectorMeters`), punti in px in `_spec.vecPx` (dentro `_updateBounds`). Al cambio
+  dell'interruttore `redraw()` dei marker nella vista.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`

@@ -750,6 +750,36 @@ check() {
       case "$sym" in "✗"*) fail "$name: simboli a zoom $z: ${sym#✗ } (screenshot in $OUT/)" ;; esac
       ok "$name: simboli a zoom $z: $sym"
     done
+    # punto 14: LAGUNA PRIMA (11,2 kn) selezionata a zoom 14 → vettore di rotta lungo almeno 8 px; poi un clic vero sulla
+    # riga di #vectors (almeno 44 px su telefono) accende i vettori di tutte (localStorage '1'), un secondo li spegne
+    js "map.setView([45.4312, 12.3355], 14, { animate: false }), true" >/dev/null
+    "${AB[@]}" wait --fn "markers.has(247123450)" >/dev/null || fail "$name: LAGUNA PRIMA non è in mappa per il vettore di rotta"
+    js "(select(247123450), true)" >/dev/null
+    "${AB[@]}" wait --fn "(markers.get(247123450).marker._spec?.vec || 0) >= 8" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
+           fail "$name: la nave selezionata non ha il vettore di rotta (_spec.vec $(js "markers.get(247123450).marker._spec?.vec"))"; }
+    ok "$name: LAGUNA PRIMA selezionata a zoom 14 → vettore di rotta di $(js "Math.round(markers.get(247123450).marker._spec.vec)") px"
+    "${AB[@]}" screenshot "$OUT/$name-simboli-vettore.png" >/dev/null
+    js "(closePanel(), true)" >/dev/null
+    "${AB[@]}" wait 800 >/dev/null   # su telefono il pannello torna giù e la legenda cambia altezza: si misura dopo
+    open_legend
+    "${AB[@]}" wait 300 >/dev/null
+    local vx vy vh hitv
+    read -r vx vy vh <<<"$(js "$center_of('#legend label:has(#vectors)')" | tr -d '"')"
+    hitv=$(js "document.elementFromPoint($vx, $vy)?.closest('label')?.contains(document.getElementById('vectors')) || false")
+    [ "$hitv" = true ] || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true; fail "$name: sopra la riga di #vectors ($vx $vy) c'è altro"; }
+    if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
+      [ "$vh" -ge 44 ] || fail "$name: la riga «Vettori di rotta» della legenda è alta $vh px, meno di 44"
+    fi
+    click_at "$vx" "$vy"
+    "${AB[@]}" wait --fn "vectorsAll && localStorage.getItem('boatradar:vettori') === '1' && (markers.get(247123450).marker._spec?.vec || 0) >= 8" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
+           fail "$name: il clic sulla riga di #vectors non accende i vettori di tutte: $(js "JSON.stringify({ vectorsAll, saved: localStorage.getItem('boatradar:vettori'), vec: markers.get(247123450)?.marker._spec?.vec, zoom: map.getZoom(), inView: map.getBounds().contains(markers.get(247123450)?.marker.getLatLng()) })")"; }
+    click_at "$vx" "$vy"
+    "${AB[@]}" wait --fn "!vectorsAll && localStorage.getItem('boatradar:vettori') === '0' && !markers.get(247123450).marker._spec?.vec" >/dev/null \
+      || fail "$name: il secondo clic sulla riga di #vectors non spegne i vettori"
+    ok "$name: clic veri sulla riga «Vettori di rotta» (alta $vh px) → vettori di tutte accesi, poi spenti"
+    js "(document.getElementById('legend').open = false, true)" >/dev/null
     # di nuovo su Venezia, come dopo i filtri: il movimento fluido usa LAGUNA PRIMA
     js "map.setView([45.4312, 12.3355], 10, { animate: false }), true" >/dev/null
     "${AB[@]}" wait --fn "markers.has(247123450)" >/dev/null || fail "$name: LAGUNA PRIMA non torna in mappa dopo i simboli"

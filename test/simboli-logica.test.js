@@ -147,3 +147,47 @@ test('punto 16: symbol(p) aggiunge hollow (classe B) e fromCog (direzione dalla 
   assert.equal(AL.symbol({ heading: 511, sog: 5, cog: 30 }).fromCog, true, 'rotta di una nave in moto');
   assert.equal(AL.symbol({ sog: 0, cog: 30 }).fromCog, false, 'nessuna direzione');
 });
+
+// Punto 14: vettore di rotta e indicatore di accostata
+test('punto 14: turnRate (ROT AIS → °/min) e turnSide', () => {
+  for (const r of [-128, 127, -127, 128, -129, 1.5, NaN, null, undefined, '5']) assert.equal(AL.turnRate(r), null, String(r));
+  assert.equal(AL.turnRate(0), 0);
+  // ROT_AIS = 4,733 × √(°/min): 5 → (5 / 4,733)² ≈ 1,116 °/min, segno = lato
+  assert.ok(Math.abs(AL.turnRate(5) - (5 / 4.733) ** 2) < 1e-12);
+  assert.ok(Math.abs(AL.turnRate(-5) + (5 / 4.733) ** 2) < 1e-12);
+  assert.ok(Math.abs(AL.turnRate(126) - 708.7) < 0.1, '126 ≈ 708,7 °/min');
+  assert.equal(AL.turnSide(5), 'right');
+  assert.equal(AL.turnSide(-5), 'left');
+  assert.equal(AL.turnSide(127), 'right', 'oltre 5°/30 s a dritta: lato noto anche senza la velocità');
+  assert.equal(AL.turnSide(-127), 'left');
+  for (const r of [0, -128, 1.5, null]) assert.equal(AL.turnSide(r), null, String(r));
+});
+
+test('punto 14: predictorPath, linea dritta, arco fermo a 180°, tacche al minuto, nave ferma, antimeridiano', () => {
+  const fix = { lat: 44, lon: 9, cog: 90, sog: 10 };
+  const straight = AL.predictorPath(fix);
+  assert.equal(straight.points.length, 37, '6 min a passi di 10 s');
+  assert.deepEqual(straight.ticks, [0, 6, 12, 18, 24, 30, 36], '7 tacche in 6 min');
+  const end = straight.points.at(-1), dist = 10 * AL.KN * 360;
+  assert.ok(Math.abs(end.lat - 44) < 1e-6, 'verso est la latitudine resta');
+  const m = (end.lon - 9) * Math.PI / 180 * AL.R_EARTH * Math.cos(44 * Math.PI / 180);
+  assert.ok(Math.abs(m - dist) < 1, `${m} m invece di ${dist}`);
+  // accostata a dritta di 60 °/min: dopo 3 min ha girato di 180° e si ferma
+  const arc = AL.predictorPath(fix, { rate: 60 });
+  assert.equal(arc.points.length, 19, '18 passi da 10° fino a 180°');
+  assert.deepEqual(arc.ticks, [0, 6, 12, 18]);
+  assert.ok(arc.points.at(-1).lat < 44, 'girando a dritta verso est va a sud');
+  // a sinistra: verso nord
+  assert.ok(AL.predictorPath(fix, { rate: -60 }).points.at(-1).lat > 44);
+  // rate piccola: arco di 6 minuti intero
+  assert.equal(AL.predictorPath(fix, { rate: 2 }).points.length, 37);
+  // nave ferma, rotta o velocità mancanti: vuoto
+  for (const f of [{ ...fix, sog: 0.5 }, { ...fix, sog: 102.3 }, { ...fix, cog: 360 }, { ...fix, cog: null }, { lat: 44, lon: 9 }, null])
+    assert.deepEqual(AL.predictorPath(f), { points: [], ticks: [] }, JSON.stringify(f));
+  // antimeridiano: longitudini normalizzate e finite
+  const am = AL.predictorPath({ lat: -10, lon: 179.99, cog: 90, sog: 30 });
+  assert.ok(am.points.every(p => Number.isFinite(p.lat) && Number.isFinite(p.lon) && p.lon >= -180 && p.lon < 180));
+  assert.ok(am.points.at(-1).lon < 0, 'oltre l\'antimeridiano');
+  // passi diversi
+  assert.equal(AL.predictorPath(fix, { minutes: 1, stepS: 30 }).points.length, 3);
+});

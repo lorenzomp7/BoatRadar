@@ -76,6 +76,37 @@
     if (h == null || !Number.isFinite(h)) return out('dot', r, Math.max(r, z <= 5 ? b : 2 * b));
     return out('arrow', r, Math.max(2 * r, 2 * b));
   }
+  // Punto 14: accostata dal ROT AIS (-127..127, segno = lato): °/min = segno × (|ROT| / 4,733)². -128 (n.d.), valori non
+  // interi o fuori intervallo → null; ±127 (oltre 5° in 30 s senza indicatore di accostata) → null: si sa il lato, non quanto
+  const validRot = r => Number.isInteger(r) && r >= -127 && r <= 127;
+  function turnRate(rot) {
+    if (!validRot(rot) || Math.abs(rot) === 127) return null;
+    return Math.sign(rot) * (Math.abs(rot) / 4.733) ** 2;
+  }
+  // lato dell'accostata ('right' a dritta, 'left' a sinistra) anche con ±127; nessuna accostata o n.d. → null
+  const turnSide = rot => (validRot(rot) && rot !== 0 ? (rot > 0 ? 'right' : 'left') : null);
+  // Vettore di rotta: dove sarà la nave nei prossimi minutes minuti da fix = { lat, lon, cog, sog } (solo se in moto,
+  // oltre 0,5 kn, con rotta e velocità valide), a passi di stepS secondi lungo la lossodromia (rhumbDestination); con
+  // rate (°/min, turnRate) la rotta cresce di rate × stepS / 60 gradi a passo e la curva si ferma dopo 180° di accostata.
+  // → { points: [{lat, lon}] (il primo è fix), ticks: indici dei punti a ogni minuto (0 compreso) }; vuoto altrimenti.
+  function predictorPath(fix, { minutes = 6, stepS = 10, rate = null } = {}) {
+    const empty = { points: [], ticks: [] };
+    if (!fix || !finite(fix.lat) || !finite(fix.lon) || !validCog(fix.cog) || !validSog(fix.sog) || fix.sog <= 0.5) return empty;
+    if (!(minutes > 0) || !(stepS > 0)) return empty;
+    const steps = Math.round(minutes * 60 / stepS), perTick = Math.max(1, Math.round(60 / stepS));
+    const turn = finite(rate) ? rate * stepS / 60 : 0, dist = fix.sog * KN * stepS;
+    let at = { lat: fix.lat, lon: normLon(fix.lon) }, course = fix.cog, turned = 0;
+    const points = [at], ticks = [0];
+    for (let i = 1; i <= steps; i++) {
+      if (turn && Math.abs(turned) >= 180 - 1e-9) break;
+      at = rhumbDestination(at.lat, at.lon, course, dist);
+      points.push(at);
+      if (i % perTick === 0) ticks.push(i);
+      course = ((course + turn) % 360 + 360) % 360;
+      turned += turn;
+    }
+    return { points, ticks };
+  }
 
   // ETA di Digitraffic, un intero: mese << 16 | giorno << 11 | ora << 6 | minuto (UTC, senza anno).
   // Mese 0 o giorno 0 = non disponibile; ora 24 e minuto 60 = non disponibili.
@@ -1099,7 +1130,7 @@
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
-    TYPE_ALIASES, lengthScale, symbolSpec,
+    TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath,
     NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,

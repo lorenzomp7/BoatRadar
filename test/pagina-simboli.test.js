@@ -116,3 +116,37 @@ test('punto 16: la scelta usa hitRadius del simbolo (nave lunga a zoom 12: punta
   click(page, 500, 410);
   assert.equal(page.get('selected'), null);
 });
+
+// Punto 14: vettore di rotta per la selezionata e, con l'interruttore #vectors, per tutte da zoom 12
+test('punto 14: vettore della selezionata a ogni zoom; interruttore #vectors salvato, vettori di tutte da zoom 12', async () => {
+  const page = startPage({ routes: genovaRoutes, project, zoom: 12 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  const spec = mmsi => page.get(`markers.get(${mmsi}).marker.computeSpec()`);
+  assert.equal(page.el('vectors').checked, false, 'spento di default');
+  assert.equal(spec(247555101).vec, 0, 'non selezionata, interruttore spento: niente vettore');
+  page.get('select(247555101)');
+  assert.equal(page.markers().get(247555101).marker.options.selected, true);
+  // 10 kn per 6 min = 1852 m; a zoom 12 e 44,42 N circa 27,3 m/px → circa 68 px
+  const v = spec(247555101);
+  assert.ok(v.vec > 60 && v.vec < 75, `vettore ${v.vec} px`);
+  assert.deepEqual(JSON.parse(JSON.stringify(v.vecTicks)), [0, 6, 12, 18, 24, 30, 36]);
+  assert.ok(v.vecPx.at(-1).x > 60 && Math.abs(v.vecPx.at(-1).y) < 1, 'verso est sullo schermo');
+  page.setZoom(6);
+  assert.equal(spec(247555101).vec, 0, 'a zoom 6 è sotto 8 px: non disegnato');
+  page.setZoom(12);
+  // interruttore acceso: salvato, vettori anche delle altre da zoom 12 (non a 11)
+  page.el('vectors').checked = true;
+  page.fireEl('vectors', 'change');
+  assert.equal(page.local.get('boatradar:vettori'), '1');
+  assert.ok(spec(247555102).vec > 0, 'VELA B a zoom 12');
+  page.setZoom(11);
+  assert.equal(spec(247555102).vec, 0, 'sotto zoom 12 solo la selezionata');
+  page.el('vectors').checked = false;
+  page.fireEl('vectors', 'change');
+  assert.equal(page.local.get('boatradar:vettori'), '0');
+  // ricaricando con '1' l'interruttore parte acceso
+  const again = startPage({ routes: genovaRoutes, project, zoom: 12, local: { 'boatradar:vettori': '1' } });
+  await until(() => again.markers().size === 3, 'tre navi');
+  assert.equal(again.el('vectors').checked, true);
+  assert.ok(again.get('markers.get(247555102).marker.computeSpec().vec') > 0);
+});
