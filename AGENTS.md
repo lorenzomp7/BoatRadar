@@ -6,7 +6,8 @@ nave e li serve alla pagina. La pagina è su GitHub Pages, il server su una VM O
 Cloud Always Free con Docker e Caddy (`deploy/`, workflow in `.github/workflows/`) e, di riserva,
 su Render Free (`render.yaml`, si addormenta dopo 15 minuti senza visite). Ruoli, costi e come
 cambiare backend: `deploy/README.md`, sezione «Due backend».
-Render include solo 5 GB al mese di traffico in uscita (circa 90 ore di una scheda sulla vista mondo):
+Render include solo 5 GB al mese di traffico in uscita (circa 150 ore di una scheda in primo piano sulla vista mondo con
+`fmt=2`, 90 con il GeoJSON delle pagine vecchie; a scheda nascosta nessuna richiesta):
 la VM resta il server principale, Render solo la riserva.
 Lavora su `main_claude` salvo indicazione diversa.
 
@@ -42,6 +43,32 @@ Lavora su `main_claude` salvo indicazione diversa.
 - `position-check.js`: funzioni pure usate da `server.js` per scartare posizioni non valide e
   salti impossibili (accettati se confermati da una seconda posizione); il conteggio degli scarti
   è `rejected` in `/api/status`. Va nella riga `COPY` del `Dockerfile` (lo controlla un test).
+- `delta.js` (lotto C, fase C2, punti 21 e 66): funzioni pure degli aggiornamenti incrementali di `/api/locations`:
+  `inBox`, `outerBox` (riquadro + `frac` per lato, almeno `minDeg`, longitudini riportate in ±180; il server usa `outerFor`
+  = + 2 × `JUMP_DEG` e `logBoxFor` = + `JUMP_DEG`, `JUMP_DEG` 0,01°), `anchorMove` (revisione 1: ogni posizione resta entro
+  `JUMP_DEG` dalla sua ancora, `alat`/`alon` sulla posizione solo se diversa da lei; uscendone l'ancora va in `removedLog`
+  con l'ora del cambio: una nave che salta lontano, anche con due salti di fila o dopo una lunga pausa, finisce in `removed`;
+  riquadro esterno stretto anche nei porti affollati), `deltaSelect` (righe = navi
+  cambiate da `since` compreso, `max(p.ts, staticTs, infoChanged)`, dove `infoChanged` di `server.js` = mmsi → ora di un
+  cambio di nome, tipo o dimensioni (`length`, `width` e `dimBits`, anche solo l'antenna spostata: la sagoma con `dim=1`)
+  senza `ts` né `staticTs` nuovi, potata a `DELTA_MAX_MS` (revisione 2), dentro il
+  riquadro, valide e che passano il filtro; `removed` =
+  cambiate nel riquadro esterno ma fuori dal riquadro o dal filtro, più quelle nel riquadro la cui fine, scadenza o `seen`,
+  cade fra `since` e `now`; mai un MMSI in entrambi; oltre `limit` `sampled` e niente delta, contando solo fino a `limit + 1`)
+  e `RemovedLog` (posizioni tolte dalla pulizia con `t = expiresAt` e ancore lasciate; ogni voce della finestra resta,
+  anche più d'una per nave; `since(t, box)`, `prune`, `size` voci, `ships` navi). `server.js`: con `fmt=2`,
+  `since` intero di questo avvio (`boot === BOOT`), non più vecchio di `DELTA_MAX_MS` (10 min) né oltre 5 s nel futuro →
+  `deltaLocations` fuori dalla cache (`full: false`, `time` = adesso, `since`, `rows`, `removed` con `removedLog.since`,
+  `X-Cache: delta`, gzip asincrono di `json()` come le altre risposte fuori dalla cache); altrimenti, o con un campione,
+  la risposta completa in cache. `delta` in `/api/status` (solo numeri): `served`, `sampled`, `rows`, `removed` (mandati in
+  tutto), `logEntries`, `logShips` (`removedLog`), `changed` (`infoChanged`). Test in `test/delta.test.js` e
+  `test/delta-server.test.js`; pagina: `worldView` (`{ server, query, format, boot, time, sampled, fullAt, store }`),
+  `deltaQuery` e `applyLocations` di `public/ais-logic.js` (since solo con stesso server e stessa vista, fmt=2 senza
+  campione, ultima completa di meno di un'ora; vista fallita o cambio di server → completa; un delta che non si applica
+  alla vista tenuta, `takeView` → null: nessun marker tolto, `worldView` null, completa al giro dopo), test in
+  `test/pagina-delta.test.js`. `tools/carico.js --delta` (`--spostate P`, vista «stretto», «tolte inutili»). Va nella `COPY` del `Dockerfile`, nei `paths` di
+  `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node --check` di `test.yml` e
+  nell'elenco dei file di `test/api-pagina.test.js` (lo controlla un test).
 - `snapshot.js` (punto 22): dati statici delle navi fra un riavvio e l'altro, solo con `SNAPSHOT_FILE` (sulla VM
   `/data/vessels.json.gz`, volume `boatradar-data` di `deploy/compose.yml`; su Render Free nessuna persistenza, parte
   vuoto). `serialize` (navi con `staticTs` di meno di 48 h, dalla più recente, un blocco di 1000 per riga con un
@@ -264,8 +291,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   `loadLocations` (ad animazione spenta solo lì) e dopo `zoomend`; mai durante `sheet.drag` o un trascinamento della
   mappa, a scheda nascosta, con il popup «N navi qui» aperto, durante l'animazione dello zoom o mentre il suo
   spostamento è in corso (`followPanning` fino al `moveend`). Il `moveend` di uno spostamento di «Segui» non fa il giro
-  se la vista chiesta l'ultima volta (`lastAsked`, allargata del 20 %) copre ancora la mappa (antimeridiano: sempre il
-  giro; `followStats.skipped`). Si spegne con l'avviso trascinando la mappa (a `dragend`, oltre 10 px e senza uno
+  se la vista chiesta l'ultima volta (`lastAsked`, allargata del 20 %) copre ancora la mappa (`viewCovered`,
+  `followStats.skipped`); con l'antimeridiano decide `needsNewView` come per ogni altro spostamento (un giro prima o dopo:
+  `viewStats.skipped`), quindi il giro solo se la mappa esce davvero dal riquadro chiesto. Si spegne con l'avviso trascinando la mappa (a `dragend`, oltre 10 px e senza uno
   `zoomstart` nel frattempo: un pizzico a due dita no), con le frecce con il focus su `#map` (non sui pulsanti dentro) o
   cambiando la vista nell'indirizzo; senza avviso scegliendo un'altra nave, chiudendo la scheda, aprendo i registri; lo
   zoom lo lascia acceso. Nel link come `segui=1`. Test in `test/link-logica.test.js` e `test/pagina-segui.test.js`
@@ -326,8 +354,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   poligono) e `dashed` se la direzione viene dalla rotta (riempimento più leggero e bordo tratteggiato nel colore del
   tipo); niente sagoma senza direzione o senza dimensioni. `hullCenter` non c'è più: `keepVisible` e «Segui» usano
   `shipTarget(mmsi)` (con la sagoma il centro dello scafo e `reach` = `hit`: margine di `keepVisible` allargato e area di
-  «Segui» ristretta di `reach`, così la prua non finisce sotto la scheda; test in `test/pagina-segui.test.js`). Le dimensioni arrivano oggi solo per la nave selezionata
-  (`include=`) e per il Baltico (`dim=1` della vista è del lotto C). Smoke: LAGUNA PRIMA selezionata con la sagoma a
+  «Segui» ristretta di `reach`, così la prua non finisce sotto la scheda; test in `test/pagina-segui.test.js`). Le dimensioni arrivano per la nave selezionata
+  (`include=`), per il Baltico e, da `DIM_ZOOM` (13), per tutte le navi della vista (`dim=1` del lotto C, in `fmt=2`; test
+  «unione A e C» in `test/pagina-simboli.test.js`). Smoke: LAGUNA PRIMA selezionata con la sagoma a
   zoom 14 e 15 con l'animazione accesa (screenshot `<dim>-simboli-z14-sagoma.png`, `-z15.png`: nessuna scia).
   `tools/misura-pagina.sh` misura anche «Rotterdam z15» (sagome, con le dimensioni di `carico.js` nei dati statici della
   pagina) e, con `MISURA_VETTORI=1`, «Rotterdam z13 vettori»; prima degli scenari `MISURA_RIDISEGNI` (40) ridisegni
@@ -335,6 +364,33 @@ Lavora su `main_claude` salvo indicazione diversa.
   pagina di un'altra cartella, es. un worktree della versione di prima); a fine misura dice se serve il punto 55 (atlante
   dei simboli; per ora no, `docs/prestazioni.md`).
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
+- Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
+  in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
+  `/api/locations` (`encodeLocations`: `{fmt, full, time, boot, filter, total, sampled, cols: LOC_COLS, rows, status}`, una
+  riga per nave nell'ordine di `LOC_COLS`, lon/lat a 5 decimali, `ago` = `time − timestampExternal` in ms, null finali
+  tolti; `time` = ora della voce in cache, `boot` = `BOOT` del processo, `status` = `statusBody()`: `hasKey`, `connected`,
+  `error`, `vessels`, `compression`, `limits`, mai `serverTime`); `dim=1` passa `{ dim }` a `shipFeature` (lotto A); nella
+  chiave della cache `&fmt=2` e `&dim=1` in coda solo se presenti (chiavi di prima invariate); `X-Server-Time` all'invio su
+  ogni risposta di `/api/locations` (anche `include=`), `Access-Control-Expose-Headers: X-Cache, X-Server-Time`;
+  `dataVersion++` anche agli eventi della connessione con aisstream (stato in cache al più 3 s vecchio). Il GeoJSON resta
+  il formato senza `fmt`. Pagina: la vista con `fmt=2` (`viewQuery`; `decodeLocations` accetta anche il GeoJSON di un server
+  vecchio, `fetchView`/`takeView`), orologio da `X-Server-Time` (`timedGet`, le uniche due letture di `Date.now`),
+  `/status` solo finché il server non manda lo stato con la vista (`inlineStatus`: primo giro, server vecchio, nessuna
+  vista per i filtri); `lastAsked` resta finché `needsNewView` è false (anche i giri periodici chiedono lo stesso
+  riquadro: chiave della cache stabile): uno spostamento dentro il riquadro chiesto (allargato del 20 %, anche un giro
+  prima o dopo dell'antimeridiano) non fa giri (`viewStats.skipped`), sì uscendone, avvicinandosi su una risposta con
+  campione o di due livelli, e cambiando `dim=1` (da `DIM_ZOOM` 13); «Segui» conta ancora i suoi in `followStats.skipped`
+  (`follow_requests_check` dello smoke). Una vista alla volta: `periodicTick` salta se un giro è in corso
+  (`roundBusy`, `viewStats.busy`), un giro nuovo annulla la vista di quello superato (`abortView`, `viewStats.aborted`; mai
+  la vista lunga a Render in avvio né la prova della VM; un giro superato prima di partire non la chiede) e una vista
+  annullata non entra in `backends.ok`/`fail`. Scheda nascosta: nessuna richiesta su nessun server (dopo
+  `recheckPrimary`), `visibilitychange` → un giro subito. Filtro non applicato dal server (`filter` della risposta diverso
+  da quello mandato, es. chiavi nuove su un server vecchio): `filterRejected` (`{ server, boot, key, send }`), a quel server
+  si manda solo la parte accettata (`acceptedFilterKey` di `public/ais-logic.js`, campo per campo con `parseFilter`), il
+  resto vale solo nella pagina; una risposta con un altro `boot` (server aggiornato o ripartito) lo azzera. Delta della fase C2: `delta.js` qui sopra. `tools/carico.js --formato 2`, `--delta` e `--dim` (viste e delta con `dim=1`); misure e soglie in
+  `docs/prestazioni.md`, «Aggiornamenti incrementali». Smoke: sezione «traffico» di `tools/smoke-browser.sh` (fmt=2,
+  `/api/status` una volta, 30 px senza richieste, due cambi di vista = una, secondo `tick()` con `since=`, `transferSize`);
+  negli script degli orologi spostati anche `X-Server-Time` è spostato.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`
   (`{url, name, sleeps}`, prima la VM poi Render) e il primo in `window.BOATRADAR_API`. Servito vuoto da

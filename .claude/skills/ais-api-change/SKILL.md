@@ -61,6 +61,21 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   posizione: `classA` del fix); `dim` [A, B, C, D] solo in `include=` (e, dal lotto C, con `dim=1`), sempre in
   `/api/vessel`. `setDimensions` accetta solo interi nei campi AIS (A, B 0-511; C, D 0-63; A + B > 0), altrimenti tiene il
   valore di prima. Test in `test/dimensioni.test.js`.
+- Formato compatto (lotto C, punto 21): con `fmt=2` la risposta è `encodeLocations(fc, …)` di `public/ais-logic.js`
+  (righe nell'ordine di `LOC_COLS`, prese dalle properties di `shipFeature`: un campo nuovo di `/api/locations` va anche in
+  coda a `LOC_COLS`, mai in mezzo, e nei test di `test/formato-logica.test.js`); la pagina la legge con `decodeLocations`,
+  che restituisce le stesse properties del GeoJSON. Senza `fmt` il GeoJSON resta com'era (pagine già pubblicate). Ogni
+  risposta di `/api/locations` ha `X-Server-Time` (ora all'invio); in `fmt=2` lo stato del server (`statusBody()`), mai
+  `serverTime` nel corpo (può venire dalla cache). `dim=1` = dimensioni A-D (lotto A), in coda alla chiave della cache.
+- Aggiornamenti incrementali (fase C2, `delta.js`): `fmt=2&since=<time>&boot=<boot>` → solo le navi cambiate da `since`
+  (`rows`) e gli MMSI da togliere (`removed`), fuori dalla cache. «Cambiata» = posizione o dati statici (`staticTs`) dopo
+  `since`, o un cambio registrato in `infoChanged` (nome, tipo, dimensioni `length`/`width`/`dimBits` cambiati senza `ts`
+  né `staticTs` nuovi): un campo nuovo della riga che può cambiare così va aggiunto al confronto di `handle()` che scrive
+  `infoChanged`. Una nave tolta
+  dalla memoria fuori dalla pulizia periodica va scritta anche in `removedLog`; una posizione accettata passa sempre da
+  `anchorMove` (ancora `alat`/`alon`, revisione 1), altrimenti una nave che salta lontano resta fantasma nella pagina. `since`, `boot` non
+  entrano nella chiave della cache; un `since` non valido, di un altro avvio o più vecchio di `DELTA_MAX_MS` = risposta
+  completa, mai un errore.
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono
   (`undefined`), non si mandano come `null`: la pagina li legge con `== null`.
 - Le risposte JSON passano per la compressione gzip esistente.

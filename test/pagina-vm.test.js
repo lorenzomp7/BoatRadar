@@ -196,11 +196,14 @@ test('pagina: include= solo con una nave selezionata e la scheda aperta; la nave
   } });
   await page.firstTickDone();
   assert.equal(page.requests.some(r => r.url.includes('include')), false, 'senza nave selezionata niente include');
-  assert.ok(page.requests.some(r => r.url === '/api/locations?bbox=10.000,43.000,12.000,45.000'), 'vista senza include');
+  assert.ok(page.requests.some(r => r.url === '/api/locations?bbox=10.000,43.000,12.000,45.000&fmt=2'), 'vista senza include');
   assert.deepEqual([...page.markers().keys()], [A]);
 
   // nave scelta dalla ricerca, lontana dalla vista: scheda aperta, include al giro dopo
   page.ctx.select(B);
+  // il giro che select programma dopo 300 ms (nave senza marker) lo fa il test qui sotto: senza, poteva cadere in mezzo ai
+  // giri del test e superarne uno (test instabile sotto carico, già prima del lotto C)
+  page.get('clearTimeout(moveTimer)');
   assert.equal(page.el('panel').style.display, 'block');
   let n = page.requests.length;
   await page.tick();

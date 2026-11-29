@@ -187,3 +187,35 @@ test('hazard: passesFilter fa passare solo i tipi con categoria di carico (x1-x4
   assert.equal(AL.passesFilter(p, undefined, f, 0), false, 'senza dati statici');
   assert.equal(AL.passesFilter(p, { shipType: 71 }, AL.parseFilter({ hazard: '1', types: 'tanker' }), 0), false, 'e con types');
 });
+
+test('acceptedFilterKey (revisione 6): parte del filtro mandato che il server ha applicato, campo per campo', () => {
+  const k = AL.acceptedFilterKey;
+  assert.equal(k('types=tanker&hazard=1', 'types=tanker'), 'types=tanker', 'server senza hazard');
+  assert.equal(k('types=cargo,tanker&minSog=5&moving=1', 'minSog=5&moving=1'), 'minSog=5&moving=1');
+  assert.equal(k('types=cargo,tanker', 'types=cargo'), '', 'un tipo perso: tutto il campo resta solo nella pagina');
+  assert.equal(k('minSog=5', 'minSog=6'), '', 'valore diverso');
+  assert.equal(k('types=tanker', ''), '', 'nessun filtro applicato');
+  assert.equal(k('types=tanker', 'types=tanker&seen=15'), 'types=tanker', 'mai campi non mandati');
+  assert.equal(k('', 'types=tanker'), '');
+  assert.equal(k('seen=15&hazard=1', 'hazard=1&seen=15'), 'seen=15&hazard=1', 'ordine diverso, forma canonica');
+  assert.equal(k(null, undefined), '');
+});
+
+// Unione dei lotti A e C: i tipi del punto 18 (nove categorie, service alias, legacyTypes) e il filtro rifiutato in parte
+test('unione A e C: acceptedFilterKey con le nove categorie, un server vecchio (sette) e uno nuovo', () => {
+  const k = AL.acceptedFilterKey, keys = AL.TYPES.map(t => t.key);
+  // server nuovo: ogni sottoinsieme delle chiavi nuove torna uguale (nessun falso rifiuto), anche other senza highspeed
+  for (let mask = 1; mask < (1 << keys.length) - 1; mask++) {
+    const sent = AL.filterKey(AL.parseFilter({ types: keys.filter((_, i) => mask & (1 << i)).join(',') }));
+    const got = AL.filterKey(AL.parseFilter(Object.fromEntries(new URLSearchParams(sent))));
+    assert.equal(got, sent, `server nuovo: ${sent}`);
+    assert.equal(k(sent, got), sent);
+  }
+  // server vecchio (sette categorie): scarta tug, authority e highspeed → il campo types resta solo nella pagina
+  assert.equal(k('types=cargo,tug&minSog=5', 'types=cargo&minSog=5'), 'minSog=5');
+  assert.equal(k('types=tug,authority', ''), '', 'nessuna chiave nota: il server vecchio non filtra');
+  assert.equal(k('types=cargo,other', 'types=cargo,other'), 'types=cargo,other', 'other del server vecchio comprende anche highspeed: le toglie la pagina');
+  // la pagina non manda mai service (filterKey scrive le chiavi nuove)
+  assert.equal(AL.filterKey(AL.parseFilter({ types: 'service' })), 'types=tug,authority');
+  assert.equal(AL.filterKey(AL.parseFilter({ types: 'service,other' })), 'types=highspeed,tug,authority,other');
+});

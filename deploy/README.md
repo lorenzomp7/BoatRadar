@@ -59,6 +59,7 @@ negativo) vale come il default. Lo stato della cache è in `locationsCache` di `
 | `LOCATIONS_CACHE_BYTES` | `33554432` (32 MB) | byte al massimo (JSON più gzip); oltre esce la voce più vecchia |
 | `LOCATIONS_CACHE_FILTERED` | `20` | quante delle `LOCATIONS_CACHE_SIZE` voci possono avere un filtro (`types`, `status`, `minSog`, `maxSog`, `seen`, `moving`; mai più di `LOCATIONS_CACHE_SIZE`, decimali arrotondati per difetto); `0` = le richieste filtrate non entrano in cache. Una voce filtrata oltre questa quota, o oltre i tetti di voci e byte, espelle la filtrata più vecchia: il traffico filtrato non espelle mai le viste senza filtro. Una voce senza filtro oltre i tetti espelle invece la più vecchia in assoluto |
 | `LOCATIONS_CACHE_CLEANUP_MS` | `60000` | ogni quanti ms si tolgono le voci che non si possono più riusare |
+| `DELTA_MAX_MS` | `600000` (10 min) | età massima di un `since=` di `/api/locations?fmt=2` (aggiornamenti incrementali, lotto C): più vecchio, la risposta completa; per lo stesso tempo si ricordano le posizioni tolte dalla pulizia e le ancore lasciate dalle navi che si spostano (`removed` dei delta; voci in `delta.logEntries` di `/api/status`). `0` vale come il default |
 | `SNAPSHOT_FILE` | nessuno (in `compose.yml`: `/data/vessels.json.gz`) | file dei dati statici delle navi conservati fra un riavvio e l'altro (punto 22, sezione «Dati statici dopo un riavvio»); senza, il server parte vuoto |
 | `SNAPSHOT_INTERVAL_MS` | `600000` (10 min) | ogni quanti ms si salvano i dati statici (solo con `SNAPSHOT_FILE`) |
 | `SNAPSHOT_EXIT_MS` | `8000` | a SIGTERM/SIGINT, tempo massimo dell'ultimo salvataggio prima di uscire comunque (sotto il `stop_grace_period` di 20 s di `compose.yml`) |
@@ -227,19 +228,22 @@ ricaduta) invece di farla rimbalzare ogni 5 min. La prova pesa sulla VM, non su 
 quota di 5 GB al mese (sotto) non serve chiudere e riaprire le schede dopo un guasto; per tornare subito
 alla VM basta ricaricare la scheda (prova immediata).
 
-### Compatibilità fra pagina e server (tipi di nave, lotto A)
+### Compatibilità fra pagina e server (tipi di nave del lotto A, formato del lotto C)
 
 La pagina su Pages si aggiorna appena il commit è pubblicato; la VM e Render solo con il loro deploy, e una scheda
-aperta tiene la pagina vecchia finché non si ricarica. Per un po' possono quindi parlarsi versioni diverse. Il filtro dei
-tipi vale sempre anche nella pagina (`passesFilter` su ogni risposta), quindi la mappa non mostra mai navi che il filtro
-esclude; il rischio è solo che il server ne tolga qualcuna che il filtro vorrebbe. Casi, finché pagina e server non sono
-tutti alla stessa versione:
+aperta tiene la pagina vecchia finché non si ricarica. Per un po' possono quindi parlarsi versioni diverse. Il filtro
+vale sempre anche nella pagina (`passesFilter` su ogni risposta), quindi la mappa non mostra mai navi che il filtro
+esclude; il rischio è solo che il server ne tolga qualcuna che il filtro vorrebbe. Ogni risposta della vista dice in
+`filter` il filtro che il server ha applicato: se è diverso da quello mandato (chiavi che il server non conosce), dal
+giro dopo la pagina nuova manda a quel server solo i campi applicati uguali (`acceptedFilterKey`, campo per campo) e il
+resto lo applica da sola; un server ripartito o aggiornato (`boot` diverso) riceve di nuovo il filtro intero. «Vecchio»
+qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = con entrambi.
 
 | Pagina | Server | Cosa succede |
 |---|---|---|
-| nuova (nove categorie) | vecchio (sette) | il server vecchio non conosce `highspeed`, `tug` e `authority` e li scarta: con `types=cargo,tug` restituisce solo i cargo, e rimorchi, piloti e servizi mancano finché il server non è aggiornato. Se nessuna chiave è nota (`types=tug,authority`) il server non filtra e la pagina filtra da sola. `types=…,other` senza `highspeed` al server vecchio porta anche le unità veloci (per lui sono «altro»): la pagina le toglie. |
-| vecchia (sette categorie) | nuovo | la pagina vecchia manda `service`: il server nuovo lo legge come `tug` + `authority` e, con `service` nella richiesta, `other` comprende anche le unità veloci come prima (`legacyTypes`). Senza `service` (es. `types=cargo,other`) il server nuovo non sa che la pagina è vecchia e le unità veloci (20-29, 40-49) mancano. |
-| nuova | nuovo | nessun problema. Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
+| nuova (nove categorie, `fmt=2`) | vecchio | **Formato:** il server ignora `fmt`, `dim`, `since` e `boot` e risponde ogni volta con il GeoJSON completo (`decodeLocations` lo legge); niente `X-Server-Time` né stato nella risposta, quindi `/api/status` a ogni giro come prima; niente `length`, `cls` né `dim` nella vista: simboli a grandezza fissa e sagoma solo per la nave selezionata se `include=` porta le dimensioni (dal server vecchio no). **Tipi:** il server non conosce `highspeed`, `tug` e `authority` e li scarta: con `types=cargo,tug` risponde con `filter: types=cargo`, quindi solo al primo giro mancano rimorchi, piloti e servizi; dal giro dopo la pagina non gli manda più `types` (`acceptedFilterKey`) e filtra da sola (a zoom mondo la vista diventa un campione di tutti i tipi: «M di N nei dintorni»). Se nessuna chiave è nota (`types=tug,authority`) il server non filtra e la pagina filtra da sola. `types=…,other` senza `highspeed` torna uguale (per lui `other` comprende anche le unità veloci): lo accetta e la pagina toglie le unità veloci. |
+| vecchia (sette categorie, GeoJSON) | nuovo | **Formato:** senza `fmt` il server risponde con il GeoJSON di prima, in più `length` e `cls` (la pagina vecchia li ignora). **Tipi:** la pagina vecchia manda `service`: il server nuovo lo legge come `tug` + `authority` e, con `service` nella richiesta, `other` comprende anche le unità veloci come prima (`legacyTypes`). Senza `service` (es. `types=cargo,other`) il server nuovo non sa che la pagina è vecchia e le unità veloci (20-29, 40-49) mancano: la pagina vecchia non ha `acceptedFilterKey` (e `filter` torna uguale a quello mandato), quindi mancano finché non si ricarica. |
+| nuova | nuovo | nessun problema: `filter` torna sempre uguale a quello mandato (la pagina scrive solo chiavi nuove, mai `service`; test in `test/filtri-logica.test.js`). Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
 
 Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisce anche la pagina vecchia, tranne il caso
 `types=…,other` senza `service`), poi Pages. Il periodo misto dura al più fino al deploy dei due backend più il tempo in
@@ -272,6 +276,20 @@ quando si sposta la mappa, quindi il consumo reale è un po' più alto; la quota
 gli altri servizi del workspace. La VM Oracle include invece 10 TB al mese. Per questo **la VM resta
 il server principale e Render la riserva**: Render va usato per brevi periodi, quando la VM non
 risponde, e senza metodo di pagamento il superamento lo spegne fino al mese successivo.
+
+**Dopo il lotto C (punti 21, 66, 56; misura del 29/11/2026, `tools/carico.js --formato 2`, `docs/prestazioni.md`,
+«Aggiornamenti incrementali").** La pagina chiede la vista nel formato compatto `fmt=2`: vista mondo **136,6 KB gzip**
+invece di 254,8 (32,8 MB all'ora per scheda in primo piano), vista porto 30,6 KB invece di 57,8 (7,3 MB all'ora); lo
+stato del server arriva con la vista (niente `/api/status` dopo il primo giro), gli spostamenti dentro la vista chiesta
+non fanno richieste e **una scheda nascosta non chiede nulla a nessun server**. Con Render come unico server la quota di
+5 GB vale quindi **circa 150 ore di una scheda in primo piano sulla vista mondo** (la vista mondo è sempre un campione di
+6000 navi: resta completa a ogni giro); le pagine vecchie (GeoJSON) restano a circa 90 ore. Le viste senza campione (porto,
+regione) dopo il primo giro ricevono solo i cambi (`since=`, fase C2): con il 5 % delle navi cambiate fra due giri il
+delta del porto pesa 2,1 KB invece di 30,3 (6,9 %), quello di una regione come l'Europa (5203 navi) 6,0 KB invece di 108,3.
+Con dati veri la quota delle navi cambiate in 15 s è più alta (una nave in moto trasmette ogni 2-10 s, una ferma ogni
+3 min): nel caso peggiore, tutte cambiate, il delta pesa come la completa (più una risposta completa all'ora; in una
+vista stretta di un porto affollato fino al 114 % per le navi del riquadro esterno, `docs/prestazioni.md`). La vista
+porto vale quindi da circa 680 ore (tutte cambiate) a molte migliaia (porto fermo).
 
 ### Creare il servizio su Render (una volta sola)
 

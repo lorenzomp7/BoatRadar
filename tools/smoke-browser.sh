@@ -62,6 +62,11 @@
 #   6. (solo con il server locale, punto 86) sul secondo server, prima di 5 min nessuna prova del primo; con il primo
 #      tornato e l'orologio della pagina (e serverTime) 5 min avanti, una prova del primo con la stessa vista e, dal giro
 #      dopo, ritorno al primo: niente «server di riserva» e sessionStorage aggiornato, a desktop e telefono.
+#   7. (solo con il server locale, lotto C, punti 21, 66, 56) traffico: la vista si chiede con fmt=2 e /api/status solo al
+#      primo giro (lo stato arriva con la vista); uno spostamento di 30 px da script non fa nessuna richiesta
+#      /locations?bbox in 1 s; due cambi di vista ravvicinati (zoom −1 e −2) ne fanno una; il secondo di due tick() chiede un
+#      aggiornamento incrementale (since=, boot=); peso trasferito (transferSize) della vista completa e del delta
+#      stampato, a desktop e telefono. Negli script degli orologi spostati (4 e 6) anche X-Server-Time di /api/locations è spostato.
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -1130,6 +1135,12 @@ if [ -z "${SMOKE_URL:-}" ]; then
   window.fetch = function (input, init) {
     var url = String(input && input.url || input);
     return realFetch(input, init).then(function (res) {
+      // lotto C: anche l'ora del server nell'intestazione di /api/locations (orologio della pagina senza /api/status)
+      if (/\/api\/locations/.test(url) && res.headers.get('X-Server-Time')) {
+        var h = new Headers(res.headers);
+        h.set('X-Server-Time', String(Number(h.get('X-Server-Time')) + OFF));
+        return new Response(res.body, { status: res.status, headers: h });
+      }
       if (!/\/api\/status/.test(url)) return res;
       return res.clone().json().then(function (j) {
         if (typeof j.serverTime === 'number') j.serverTime += OFF;
@@ -1270,6 +1281,11 @@ if [ -z "${SMOKE_URL:-}" ]; then
     window.__smokeFetched.push(url);
     if (window.__smokePrimaryUp && url.indexOf('$DEAD_API') === 0) input = '$GOOD_API' + url.slice('$DEAD_API'.length);
     return realFetch(input, init).then(function (res) {
+      if (/\/api\/locations/.test(url) && res.headers.get('X-Server-Time')) {   // lotto C: idem per X-Server-Time
+        var h = new Headers(res.headers);
+        h.set('X-Server-Time', String(Number(h.get('X-Server-Time')) + window.__smokeShift));
+        return new Response(res.body, { status: res.status, headers: h });
+      }
       if (!/\/api\/status/.test(url) || !res.ok) return res;
       return res.clone().json().then(function (j) {
         if (typeof j.serverTime === 'number') j.serverTime += window.__smokeShift;
@@ -1309,6 +1325,63 @@ JS
     "${AB[@]}" screenshot "$OUT/ritorno-$1.png" >/dev/null
     problems=$(page_problems)
     [ -z "$problems" ] || fail "ritorno $1: $problems"
+  done
+
+  # --- traffico (lotto C, punti 21, 66, 56) ----------------------------------
+  # Le richieste si contano con un init script (window.__smokeFetched, con l'ora di partenza). Il giro periodico (15 s)
+  # può cadere in una finestra di misura: allora la misura si ripete, al più 3 volte.
+  cat > "$TMP/traffico.js" <<'JS'
+(function () {
+  if (window.top !== window) return;
+  window.__smokeFetched = [];
+  var f = window.fetch;
+  window.fetch = function (i) { window.__smokeFetched.push({ url: String(i && i.url || i), t: performance.now() }); return f.apply(this, arguments); };
+})();
+JS
+  bbox_since='(t0) => window.__smokeFetched.filter(r => r.t >= t0 && r.url.includes("/locations?bbox")).length'
+  for size in "desktop 1280 800" "telefono 390 844"; do
+    set -- $size
+    AB=(agent-browser --session "$SESSION-traffico-$1" --init-script "$TMP/traffico.js")
+    block_unpkg
+    "${AB[@]}" set viewport "$2" "$3" >/dev/null
+    "${AB[@]}" open "$URL" >/dev/null || fail "traffico $1: la pagina non si apre"
+    "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.size > 0 && /in mappa/.test(document.getElementById('status').textContent)" >/dev/null \
+      || fail "traffico $1: nessuna nave · stato: $(js "document.getElementById('status')?.textContent")"
+    first=$(js "window.__smokeFetched.find(r => r.url.includes('/locations?bbox')).url" | tr -d '"')
+    case "$first" in *"&fmt=2"*) ;; *) fail "traffico $1: la vista non chiede fmt=2: $first" ;; esac
+    js "tick().then(() => tick()).then(() => true)" >/dev/null
+    st=$(js "window.__smokeFetched.filter(r => /\/api\/status$/.test(r.url)).length")
+    [ "$st" = 1 ] || fail "traffico $1: $st richieste /api/status in tre giri (attesa 1: lo stato arriva con la vista)"
+    ok "traffico $1: vista con fmt=2, /api/status solo al primo giro ($(js "viewStats.statusSkipped") risparmiati)"
+    for try in 1 2 3; do
+      got=$(js "(async () => { await new Promise(r => setTimeout(r, 400)); const t0 = performance.now();
+        map.panBy([30, 0], { animate: false }); await new Promise(r => setTimeout(r, 1000)); return ($bbox_since)(t0); })()")
+      [ "$got" = 0 ] && break
+      echo "· traffico $1: spostamento di 30 px: misura $try: $got richieste (forse un giro periodico), ripeto"
+    done
+    [ "$got" = 0 ] || fail "traffico $1: uno spostamento di 30 px ha fatto $got richieste /locations?bbox (attese 0)"
+    ok "traffico $1: spostamento di 30 px dentro la vista chiesta, nessuna richiesta ($(js "viewStats.skipped") spostamenti senza giro)"
+    for try in 1 2 3; do
+      got=$(js "(async () => { const z = map.getZoom(), t0 = performance.now();
+        map.setZoom(z - 1, { animate: false }); await new Promise(r => setTimeout(r, 50)); map.setZoom(z - 2, { animate: false });
+        await new Promise(r => setTimeout(r, 1500)); const n = ($bbox_since)(t0); map.setZoom(z, { animate: false });
+        await new Promise(r => setTimeout(r, 1200)); return n; })()")
+      [ "$got" = 1 ] && break
+      echo "· traffico $1: due cambi di vista: misura $try: $got richieste, ripeto"
+    done
+    [ "$got" = 1 ] || fail "traffico $1: due cambi di vista ravvicinati hanno fatto $got richieste /locations?bbox (attesa 1)"
+    ok "traffico $1: due cambi di vista ravvicinati, una sola richiesta"
+    # due giri di fila: il secondo è un aggiornamento incrementale (since= = time della risposta di prima, boot=)
+    js "tick().then(() => tick()).then(() => true)" >/dev/null
+    last=$(js "window.__smokeFetched.filter(r => r.url.includes('/locations?bbox')).at(-1).url" | tr -d '"')
+    case "$last" in *"since="*"boot="*) ;; *) fail "traffico $1: il secondo giro non chiede un aggiornamento incrementale: $last" ;; esac
+    sizes=$(js "(() => { const e = performance.getEntriesByType('resource').filter(x => x.name.includes('/locations?bbox'));
+      const full = e.filter(x => !x.name.includes('since=')).at(-1), delta = e.filter(x => x.name.includes('since=')).at(-1);
+      const kb = x => x ? (x.transferSize / 1024).toFixed(1) + ' KB (corpo ' + (x.encodedBodySize / 1024).toFixed(1) + ' KB)' : 'n.d.';
+      return 'completa ' + kb(full) + ', delta ' + kb(delta) + ', navi in mappa ' + markers.size; })()" | tr -d '"')
+    ok "traffico $1: secondo giro incrementale (since=, boot=) · peso trasferito: $sizes"
+    problems=$(page_problems)
+    [ -z "$problems" ] || fail "traffico $1: $problems"
   done
 fi
 echo "Verifica nel browser riuscita · screenshot in $OUT/"

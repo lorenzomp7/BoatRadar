@@ -614,6 +614,18 @@
     return true;
   }
 
+  // Revisione 6 (lotto C): parte del filtro mandato (sent, forma di filterKey) che il server ha applicato (got, filter della
+  // risposta), confrontata campo per campo con parseFilter: restano solo i campi mandati con lo stesso valore. '' = niente.
+  // Un campo applicato a metà (es. un tipo sconosciuto tolto da types) non resta: lo applica solo la pagina.
+  function acceptedFilterKey(sent, got) {
+    const parse = key => parseFilter(Object.fromEntries(new URLSearchParams(typeof key === 'string' ? key : '')));
+    const a = parse(sent), b = parse(got);
+    if (!a || !b) return '';
+    const part = {};
+    for (const k of Object.keys(a)) part[k] = a[k] != null && JSON.stringify(a[k]) === JSON.stringify(b[k]) ? a[k] : null;
+    return filterKey(part);
+  }
+
   // Quanti criteri sono attivi (per «· 2 attivi»): tipi, stato, velocità (da e a contano una volta), ricezione, movimento,
   // carico pericoloso
   const filterCount = f => !f ? 0 : [f.types, f.status, f.minSog ?? f.maxSog, f.seen, f.moving, f.hazard].filter(x => x != null).length;
@@ -964,6 +976,110 @@
     if (viewNetwork !== true) return false;
     if (onLine === false) return true;
     return balticNetwork === true && balticOkAt != null && Number.isFinite(t) && t - balticOkAt <= graceMs;
+  }
+
+  // Lotto C (punti 21, 66, 56): formato compatto di /api/locations (fmt=2) e richieste della vista.
+  // Test in test/formato-logica.test.js (server: test/formato.test.js, pagina: test/pagina-traffico.test.js).
+  // Una riga per nave, colonne LOC_COLS prese dalle properties di shipFeature di server.js: lon e lat a 5 decimali (~1 m),
+  // ago = millisecondi fra time (ora del server della risposta) e timestampExternal, così la riga non dipende dall'orologio
+  // del telefono; null per i campi mancanti, quelli in coda tolti. Il GeoJSON resta il formato di base (pagine vecchie).
+  const LOC_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'heading', 'rot', 'navStat', 'ago', 'name', 'shipType',
+    'length', 'cls', 'dim']);
+  const DIM_ZOOM = 13;   // da questo zoom la pagina chiede anche le dimensioni A-D (dim=1, lotto A: sagome)
+  const round5 = x => Math.round(x * 1e5) / 1e5 + 0;
+  const validMmsi = n => Number.isInteger(n) && n > 0 && n <= 999999999;
+
+  // Corpo fmt=2 dalla FeatureCollection fc ({ filter, total, features }) di /api/locations. time: ora del server della
+  // risposta (ms); boot: identità del processo del server (un since di un altro avvio non vale); status: stato del server
+  // (hasKey, connected, error, vessels, compression, limits; mai serverTime, che viaggia nell'intestazione X-Server-Time);
+  // full false = delta (punto 66) con removed (MMSI tolti, mai uno delle righe) e since (l'ora chiesta).
+  function encodeLocations(fc, { time, boot = null, status, full = true, removed, since } = {}) {
+    const features = Array.isArray(fc?.features) ? fc.features : [];
+    const rows = [], ids = new Set();
+    for (const f of features) {
+      const p = f?.properties || {}, mmsi = Number(p.mmsi ?? f?.mmsi), c = f?.geometry?.coordinates || [];
+      if (!validMmsi(mmsi) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
+      const ts = toMs(p.timestampExternal);
+      const row = LOC_COLS.map(k => k === 'mmsi' ? mmsi : k === 'lon' ? round5(c[0]) : k === 'lat' ? round5(c[1])
+        : k === 'ago' ? (Number.isFinite(ts) ? time - ts : null) : p[k] ?? null);
+      while (row.length && row[row.length - 1] === null) row.pop();
+      rows.push(row);
+      ids.add(mmsi);
+    }
+    const total = Number.isFinite(fc?.total) ? fc.total : rows.length;
+    const body = { fmt: 2, full: full !== false, time, boot, filter: typeof fc?.filter === 'string' ? fc.filter : '', total,
+      sampled: full !== false && total > rows.length, cols: LOC_COLS, rows };
+    if (removed) body.removed = [...new Set(removed)].filter(m => !ids.has(m));
+    if (since != null) body.since = since;
+    if (status) body.status = status;
+    return body;
+  }
+
+  // Risposta di /api/locations in una forma sola, GeoJSON (format 1, sempre completo) o fmt=2 (format 2, completa o delta):
+  // { format, full, time, boot, filter, total, sampled, features, removed, status }. features come il GeoJSON del server
+  // (properties senza i campi null), così tutto quello che viene dopo mergeFeatures non cambia. filter null = non detto
+  // dal server (prima del punto 9). Righe o MMSI non validi scartati; corpo non valido = null. Mai eccezioni.
+  function decodeLocations(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+    const filterOf = b => (typeof b.filter === 'string' ? b.filter : null);
+    if (body.fmt == null && Array.isArray(body.features)) {
+      const total = Number.isFinite(body.total) ? body.total : body.features.length;
+      return { format: 1, full: true, time: null, boot: null, filter: filterOf(body), total, sampled: total > body.features.length,
+        features: body.features, removed: [], status: null };
+    }
+    if (body.fmt !== 2 || !Array.isArray(body.rows) || !Number.isFinite(body.time)) return null;
+    const cols = Array.isArray(body.cols) && body.cols.every(k => typeof k === 'string') ? body.cols : LOC_COLS;
+    const features = [], ids = new Set();
+    for (const row of body.rows) {
+      if (!Array.isArray(row)) continue;
+      const v = {};
+      cols.forEach((k, i) => { if (row[i] != null) v[k] = row[i]; });
+      if (!validMmsi(v.mmsi) || !Number.isFinite(v.lon) || !Number.isFinite(v.lat) || ids.has(v.mmsi)) continue;
+      const properties = {};
+      for (const k of Object.keys(v)) if (k !== 'lon' && k !== 'lat' && k !== 'ago') properties[k] = v[k];
+      if (Number.isFinite(v.ago)) properties.timestampExternal = body.time - v.ago;
+      features.push({ type: 'Feature', mmsi: v.mmsi, geometry: { type: 'Point', coordinates: [v.lon, v.lat] }, properties });
+      ids.add(v.mmsi);
+    }
+    const removed = Array.isArray(body.removed) ? [...new Set(body.removed.filter(m => validMmsi(m) && !ids.has(m)))] : [];
+    return { format: 2, full: body.full !== false, time: body.time, boot: typeof body.boot === 'string' ? body.boot : null,
+      filter: filterOf(body), total: Number.isFinite(body.total) ? body.total : features.length, sampled: body.sampled === true,
+      features, removed, status: body.status && typeof body.status === 'object' ? body.status : null };
+  }
+
+  // Fase C2 (punti 21, 66): aggiornamenti incrementali della vista nella pagina. world = { server, query, format, boot, time,
+  // sampled, fullAt, store } dell'ultima risposta presa (fullAt: ora corretta della pagina dell'ultima completa). Parametri
+  // in più della vista: '&since=<time>&boot=<boot>' solo se server e query (riquadro, filtro, dim) sono gli stessi,
+  // l'ultima risposta era fmt=2 senza campione e l'ultima completa è di meno di maxFullMs (1 h); altrimenti ''. since è
+  // sempre il time del server della risposta precedente, mai l'orologio del telefono.
+  function deltaQuery(world, { server, query, now, maxFullMs = 3600000 } = {}) {
+    if (!world || world.server !== server || world.query !== query || world.format !== 2 || world.sampled
+      || !Number.isFinite(world.time) || typeof world.boot !== 'string' || !world.boot
+      || !Number.isFinite(world.fullAt) || !(now - world.fullAt < maxFullMs)) return '';
+    return `&since=${world.time}&boot=${encodeURIComponent(world.boot)}`;
+  }
+  // Applica una risposta decodificata (decodeLocations) allo store (Map mmsi → feature): completa = sostituisce tutto,
+  // delta = toglie removed e scrive le righe. Restituisce lo stesso store.
+  function applyLocations(store, d) {
+    if (d.full) store.clear();
+    for (const m of d.removed || []) store.delete(m);
+    for (const f of d.features || []) store.set(f.mmsi, f);
+    return store;
+  }
+
+  // Punto 56: uno spostamento della mappa vuole una vista nuova (una richiesta) solo se la vista view = {w, s, e, n} esce dal
+  // riquadro chiesto l'ultima volta (asked, già allargato del 20 % come viewBox; longitudini continue di Leaflet, anche oltre
+  // ±180: si prova anche un giro prima e dopo), se cambia dim (dimWanted: da DIM_ZOOM), se ci si avvicina su una risposta con
+  // campione (sampled: al nuovo zoom ci sono più navi) o di due livelli o più (vista 16 volte più piccola: meno dati a ogni
+  // giro). Riquadro mancante o numeri non validi = true.
+  function needsNewView({ asked, view, zoom, askedZoom, sampled = false, dimWanted = false, askedDim = false } = {}) {
+    const ok = b => b && ['w', 's', 'e', 'n'].every(k => Number.isFinite(b[k]));
+    if (!ok(asked) || !ok(view)) return true;
+    if (!!dimWanted !== !!askedDim) return true;
+    if (Number.isFinite(zoom) && Number.isFinite(askedZoom) && (zoom >= askedZoom + 2 || (sampled && zoom > askedZoom))) return true;
+    if (view.s < asked.s || view.n > asked.n) return true;
+    if (asked.e - asked.w >= 360) return false;
+    return ![0, 360, -360].some(k => view.w + k >= asked.w && view.e + k <= asked.e);
   }
 
   // Punto 10: area toccabile. pickRadius: distanza in px dal punto toccato entro cui una nave si può scegliere (il dito è
@@ -1338,10 +1454,11 @@
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
-    NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
+    NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,
     apiList, createRecheck, createFailover, networkDown,
+    LOC_COLS, DIM_ZOOM, encodeLocations, decodeLocations, needsNewView, deltaQuery, applyLocations,
     pickRadius, canvasTolerance, nearbyMarkers, distToPolygon, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,

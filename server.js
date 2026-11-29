@@ -10,8 +10,10 @@ const zlib = require('zlib');
 const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
-const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO, dimFields, packDim, unpackDim } = require('./public/ais-logic');
+const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
+  dimFields, packDim, unpackDim, encodeLocations } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
+const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -55,12 +57,24 @@ const SNAPSHOT_STORE = snapshot.storeFromEnv(process.env);
 const SNAPSHOT_INTERVAL_MS = envPositive('SNAPSHOT_INTERVAL_MS', 600000);
 const SNAPSHOT_EXIT_MS = envPositive('SNAPSHOT_EXIT_MS', 8000);
 const SNAPSHOT_RESTORE_MS = envPositive('SNAPSHOT_RESTORE_MS', 5000);
+// Aggiornamenti incrementali (lotto C, punti 21 e 66, delta.js): un since= vale al massimo DELTA_MAX_MS (10 min); più
+// vecchio, la risposta completa. Le posizioni tolte dalla pulizia e le ancore lasciate (salti, revisione 1) restano in
+// removedLog per lo stesso tempo.
+const DELTA_MAX_MS = envPositive('DELTA_MAX_MS', 600000);
+const DELTA_FUTURE_MS = 5000;   // since nel futuro oltre questo margine = risposta completa
+const removedLog = new RemovedLog();
+// Revisione 2: nome, tipo o dimensioni cambiati senza ts né staticTs nuovi (MetaData.ShipName, ExtendedClassB con la
+// posizione scartata): mmsi → ora del cambio, letta da changedAt del delta e potata a DELTA_MAX_MS (nessun campo per nave)
+const infoChanged = new Map();
 
-const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore }
+const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore, [alat, alon] (ancora se diversa, delta.js) }
 const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di conferma (position-check.js)
 const vessels = new Map();   // mmsi -> { mmsi, name, imo, callSign, shipType, destination, draught, aisClass, … }
 const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0 };
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
+// (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
+// Identità di questo avvio del processo (lotto C): un since= di un altro avvio non vale (punto 66). Ora + caso, in base 36.
+const BOOT = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 // compressione con aisstream: negotiated = permessage-deflate accettato all'apertura, confirmed = CompressionEnabled
 // della SubscriptionConfirmation (null finché non arriva). aisstream limita la banda delle connessioni non compresse.
 status.compression = null;
@@ -132,8 +146,9 @@ function vessel(mmsi) {
 }
 
 function handle(msg) {
-  if (msg.error) { status.error = msg.error; return; }
+  if (msg.error) { status.error = msg.error; dataVersion++; return; }
   if (msg.MessageType === 'SubscriptionConfirmation') {
+    dataVersion++;
     // non è un messaggio AIS: non lo conto
     if (status.compression) status.compression.confirmed = msg.Message?.CompressionEnabled === true;
     status.error = null;
@@ -146,7 +161,10 @@ function handle(msg) {
   const mmsi = md.MMSI;
   if (!Number.isInteger(mmsi) || mmsi <= 0 || mmsi > 999999999) return;
   dataVersion++;
-  const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign;
+  const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
+    oldDim = v.dimBits;
+  const oldStaticTs = v.staticTs;
+  let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
   if (clean(md.ShipName)) v.name = clean(md.ShipName);
 
   const m = msg.Message || {};
@@ -164,7 +182,17 @@ function handle(msg) {
     if (!isValidFix(pos)) status.rejected++;
     else {
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
-      if (r.accept) positions.set(mmsi, r.moving ? { ...fix, moving: true } : fix); else status.rejected++;
+      if (r.accept) {
+        const next = r.moving ? { ...fix, moving: true } : fix, old = positions.get(mmsi);
+        // revisione 1 (delta.js): ancora lasciata = la pagina che aveva la nave lì la deve togliere, ovunque sia ora
+        // (ancora in due numeri sulla posizione, alat e alon, solo se diversa dalla posizione stessa: niente oggetto in più
+        // per nave e niente numeri in più per le navi ferme e appena ancorate)
+        const a = old ? anchorMove({ lat: old.alat ?? old.lat, lon: old.alon ?? old.lon }, next) : null;
+        if (a?.left) removedLog.add(mmsi, fix.ts, a.left.lat, a.left.lon);
+        if (a && (a.anchor.lat !== next.lat || a.anchor.lon !== next.lon)) { next.alat = a.anchor.lat; next.alon = a.anchor.lon; }
+        positions.set(mmsi, next);
+        moved = true;
+      } else status.rejected++;
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
   }
@@ -189,6 +217,11 @@ function handle(msg) {
     v.staticTs = Date.now();
   }
   if (v.name !== oldName || v.callSign !== oldCall) indexNames(mmsi, v);
+  // revisione 2: dati della riga del delta (nome, tipo, dimensioni: length, width e dimBits, l'intero di packDim, per la
+  // sagoma con dim=1) cambiati senza ts né staticTs nuovi, di una nave in mappa
+  if (!moved && v.staticTs === oldStaticTs && positions.has(mmsi) && (v.name !== oldName || v.shipType !== oldType || v.length !== oldLen || v.width !== oldWid ||
+      v.dimBits !== oldDim))
+    infoChanged.set(mmsi, Date.now());
   // parte statica del punteggio del campione (sample.js), ricalcolata qui perché i dati statici cambiano solo qui
   const cur = positions.get(mmsi);
   if (cur) cur.staticScore = staticImportance(v);
@@ -215,6 +248,7 @@ function connect() {
     status.compression = { negotiated, confirmed: null };
     console.log(`aisstream.io: connesso (compressione: ${negotiated ? 'sì' : 'no'}), invio sottoscrizione`);
     status.connected = true;
+    dataVersion++;
     ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: BBOX, FilterMessageTypes: ['PositionReport',
       'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'ShipStaticData', 'StaticDataReport'] }));
   });
@@ -235,6 +269,7 @@ function connect() {
     } catch (err) { console.error('messaggio non valido:', err.message); }
   });
   ws.on('error', err => {
+    dataVersion++;
     console.error('aisstream.io errore:', err.message);
     status.error = 'aisstream.io: ' + err.message;
     if (/\b429\b/.test(err.message)) {
@@ -248,6 +283,7 @@ function connect() {
     console.log(`aisstream.io: connessione chiusa (codice ${code}${reason ? ', ' + reason : ''}), riprovo tra ${retry / 1000}s`);
     if (!received && !status.error) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
     status.connected = false;
+    dataVersion++;
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 5 * 60000);
   });
@@ -264,8 +300,14 @@ setInterval(() => {
 setInterval(() => {
   const now = Date.now();
   let removed = false;
-  for (const [mmsi, p] of positions) if (!isLive(p, now)) { positions.delete(mmsi); removed = true; }
+  for (const [mmsi, p] of positions) {
+    if (isLive(p, now)) continue;
+    positions.delete(mmsi); removed = true;
+    removedLog.add(mmsi, expiresAt(p), p.lat, p.lon);   // per i delta (since=): la pagina che l'aveva la toglie
+  }
   if (removed) dataVersion++;
+  removedLog.prune(now - DELTA_MAX_MS);
+  for (const [mmsi, t] of infoChanged) if (t < now - DELTA_MAX_MS) infoChanged.delete(mmsi);
   pruneOlder(candidates, now - LIMITS.movingMs);
   // i dati statici arrivano solo ogni 6 minuti: li conservo 48 ore, così una nave che riappare li ha subito
   const staticLimit = Date.now() - 48 * 3600 * 1000;
@@ -285,12 +327,14 @@ const acceptsGzip = req => (req.headers['accept-encoding'] || '').split(',').som
   return name === 'gzip' && !(q && Number(q.slice(2)) === 0);
 });
 
-function json(req, res, body) {
-  const headers = apiHeaders();
-  let data = Buffer.from(JSON.stringify(body));
-  if (acceptsGzip(req)) { data = zlib.gzipSync(data); headers['Content-Encoding'] = 'gzip'; }
-  res.writeHead(200, headers);
-  res.end(data);
+// gzip asincrono (revisione 7, come compress() della cache): i delta e le altre risposte fuori dalla cache non bloccano il
+// ciclo degli eventi; se la compressione non riesce, la risposta parte non compressa
+function json(req, res, body, extra = {}) {
+  const headers = { ...apiHeaders(), ...extra };
+  const data = Buffer.from(JSON.stringify(body));
+  const send = (buf, more = {}) => { res.writeHead(200, { ...headers, ...more }); res.end(buf); };
+  if (!acceptsGzip(req)) return send(data);
+  gzipAsync(data).then(buf => send(buf, { 'Content-Encoding': 'gzip' }), () => send(data));
 }
 
 // bbox = "minLon,minLat,maxLon,maxLat"; con minLon > maxLon l'area attraversa l'antimeridiano
@@ -322,8 +366,15 @@ function locationsParams(query) {
   const one = name => { const all = query.getAll(name); return all.length === 1 ? all[0] : null; };
   const filter = parseFilter({ types: query.getAll('types').join(','), status: query.getAll('status').join(','),
     minSog: one('minSog'), maxSog: one('maxSog'), seen: one('seen'), moving: one('moving'), hazard: one('hazard') });
-  return { box, limit, include, filter,
-    key: `bbox=${box ? box.join(',') : ''}&limit=${limit}${filter ? '&' + filterKey(filter) : ''}` };
+  // lotto C: fmt=2 = corpo compatto (encodeLocations, punto 21), altrimenti GeoJSON; dim=1 = anche le dimensioni A-D
+  // (lotto A, da zoom 13). Nella chiave in coda e solo se presenti: le chiavi di prima non cambiano.
+  const fmt = one('fmt') === '2' ? 2 : 1, dim = one('dim') === '1';
+  // since (ms, time della risposta precedente) e boot (BOOT di quella risposta): aggiornamento incrementale (fase C2), solo
+  // con fmt=2; fuori dalla chiave, perché un delta non passa dalla cache
+  const sinceText = one('since'), since = /^\d{1,16}$/.test(sinceText || '') ? Number(sinceText) : null;
+  const boot = one('boot');
+  return { box, limit, include, filter, fmt, dim, since, boot,
+    key: `bbox=${box ? box.join(',') : ''}&limit=${limit}${filter ? '&' + filterKey(filter) : ''}${fmt === 2 ? '&fmt=2' : ''}${dim ? '&dim=1' : ''}` };
 }
 
 // bbox arrotondato verso l'esterno, così viste quasi uguali (piccoli spostamenti della mappa) condividono la
@@ -359,7 +410,7 @@ function shipFeature(mmsi, p, { dim = false } = {}) {
 // Restituisce la FeatureCollection (fc; total = navi nel bbox che passano) e expires: l'ora in cui la prima di queste
 // navi scade o, con seen, smette di essere recente, cioè fino a quando la risposta resta uguale a dati fermi (la usa
 // la cache, vedi sendLocations). Gli altri criteri dipendono solo dai dati: cambiano con dataVersion.
-function locations({ box, limit, filter }, now = Date.now()) {
+function locations({ box, limit, filter, dim = false }, now = Date.now()) {
   const hits = [];
   let expires = Infinity;
   const seenMs = filter?.seen != null ? filter.seen * 60000 : Infinity;
@@ -374,7 +425,7 @@ function locations({ box, limit, filter }, now = Date.now()) {
   // campione per importanza (punto 4, sample.js): oltre limit le navi più importanti, con un massimo per cella
   const shown = sampleByImportance(hits, limit, box, { staticOf: (m, p) => p.staticScore, now });
   // filter: il filtro applicato in forma canonica ('' senza filtro), così chi usa l'API vede cosa è stato accettato
-  return { fc: { type: 'FeatureCollection', filter: filterKey(filter), total: hits.length, features: shown.map(([mmsi, p]) => shipFeature(mmsi, p)) }, expires };
+  return { fc: { type: 'FeatureCollection', filter: filterKey(filter), total: hits.length, features: shown.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) }, expires };
 }
 
 // Navi chieste con include= (punto 3: la nave selezionata, più avanti le preferite): solo quelle che hanno una
@@ -383,7 +434,7 @@ function locations({ box, limit, filter }, now = Date.now()) {
 function included(include) {
   const now = Date.now();
   const features = include.filter(mmsi => positions.has(mmsi) && isLive(positions.get(mmsi), now))
-    .map(mmsi => shipFeature(mmsi, positions.get(mmsi), { dim: true }));
+    .map(mmsi => shipFeature(mmsi, positions.get(mmsi), { dim: true }));   // contratto del lotto A: dimensioni sempre
   return { type: 'FeatureCollection', total: features.length, features };
 }
 
@@ -443,10 +494,49 @@ setInterval(() => {
   for (const [key, entry] of locationsCache) if (entry.t <= limit) cacheRemove(key);
 }, LOCATIONS_CACHE_CLEANUP_MS).unref();
 
+// Ora del server all'invio e intestazioni leggibili da un'altra origine (GitHub Pages), per le risposte fuori dalla cache
+// Osservabilità dei delta (revisione 8, voce delta di /api/status, solo numeri): served = delta mandati, sampled = richieste
+// di delta servite complete (campione), rows e removed = righe e MMSI tolti mandati in tutto (removed alti rispetto a rows =
+// riquadro esterno o registro troppo larghi), logEntries e logShips = voci e navi di removedLog (memoria), changed = navi in
+// infoChanged
+const deltaStats = { served: 0, sampled: 0, rows: 0, removed: 0 };
+const deltaStatus = () => ({ ...deltaStats, logEntries: removedLog.size, logShips: removedLog.ships, changed: infoChanged.size });
+const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Control-Expose-Headers': 'X-Cache, X-Server-Time' });
+// Stato del server nelle risposte fmt=2 (lotto C): quello che la pagina legge di /api/status, senza serverTime (la risposta
+// può venire dalla cache: l'ora va nell'intestazione X-Server-Time) e senza i contatori interni
+const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, error: status.error, vessels: positions.size,
+  compression: status.compression, limits: LIMITS });
+
+// Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
+// gli MMSI da togliere (uscite dalla vista o dal filtro, scadute, tolte dalla pulizia: removedLog). null se la vista
+// sarebbe un campione (oltre limit): allora la risposta completa.
+function deltaLocations({ box, limit, filter, dim, since }, now) {
+  const seenMs = filter?.seen != null ? filter.seen * 60000 : Infinity;
+  const sel = deltaSelect(positions, { box, outer: outerFor(box), since, now, limit,
+    endOf: p => Math.min(expiresAt(p), p.ts + seenMs),
+    passes: filter ? (mmsi, p) => passesFilter(p, vessels.get(mmsi), filter, now) : undefined,
+    changedAt: (mmsi, p) => Math.max(p.ts, vessels.get(mmsi)?.staticTs || 0, infoChanged.get(mmsi) || 0) });
+  if (sel.sampled) return null;
+  const fc = { filter: filterKey(filter), total: sel.total, features: sel.rows.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) };
+  const body = encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), full: false, since,
+    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))) });
+  deltaStats.rows += body.rows.length; deltaStats.removed += body.removed.length;
+  return body;
+}
+
 function sendLocations(req, res, query) {
   const params = locationsParams(query);
   // include: risposta piccola e diversa per ogni utente, fuori dalla cache condivisa (non crea voci)
-  if (params.include) return json(req, res, included(params.include));
+  if (params.include) return json(req, res, included(params.include), timeHeaders());
+  // delta (fase C2): fmt=2, since intero di questo avvio (boot), non più vecchio di DELTA_MAX_MS né nel futuro; fuori dalla
+  // cache (since cambia per ogni pagina). Altrimenti, o con una vista campionata, la risposta completa qui sotto.
+  const t = Date.now();
+  if (params.fmt === 2 && params.since != null && params.boot === BOOT && t - params.since <= DELTA_MAX_MS
+    && params.since <= t + DELTA_FUTURE_MS) {
+    const body = deltaLocations(params, t);
+    if (body) { deltaStats.served++; return json(req, res, body, { ...timeHeaders(), 'X-Cache': 'delta' }); }
+    deltaStats.sampled++;
+  }
   const key = params.key, now = Date.now(), gzip = acceptsGzip(req), filtered = !!params.filter;
   const cached = (filtered ? LOCATIONS_CACHE_FILTERED : LOCATIONS_CACHE_SIZE) > 0;
   let entry = cached ? locationsCache.get(key) : undefined;
@@ -461,7 +551,9 @@ function sendLocations(req, res, query) {
   else {
     cacheStats.misses++;
     const { fc, expires } = locations(params, now);
-    entry = { key, filtered, version: dataVersion, t: now, expires, raw: Buffer.from(JSON.stringify(fc)),
+    // fmt=2: la voce tiene già il corpo compatto, con time = ora della voce e lo stato del server di adesso
+    const out = params.fmt === 2 ? encodeLocations(fc, { time: now, boot: BOOT, status: statusBody() }) : fc;
+    entry = { key, filtered, version: dataVersion, t: now, expires, raw: Buffer.from(JSON.stringify(out)),
       keepRaw: !gzip, gz: null, gzBuf: null, bytes: 0 };
     if (cached) {
       cacheRemove(key);   // ricalcolata: torna in fondo all'ordine di inserimento
@@ -473,9 +565,10 @@ function sendLocations(req, res, query) {
   const headers = apiHeaders();
   headers.Vary = headers.Vary ? headers.Vary + ', Accept-Encoding' : 'Accept-Encoding';
   headers['X-Cache'] = hit ? 'hit' : 'miss';
-  headers['Access-Control-Expose-Headers'] = 'X-Cache';
+  headers['Access-Control-Expose-Headers'] = 'X-Cache, X-Server-Time';
+  // X-Server-Time all'invio (anche dalla cache): l'orologio della pagina (punto 43) senza chiedere /api/status
   const send = (data, extra = {}) => {
-    res.writeHead(200, { ...headers, ...extra, 'Content-Length': data.length });
+    res.writeHead(200, { ...headers, ...extra, 'X-Server-Time': String(Date.now()), 'Content-Length': data.length });
     res.end(data);
   };
   if (!gzip) {
@@ -626,7 +719,7 @@ http.createServer((req, res) => {
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
-    locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, serverTime: Date.now() });
+    locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(), serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });

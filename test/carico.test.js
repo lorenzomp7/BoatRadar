@@ -23,6 +23,9 @@ test('opzioni non valide vengono rifiutate', () => {
   assert.equal(args([]).filtro, null);
   assert.throws(() => args(['--cerca']), /--cerca/);
   assert.equal(args(['--cerca', 'NAVE 1']).cerca, 'NAVE 1');
+  assert.throws(() => args(['--dim']), /--dim/, 'dim=1 solo con fmt=2');
+  assert.equal(args(['--formato', '2', '--dim']).dim, true);
+  assert.equal(args(['--delta', '--dim']).dim, true);
 });
 
 // senza variabili di proxy: la misura non deve dipendere dalla macchina che esegue i test
@@ -75,4 +78,37 @@ test('con --snapshot misura salvataggio e ripristino dei dati statici (punto 22)
     [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '300', '--richieste', '2', '--snapshot'],
     { timeout: 30000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
   assert.match(out, /Snapshot: 300 navi, [\d.]+ KB gzip · salvataggio [\d.]+ ms \(blocco massimo [\d.]+ ms\) · ripristino [\d.]+ ms \(blocco massimo [\d.]+ ms\)/);
+});
+
+test('con --formato 2 le viste si chiedono nel formato compatto (lotto C, punto 21)', async () => {
+  assert.equal(args([]).formato, 1);
+  assert.equal(args(['--formato', '2']).formato, 2);
+  assert.throws(() => args(['--formato', '3']), /--formato/);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '300', '--richieste', '2', '--formato', '2'],
+    { timeout: 30000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  assert.match(out, /formato compatto \(fmt=2\)/);
+  assert.match(out, /Vista mondo: 300 navi su 300/);
+});
+
+test('con --delta misura gli aggiornamenti incrementali dopo lo spostamento del 5 % delle navi (lotto C, punto 66)', async () => {
+  assert.equal(args(['--delta']).delta, true);
+  assert.equal(args([]).delta, false);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '400', '--richieste', '2', '--delta'],
+    { timeout: 30000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  assert.match(out, /Delta dopo lo spostamento di 20 navi \(5 %\):/);
+  assert.match(out, /  porto: delta \d+ righe e 0 tolte su \d+, [\d.]+ KB gzip contro [\d.]+ della completa \([\d.]+ %\), [\d.]+ ms mediana, [\d.]+ ms p95/);
+  assert.match(out, /  mondo: delta 20 righe e 0 tolte su 400,/, '400 navi: il mondo non è un campione');
+});
+
+test('--spostate (revisione 7): percentuale di navi spostate per --delta, da 1 a 100, default 5', () => {
+  const { movedIndexes } = require('../tools/carico');
+  assert.equal(args([]).spostate, 5);
+  assert.equal(args(['--delta', '--spostate', '50']).spostate, 50);
+  assert.throws(() => args(['--spostate', '0']), /--spostate/);
+  assert.throws(() => args(['--spostate', '101']), /--spostate/);
+  assert.deepEqual(movedIndexes(100, 5), [0, 20, 40, 60, 80], '5 %: una ogni 20, come prima');
+  assert.equal(movedIndexes(1000, 50).length, 500);
+  assert.equal(movedIndexes(1000, 100).length, 1000);
 });
