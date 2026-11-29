@@ -223,6 +223,94 @@
   #list .skrow .sk { display:block; width:9em; }
   #list .skrow .sk + .sk { width:14em; height:.7em; margin-top:7px; }
   @media (prefers-reduced-motion: reduce) { .sk { animation:none; } }
+  /* lotto B (media-3, punto 26): le mie navi. Distintivo in legenda, schede dell'elenco («In quest'area», «Le mie navi»),
+     righe delle preferite come quelle dell'elenco, nome personale e simbolo nella scheda (radio con l'emoji visibile) */
+  #legend .favsym { flex:none; width:12px; font-size:11px; line-height:1; text-align:center; }
+  #sheet-tabs { display:flex; gap:4px; margin:8px 0 0; border-bottom:1px solid var(--line); }
+  #sheet-tabs [role="tab"] { flex:1 1 0; min-height:32px; padding:4px 8px; background:none; border:0; border-bottom:2px solid transparent;
+    margin-bottom:-1px; color:var(--muted); font:inherit; font-size:13px; cursor:pointer; }
+  /* scheda scelta: testo chiaro, grassetto e la riga gialla sotto (non solo il colore) */
+  #sheet-tabs [role="tab"][aria-selected="true"] { color:var(--text); font-weight:600; border-bottom-color:var(--accent); }
+  #sheet-tabs [role="tab"]:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; border-radius:6px 6px 0 0; }
+  #sheet-area[hidden], #sheet-favs[hidden], #fav-edit[hidden] { display:none; }
+  #fav-list { list-style:none; margin:8px 0 0; padding:0; }
+  #fav-list .row { display:block; width:100%; min-height:44px; margin:0 0 4px; padding:6px 10px; text-align:left; cursor:pointer;
+    background:#0f1720; border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; font-size:13px; }
+  #fav-list .row:hover { background:#1f2c3b; }
+  #fav-list .row:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
+  #fav-list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #fav-list .favemo { margin-right:6px; }
+  #fav-list .empty { color:var(--muted); font-size:12.5px; padding:6px 2px; margin:0; line-height:1.4; }
+  /* «Nome e simbolo»: pannello chiuso di default, aperto dal pulsante ✎ (aria-expanded) e subito dopo ☆; su telefono con la
+     scheda a metà velocità e prossimo porto restano in vista */
+  #fav-edit { margin:0 0 12px; padding:10px; border:1px solid var(--line); border-radius:8px; font-size:13px; }
+  #panel-actions .pbtn[aria-expanded="true"] { border-color:var(--accent); }
+  #fav-edit label[for="fav-alias"], #fav-emoji-l { display:block; color:var(--muted); margin:0 0 4px; }
+  #fav-emoji-l { margin-top:10px; }
+  #fav-alias { width:100%; min-height:36px; background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px;
+    padding:6px 8px; font:inherit; font-size:14px; }
+  #fav-alias:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  #fav-emoji { display:flex; flex-wrap:wrap; gap:4px; }
+  /* una scelta per emoji: la radio vera (per frecce e lettori di schermo) sotto il riquadro con l'emoji */
+  #fav-emoji label { position:relative; display:grid; place-items:center; width:36px; height:36px; cursor:pointer; }
+  #fav-emoji input { position:absolute; inset:0; margin:0; opacity:0; cursor:pointer; }
+  #fav-emoji .emo { display:grid; place-items:center; width:100%; height:100%; border:1px solid var(--line); border-radius:8px;
+    background:#0f1720; font-size:18px; line-height:1; }
+  #fav-emoji .emo.none { font-size:12px; color:var(--muted); }
+  #fav-emoji input:checked + .emo { border:2px solid var(--accent); background:#1f2c3b; }
+  #fav-emoji input:focus-visible + .emo { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* punti 28, 48: dialog degli avvisi (top layer con showModal); su telefono a tutta larghezza, pulsanti da 44 px */
+  #alerts-dialog { width:min(420px, calc(100% - 24px)); max-height:calc(100% - 24px); overflow:auto; padding:16px; background:var(--panel);
+    color:var(--text); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.4); font-size:14px; }
+  #alerts-dialog[hidden] { display:none; }
+  #alerts-dialog::backdrop { background:rgba(0,0,0,.55); }
+  #alerts-dialog h2 { margin:0 0 6px; font-size:18px; }
+  #alerts-dialog h3 { margin:14px 0 4px; font-size:13px; color:var(--muted); }
+  #alerts-dialog .anote { color:var(--muted); font-size:12.5px; line-height:1.45; margin:6px 0; }
+  #alerts-dialog fieldset { border:1px solid var(--line); border-radius:8px; margin:10px 0; padding:6px 10px 8px; }
+  #alerts-dialog legend { color:var(--muted); padding:0 4px; font-size:13px; }
+  #alerts-dialog label { display:flex; align-items:center; gap:8px; min-height:32px; cursor:pointer; }
+  #alerts-dialog label[hidden] { display:none; }
+  #alerts-dialog label.sr-only { min-height:0; }
+  #alerts-dialog select, #alerts-dialog input[type="text"] { background:#0f1720; border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
+  #alerts-error:not(:empty) { margin:8px 0; padding:8px 10px; border:1px solid var(--accent); border-radius:8px; }
+  #alerts-error:not(:empty)::before { content:'⚠ '; content:'⚠ ' / ''; }
+  #alerts-rules { list-style:none; margin:0; padding:0; }
+  #alerts-rules li { display:flex; align-items:center; gap:8px; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  #alerts-dialog .arow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  #alerts-dialog .ablock { display:block; min-height:0; margin:10px 0 4px; color:var(--muted); font-size:13px; }
+  #alerts-dialog input[type="text"] { width:100%; }
+  /* punto 48: storico degli avvisi in «Le mie navi» */
+  #alert-history { margin:14px 0 0; border-top:1px solid var(--line); padding-top:8px; font-size:13px; }
+  #alert-history .ahead { margin:0 0 4px; font-size:11px; font-weight:600; letter-spacing:.6px; text-transform:uppercase; color:var(--muted); }
+  #alert-history h3 { margin:10px 0 4px; font-size:13px; color:var(--text); }
+  #alert-history details { border:1px solid var(--line); border-radius:8px; margin:0 0 4px; background:#0f1720; }
+  #alert-history summary { min-height:36px; padding:8px 10px; cursor:pointer; }
+  #alert-history summary:focus-visible, #ah-clear:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
+  #alert-history ul { margin:0; padding:0 10px 8px 24px; color:var(--muted); }
+  #alert-history li { margin:2px 0; }
+  #alert-history .empty { color:var(--muted); font-size:12.5px; margin:4px 2px; }
+  #ah-clear { margin-top:8px; }
+  #alerts-dialog .dbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+  #alerts-dialog .hbtn { min-height:36px; }
+  #alerts-dialog .dprimary { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  #alerts-dialog .hbtn:focus-visible, #alerts-dialog input:focus-visible, #alerts-dialog select:focus-visible {
+    outline:2px solid #7cc4ff; outline-offset:1px; }
+  @media (max-width: 640px) {
+    #alerts-dialog label, #alerts-dialog .hbtn, #alerts-dialog select, #alerts-dialog input[type="text"] { min-height:44px; }
+    #alerts-dialog .ablock { min-height:0; }
+    #alert-history summary, #ah-clear { min-height:44px; }
+    #sheet-tabs [role="tab"] { min-height:44px; }
+    #favs-alerts { min-height:44px; }   /* bersaglio da 44 px */
+    /* ☆, 🔔 e ✎ solo con l'icona (il nome resta per i lettori di schermo): con «Segui» e «Condividi» stanno in una riga e la
+       scheda a metà mostra ancora velocità e prossimo porto */
+    #fav, #alerts-btn, #fav-edit-btn { min-width:44px; padding:0 10px; font-size:18px; }
+    #fav .plabel, #alerts-btn .plabel, #fav-edit-btn .plabel { position:absolute; width:1px; height:1px; margin:-1px; padding:0;
+      overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; border:0; }
+    #fav-emoji label { width:44px; height:44px; }
+    #fav-alias { min-height:44px; }
+  }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
@@ -337,6 +425,8 @@
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-8L3,-4V7H-3V-4Z" class="old"/></svg>sagoma tratteggiata = direzione presa dalla rotta, non dalla prua</div>
     <!-- punto 14: vettore di rotta con una tacca al minuto; la bandierina sulla punta dice da che lato accosta -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,6V-8M-2,-1H2M2,-8H-1" class="vec"/></svg>linea = dove sarà la nave fra 6 min (una tacca al minuto)</div>
+    <!-- lotto B (punto 26): distintivo delle mie navi, in alto a destra del simbolo (emoji scelta o stella) -->
+    <div class="sym"><span class="favsym" aria-hidden="true">⭐</span>simbolo in alto a destra = una delle mie navi</div>
     <!-- punto 8: le navi sbiadiscono con l'età della posizione (bordo chiaro dopo 2 min); le ferme restano fino a 6 h,
          tratteggiate dopo 30 min -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
@@ -372,6 +462,8 @@
     <details id="f-status-box"><summary>Stato di navigazione</summary><div id="f-status" role="group" aria-label="Stato di navigazione"></div></details>
     <!-- punto 46: hazard=1, tipi di nave con categoria di carico pericoloso o inquinante (X, Y, Z, OS) -->
     <label><input type="checkbox" id="f-hazard"> Solo carichi pericolosi o inquinanti</label>
+    <!-- lotto B (punto 26): filtro solo della pagina (fav=1): niente vista né Baltico, solo le mie navi con include= -->
+    <label><input type="checkbox" id="f-fav"> Solo le mie navi</label>
     <button type="button" id="f-reset" class="hbtn">Mostra tutte</button>
   </details>
 </details>
@@ -379,6 +471,12 @@
 <section id="sheet" aria-label="Navi in quest'area">
   <button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false"><span class="grip" aria-hidden="true"></span><span><span class="sr-only">Elenco: </span><span id="sheet-count">Carico le navi…</span></span></button>
   <div id="sheet-body">
+    <!-- lotto B (punto 26): due schede, «In quest'area» (l'elenco del punto 71) e «Le mie navi (N)»; frecce sinistra e destra -->
+    <div id="sheet-tabs" role="tablist" aria-label="Elenchi di navi">
+      <button type="button" role="tab" id="tab-area" aria-selected="true" aria-controls="sheet-area" tabindex="0">In quest'area</button>
+      <button type="button" role="tab" id="tab-favs" aria-selected="false" aria-controls="sheet-favs" tabindex="-1">Le mie navi (<span id="fav-count">0</span>)</button>
+    </div>
+    <div id="sheet-area" role="tabpanel" aria-labelledby="tab-area">
     <p id="list-count"></p>
     <div class="sheet-tools">
       <label for="list-sort">Ordina per</label>
@@ -387,9 +485,57 @@
     </div>
     <ul id="list" aria-label="Navi"></ul>
     <p id="list-more" hidden></p>
+    </div>
+    <div id="sheet-favs" role="tabpanel" aria-labelledby="tab-favs" hidden>
+      <div class="sheet-tools"><button type="button" id="favs-alerts" class="hbtn"><span aria-hidden="true">🔔</span> Avvisi…</button></div>
+      <ul id="fav-list" aria-label="Le mie navi"></ul>
+      <!-- punto 48: storico degli avvisi (ultimi 30 giorni), per giorno e per nave -->
+      <section id="alert-history" aria-labelledby="ah-title">
+        <p id="ah-title" class="ahead">Storico avvisi</p>
+        <div id="ah-list"></div>
+        <button type="button" id="ah-clear" class="hbtn" hidden>Cancella lo storico</button>
+      </section>
+    </div>
   </div>
 </section>
-<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button></div><div id="content"></div></aside>
+<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span><span class="plabel"> Tra le mie navi</span></button><button type="button" id="alerts-btn" class="pbtn" hidden><span aria-hidden="true">🔔</span><span class="plabel"> Avvisi</span></button><button type="button" id="fav-edit-btn" class="pbtn" aria-expanded="false" aria-controls="fav-edit" hidden><span aria-hidden="true">✎</span><span class="plabel"> Nome e simbolo</span></button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
+<!-- lotto B (media-3, punti 28, 48): regole degli avvisi. showModal (top layer, il resto della pagina inerte; dove manca
+     hidden = false); Esc o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto -->
+<dialog id="alerts-dialog" aria-labelledby="alerts-title" aria-describedby="alerts-desc" hidden>
+  <h2 id="alerts-title">Avvisi</h2>
+  <p id="alerts-desc" class="anote">Gli avvisi funzionano con la pagina aperta: compaiono nella pagina e, con la scheda del browser
+    in secondo piano, come notifiche di sistema (la pagina controlla le tue navi una volta al minuto, solo dal server
+    principale). Su iPhone Safari ferma la pagina in secondo piano: lì solo con la pagina davanti.</p>
+  <fieldset><legend>Per chi</legend>
+    <label id="al-scope-ship-row"><input type="radio" name="al-scope" id="al-scope-ship" value="ship"> <span>Questa nave: <span id="al-ship-name"></span></span></label>
+    <label><input type="radio" name="al-scope" id="al-scope-favs" value="favs"> <span>Tutte le mie navi (<span id="al-favs-n">0</span>)</span></label>
+    <!-- punto 48: le navi in mappa nella vista di adesso, con i filtri di adesso; oltre 200 la regola è rifiutata -->
+    <label><input type="radio" name="al-scope" id="al-scope-area" value="area"> <span>Navi in quest'area con i filtri di adesso (al massimo 200): <span id="al-area-n">0 navi</span></span></label>
+  </fieldset>
+  <fieldset><legend>Quando la nave</legend>
+    <label><input type="checkbox" id="al-t-departure"> <span>parte</span></label>
+    <label><input type="checkbox" id="al-t-arrival"> <span>arriva (ferma da almeno 1 min)</span></label>
+    <label><input type="checkbox" id="al-t-destination"> <span>cambia destinazione</span></label>
+    <label><input type="checkbox" id="al-t-draught"> <span>cambia pescaggio (di almeno 0,2 m)</span></label>
+    <label><input type="checkbox" id="al-t-status"> <span>cambia stato di navigazione</span></label>
+    <label><input type="checkbox" id="al-t-eta"> <span>cambia ETA (di almeno 30 min)</span></label>
+    <label><input type="checkbox" id="al-t-position"> <span>manda una posizione (al più un avviso ogni 30 min)</span></label>
+    <div class="arow"><label><input type="checkbox" id="al-t-reappear"> <span>ricompare</span></label>
+      <label class="sr-only" for="al-silent">Dopo quante ore senza segnale</label><select id="al-silent"><option value="1">dopo 1 h senza segnale</option>
+      <option value="3">dopo 3 h senza segnale</option><option value="6" selected>dopo 6 h senza segnale</option><option value="12">dopo 12 h senza segnale</option>
+      <option value="24">dopo 24 h senza segnale</option></select></div>
+    <div class="arow"><label><input type="checkbox" id="al-t-speed"> <span>va oltre</span></label>
+      <label class="sr-only" for="al-speed">Velocità</label><select id="al-speed"><option value="5">5 kn</option><option value="10">10 kn</option>
+      <option value="15">15 kn</option><option value="20" selected>20 kn</option><option value="25">25 kn</option><option value="30">30 kn</option></select></div>
+  </fieldset>
+  <label class="ablock" for="al-ports">Solo per i porti (facoltativo): nomi o LOCODE separati da virgola, confrontati con la destinazione dichiarata</label>
+  <input type="text" id="al-ports" autocomplete="off" placeholder="Es. GENOVA, ITGOA">
+  <div id="alerts-error" role="alert"></div>
+  <p id="alerts-perm" class="anote"></p>
+  <button type="button" id="al-notify" class="hbtn">Attiva le notifiche di sistema</button>
+  <div id="alerts-rules-box" hidden><h3>Avvisi attivi</h3><ul id="alerts-rules"></ul></div>
+  <div class="dbtns"><button type="button" id="al-cancel" class="hbtn">Annulla</button><button type="button" id="al-save" class="hbtn dprimary">Salva</button></div>
+</dialog>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="config.js"></script>
@@ -530,6 +676,7 @@ const ShipMarker = L.CircleMarker.extend({
     o.heading = s.heading; o.short = s.short; o.hollow = !!s.hollow; o.fromCog = !!s.fromCog;
     o.length = s.length ?? null; o.dims = s.dims ?? null;
     o.motion = { cog: s.cog, sog: s.sog, rot: s.rot };   // punto 14: vettore di rotta
+    o.badge = s.badge || null;   // lotto B (punto 26): emoji o ★ in alto a destra del simbolo
     this._spec = this.computeSpec();
     return this.redraw();
   },
@@ -571,6 +718,10 @@ const ShipMarker = L.CircleMarker.extend({
       const v = Math.max(VECTOR_TICK_PX, VECTOR_FLAG_PX) + 1 + (this.options.selected ? SELECTED_CASING_PX : 0);
       for (const q of sp.vecPx) { x0 = Math.min(x0, q.x - v); y0 = Math.min(y0, q.y - v); x1 = Math.max(x1, q.x + v); y1 = Math.max(y1, q.y + v); }
     }
+    if (this.options.badge) {   // lotto B (punto 26): riquadro del distintivo (badgeAt), con il fondo scuro
+      const c = badgeAt(sp);
+      x0 = Math.min(x0, c.x - BADGE_HALF); y0 = Math.min(y0, c.y - BADGE_HALF); x1 = Math.max(x1, c.x + BADGE_HALF); y1 = Math.max(y1, c.y + BADGE_HALF);
+    }
     this._pxBounds = L.bounds(this._point.add([x0 - t, y0 - t]), this._point.add([x1 + t, y1 + t]));
   },
   // hover e tooltip del canvas: con la sagoma il poligono, altrimenti il cerchio di raggio hit; più la tolleranza
@@ -602,6 +753,7 @@ const ShipMarker = L.CircleMarker.extend({
     }
     this._paint(ctx, sp);
     if (this.options.selected) this._casing(ctx, sp);
+    if (this.options.badge) this._drawBadge(ctx, p, sp);   // lotto B (punto 26): sopra il simbolo
   },
   // selezionata (revisione 9): sul percorso appena disegnato un contorno scuro largo il bordo + 2 × SELECTED_CASING_PX,
   // poi di nuovo il bordo giallo (con il suo tratteggio): il giallo resta in mezzo a due anelli scuri
@@ -700,7 +852,8 @@ const ShipMarker = L.CircleMarker.extend({
 // sono, altrimenti da meta (/api/vessel, Baltico)
 function symbolOf(mmsi, p) {
   const v = meta.get(mmsi);
-  return { ...symbol(p), length: p.length ?? v?.length ?? null, dims: p.dim ?? v?.dim ?? null, cog: p.cog, sog: p.sog, rot: p.rot };
+  return { ...symbol(p), length: p.length ?? v?.length ?? null, dims: p.dim ?? v?.dim ?? null, cog: p.cog, sog: p.sog, rot: p.rot,
+    badge: favBadge(mmsi) };   // lotto B (punto 26): distintivo delle mie navi
 }
 new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 
@@ -769,7 +922,8 @@ function ageDot(props, now = clock.now()) {
 // Tooltip: nome, «ferma» e età (senza l'ora), calcolati quando compare
 function tooltipText(mmsi) {
   const p = markers.get(mmsi)?.props || {}, words = ageWords(p);
-  return (meta.get(mmsi)?.name || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : '');
+  // lotto B (punto 26): con l'alias o l'emoji delle mie navi (favLabel); il contenuto del tooltip è HTML: esc()
+  return esc((favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : ''));
 }
 
 // Properties della posizione di una nave: dal marker, o le ultime della nave selezionata se il marker manca
@@ -787,7 +941,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // davanti, nessuno stato = 'status=' davanti.
 const FILTERS_KEY = 'boatradar:filtri';
 const SOG_FROM = [0, 0.5, 1, 3, 5, 10, 15, 20], SOG_TO = [1, 3, 5, 10, 15, 20, 30], SEEN_MIN = [5, 15, 30, 60, 180];
-let filter = null, noTypes = false, noStatus = false;
+// lotto B (punto 26): favOnly = «Solo le mie navi», filtro solo della pagina (fav=1 in coda ad activeFilterKey, mai al server)
+let filter = null, noTypes = false, noStatus = false, favOnly = false;
 // valore della lista (crescente) più vicino a v; a parità il più basso, o il più alto con up
 const nearest = (list, v, up) => list.reduce((b, x) => (Math.abs(x - v) < Math.abs(b - v) || (up && Math.abs(x - v) === Math.abs(b - v)) ? x : b));
 // filtro → parametri di parseFilter (stringhe), da modificare e rileggere
@@ -805,19 +960,20 @@ function readFilter(raw) {
     maxSog: f.maxSog == null ? '' : nearest(SOG_TO, f.maxSog, true), seen: f.seen == null ? '' : nearest(SEEN_MIN, f.seen) });
   return { filter: f, types: none(types), status: none(status) };
 }
-const filtersOn = () => noTypes || noStatus || !!filter;
+const filtersOn = () => noTypes || noStatus || favOnly || !!filter;
 // pezzo della riga di stato dopo «N in mappa»; t, s: nessun tipo / nessuno stato acceso (del giro); empty: mappa vuota
 function filtersNote(t = noTypes, s = noStatus, empty = markers.size === 0) {
   if (t) return ' · nessun tipo di nave selezionato nei filtri';
   if (s) return ' · nessuno stato di navigazione selezionato nei filtri';
+  if (favOnly) return ' · solo le mie navi';   // lotto B (punto 26)
   return !filter ? '' : empty ? ' · nessuna nave con questi filtri' : ' · filtri attivi';
 }
-const STATUS_HEAD = /^\d+ in mappa( · (filtri attivi|nessuna nave con questi filtri|nessun tipo di nave selezionato nei filtri|nessuno stato di navigazione selezionato nei filtri))?/;
+const STATUS_HEAD = /^\d+ in mappa( · (filtri attivi|nessuna nave con questi filtri|nessun tipo di nave selezionato nei filtri|nessuno stato di navigazione selezionato nei filtri|solo le mie navi))?/;
 // «Mostra tutte» accanto alla riga di stato: con un filtro attivo e nessuna nave in mappa
 const syncStatusReset = () => { $('status-reset').hidden = !(filtersOn() && markers.size === 0); };
 // true se la nave è nascosta dai filtri (mai quella selezionata); p: properties della posizione, tipo da meta
 const hiddenByFilter = (mmsi, p, now = clock.now()) => mmsi !== selected
-  && (noTypes || noStatus || !passesFilter({ sog: p?.sog, navStat: p?.navStat, ts: p?.timestampExternal }, meta.get(mmsi), filter, now));
+  && (noTypes || noStatus || (favOnly && !favs.has(mmsi)) || !passesFilter({ sog: p?.sog, navStat: p?.navStat, ts: p?.timestampExternal }, meta.get(mmsi), filter, now));
 // Parametri della vista per il server: bbox e, con un filtro attivo, la sua forma canonica (poche varianti in cache).
 // Lotto C (punti 21, 56): il riquadro è quello chiesto l'ultima volta finché serve (lastAsked, needsNewView), il filtro solo
 // se il server lo accetta (sentFilterKey), dim=1 da DIM_ZOOM (askedDim) e il formato compatto fmt=2
@@ -861,16 +1017,20 @@ function syncFilterControls() {
   $('f-hazard').checked = !!filter?.hazard;
   for (const o of $('f-max').options || []) o.disabled = o.value !== '' && filter?.minSog != null && Number(o.value) < filter.minSog;
   for (const o of $('f-min').options || []) o.disabled = filter?.maxSog != null && Number(o.value) > filter.maxSog;
-  const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0);
+  $('f-fav').checked = favOnly;   // lotto B (punto 26)
+  const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0) + (favOnly ? 1 : 0);
   $('filter-count').textContent = n ? ` · ${n} ${n === 1 ? 'attivo' : 'attivi'}` : '';
 }
 
 // Filtro di adesso come stringa (quella salvata in localStorage): nessun tipo / nessuno stato acceso compresi
-function activeFilterKey() { return [noTypes && 'types=', noStatus && 'status=', filterKey(filter)].filter(Boolean).join('&'); }
+function activeFilterKey() { return [noTypes && 'types=', noStatus && 'status=', filterKey(filter), favOnly && 'fav=1'].filter(Boolean).join('&'); }
 // Nuovo filtro: salvato, controlli aggiornati, popup «N navi qui» chiuso (le sue righe possono essere navi ora nascoste),
 // via subito le navi che non passano (non la selezionata), poi un giro (dopo 300 ms, come lo spostamento della mappa)
 // con il filtro nella vista. none: { types, status } = nessun tipo / nessuno stato acceso
 function setFilter(f, none = {}) {
+  // lotto B (punto 26): none.fav accende o spegne «Solo le mie navi»; setFilter(null) senza none.types/none.status (Mostra
+  // tutte, Togli filtri) la spegne; ogni altra chiamata (es. un tipo della legenda) la lascia com'è
+  if (none.fav != null) favOnly = !!none.fav; else if (!f && none.types === undefined && none.status === undefined) favOnly = false;
   noTypes = !!none.types; noStatus = !!none.status;
   filter = f && (noTypes || noStatus) ? parseFilter({ ...queryOf(f), ...(noTypes && { types: '' }), ...(noStatus && { status: '' }) }) : f;
   const saved = activeFilterKey();
@@ -934,14 +1094,15 @@ document.addEventListener('keydown', e => {
   $('legend-sum').focus();
 });
 {
-  const s = readFilter((() => { try { return localStorage.getItem(FILTERS_KEY); } catch { return null; } })());
+  const raw = (() => { try { return localStorage.getItem(FILTERS_KEY); } catch { return null; } })(), s = readFilter(raw);
   noTypes = s.types; noStatus = s.status;
+  favOnly = new URLSearchParams(migrateSavedFilter(raw)).get('fav') === '1';   // lotto B (punto 26): solo della pagina
   filter = s.filter && (noTypes || noStatus)
     ? parseFilter({ ...queryOf(s.filter), ...(noTypes && { types: '' }), ...(noStatus && { status: '' }) }) : s.filter;
   syncFilterControls();
   // dopo una ricarica con filtri del pannello (non solo i tipi della legenda) il pannello parte aperto: si vede perché
   // mancano navi
-  $('filters').open = noStatus || ['status', 'minSog', 'maxSog', 'seen', 'moving', 'hazard'].some(k => filter?.[k] != null);
+  $('filters').open = noStatus || favOnly || ['status', 'minSog', 'maxSog', 'seen', 'moving', 'hazard'].some(k => filter?.[k] != null);
 }
 // su telefono la legenda parte chiusa (resta il pulsante «Legenda»), così non copre la mappa
 if (matchMedia('(max-width: 640px)').matches) $('legend').open = false;
@@ -1424,7 +1585,8 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   const skipped = () => { const p = Promise.reject(new Error('server non raggiungibile')); p.catch(() => {}); return p; };
   // vista: uguale per tutti gli utenti, servita dalla cache del server; la nave selezionata (scheda aperta) a parte con
   // include=, fuori dalla cache, così resta in mappa ed è aggiornata anche lontano dalla vista
-  const ship = askSelected() && $('panel').style.display === 'block' ? includeParam([selected]) : '';
+  // lotto B (punto 26): con le mie navi, sempre (anche a scheda chiusa); prima la selezionata, senza doppioni, al più 50
+  const ship = includeParam([...(askSelected() && $('panel').style.display === 'block' ? [selected] : []), ...favMmsis()]);
   // vista del giro come decodeLocations (lotto C: GeoJSON o fmt=2), null senza vista per i filtri; vc: il suo annullamento
   // da parte di un giro più nuovo (mai la vista lunga a Render in avvio)
   let view, wake = false, vc = null;
@@ -1461,7 +1623,8 @@ async function loadLocations() {
   const urgent = firstRound || visibleAgain;
   firstRound = visibleAgain = false;
   // filtri del giro (punto 9): la vista li porta al server; nessun tipo o nessuno stato acceso → niente vista né Baltico
-  const fkey = activeFilterKey(), noneTypes = noTypes, noneStatus = noStatus, noView = noneTypes || noneStatus;
+  // lotto B (punto 26): «Solo le mie navi» → niente vista né Baltico, solo include= delle preferite
+  const fkey = activeFilterKey(), noneTypes = noTypes, noneStatus = noStatus, noView = noneTypes || noneStatus || favOnly;
   // punto 24: vista chiesta in questo giro (allargata come viewBox). Lotto C (punto 56): lo stesso riquadro finché la mappa
   // ci resta dentro (needsNewView: anche i giri periodici chiedono la stessa voce della cache del server)
   if (noView) lastAsked = null;
@@ -1570,6 +1733,7 @@ async function loadLocations() {
     else m.marker.setStyle({ ...markerStyle(m.props, mmsi === selected, now), fillColor: typeOf(meta.get(mmsi)?.shipType).color });
   }
   syncLegendCounts();   // punto 18: navi per tipo nella vista, a legenda aperta
+  favRound(merged, inc);   // lotto B (punti 26, 28, 48): le mie navi (ultime posizioni, dati di viaggio) e avvisi
   anim.stats.loadMs = perfNow() - loadT0;
   anim.stats.loads++;
   perfMark('boatradar:load-end');
@@ -1668,6 +1832,7 @@ function select(mmsi, props) {
   trailOpen(mmsi);      // lotto A (punto 20): scia della nave, una richiesta
   detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
+  syncFavButton(true);   // lotto B (punto 26): ☆/★, nome personale e simbolo della nave scelta
   syncUrl();
 }
 
@@ -1857,10 +2022,12 @@ function headOf(mmsi, v) {
   const flag = hasFlag(mmsi) || (anomalousMmsi(mmsi) && flagText) ? 'bandiera ' + orNdHtml(flagText) : esc(mmsiWords(mmsi));
   // punto 46: carico pericoloso anche in testo, non solo con un colore
   const hazard = hazardCategory(v.shipType) ? ` · ⚠ Carico pericoloso cat. ${hazardCategory(v.shipType)}` : '';
-  const name = v.name ? esc(v.name) : loading ? '<span class="sk sk-title" aria-hidden="true"></span><span class="sr-only">Nome in caricamento</span>' : 'Senza nome';
+  // lotto B (punto 26): titolo con l'alias o l'emoji delle mie navi, nome vero nel sottotitolo
+  const fav = favs.get(mmsi), label = fav && (fav.alias || v.name) ? favLabel(fav, v.name) : null, real = fav?.alias ? esc(v.name || 'Senza nome') + ' · ' : '';
+  const name = label ? esc(label) : v.name ? esc(v.name) : loading ? '<span class="sk sk-title" aria-hidden="true"></span><span class="sr-only">Nome in caricamento</span>' : 'Senza nome';
   const type = loading && v.shipType == null ? SK_HTML : esc(typeName(v.shipType) || typeOf(v.shipType).label);
   return `<h2>${name}</h2>
-    <div class="sub" id="sub">${type} · ${flag}${esc(hazard)}</div>`;
+    <div class="sub" id="sub">${real}${type} · ${flag}${esc(hazard)}</div>`;
 }
 function writeHead(mmsi, v) {
   const h = headOf(mmsi, v);
@@ -2357,7 +2524,7 @@ function renderList() {
     : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
     + (sampled ? ` · ${worldShown} di ${worldTotal} nei dintorni: avvicina per vederle tutte` : '');
   if ($('sheet-count').textContent !== text) { $('sheet-count').textContent = text; $('list-count').textContent = text; }
-  if (!visible) return;
+  if (!visible || sheet.tab === 'favs') return;   // lotto B (punto 26): righe solo con la scheda «In quest'area»
   if (sheet.press) { sheet.stale = true; return; }
   const items = inView.map(([mmsi, m]) => {
     const v = meta.get(mmsi);
@@ -2937,7 +3104,7 @@ function syncNotice() {
   const t = clock.now(), b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
   let inView = 0;
   for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) inView++; }
-  const retrying = retryFrom != null, nothingOn = noTypes || noStatus;
+  const retrying = retryFrom != null, nothingOn = noTypes || noStatus || favOnly;   // lotto B: «Solo le mie navi», niente «Allarga»
   const n = document.body.classList.contains('vf') ? null : noticeState({ online: navigator.onLine,
     worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, retrying, waking: backends.waking(),
     canTry: backends.canTry(t), primary: backends.current() === API_LIST[0], backupName: backupName(),
@@ -3292,6 +3459,520 @@ $('results').addEventListener('click', e => {
   if (rec != null) return activateRecent(Number(rec));   // punto 72
   return openResult(Number(e.target.closest('[data-mmsi]')?.dataset.mmsi));
 });
+
+// --- Le mie navi e avvisi (lotto B, media-3, punti 26, 28, 48) ----------------------------------------------------------
+// Punto 26: preferite in localStorage['boatradar:preferite'] = { v: 1, ships: [{ mmsi, alias, emoji, added }] } (parseFavs,
+// setFav, removeFav di ais-logic.js; con localStorage che lancia valgono in memoria), al più FAV_MAX (49: con la
+// selezionata 50, il tetto di include=). favList: elenco nell'ordine salvato; favs: Map mmsi → { alias, emoji } (anche per il
+// lotto C); favSeen: ultima posizione vista di ogni preferita (properties con lat e lon, solo in memoria) per le righe di «Le
+// mie navi» quando il marker manca. Le preferite vanno sempre in include= (worldRequests, dopo la selezionata) e seguono i
+// filtri come le altre navi (solo la selezionata non si filtra); «Solo le mie navi» (favOnly, setFavOnly) è un filtro della
+// sola pagina (fav=1 in activeFilterKey, mai al server): niente vista né Baltico. Pulsante «☆/★ Tra le mie navi» (#fav,
+// aria-pressed) nella scheda; per le preferite #fav-edit (fuori da #content: render non lo riscrive) con «Nome personale»
+// (salvato a change e dopo ALIAS_WAIT_MS senza tasti; Esc torna al nome salvato) e il simbolo sulla mappa (radio con le
+// emoji di FAV_EMOJI, o nessuna). Titolo della scheda e tooltip con favLabel, nome vero nel sottotitolo; distintivo
+// (options.badge di ShipMarker: l'emoji o ★) in alto a destra del simbolo, dentro i confini del marker. Elenco con due
+// schede (role="tab", frecce, Home e Fine): «In quest'area» (renderList, punto 71) e «Le mie navi (N)» (renderFavs, una riga
+// per preferita: età, stato, destinazione, o «non si vede da …»; clic → scheda, con la vista sulla nave se è in mappa).
+// Test in test/preferiti-logica.test.js e test/pagina-preferiti.test.js.
+const { FAV_MAX, FAV_EMOJI, FAV_EMOJI_NAMES, parseFavs, setFav, removeFav, favLabel, favLine } = AisLogic;
+const FAV_KEY = 'boatradar:preferite', ALIAS_WAIT_MS = 500;
+// distintivo: mezzo lato del riquadro (fondo scuro con l'anello giallo, emoji o ★ da 13 px) e colori
+const BADGE_HALF = 10, BADGE_BG = '#0b1118', BADGE_RING = '#ffc83d';
+let favList = parseFavs((() => { try { return localStorage.getItem(FAV_KEY); } catch { return null; } })());
+const favs = new Map(), favSeen = new Map();
+const syncFavMap = () => { favs.clear(); for (const f of favList) favs.set(f.mmsi, { alias: f.alias, emoji: f.emoji }); };
+syncFavMap();
+function favMmsis() { return favList.map(f => f.mmsi); }
+// distintivo del marker: l'emoji scelta o ★ per le mie navi, null per le altre
+function favBadge(mmsi) { const f = favs.get(mmsi); return f ? f.emoji || '★' : null; }
+// centro del distintivo in px dal centro del marker: appena fuori dall'angolo in alto a destra del simbolo (o della sagoma)
+function badgeAt(sp) {
+  let x = sp.shape === 'dot' ? sp.r : 2 * sp.r, y = -x;
+  for (const q of sp.poly || []) { x = Math.max(x, q.x); y = Math.min(y, q.y); }
+  return { x: x + 6, y: y - 6 };
+}
+ShipMarker.prototype._drawBadge = function (ctx, p, sp) {
+  const c = badgeAt(sp), x = p.x + c.x, y = p.y + c.y;
+  ctx.save();
+  if (ctx.setLineDash) ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, BADGE_HALF - 1.5, 0, Math.PI * 2, false);
+  ctx.fillStyle = BADGE_BG;
+  ctx.fill();
+  ctx.lineWidth = 1; ctx.strokeStyle = BADGE_RING;
+  ctx.stroke();
+  ctx.font = '12px system-ui, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = BADGE_RING;
+  ctx.fillText(this.options.badge, x, y + 0.5);
+  ctx.restore();
+};
+function saveFavs() {
+  try { favList.length ? localStorage.setItem(FAV_KEY, JSON.stringify({ v: 1, ships: favList })) : localStorage.removeItem(FAV_KEY); }
+  catch { /* valgono solo in memoria */ }
+}
+// le mie navi cambiate (mmsi: la nave toccata): salvate, distintivo, scheda, elenco; con «Solo le mie navi» il filtro di nuovo
+function favsChanged(mmsi) {
+  syncFavMap();
+  saveFavs();
+  const m = markers.get(mmsi);
+  if (m) m.marker.setSymbol(symbolOf(mmsi, m.props));
+  syncFavButton();
+  if (selected === mmsi) render(mmsi);
+  renderFavs();
+  if (favOnly) setFilter(filter, { types: noTypes, status: noStatus, fav: true });
+}
+// «Solo le mie navi» acceso o spento (casella #f-fav, e per il lotto C la pillola del nastro)
+function setFavOnly(on) { setFilter(filter, { types: noTypes, status: noStatus, fav: !!on }); }
+$('legend').addEventListener('change', e => { if (e.target?.id === 'f-fav') setFavOnly(!!e.target.checked); });
+
+// Pulsante della scheda e campi delle preferite (fresh: nave appena scelta, il campo prende il nome salvato)
+// Le radio delle emoji si riscrivono solo cambiando nave (emojiKey): un cambio con le frecce resta nel DOM com'è e il focus
+// sulla radio scelta. «Nome e simbolo» (#fav-edit, pulsante ✎ con aria-expanded) si chiude scegliendo una nave e si apre
+// con ✎ o subito dopo ☆.
+let emojiKey = '', aliasTimer = null, favEditOpen = false;
+function setFavEdit(open) {
+  favEditOpen = !!open;
+  const on = selected != null && favs.has(selected);
+  $('fav-edit').hidden = !(on && favEditOpen);
+  $('fav-edit-btn').setAttribute('aria-expanded', String(on && favEditOpen));
+}
+$('fav-edit-btn').addEventListener('click', () => setFavEdit(!favEditOpen));
+function syncFavButton(fresh = false) {
+  const on = selected != null && favs.has(selected);
+  $('fav').setAttribute('aria-pressed', String(on));
+  $('fav-icon').textContent = on ? '★' : '☆';
+  $('fav-edit-btn').hidden = !on;
+  if (fresh) favEditOpen = false;
+  setFavEdit(favEditOpen);
+  $('alerts-btn').hidden = !on;   // punto 28: avvisi solo per le mie navi (le sole osservate a ogni giro)
+  if (!on) return;
+  const f = favs.get(selected);
+  if (fresh) { clearTimeout(aliasTimer); aliasTimer = null; }
+  if (fresh || document.activeElement !== $('fav-alias')) $('fav-alias').value = f.alias || '';
+  const key = String(selected);
+  if (key === emojiKey && !fresh) return;
+  emojiKey = key;
+  $('fav-emoji').innerHTML = ['', ...FAV_EMOJI].map(e => `<label title="${e ? esc(FAV_EMOJI_NAMES[e]) : 'nessun simbolo'}">`
+    + `<input type="radio" name="fav-emoji" value="${esc(e)}"${(f.emoji || '') === e ? ' checked' : ''}>`
+    + `<span class="emo${e ? '' : ' none'}" aria-hidden="true">${e ? esc(e) : 'no'}</span>`
+    + `<span class="sr-only">${e ? esc(FAV_EMOJI_NAMES[e]) : 'nessun simbolo (la stella)'}</span></label>`).join('');
+}
+$('fav').addEventListener('click', () => {
+  if (selected == null) return;
+  if (favs.has(selected)) {
+    favList = removeFav(favList, selected);
+    removeRules(r => r.scope === 'ship' && r.mmsi === selected);   // punto 28: i suoi avvisi non valgono più
+  } else {
+    const next = setFav(favList, { mmsi: selected, added: clock.now() });
+    if (!next) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
+    favList = next;
+    emojiKey = '';
+  }
+  favsChanged(selected);
+  if (favs.has(selected)) setFavEdit(true);   // appena aggiunta: nome e simbolo a portata
+});
+function saveAlias() {
+  clearTimeout(aliasTimer); aliasTimer = null;
+  const cur = favList.find(f => f.mmsi === selected);
+  if (!cur) return;
+  const next = setFav(favList, { ...cur, alias: $('fav-alias').value });
+  if (next && next.find(f => f.mmsi === selected).alias !== cur.alias) { favList = next; favsChanged(selected); }
+}
+$('fav-alias').addEventListener('input', () => { clearTimeout(aliasTimer); aliasTimer = setTimeout(saveAlias, ALIAS_WAIT_MS); });
+$('fav-alias').addEventListener('change', saveAlias);
+// Esc nel campo (prima degli Esc di risultati, legenda e scheda: capture e preventDefault): torna al nome salvato
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.target !== $('fav-alias')) return;
+  e.preventDefault();
+  clearTimeout(aliasTimer); aliasTimer = null;
+  $('fav-alias').value = favs.get(selected)?.alias || '';
+}, true);
+$('fav-emoji').addEventListener('change', e => {
+  const cur = favList.find(f => f.mmsi === selected);
+  if (e.target?.name !== 'fav-emoji' || !cur) return;
+  favList = setFav(favList, { ...cur, emoji: e.target.value || null });
+  favsChanged(selected);
+});
+
+// Schede dell'elenco: «In quest'area» (punto 71) e «Le mie navi»; le righe dell'area solo con la sua scheda (renderList)
+function setSheetTab(key, focus = false) {
+  sheet.tab = key === 'favs' ? 'favs' : 'area';
+  for (const [k, id] of [['area', 'tab-area'], ['favs', 'tab-favs']]) {
+    $(id).setAttribute('aria-selected', String(sheet.tab === k));
+    $(id).setAttribute('tabindex', sheet.tab === k ? '0' : '-1');
+  }
+  $('sheet-area').hidden = sheet.tab !== 'area';
+  $('sheet-favs').hidden = sheet.tab !== 'favs';
+  if (focus) $(sheet.tab === 'favs' ? 'tab-favs' : 'tab-area').focus();
+  renderList();
+  renderFavs();
+}
+$('sheet-tabs').addEventListener('click', e => {
+  const t = e.target?.closest?.('[role="tab"]');
+  if (t) setSheetTab(t.id === 'tab-favs' ? 'favs' : 'area');
+});
+$('sheet-tabs').addEventListener('keydown', e => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  setSheetTab(e.key === 'Home' ? 'area' : e.key === 'End' ? 'favs' : sheet.tab === 'area' ? 'favs' : 'area', true);
+});
+
+// Righe di «Le mie navi» (al più 49: sempre ridisegnate, scritte solo se cambiano; il focus resta sulla stessa nave)
+let favHtml = null;
+function renderFavs() {
+  $('fav-count').textContent = String(favList.length);
+  const now = clock.now();
+  const html = !favList.length ? '<li class="empty">Tocca ☆ nella scheda di una nave per aggiungerla.</li>' : favList.map(f => {
+    const v = meta.get(f.mmsi) || {}, p = markers.get(f.mmsi)?.props || favSeen.get(f.mmsi) || null, a = p && ageOf(p, now);
+    const line = favLine({ age: a?.age, gone: a?.gone, navStat: p?.navStat, destination: v.destination });
+    return `<li><button type="button" class="row" data-fav="${f.mmsi}">${a && !a.gone ? ageDot(p, now) : ''}`
+      + `${f.emoji ? `<span class="favemo" aria-hidden="true">${esc(f.emoji)}</span>` : ''}<b>${esc(f.alias || v.name || 'Senza nome')}</b>`
+      + `<small>${esc((f.alias && v.name ? v.name + ' · ' : '') + line)}</small></button></li>`;
+  }).join('');
+  if (html === favHtml) return;
+  const a = document.activeElement, keep = a && a !== $('fav-list') && $('fav-list').contains(a) ? a.dataset?.fav : null;
+  $('fav-list').innerHTML = favHtml = html;
+  if (keep) ($('fav-list').querySelector?.(`[data-fav="${keep}"]`) || $('tab-favs')).focus();
+}
+$('fav-list').addEventListener('click', e => {
+  const mmsi = Number(e.target?.closest?.('[data-fav]')?.dataset.fav), m = markers.get(mmsi);
+  if (!validMmsi(mmsi)) return;
+  if (m) { map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11), { animate: false }); select(mmsi); return; }
+  // non in mappa: scheda con l'ultima posizione vista e la vista sulla nave quando arriva con include= (come i recenti)
+  select(mmsi, favSeen.get(mmsi) || undefined);
+  linkPending = { mmsi, view: null, follow: false, misses: 0 };
+});
+// Fine di ogni giro (loadLocations): dati di viaggio di include= (lotto A: destination, draught, eta) in meta, solo questi
+// (mai staticTs, che farebbe saltare /api/vessel alla scheda); ultima posizione di ogni preferita; righe
+function favRound(merged, inc, background = false) {
+  for (const f of inc?.status === 'fulfilled' && Array.isArray(inc.value) ? inc.value : []) {
+    const p = f?.properties || {}, mmsi = Number(f?.mmsi ?? p.mmsi);
+    if (!validMmsi(mmsi)) continue;
+    const voy = Object.fromEntries(['destination', 'draught', 'eta'].filter(k => p[k] !== undefined).map(k => [k, p[k]]));
+    if (Object.keys(voy).length) meta.set(mmsi, { ...meta.get(mmsi), ...voy });
+  }
+  for (const mmsi of favs.keys()) {
+    const f = merged?.get(mmsi), prev = favSeen.get(mmsi);
+    if (!f?.geometry || (prev && isNewer(prev.timestampExternal, f.properties.timestampExternal))) continue;
+    const [lon, lat] = f.geometry.coordinates;
+    favSeen.set(mmsi, { ...f.properties, lat, lon });
+  }
+  renderFavs();
+  alertRound(merged, background);   // punto 28 (background: alertTick, niente regole d'area)
+  // punto 48: lo storico si ridisegna quando cambia (addHistory) e qui solo al cambio di giorno («Oggi», «Ieri»)
+  const day = new Date(clock.now()).toDateString();
+  if (day !== historyDay) { historyDay = day; renderHistory(); }
+}
+let historyDay = null;
+setSheetTab('area');
+
+// Punto 28: avvisi, solo nella pagina e solo per le mie navi (le sole osservate a ogni giro, con include=). Regole in
+// localStorage['boatradar:avvisi'] (parseAlerts, saveAlerts, al più ALERT.maxRules): per una delle mie navi (scope 'ship',
+// dal pulsante «🔔 Avvisi» della scheda) o per tutte (scope 'favs', da «Avvisi…» di «Le mie navi»). A ogni giro
+// (favRound) il report più recente di ogni nave della regola passa da alertStep (macchina a stati per regola e nave, solo in
+// memoria: ricaricando si riparte in silenzio) e gli avvisi nuovi (senza doppioni fra regole) vanno nella pagina (toast,
+// annunciato da #toast-live) e, con il permesso dato e la scheda nascosta, nelle notifiche di sistema (tag
+// boatradar:<mmsi>:<tipo>, clic → pagina davanti e scheda della nave), al più NOTIFY_MAX al minuto più una «e altri N
+// avvisi». Il permesso si chiede solo con il clic su «Attiva le notifiche di sistema» nel dialog. Scheda nascosta (i giri non
+// chiedono niente, lotto C): con regole e permesso, alertTick ogni ALERT_TICK_MS chiede solo include= delle mie navi e solo
+// al server principale (VM), mai a Render (quota) né la vista. Dialog #alerts-dialog: showModal (top layer, resto inerte),
+// Esc (capture, prima degli altri Esc) o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto; errori in
+// #alerts-error (role="alert"). Togliendo una nave dalle mie navi si tolgono le sue regole.
+// Punto 48: tipi in più con le loro soglie (velocità, ore di silenzio), «Solo per i porti» (testo, separati da virgola),
+// regola «navi in quest'area con i filtri di adesso» (riquadro della vista e activeFilterKey; conteggio delle navi in mappa
+// nella vista dal vivo, oltre ALERT.maxShips rifiutata con il motivo; valutata solo quando quel riquadro è caricato, senza
+// campione del server, con lo stesso filtro e mai a scheda nascosta); storico in localStorage['boatradar:storico-avvisi']
+// (pushHistory: al più 500 e 30 giorni, riletto prima di salvare, così due schede non si cancellano a vicenda) mostrato in
+// «Le mie navi» per giorno (<h3>) e per nave (<details> con il riassunto «GENOVA → LIVORNO»), «Cancella lo storico» con
+// «Annulla» nell'avviso.
+// Test in test/avvisi-logica.test.js e test/pagina-avvisi.test.js.
+const { ALERT, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule } = AisLogic;
+const { pushHistory, parseHistory, historyGroups } = AisLogic;
+const ALERTS_KEY = 'boatradar:avvisi', ALERT_TICK_MS = 60000, NOTIFY_MAX = 5, NOTIFY_WINDOW_MS = 60000, TOAST_ALERTS = 3;
+const HISTORY_KEY = 'boatradar:storico-avvisi';
+// tipi del dialog (caselle #al-t-<tipo>) con il testo della regola nell'elenco «Avvisi attivi»
+const ALERT_LABEL = { departure: 'parte', arrival: 'arriva', destination: 'cambia destinazione', draught: 'cambia pescaggio',
+  status: 'cambia stato', eta: 'cambia ETA', position: 'posizione', reappear: 'ricompare', speed: 'velocità' };
+let alertRules = parseAlerts((() => { try { return localStorage.getItem(ALERTS_KEY); } catch { return null; } })());
+const alertState = new Map();   // 'regola:mmsi' → stato di alertStep
+const freshRules = new Set();   // regole create in questa pagina (le altre ripartono in silenzio)
+let notifyTimes = [], alertsOpen = false, alertsOpener = null, alertsShip = null, ruleSeq = 0, alertBusy = false;
+function saveRules() {
+  try { alertRules.length ? localStorage.setItem(ALERTS_KEY, saveAlerts(alertRules)) : localStorage.removeItem(ALERTS_KEY); }
+  catch { /* valgono solo in memoria */ }
+}
+function removeRules(drop) {
+  const gone = new Set(alertRules.filter(drop).map(r => r.id));
+  if (!gone.size) return;
+  alertRules = alertRules.filter(r => !gone.has(r.id));
+  for (const k of [...alertState.keys()]) if (gone.has(k.split(':')[0])) alertState.delete(k);
+  for (const id of gone) watch.delete(id);
+  saveRules();
+}
+const notifyApi = () => (typeof Notification === 'function' ? Notification : null);
+const notifyPermission = () => notifyApi()?.permission ?? 'unsupported';
+// nome della nave negli avvisi: alias o emoji delle mie navi, altrimenti il nome AIS
+const shipName = mmsi => favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || meta.get(mmsi)?.name || null;
+// navi in mappa nella vista di adesso (già filtrate) e quelle in un riquadro box
+function viewShips(box = (() => { const b = map.getBounds(); return boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()); })()) {
+  const out = [];
+  for (const [mmsi, m] of markers) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) out.push(mmsi); }
+  return out;
+}
+// riquadro di una regola d'area caricato in questo giro: dentro la vista chiesta, senza campione del server, stesso filtro
+function areaLoaded(rule) {
+  if (!lastAsked || loadedSeq !== roundSeq || worldTotal > worldShown || rule.fkey !== activeFilterKey()) return false;
+  const a = boundsBox(lastAsked.w, lastAsked.s, lastAsked.e, lastAsked.n), [w, s, e, n] = rule.box;
+  return [[s, w], [s, e], [n, w], [n, e]].every(([lat, lon]) => inViewBox(a, lat, lon));
+}
+function ruleTargets(rule, background = false) {
+  if (rule.scope === 'ship') return favs.has(rule.mmsi) ? [rule.mmsi] : [];
+  if (rule.scope === 'favs') return favMmsis();
+  if (background || !areaLoaded(rule)) return [];
+  const list = viewShips(rule.box);
+  return list.length <= ALERT.maxShips ? list : [];
+}
+// report per alertStep: posizione del giro, dati di viaggio da meta (include= del lotto A, /api/vessel, Baltico)
+function reportOf(mmsi, f) {
+  const p = f.properties || {}, [lon, lat] = f.geometry?.coordinates || [], v = meta.get(mmsi) || {};
+  return { mmsi, ts: toMs(p.timestampExternal), lat, lon, sog: p.sog, navStat: p.navStat, destination: v.destination,
+    draught: v.draught, eta: v.eta };
+}
+// Osservazione continua (watch: regola → { from, last }): un giro (o alertTick) ogni REFRESH_MS o ALERT_TICK_MS; con uno
+// scarto oltre OBSERVE_GAP_MS (scheda nascosta senza alertTick, PC in sospensione, area non caricata) l'osservazione
+// riparte da adesso e «posizione ricevuta» e «ricomparsa» non contano il buco (watchFrom di alertStep). Stato delle navi non
+// più osservate (regole d'area, navi tolte dalle mie navi) potato dopo STATE_MAX_MS dall'ultimo report (oltre la
+// ricomparsa più lunga, 24 h).
+const OBSERVE_GAP_MS = 2 * Math.max(REFRESH_MS, ALERT_TICK_MS), STATE_MAX_MS = 26 * 3600 * 1000;
+const watch = new Map();
+function alertRound(merged, background = false) {
+  if (alertsOpen) syncAreaCount();   // punto 48: conteggio dal vivo dell'area nel dialog
+  if (!alertRules.length) return;
+  const now = clock.now(), events = new Map();
+  for (const rule of alertRules) {
+    const observed = rule.scope !== 'area' || (!background && areaLoaded(rule));
+    if (!observed) continue;
+    let w = watch.get(rule.id);
+    if (!w || now - w.last > OBSERVE_GAP_MS) watch.set(rule.id, w = { from: now, last: now });
+    w.last = now;
+    // regole rilette all'avvio (non create in questa pagina): ripartono in silenzio anche per la velocità (quiet)
+    const r = { ...rule, watchFrom: w.from, ...(!freshRules.has(rule.id) && { quiet: true }) };
+    for (const mmsi of ruleTargets(rule, background)) {
+      const f = merged?.get(mmsi);
+      if (!f) continue;
+      const key = rule.id + ':' + mmsi, out = alertStep(alertState.get(key), reportOf(mmsi, f), r, now);
+      alertState.set(key, out.st);
+      for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, ev);
+    }
+  }
+  for (const [k, st] of alertState) if (!(now - (st?.ts ?? -Infinity) < STATE_MAX_MS)) alertState.delete(k);
+  if (events.size) deliverAlerts([...events.values()]);
+}
+function deliverAlerts(list) {
+  const texts = list.map(ev => alertText(ev, shipName(ev.mmsi)));
+  addHistory(list.map((ev, i) => ({ ...ev, name: shipName(ev.mmsi), text: texts[i] })));   // punto 48
+  queueAlertToast(texts);
+  if (notifyPermission() !== 'granted' || !document.hidden) return;
+  const now = clock.now();
+  notifyTimes = notifyTimes.filter(t => now - t < NOTIFY_WINDOW_MS);
+  let more = 0;
+  list.forEach((ev, i) => {
+    if (notifyTimes.length >= NOTIFY_MAX) { more++; return; }
+    notifyTimes.push(now);
+    notify(texts[i], `boatradar:${ev.mmsi}:${ev.type}`, ev.mmsi);
+  });
+  if (more) notify(`e altri ${more} avvisi`, 'boatradar:altri', null);
+}
+// Avviso nella pagina: se quello aperto ha un'azione («Annulla», il campo del link di «Condividi») o il focus, gli avvisi
+// aspettano in coda (riprova ogni 2 s) invece di sostituirlo
+let alertToastQueue = [], alertToastTimer = null;
+const toastBusy = () => $('toast').style.display === 'block' && (toastHasFocus() || /<(button|input)\b/.test($('toast').innerHTML));
+function queueAlertToast(texts) { alertToastQueue.push(...texts); flushAlertToast(); }
+function flushAlertToast() {
+  if (!alertToastQueue.length) return;
+  if (toastBusy()) { if (!alertToastTimer) alertToastTimer = setTimeout(() => { alertToastTimer = null; flushAlertToast(); }, 2000); return; }
+  const t = alertToastQueue.splice(0);
+  toast(t.slice(0, TOAST_ALERTS).map(esc).join('<br>') + (t.length > TOAST_ALERTS ? `<br>e altri ${t.length - TOAST_ALERTS} avvisi` : ''));
+}
+// notifica di sistema, solo testo; new Notification può lanciare (Chrome su Android vuole un service worker): allora resta
+// l'avviso nella pagina
+function notify(title, tag, mmsi) {
+  try {
+    const N = notifyApi();
+    const n = new N(title, { tag, body: 'BoatRadar · ' + new Date(clock.now()).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) });
+    n.onclick = () => { try { window.focus?.(); } catch { /* niente */ } if (mmsi != null) select(mmsi); n.close?.(); };
+  } catch { /* solo nella pagina */ }
+}
+// Scheda nascosta: una prova al minuto delle mie navi, solo con regole e permesso, solo dal server principale
+async function alertTick() {
+  if (!document.hidden || alertBusy || !alertRules.some(r => r.scope !== 'area') || notifyPermission() !== 'granted' || backends.current() !== API_LIST[0]) return;
+  const inc = includeParam(favMmsis());
+  if (!inc) return;
+  alertBusy = true;
+  try {
+    const list = await features(`${API_LIST[0].url}/locations?${inc}`, fetchApi);
+    favRound(mergeFeatures([{ source: 'aisstream', features: list }]), { status: 'fulfilled', value: list }, true);
+  } catch { /* la prossima prova fra un minuto */ } finally { alertBusy = false; }
+}
+setInterval(alertTick, ALERT_TICK_MS);
+
+// Dialog degli avvisi (scope: 'ship' dalla scheda, 'favs' da «Le mie navi»)
+const ruleWords = r => `${r.scope === 'ship' ? shipName(r.mmsi) || 'MMSI ' + r.mmsi : r.scope === 'area' ? 'Navi di un\'area' : 'Tutte le mie navi'}: `
+  + r.types.map(t => (t === 'speed' ? `oltre ${r.speedKn} kn` : t === 'reappear' ? `ricompare dopo ${r.silentH} h` : ALERT_LABEL[t] || t)).join(', ')
+  + (r.ports?.length ? ` (porti: ${r.ports.join(', ')})` : '');
+// regola d'area: «sospesa» oltre ALERT.maxShips navi nel riquadro caricato, «area non caricata» altrove
+function areaState(r) {
+  if (r.scope !== 'area') return '';
+  if (!areaLoaded(r)) return ' · area non caricata ora';
+  const n = viewShips(r.box).length;
+  return n > ALERT.maxShips ? ` · sospesa: ${dotThousands(n)} navi > ${ALERT.maxShips}` : '';
+}
+function renderRules() {
+  $('alerts-rules-box').hidden = !alertRules.length;
+  $('alerts-rules').innerHTML = alertRules.map(r => `<li><span>${esc(ruleWords(r) + areaState(r))}</span><button type="button" class="hbtn" data-rule="${esc(r.id)}">`
+    + `Togli<span class="sr-only"> l'avviso ${esc(ruleWords(r))}</span></button></li>`).join('');
+}
+const PERM_TEXT = { unsupported: 'Notifiche di sistema non disponibili in questo browser: gli avvisi compaiono solo nella pagina.',
+  granted: 'Notifiche di sistema attive: arrivano quando la scheda del browser è in secondo piano.',
+  denied: 'Notifiche di sistema bloccate nelle impostazioni del browser: gli avvisi compaiono solo nella pagina.',
+  default: 'Notifiche di sistema spente: gli avvisi compaiono solo nella pagina.' };
+function syncAlertPerm() {
+  const p = notifyPermission();
+  $('alerts-perm').textContent = PERM_TEXT[p] || PERM_TEXT.unsupported;
+  $('al-notify').hidden = p !== 'default';
+}
+async function askNotify() {
+  try { await notifyApi()?.requestPermission?.(); } catch { /* resta com'è */ }
+  syncAlertPerm();
+}
+function openAlerts(scope = 'favs') {
+  if (alertsOpen) return;
+  if (pickPopup) map.closePopup();
+  alertsOpen = true;
+  alertsOpener = document.activeElement;
+  alertsShip = selected != null && favs.has(selected) ? selected : null;
+  $('al-scope-ship-row').hidden = alertsShip == null;
+  $('al-ship-name').textContent = alertsShip == null ? '' : shipName(alertsShip) || `MMSI ${alertsShip}`;
+  $('al-favs-n').textContent = String(favList.length);
+  $('al-scope-ship').checked = scope === 'ship' && alertsShip != null;
+  $('al-scope-area').checked = scope === 'area';
+  $('al-scope-favs').checked = !$('al-scope-ship').checked && !$('al-scope-area').checked;
+  for (const t of Object.keys(ALERT_LABEL)) $('al-t-' + t).checked = false;
+  if (!$('al-speed').value) $('al-speed').value = '20';
+  if (!$('al-silent').value) $('al-silent').value = '6';
+  $('al-ports').value = '';
+  syncAreaCount();
+  $('alerts-error').textContent = '';
+  syncAlertPerm();
+  renderRules();
+  const d = $('alerts-dialog');
+  d.hidden = false;
+  if (typeof d.showModal === 'function') { try { d.showModal(); } catch { /* già aperto */ } }
+  ($('al-scope-ship').checked ? $('al-scope-ship') : $('al-scope-area').checked ? $('al-scope-area') : $('al-scope-favs')).focus();
+}
+// punto 48: navi in mappa nella vista di adesso (con i filtri di adesso), con il punto delle migliaia
+const { dotThousands } = AisLogic;
+function syncAreaCount() { const n = viewShips().length; $('al-area-n').textContent = `${dotThousands(n)} ${n === 1 ? 'nave' : 'navi'}`; }
+function closeAlerts() {
+  if (!alertsOpen) return;
+  alertsOpen = false;
+  const d = $('alerts-dialog'), back = alertsOpener;
+  alertsOpener = null;
+  if (typeof d.close === 'function') { try { d.close(); } catch { /* già chiuso */ } }
+  d.hidden = true;
+  (focusable(back) ? back : $('panel').style.display === 'block' ? $('close') : $('q')).focus();
+}
+function alertsSave() {
+  const scope = $('al-scope-ship').checked && alertsShip != null ? 'ship' : $('al-scope-area').checked ? 'area' : 'favs';
+  const b = map.getBounds(), area = scope === 'area' ? { box: boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()), fkey: activeFilterKey() } : {};
+  const rule = { id: 'r' + clock.now().toString(36) + (ruleSeq++).toString(36), scope, mmsi: scope === 'ship' ? alertsShip : null,
+    types: Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked), ports: $('al-ports').value.split(','), ...area, created: clock.now() };
+  rule.speedKn = rule.types.includes('speed') ? Number($('al-speed').value) : null;
+  rule.silentH = rule.types.includes('reappear') ? Number($('al-silent').value) : null;
+  const v = validateRule(rule, { count: scope === 'area' ? viewShips(area.box).length : 0 });
+  // regola d'area: solo con l'area caricata (contate le navi vere, non quelle di una vista più piccola) e senza «Solo le mie navi»
+  const error = scope === 'area' && favOnly ? 'Con «Solo le mie navi» acceso l\'area non si carica: spegnilo e riprova.'
+    : scope === 'area' && !areaLoaded(rule) ? 'Aspetta il caricamento dell\'area e riprova.'
+    : !v.ok ? v.text : alertRules.length >= ALERT.maxRules ? `Al massimo ${ALERT.maxRules} avvisi: togline uno.` : '';
+  if (error) { $('alerts-error').textContent = error; return; }
+  alertRules = parseAlerts(saveAlerts([...alertRules, rule]));   // ripulita come quando si rilegge (porti, soglie)
+  freshRules.add(rule.id);
+  saveRules();
+  closeAlerts();
+  toast('Avviso salvato: ' + esc(ruleWords(rule)) + '.');
+}
+$('alerts-btn').addEventListener('click', () => openAlerts('ship'));
+$('favs-alerts').addEventListener('click', () => openAlerts('favs'));
+$('al-save').addEventListener('click', alertsSave);
+$('al-cancel').addEventListener('click', closeAlerts);
+$('al-notify').addEventListener('click', () => askNotify());
+$('alerts-rules').addEventListener('click', e => {
+  const id = e.target?.closest?.('[data-rule]')?.dataset.rule;
+  if (!id) return;
+  removeRules(r => r.id === id);
+  renderRules();
+  $('al-save').focus();
+});
+// Esc con il dialog aperto: prima di tutti gli altri Esc (capture, stopPropagation), chiude senza salvare; il cancel nativo
+// del dialog (Esc del browser) fa lo stesso, e un close da fuori allinea lo stato
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !alertsOpen) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeAlerts();
+}, true);
+$('alerts-dialog').addEventListener('cancel', e => { e.preventDefault?.(); closeAlerts(); });
+$('alerts-dialog').addEventListener('close', () => { if (alertsOpen) closeAlerts(); });
+
+// Punto 48: storico degli avvisi (alertHistory: l'ultimo letto o scritto; con localStorage che lancia vale in memoria)
+const readHistory = () => { try { return { raw: localStorage.getItem(HISTORY_KEY) }; } catch { return null; } };
+let alertHistory = parseHistory(readHistory()?.raw ?? null, { now: clock.now() }), clearedHistory = null, historyHtml = null;
+function writeHistory() {
+  try { alertHistory.length ? localStorage.setItem(HISTORY_KEY, JSON.stringify({ v: 1, events: alertHistory })) : localStorage.removeItem(HISTORY_KEY); }
+  catch { /* vale solo in memoria */ }
+}
+function addHistory(list) {
+  const now = clock.now(), stored = readHistory();
+  let base = stored ? parseHistory(stored.raw, { now }) : alertHistory;   // quello che un'altra scheda ha scritto nel frattempo
+  for (const ev of list) base = pushHistory(base, ev, { now });
+  alertHistory = base;
+  writeHistory();
+  renderHistory();
+}
+const hhmm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+function renderHistory() {
+  const names = new Map(alertHistory.map(e => [e.mmsi, shipName(e.mmsi)]).filter(x => x[1]));
+  const html = !alertHistory.length ? '<p class="empty">Nessun avviso negli ultimi 30 giorni.</p>'
+    : historyGroups(alertHistory, clock.now(), names).map(d => `<h3>${esc(d.label)}</h3>` + d.ships.map(s =>
+      `<details><summary>${esc(s.name || 'MMSI ' + s.mmsi)}${s.summary ? ' · ' + esc(s.summary) : ''} (${s.events.length})</summary><ul>`
+      + s.events.map(e => `<li><time datetime="${new Date(e.ts).toISOString()}">${esc(hhmm(e.ts))}</time> ${esc(e.text)}</li>`).join('')
+      + '</ul></details>').join('')).join('');
+  $('ah-clear').hidden = !alertHistory.length;
+  if (html !== historyHtml) $('ah-list').innerHTML = historyHtml = html;
+}
+function undoClearHistory() {
+  if (!clearedHistory) return;
+  const now = clock.now();
+  let base = alertHistory;
+  for (const ev of clearedHistory) base = pushHistory(base, ev, { now });
+  alertHistory = base;
+  clearedHistory = null;
+  writeHistory();
+  renderHistory();
+}
+$('ah-clear').addEventListener('click', () => {
+  clearedHistory = alertHistory;
+  alertHistory = [];
+  writeHistory();
+  renderHistory();
+  clearedRecent = null;   // l'«Annulla» di questo avviso riporta lo storico, non i recenti di un avviso di prima
+  toast('Storico degli avvisi cancellato. <button type="button" class="tbtn" id="history-undo" data-undo="history">Annulla</button>');
+  $('history-undo').focus();   // il pulsante cancellato sparisce: il focus va su «Annulla» (l'avviso resta finché è lì)
+});
+$('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="history"]')) undoClearHistory(); });
+renderHistory();
 
 async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)

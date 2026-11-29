@@ -1465,6 +1465,299 @@
     return [item, ...rest].slice(0, Math.max(1, finite(max) ? max : RECENT_MAX));
   }
 
+  // Lotto B (media-3, punti 26, 28, 48): le mie navi e avvisi, solo nella pagina (test in test/preferiti-logica.test.js e
+  // test/avvisi-logica.test.js; la pagina in test/pagina-preferiti.test.js e test/pagina-avvisi.test.js).
+  // Punto 26: preferite in localStorage['boatradar:preferite'] = { v: 1, ships: [{ mmsi, alias, emoji, added }] }, una sola
+  // chiave (una lettura, ordine stabile, tetto controllabile). FAV_MAX 49: preferite + selezionata ≤ 50, il tetto di
+  // include=. parseFavs(raw) → elenco: JSON non valido, versione diversa o forma sbagliata = vuoto; MMSI interi 1–999999999
+  // senza doppioni; alias ripulito (cleanText) e tagliato a FAV_ALIAS_MAX caratteri (per caratteri, mai a metà di
+  // un'emoji), vuoto = null; emoji solo da FAV_EMOJI, altrimenti null (sulla mappa niente testo libero); added ms o null; al
+  // massimo FAV_MAX; mai eccezioni.
+  const FAV_MAX = 49, FAV_ALIAS_MAX = 32;
+  const FAV_EMOJI = Object.freeze(['⭐', '🚢', '⛴️', '⛵', '🛥️', '🚤', '⚓', '🛟', '🐟', '❤️', '🏠', '📍']);
+  // nome di ogni emoji per i lettori di schermo (le etichette delle scelte nella scheda)
+  const FAV_EMOJI_NAMES = Object.freeze({ '⭐': 'stella', '🚢': 'nave', '⛴️': 'traghetto', '⛵': 'barca a vela', '🛥️': 'motoscafo',
+    '🚤': 'motoscafo veloce', '⚓': 'ancora', '🛟': 'salvagente', '🐟': 'pesce', '❤️': 'cuore', '🏠': 'casa', '📍': 'segnaposto' });
+  const favAlias = s => [...cleanText(s)].slice(0, FAV_ALIAS_MAX).join('').trim() || null;
+  const favItem = x => (x && typeof x === 'object' && validMmsiNum(x.mmsi)
+    ? { mmsi: x.mmsi, alias: favAlias(x.alias), emoji: FAV_EMOJI.includes(x.emoji) ? x.emoji : null, added: finite(x.added) ? x.added : null }
+    : null);
+  function parseFavs(raw) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.ships)) return [];
+      const out = [], seen = new Set();
+      for (const x of d.ships) {
+        const it = favItem(x);
+        if (!it || seen.has(it.mmsi) || out.length >= FAV_MAX) continue;
+        seen.add(it.mmsi); out.push(it);
+      }
+      return out;
+    } catch { return []; }
+  }
+  // setFav(list, item) → elenco nuovo con item ripulito come in parseFavs: già presente al suo posto (added di prima), nuova
+  // in fondo; null se è nuova e l'elenco ha già FAV_MAX navi; item non valido = elenco uguale. removeFav(list, mmsi).
+  function setFav(list, item, { max = FAV_MAX } = {}) {
+    const cur = Array.isArray(list) ? list.filter(x => x && validMmsiNum(x.mmsi)) : [], it = favItem(item);
+    if (!it) return cur;
+    const i = cur.findIndex(x => x.mmsi === it.mmsi);
+    if (i >= 0) return cur.map((x, j) => (j === i ? { ...it, added: x.added ?? it.added } : x));
+    return cur.length >= max ? null : [...cur, it];
+  }
+  const removeFav = (list, mmsi) => (Array.isArray(list) ? list.filter(x => x && x.mmsi !== mmsi) : []);
+  // Titolo della scheda e tooltip: «⛵ Barca di Marco», «⛵ LAGUNA PRIMA», «Barca di Marco» o il nome (null senza niente)
+  const favLabel = (fav, name) => [fav?.emoji, fav?.alias || name].filter(Boolean).join(' ') || null;
+  // Riga di «Le mie navi»: { age (ms dall'ultima posizione), gone (oltre la conservazione), navStat, destination } →
+  // «12 min fa · ⚓ Ormeggiata · → GENOVA», «non si vede da 7 h · → GENOVA», «nessuna posizione recente»
+  function favLine(s) {
+    const age = formatAge(s?.age), dest = cleanText(s?.destination);
+    if (!age) return 'nessuna posizione recente';
+    const st = !s.gone && Number.isInteger(s.navStat) ? NAV_STATUS_LABEL[s.navStat] : null;
+    return [s.gone ? 'non si vede da ' + age.replace(/ fa$/, '') : age, st && ([1, 5].includes(s.navStat) ? '⚓ ' : '') + st,
+      dest && '→ ' + dest].filter(Boolean).join(' · ');
+  }
+  // Punto 28: avvisi, solo nella pagina e solo per le navi osservate a ogni giro (le mie navi, con include=). alertStep è
+  // la macchina a stati di DB.cpp di AIS-catcher, per nave e regola: st (stato di prima, mai modificato: ne torna uno
+  // nuovo), r = { mmsi, ts, lat, lon, sog, navStat, destination } (il report più recente), rule = { types }, now (ms)
+  // → { st, events }. Ferma = velocità nota fino a stillKn, o fino a stillDeclaredKn se dichiara ancora (1) o ormeggio
+  // (5); velocità non nota = né ferma né in moto. La sosta inizia al secondo report fermo di fila ed è annunciata
+  // (arrival) arriveMs dopo il primo; finisce (departure, solo se era annunciata) con un report in moto o con una
+  // deriva oltre driftM dal punto di sosta (anchorDriftM se dichiara l'ancora: una nave grande ruota attorno all'ancora
+  // anche di qualche centinaio di metri), confermata da due report di fila. Dopo un avviso settleMs di silenzio per quel tipo: un valore che oscilla non
+  // dà avvisi, e gli avvisi soppressi aggiornano lo stato in silenzio (come i tipi spenti nella regola). Il primo report
+  // e la prima destinazione inizializzano senza avviso; i report con un orario non più nuovo dell'ultimo non contano per
+  // la posizione (la destinazione sì: arriva dai dati statici); destinazioni che non indicano un luogo (placeLike)
+  // ignorate. Evento: { id: 'mmsi:tipo:t', mmsi, type, ts: now, … } (dest, from, to) con t = l'ora del report, non del giro:
+  // due schede aperte danno lo stesso id e lo storico ne tiene uno.
+  // Punto 48, tipi in più (r anche con draught in m ed eta { month, day, hour, minute }; rule con speedKn, silentH, ports):
+  // pescaggio cambiato di almeno draughtM dal valore di riferimento (il primo, poi quello di ogni cambio), stato di
+  // navigazione cambiato di gruppo (NAV_GROUPS) e confermato dal secondo report, ETA (etaTime) spostata di almeno etaMs dal
+  // riferimento, posizione ricevuta (al più una ogni positionMs, la prima inizializza), ricomparsa dopo silentH ore senza
+  // report (SILENT_HOURS; posizione ricevuta e ricomparsa solo se la pagina osservava di continuo da prima dell'ultimo
+  // report: rule.watchFrom = inizio dell'osservazione continua di quella regola, scritto dalla pagina; un PC in
+  // sospensione o un'area non caricata non sono silenzio della nave: si riparte senza avviso), velocità oltre speedKn (anche al primo report, è una condizione e non un cambio, salvo con
+  // rule.quiet: la pagina lo mette alle regole rilette dopo un riavvio, che ripartono in silenzio; si riarma sotto
+  // speedKn − speedHystKn). Con ports (nomi o LOCODE scritti dall'utente) gli avvisi valgono solo se la destinazione
+  // dichiarata (per il cambio di destinazione quella di prima o la nuova) è uno dei porti (portMatch): niente banca dati.
+  const ALERT = Object.freeze({ stillKn: 0.5, stillDeclaredKn: 1.5, arriveMs: MIN_MS, driftM: 200, anchorDriftM: 600, settleMs: 10 * MIN_MS,
+    maxRules: 20, draughtM: 0.2, etaMs: 30 * MIN_MS, positionMs: 30 * MIN_MS, speedHystKn: 1, maxShips: 200,
+    historyMax: 500, historyMs: 30 * 24 * HOUR_MS });
+  const ALERT_TYPES = Object.freeze(['departure', 'arrival', 'destination', 'draught', 'status', 'eta', 'position', 'reappear', 'speed']);
+  const SILENT_HOURS = Object.freeze([1, 3, 6, 12, 24]);
+  const validSpeedKn = x => finite(x) && x > 0 && x <= 100;
+  // destinazione dichiarata dentro uno dei porti (testo «ITGOA, GENOVA» o elenco), con norm e anche senza spazi (LOCODE);
+  // nessun porto = tutte
+  function portMatch(dest, ports) {
+    const list = (typeof ports === 'string' ? ports.split(',') : Array.isArray(ports) ? ports : []).map(p => norm(p)).filter(p => p.length >= 2);
+    if (!list.length) return true;
+    const d = norm(dest), flat = d.replace(/ /g, '');
+    return !!d && list.some(p => d.includes(p) || flat.includes(p.replace(/ /g, '')));
+  }
+  const NOT_PLACES = new Set(['UNKNOWN', 'NONE', 'N/A', 'NA', 'TBA', 'TBN', 'FOR ORDERS', 'ORDERS', 'NIL', 'NULL', 'TEST']);
+  // destinazione che indica un luogo: almeno 3 lettere e non una delle parole di NOT_PLACES
+  function placeLike(text) {
+    const t = cleanText(text).toUpperCase();
+    return (t.match(/\p{L}/gu) || []).length >= 3 && !NOT_PLACES.has(t) && !NOT_PLACES.has(norm(t));
+  }
+  const reportStill = r => (!validSog(r.sog) ? null : r.sog <= ALERT.stillKn || ([1, 5].includes(r.navStat) && r.sog <= ALERT.stillDeclaredKn));
+  const metersBetween = (a, b) => { const o = offsetM(a, b); return Math.hypot(o.x, o.y); };
+  function alertStep(st, r, rule, now) {
+    if (!r || !validMmsiNum(r.mmsi)) return { st: st || null, events: [] };
+    const on = new Set(Array.isArray(rule?.types) ? rule.types : []), events = [];
+    const ports = Array.isArray(rule?.ports) ? rule.ports : [];
+    const s = st ? { ...st, last: { ...st.last } } : { ts: null, dest: null, last: {} };
+    const t = toMs(r.ts), repTs = finite(t) ? t : finite(s.ts) ? s.ts : now;   // ora del report: l'id dell'avviso
+    const watchFrom = finite(rule?.watchFrom) ? rule.watchFrom : -Infinity;
+    const emit = (type, extra) => {
+      if (!on.has(type) || (finite(s.last[type]) && now - s.last[type] < ALERT.settleMs)) return;
+      if (ports.length && !(type === 'destination' ? portMatch(extra.from, ports) || portMatch(extra.to, ports) : portMatch(s.dest, ports))) return;
+      s.last[type] = now;
+      events.push({ id: `${r.mmsi}:${type}:${repTs}`, mmsi: r.mmsi, type, ts: now, ...extra });
+    };
+    const d = cleanText(r.destination);
+    if (placeLike(d)) {
+      if (s.dest == null) s.dest = d;
+      else if (norm(d) !== norm(s.dest)) { const from = s.dest; s.dest = d; emit('destination', { from, to: d }); }
+    }
+    // dati statici (anche senza una posizione nuova): pescaggio ed ETA dal loro riferimento
+    if (finite(r.draught) && r.draught > 0) {
+      if (s.draught == null) s.draught = r.draught;
+      else if (Math.abs(r.draught - s.draught) >= ALERT.draughtM - 1e-9) { const from = s.draught; s.draught = r.draught; emit('draught', { from, to: r.draught }); }
+    }
+    const eta = etaTime(r.eta, now);
+    if (eta != null) {
+      if (s.eta == null) s.eta = eta;
+      else if (Math.abs(eta - s.eta) >= ALERT.etaMs) { const from = s.eta; s.eta = eta; emit('eta', { from, to: eta }); }
+    }
+    if (finite(t) && !(s.ts != null && t <= s.ts)) {
+      const first = s.ts == null, still = reportStill(r), pos = finite(r.lat) && finite(r.lon) ? { lat: r.lat, lon: r.lon } : null;
+      const prevTs = s.ts, group = navGroup(r.navStat);
+      s.ts = t;
+      if (first) { s.group = group; s.pendGroup = null; s.posAt = now; }
+      else {
+        if (group === s.group) s.pendGroup = null;
+        else if (s.pendGroup === group) { const from = s.group; s.group = group; s.pendGroup = null; emit('status', { from, to: group }); }
+        else s.pendGroup = group;
+        if (s.posAt < watchFrom) s.posAt = now;   // la pagina non osservava: si riparte da adesso
+        if (!(now - s.posAt < ALERT.positionMs)) { s.posAt = now; emit('position', {}); }
+        if (SILENT_HOURS.includes(rule?.silentH) && prevTs >= watchFrom && t - prevTs >= rule.silentH * HOUR_MS)
+          emit('reappear', { hours: Math.floor((t - prevTs) / HOUR_MS) });
+      }
+      if (validSpeedKn(rule?.speedKn) && validSog(r.sog)) {
+        if (r.sog > rule.speedKn && !s.over) { s.over = true; if (!(first && rule.quiet)) emit('speed', { sog: r.sog, limit: rule.speedKn }); }
+        else if (r.sog < rule.speedKn - ALERT.speedHystKn) s.over = false;
+      }
+      const reset = () => { s.stopped = s.arrived = false; s.stillN = 0; s.stillAt = null; s.stillPos = null; s.driftN = 0; };
+      if (first) {
+        reset();
+        if (still) Object.assign(s, { stopped: true, arrived: true, stillN: 1, stillAt: t, stillPos: pos });
+      } else if (still === true) {
+        const far = s.stillN > 0 && pos && s.stillPos && metersBetween(s.stillPos, pos) > (r.navStat === 1 ? ALERT.anchorDriftM : ALERT.driftM);
+        s.driftN = far ? (s.driftN || 0) + 1 : 0;
+        if (s.driftN === 1) return { st: s, events };   // deriva da confermare con il report dopo
+        if (s.driftN >= 2) {   // deriva confermata: la sosta finisce, una nuova comincia qui
+          if (s.arrived) emit('departure', { dest: s.dest });
+          reset();
+        }
+        s.stillN = (s.stillN || 0) + 1;
+        if (s.stillN === 1) { s.stillAt = t; s.stillPos = pos; }
+        if (s.stillN >= 2) s.stopped = true;
+        if (s.stopped && !s.arrived && t - s.stillAt >= ALERT.arriveMs) { s.arrived = true; emit('arrival', { dest: s.dest }); }
+      } else if (still === false) {
+        if (s.arrived) emit('departure', { dest: s.dest });
+        reset();
+      }
+    }
+    return { st: s, events };
+  }
+  // Testo di un avviso (pagina e notifica di sistema); name: alias o nome della nave (senza: «MMSI …»)
+  function alertText(ev, name) {
+    if (!ev) return '';
+    const n = cleanText(name) || `MMSI ${ev.mmsi}`;
+    switch (ev.type) {
+      case 'departure': return `${n} è partita${ev.dest ? ` (destinazione ${ev.dest})` : ''}`;
+      case 'arrival': return `${n} è arrivata${ev.dest ? ` (${ev.dest})` : ''}`;
+      case 'destination': return `${n} · Destinazione cambiata: ${ev.from} → ${ev.to}`;
+      case 'draught': return `${n} · Pescaggio cambiato: ${oneDecimal(ev.from)} → ${oneDecimal(ev.to)} m`;
+      case 'status': return `${n} · Stato: ${groupLabel(ev.from)} → ${groupLabel(ev.to)}`;
+      case 'eta': { const d = new Date(ev.to);
+        return `${n} · ETA cambiata: ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`; }
+      case 'position': return `${n} · Posizione ricevuta`;
+      case 'reappear': return `${n} è ricomparsa dopo ${ev.hours} h senza segnale`;
+      case 'speed': return `${n} va oltre ${ev.limit} kn (${knots(ev.sog)})`;
+      default: return n;
+    }
+  }
+  const groupLabel = k => (NAV_GROUPS.find(g => g.key === k) || NAV_GROUPS[NAV_GROUPS.length - 1]).label;
+  // Regole in localStorage['boatradar:avvisi'] = { v: 1, rules: [{ id, scope, mmsi, box, fkey, types, speedKn, silentH,
+  // ports, created }] } (al più ALERT.maxRules): scope 'ship' (una delle mie navi, mmsi), 'favs' (tutte le mie navi) o
+  // 'area' (navi in quel riquadro box [w, s, e, n] con i filtri di quando è nata, fkey = activeFilterKey della pagina).
+  // parseAlerts(raw) → regole valide senza doppioni di id (mai eccezioni; velocità e ricomparsa senza la loro soglia
+  // tolte, porti ripuliti, al più 10 di 2–32 caratteri); saveAlerts(rules) → il testo da salvare.
+  const RULE_ID = /^[a-z0-9]{1,24}$/i, SCOPES = ['ship', 'favs', 'area'];
+  const validBox = b => Array.isArray(b) && b.length === 4 && b.every(finite) && b[1] < b[3] && b[1] >= -90 && b[3] <= 90
+    && b[0] >= -180 && b[0] <= 180 && b[2] >= -180 && b[2] <= 180;
+  function normRule(x) {
+    if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !RULE_ID.test(x.id) || !SCOPES.includes(x.scope)) return null;
+    const speedKn = validSpeedKn(x.speedKn) ? x.speedKn : null, silentH = SILENT_HOURS.includes(x.silentH) ? x.silentH : null;
+    const types = Array.isArray(x.types) ? [...new Set(x.types.filter(t => ALERT_TYPES.includes(t)
+      && !(t === 'speed' && speedKn == null) && !(t === 'reappear' && silentH == null)))] : [];
+    if (!types.length || (x.scope === 'ship' && !validMmsiNum(x.mmsi)) || (x.scope === 'area' && !validBox(x.box))) return null;
+    const ports = (Array.isArray(x.ports) ? x.ports : []).map(p => cleanText(p)).filter(p => p.length >= 2 && p.length <= 32).slice(0, 10);
+    return { id: x.id, scope: x.scope, mmsi: x.scope === 'ship' ? x.mmsi : null, types, speedKn, silentH, ports,
+      ...(x.scope === 'area' && { box: [...x.box], fkey: typeof x.fkey === 'string' && x.fkey.length <= 300 ? x.fkey : '' }),
+      created: finite(x.created) ? x.created : null };
+  }
+  function parseAlerts(raw) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.rules)) return [];
+      const out = [], ids = new Set();
+      for (const x of d.rules) {
+        const r = normRule(x);
+        if (!r || ids.has(r.id) || out.length >= ALERT.maxRules) continue;
+        ids.add(r.id); out.push(r);
+      }
+      return out;
+    } catch { return []; }
+  }
+  const saveAlerts = rules => JSON.stringify({ v: 1, rules: (Array.isArray(rules) ? rules : []).map(normRule).filter(Boolean).slice(0, ALERT.maxRules) });
+  // Regola dal dialog prima di salvarla, con count = navi a cui varrebbe (regola d'area: quelle in mappa nel riquadro)
+  // → { ok, reason, text } (text: il motivo per l'utente; troppo ampia con il numero delle navi, punto delle migliaia)
+  const ALERT_REASONS = Object.freeze({ 'no-types': 'Scegli almeno un tipo di avviso.',
+    'no-target': 'Scegli per quali navi vale l\'avviso.', 'bad-speed': 'Scegli la velocità oltre la quale avvisare.',
+    'bad-silent': 'Scegli dopo quante ore di silenzio avvisare.',
+    'too-broad': 'Regola troppo ampia: N navi. Avvicina la mappa o usa i filtri.' });
+  // numero con il punto delle migliaia («1.240»), anche per la pagina (nome del lotto B: niente conflitti con il lotto C)
+  const dotThousands = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  function validateRule(rule, { count = 0 } = {}) {
+    const no = reason => ({ ok: false, reason, text: reason === 'too-broad' ? ALERT_REASONS[reason].replace('N', dotThousands(count)) : ALERT_REASONS[reason] });
+    if (!rule || !SCOPES.includes(rule.scope) || (rule.scope === 'ship' && !validMmsiNum(rule.mmsi)) || (rule.scope === 'area' && !validBox(rule.box))) return no('no-target');
+    const types = Array.isArray(rule.types) ? rule.types.filter(t => ALERT_TYPES.includes(t)) : [];
+    if (!types.length) return no('no-types');
+    if (types.includes('speed') && !validSpeedKn(rule.speedKn)) return no('bad-speed');
+    if (types.includes('reappear') && !SILENT_HOURS.includes(rule.silentH)) return no('bad-silent');
+    if (rule.scope === 'area' && !(count <= ALERT.maxShips)) return no('too-broad');
+    return { ok: true, reason: null, text: null };
+  }
+  // Storico in localStorage['boatradar:storico-avvisi'] = { v: 1, events: [{ id, mmsi, type, ts, name, text, from, to, dest
+  // }] }: dal più recente, al più historyMax e historyMs, senza doppioni di id (due schede aperte scrivono lo stesso
+  // avviso una volta: si rilegge prima di salvare). parseHistory(raw) mai eccezioni; pushHistory(list, ev, { max, maxAgeMs,
+  // now }) → elenco nuovo.
+  const HIST_ID = /^\d{1,9}:[a-z]+:-?\d+$/;
+  const histText = (x, max) => (x == null ? undefined : typeof x === 'number' && finite(x) ? x : cleanText(String(x)).slice(0, max) || undefined);
+  function histItem(x) {
+    if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !HIST_ID.test(x.id) || !validMmsiNum(x.mmsi)
+      || !ALERT_TYPES.includes(x.type) || !finite(x.ts)) return null;
+    const out = { id: x.id, mmsi: x.mmsi, type: x.type, ts: x.ts, name: histText(x.name, 64) ?? null, text: histText(x.text, 200) ?? '' };
+    for (const k of ['from', 'to', 'dest']) { const v = histText(x[k], 64); if (v !== undefined) out[k] = v; }
+    return out;
+  }
+  function pushHistory(list, ev, { max = ALERT.historyMax, maxAgeMs = ALERT.historyMs, now = Date.now() } = {}) {
+    const it = histItem(ev), seen = new Set(), out = [];
+    for (const x of [...(it ? [it] : []), ...(Array.isArray(list) ? list : [])]) {
+      if (!x || seen.has(x.id) || !(now - x.ts <= maxAgeMs)) continue;
+      seen.add(x.id); out.push(x);
+    }
+    return out.sort((a, b) => b.ts - a.ts).slice(0, max);
+  }
+  function parseHistory(raw, opts = {}) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.events)) return [];
+      const list = d.events.map(histItem).filter(Boolean);
+      return pushHistory(list, null, opts);   // anche in lettura al più historyMax e historyMs dall'ora now
+    } catch { return []; }
+  }
+  // Storico per la pagina: giorni (fuso del browser) dal più recente con label «Oggi», «Ieri», «27 nov» (o «27 nov 2025»
+  // in un altro anno); in ogni giorno le navi dall'avviso più recente, con name (names: Map o oggetto mmsi → nome, o il
+  // nome salvato con l'avviso) e summary, i luoghi del giorno in ordine senza ripetizioni («GENOVA → LIVORNO», null senza).
+  function historyGroups(events, now, names = new Map()) {
+    const nameOf = (mmsi, ev) => (names instanceof Map ? names.get(mmsi) : names?.[mmsi]) || ev.name || null;
+    const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+    const today = new Date(now), yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const days = new Map();
+    for (const ev of [...(Array.isArray(events) ? events : [])].filter(e => e && finite(e.ts)).sort((a, b) => b.ts - a.ts)) {
+      const k = dayKey(ev.ts);
+      if (!days.has(k)) {
+        const d = new Date(ev.ts);
+        const label = k === dayKey(now) ? 'Oggi' : k === dayKey(yesterday.getTime()) ? 'Ieri'
+          : `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== today.getFullYear() ? ' ' + d.getFullYear() : ''}`;
+        days.set(k, { day: k, label, ships: new Map() });
+      }
+      const ships = days.get(k).ships;
+      if (!ships.has(ev.mmsi)) ships.set(ev.mmsi, { mmsi: ev.mmsi, name: nameOf(ev.mmsi, ev), summary: null, events: [] });
+      ships.get(ev.mmsi).events.push(ev);
+    }
+    return [...days.values()].map(d => ({ day: d.day, label: d.label, ships: [...d.ships.values()].map(s => {
+      const places = [];
+      for (const ev of [...s.events].reverse())
+        for (const p of ev.type === 'destination' ? [ev.from, ev.to] : ['arrival', 'departure'].includes(ev.type) ? [ev.dest] : [])
+          if (p && norm(p) !== norm(places[places.length - 1])) places.push(p);
+      return { ...s, summary: places.length ? places.join(' → ') : null };
+    }) }));
+  }
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -1607,6 +1900,9 @@
     pickRadius, canvasTolerance, nearbyMarkers, distToPolygon, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
+    FAV_MAX, FAV_ALIAS_MAX, FAV_EMOJI, FAV_EMOJI_NAMES, parseFavs, setFav, removeFav, favLabel, favLine,
+    ALERT, ALERT_TYPES, placeLike, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule,
+    SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan };
 });

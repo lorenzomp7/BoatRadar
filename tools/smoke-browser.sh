@@ -41,6 +41,11 @@
 #      la × libera, Esc torni all'elenco con il focus sulla riga e un altro Esc lo chiuda; a 1280×800 «Elenco» apra l'elenco
 #      a destra non coperto dall'header, la riga di una nave sotto l'elenco apra la scheda e sposti la mappa con la nave a
 #      sinistra della scheda, Esc ed Esc;
+#   3b ter. (solo con il server locale, lotto B, media-3, punti 26, 28, 48, vedi favs_check) clic vero su «☆ Tra le mie navi»
+#      nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; nome «Prova» con tasti veri ed emoji ⛵ → titolo «⛵ Prova» e
+#      distintivo; «Le mie navi» con una riga che riapre la scheda; «Solo le mie navi» → solo lei e nessuna vista in 2 giri;
+#      «🔔 Avvisi» → «va oltre 5 kn» → avviso al giro dopo e voce «Oggi» nello storico; Esc chiude il dialog e non la scheda
+#      (screenshot $name-preferite.png e $name-avvisi.png); alla fine localStorage pulito;
 #   3c. (solo con il server locale, punti 13, 63, 42) a zoom 14 su LAGUNA PRIMA (247123450, che smoke-server fa avanzare
 #      coerente con velocità e rotta) 6 letture della posizione mostrata in 3 s: distanza dal primo fix mai in calo, nave
 #      in movimento, stima entro il suo limite; #smooth spento con un clic vero sulla sua riga (≥ 44 px a 390) e la nave
@@ -477,6 +482,141 @@ link_check() {
   "${AB[@]}" screenshot "$OUT/$name-link-condividi.png" >/dev/null
   ok "$name: clic vero su «Condividi» → $shown"
   js "(document.getElementById('toast').style.display = 'none', true)" >/dev/null
+}
+
+# --- le mie navi e avvisi (lotto B, media-3, punti 26, 28, 48) --------------
+# Clic vero al centro dell'elemento CSS $2 (portato in vista, non coperto da altro: elementFromPoint è lui o un suo figlio);
+# con $3 = 44 su telefono almeno 44×44 px. Restituisce 1 con il motivo in $CLICK_WHY.
+CLICK_WHY=""
+click_el() {
+  local name="$1" sel="$2" min="${3:-0}" geo
+  geo=$(js "(() => { const el = document.querySelector('$sel'); if (!el) return 'manca $sel';
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y);
+    if (matchMedia('(max-width: 640px)').matches && $min && (b.width < $min || b.height < $min)) return '$sel ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px';
+    if (!hit || !(hit === el || el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL')) return 'sopra $sel c\\'è ' + (hit?.id || hit?.className || hit?.tagName);
+    return 'ok ' + Math.round(x) + ' ' + Math.round(y) + ' ' + Math.round(b.width) + 'x' + Math.round(b.height); })()" | tr -d '"')
+  case "$geo" in ok*) ;; *) CLICK_WHY="$geo"; return 1 ;; esac
+  local x y
+  read -r x y _ <<<"${geo#ok }"
+  click_at "$x" "$y"
+  CLICK_WHY="${geo##* }"
+}
+# Solo con il server locale, dopo il pannello: scheda di LAGUNA PRIMA (247123450) → clic vero su «☆ Tra le mie navi» (≥ 44
+# px a 390) → in localStorage['boatradar:preferite'] e aria-pressed; nome personale «Prova» scritto con tasti veri e clic vero
+# sull'emoji ⛵ → titolo «⛵ Prova», distintivo ⛵ sul marker (screenshot $name-preferite.png); scheda «Le mie navi» con un
+# clic vero: una riga (≥ 44 px a 390) e un clic vero sulla riga riapre la scheda; «Solo le mie navi» (clic vero su #f-fav
+# nella legenda) → in mappa solo lei e nessuna /locations?bbox in 2 giri; «🔔 Avvisi» → dialog (screenshot
+# $name-avvisi.png), «va oltre» 5 kn e «Salva» con clic veri → al giro dopo l'avviso «LAGUNA PRIMA va oltre 5 kn» nella
+# pagina e una voce «Oggi» nello storico; Esc chiude il dialog senza chiudere la scheda. Alla fine localStorage pulito.
+favs_check() {
+  local name="$1" fav=247123450
+  "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
+  js "(map.setView(markers.get($fav).marker.getLatLng(), 12, { animate: false }), select($fav), true)" >/dev/null
+  "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === $fav" >/dev/null \
+    || fail "$name: preferite: la scheda di $fav non si apre"
+  "${AB[@]}" wait 400 >/dev/null
+  click_el "$name" "#fav" 44 || fail "$name: preferite: ☆ $CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('fav').getAttribute('aria-pressed') === 'true'
+    && JSON.parse(localStorage.getItem('boatradar:preferite') || '{}').ships?.[0]?.mmsi === $fav" >/dev/null \
+    || fail "$name: preferite: il clic su ☆ non salva la nave ($(js "localStorage.getItem('boatradar:preferite')"))"
+  ok "$name: clic vero su «☆ Tra le mie navi» ($CLICK_WHY) → salvata, aria-pressed true"
+  click_el "$name" "#fav-alias" 0 || fail "$name: preferite: campo del nome: $CLICK_WHY"
+  "${AB[@]}" keyboard type "Prova" >/dev/null
+  click_el "$name" "#fav-emoji input[value=\"⛵\"]" 44 || fail "$name: preferite: emoji ⛵: $CLICK_WHY"
+  "${AB[@]}" wait --fn "document.querySelector('#panel-head h2')?.textContent === '⛵ Prova'
+    && markers.get($fav).marker.options.badge === '⛵' && favs.get($fav)?.alias === 'Prova'" >/dev/null \
+    || { "${AB[@]}" screenshot "$OUT/$name-preferite-errore.png" >/dev/null || true
+         fail "$name: preferite: titolo «$(js "document.querySelector('#panel-head h2')?.textContent")», distintivo $(js "markers.get($fav).marker.options.badge")"; }
+  "${AB[@]}" screenshot "$OUT/$name-preferite.png" >/dev/null
+  ok "$name: nome «Prova» con tasti veri ed emoji ⛵ con un clic vero ($CLICK_WHY) → titolo «⛵ Prova», distintivo ⛵ sul marker"
+  # revisione del lotto B, 6: riaperta, la scheda di una preferita ha «Nome e simbolo» chiuso (☆, 🔔 e ✎ solo icone su
+  # telefono, in una riga con «Segui» e «Condividi») e (come nel passo 2 bis) il
+  # prossimo porto in vista senza scorrere, anche su telefono con la scheda a metà, misurato a scheda ferma
+  "${AB[@]}" press Escape >/dev/null
+  js "(select($fav), window.__panelStill = { top: null, same: 0 }, true)" >/dev/null
+  "${AB[@]}" wait --fn "(() => { const p = document.getElementById('panel'), s = window.__panelStill;
+    const top = Math.round(p.getBoundingClientRect().top * 10) / 10, busy = (p.getAnimations?.() || []).some(a => a.playState === 'running');
+    s.same = !busy && top === s.top ? s.same + 1 : 0; s.top = top; return s.same >= 2
+      && document.getElementById('content').textContent.includes('Viaggio (dichiarato dalla nave'); })()" >/dev/null \
+    || fail "$name: preferite: la scheda riaperta non si ferma o non ha il gruppo «Viaggio»"
+  local favcard
+  favcard=$(js "(() => { const rows = [...document.querySelectorAll('#facts tr')], row = rows.find(r => r.cells[0]?.textContent === 'Prossimo porto');
+    if (!document.getElementById('fav-edit').hidden) return '«Nome e simbolo» aperto';
+    for (let e = document.getElementById('facts'); e; e = e.parentElement) if (e.scrollTop) return 'scheda già scorsa';
+    const r = row.getBoundingClientRect(), pr = document.getElementById('panel').getBoundingClientRect();
+    const hdr = document.querySelector('header')?.getBoundingClientRect().bottom || 0;
+    if (r.top < Math.max(pr.top, hdr) || r.bottom > Math.min(pr.bottom, innerHeight)) return 'Prossimo porto fuori vista (riga ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ')';
+    return 'ok ' + row.cells[1].textContent; })()" | tr -d '"')
+  "${AB[@]}" screenshot "$OUT/$name-preferita-scheda.png" >/dev/null
+  case "$favcard" in ok*) ;; *) fail "$name: preferite: $favcard (screenshot $OUT/$name-preferita-scheda.png)" ;; esac
+  ok "$name: scheda di una preferita riaperta: «Nome e simbolo» chiuso, prossimo porto ${favcard#ok } in vista senza scorrere"
+  # scheda «Le mie navi» nell'elenco: telefono pannello a metà, computer «Elenco»
+  "${AB[@]}" press Escape >/dev/null
+  "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display === 'none'" >/dev/null || fail "$name: preferite: Esc non chiude la scheda"
+  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(setStop(1), true)" >/dev/null
+  else js "(setList(true), true)" >/dev/null; fi
+  "${AB[@]}" wait 300 >/dev/null
+  click_el "$name" "#tab-favs" 44 || fail "$name: preferite: scheda «Le mie navi»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('tab-favs').getAttribute('aria-selected') === 'true' && !document.getElementById('sheet-favs').hidden
+    && document.querySelectorAll('#fav-list .row').length === 1 && /Prova/.test(document.getElementById('fav-list').textContent)" >/dev/null \
+    || fail "$name: preferite: «Le mie navi» senza la riga ($(js "document.getElementById('fav-list').textContent"))"
+  click_el "$name" "#fav-list .row[data-fav=\"$fav\"]" 44 || fail "$name: preferite: riga: $CLICK_WHY"
+  "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === $fav" >/dev/null \
+    || fail "$name: preferite: il clic sulla riga non apre la scheda"
+  ok "$name: «Le mie navi» con un clic vero: una riga ($CLICK_WHY, «$(js "document.querySelector('#fav-list .row small').textContent" | tr -d '"')»), clic → scheda"
+  # «Solo le mie navi» dalla legenda: solo lei in mappa, nessuna vista in 2 giri
+  "${AB[@]}" press Escape >/dev/null
+  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(setStop(0), true)" >/dev/null; else js "(setList(false), true)" >/dev/null; fi
+  js "(document.getElementById('legend').open = true, document.getElementById('filters').open = true, true)" >/dev/null
+  click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "favOnly === true && markers.size === 1 && markers.has($fav)" >/dev/null \
+    || fail "$name: «Solo le mie navi»: in mappa $(js "markers.size") navi (favOnly $(js "favOnly"))"
+  local views0 views1
+  views0=$(js "performance.getEntriesByType('resource').filter(e => /\\/locations\\?bbox=/.test(e.name)).length")
+  js "(window.__giri = false, tick().then(() => tick()).then(() => { window.__giri = true; }), true)" >/dev/null
+  "${AB[@]}" wait --fn "window.__giri === true" >/dev/null || fail "$name: «Solo le mie navi»: i giri non finiscono"
+  views1=$(js "performance.getEntriesByType('resource').filter(e => /\\/locations\\?bbox=/.test(e.name)).length")
+  [ "$views0" = "$views1" ] || fail "$name: «Solo le mie navi»: $((views1 - views0)) richieste /locations?bbox in 2 giri"
+  [ "$(js "markers.size === 1 && /solo le mie navi/.test(document.getElementById('status').textContent)")" = true ] \
+    || fail "$name: «Solo le mie navi»: stato «$(js "document.getElementById('status').textContent")»"
+  ok "$name: «Solo le mie navi» con un clic vero → in mappa solo $fav, nessuna /locations?bbox in 2 giri, «$(js "document.getElementById('status').textContent" | tr -d '"')»"
+  click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi» (spegnere): $CLICK_WHY"
+  "${AB[@]}" wait --fn "favOnly === false" >/dev/null || fail "$name: «Solo le mie navi» non si spegne"
+  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(document.getElementById('legend').open = false, true)" >/dev/null; fi
+  # avviso «va oltre 5 kn» (LAGUNA PRIMA va a 11,2 kn) con clic veri nel dialog
+  js "(select($fav), true)" >/dev/null
+  "${AB[@]}" wait 400 >/dev/null
+  click_el "$name" "#alerts-btn" 44 || fail "$name: avvisi: «🔔 Avvisi»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('alerts-dialog').open && document.activeElement?.id === 'al-scope-ship'" >/dev/null \
+    || fail "$name: avvisi: il dialog non si apre col focus su «Questa nave» (focus $(js "document.activeElement?.id"))"
+  click_el "$name" "#al-t-speed" 0 || fail "$name: avvisi: «va oltre»: $CLICK_WHY"
+  "${AB[@]}" select "#al-speed" 5 >/dev/null || fail "$name: avvisi: non riesco a scegliere 5 kn"
+  "${AB[@]}" screenshot "$OUT/$name-avvisi.png" >/dev/null
+  local inert
+  inert=$(js "(() => { const b = document.getElementById('close').getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return hit?.id !== 'close'; })()")
+  [ "$inert" = true ] || fail "$name: avvisi: il dialog non è modale (la × della scheda è raggiungibile?)"
+  click_el "$name" "#al-save" 44 || fail "$name: avvisi: «Salva»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "!document.getElementById('alerts-dialog').open && JSON.parse(localStorage.getItem('boatradar:avvisi') || '{}').rules?.[0]?.speedKn === 5" >/dev/null \
+    || fail "$name: avvisi: la regola non è salvata ($(js "localStorage.getItem('boatradar:avvisi')"), errore «$(js "document.getElementById('alerts-error').textContent")»)"
+  js "(tick(), true)" >/dev/null
+  "${AB[@]}" wait --fn "/Prova va oltre 5 kn \\(11,2 kn\\)/.test(document.getElementById('toast').textContent)
+    && /^Oggi/.test(document.querySelector('#ah-list h3')?.textContent || '')
+    && JSON.parse(localStorage.getItem('boatradar:storico-avvisi') || '{}').events?.[0]?.type === 'speed'" >/dev/null \
+    || { "${AB[@]}" screenshot "$OUT/$name-avvisi-errore.png" >/dev/null || true
+         fail "$name: avvisi: niente avviso al giro dopo (avviso «$(js "document.getElementById('toast').textContent")», storico $(js "localStorage.getItem('boatradar:storico-avvisi')"))"; }
+  ok "$name: «🔔 Avvisi» → «va oltre 5 kn» e «Salva» con clic veri → «$(js "document.getElementById('toast').textContent" | tr -d '"')», voce «Oggi» nello storico"
+  # Esc con il dialog aperto: si chiude lui, la scheda resta
+  click_el "$name" "#alerts-btn" 44 || fail "$name: avvisi: «🔔 Avvisi» (di nuovo): $CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('alerts-dialog').open" >/dev/null || fail "$name: avvisi: il dialog non si riapre"
+  "${AB[@]}" press Escape >/dev/null
+  "${AB[@]}" wait --fn "!document.getElementById('alerts-dialog').open && getComputedStyle(document.getElementById('panel')).display !== 'none'
+    && document.activeElement?.id === 'alerts-btn'" >/dev/null \
+    || fail "$name: avvisi: Esc (dialog $(js "document.getElementById('alerts-dialog').open"), scheda $(js "document.getElementById('panel').style.display"), focus $(js "document.activeElement?.id"))"
+  ok "$name: Esc chiude il dialog senza chiudere la scheda, focus su «🔔 Avvisi»"
+  "${AB[@]}" press Escape >/dev/null
+  js "(['boatradar:preferite', 'boatradar:avvisi', 'boatradar:storico-avvisi', 'boatradar:filtri'].forEach(k => localStorage.removeItem(k)), true)" >/dev/null
 }
 
 # --- avviso offline (lotto B, punto 75) ------------------------------------
@@ -1117,6 +1257,9 @@ check() {
 
   # pannello con l'elenco (punto 71): trascinamento vero a telefono, pulsante «Elenco» a computer
   if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then sheet_phone "$name"; else sheet_desktop "$name"; fi
+
+  # le mie navi e avvisi (lotto B, media-3, punti 26, 28, 48): solo con il server locale (la nave della fixture)
+  [ -n "${SMOKE_URL:-}" ] || favs_check "$name"
 
   # link condivisibili (punto 25): solo con il server locale (la nave della fixture)
   [ -n "${SMOKE_URL:-}" ] || link_check "$name"

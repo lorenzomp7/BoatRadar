@@ -29,6 +29,8 @@ function recorder() {
     moveTo(x, y) { ctx.path.push(at(x, y)); }, lineTo(x, y) { ctx.path.push(at(x, y)); },
     arc(x, y, r) { const c = at(x, y); for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) ctx.path.push({ x: c.x + dx, y: c.y + dy }); },
     fill() {}, setLineDash() {},
+    // lotto B (punto 26): testo del distintivo, un riquadro di 1,3 em per lato attorno al punto (emoji larghe comprese)
+    fillText(_t, x, y) { const c = at(x, y), h = 0.65 * (parseFloat(ctx.font) || 10); for (const [dx, dy] of [[h, h], [-h, -h], [h, -h], [-h, h]]) points.push({ x: c.x + dx, y: c.y + dy, w: 0 }); },
     // il tratto vale per i punti del percorso con lo spessore di adesso
     stroke() { for (const p of ctx.path) points.push({ ...p, w: ctx.lineWidth }); strokes.push({ style: ctx.strokeStyle, w: ctx.lineWidth, n: ctx.path.length }); },
   };
@@ -155,6 +157,27 @@ test('revisione 9: selezionata con il contorno scuro sotto il bordo giallo e sot
         assert.ok(v > 0 && st[v - 1].style === casing && st[v - 1].w >= 6, `${mmsi} z${z}: vettore con il contorno (${JSON.stringify(st)})`);
       }
     }
+    page.get('closePanel()');
+  }
+});
+
+// Lotto B (media-3, punto 26): distintivo delle mie navi (emoji o ★ con il fondo scuro e l'anello) in alto a destra del
+// simbolo, dentro _pxBounds per ogni forma, a ogni zoom, selezionata o no
+test('lotto B, punto 26: il distintivo delle mie navi sta dentro _pxBounds (ogni simbolo, zoom 6-16, selezionata e no)', async () => {
+  const favs = JSON.stringify({ v: 1, ships: ALL.map((mmsi, i) => ({ mmsi, emoji: i % 2 ? '🛥️' : null })) });
+  const page = startPage({ routes, zoom: 6, local: { 'boatradar:preferite': favs } });
+  await until(() => page.markers().size === ALL.length, 'otto navi');
+  for (const z of [6, 12, 16]) {
+    page.setZoom(z);
+    for (const mmsi of ALL) {
+      const { mk, ctx } = assertInside(page, mmsi, `distintivo, zoom ${z}, ${mmsi}`);
+      assert.ok(mk.options.badge, 'ha il distintivo');
+      assert.ok(ctx.points.some(p => p.w === 0), 'il testo del distintivo è disegnato');
+    }
+  }
+  for (const mmsi of ALL) {
+    page.get(`select(${mmsi})`);
+    for (const z of [8, 14, 17]) { page.setZoom(z); assertInside(page, mmsi, `distintivo della selezionata ${mmsi} a zoom ${z}`); }
     page.get('closePanel()');
   }
 });

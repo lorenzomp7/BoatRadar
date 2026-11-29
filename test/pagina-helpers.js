@@ -58,7 +58,10 @@ async function until(fn, what, ms = 5000) {
 // res.headers.get); page.setBounds({w, s, e, n}) cambia l'area visibile della mappa finta (getBounds e pad()).
 // Lotto A (media-3, punti 20, 65, 45): L.polyline, L.circleMarker e L.layerGroup finti (page.layers, ognuno con kind,
 // latlngs, options e inMap = in mappa) e map.createPane/getPane (page.map.panes, con lo zIndex scritto in style).
-function startPage({ routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
+// Lotto B (media-3, punti 28, 48): notification = { permission, log } mette Notification nel contesto (senza: assente, come in
+// un browser che non la ha): permission è quella di Notification.permission (il test la può cambiare), requestPermission()
+// scrive 'request' in log e risponde con permission, ogni new Notification(title, options) scrive { title, ...options }.
+function startPage({ notification = null, routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
   size = { x: 1000, y: 800 }, project = ll => ({ x: 500 + (ll.lng - 11) * 1e5, y: 400 - (ll.lat - 44) * 1e5 }),
   manualTime = null, raf = manualTime != null, zoom = 6, bounds = { w: 10, s: 43, e: 12, n: 45 }, canvas = () => ({}),
   viewport = { w: size.x, h: size.y }, rects = {}, href = null, nav = {}, trackView = false }) {
@@ -296,8 +299,14 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
     this.state = state;
     Object.assign(loc, locationOf(new URL(String(url), loc.href).href));
   } } : null;
+  const Notification = notification && class {
+    constructor(title, options = {}) { Object.assign(this, options, { title }); notification.log.push({ title, ...options }); }
+    static get permission() { return notification.permission; }
+    static requestPermission() { notification.log.push('request'); return Promise.resolve(notification.permission); }
+    close() {}
+  };
   const ctx = vm.createContext({
-    ...(href && { location: loc, history }),
+    ...(href && { location: loc, history }), ...(Notification && { Notification }),
     ...rafApi, performance: { now: () => pageNow() },
     console, URLSearchParams, URL, Promise, Map, Set, Math, JSON, Number, String, Array, Object, Error, TypeError,
     AbortController, Date: PageDate, fetch, L, document, sessionStorage,
