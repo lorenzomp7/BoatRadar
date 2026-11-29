@@ -86,7 +86,7 @@ test('filterKey: solo i campi presenti, in ordine fisso; \'\' senza filtro; anda
     assert.equal(AL.filterKey(AL.parseFilter(q)), 'types=cargo,tanker', JSON.stringify(q));
   // andata e ritorno per molti filtri
   const cases = [{ types: 'fishing' }, { status: 'limited,other' }, { maxSog: '0' }, { minSog: '102.2' }, { seen: '1440' },
-    { seen: '0.01', moving: '0' }, { types: 'pleasure,service', status: 'underway', minSog: '0.5', maxSog: '30.25' }];
+    { seen: '0.01', moving: '0' }, { types: 'pleasure,tug', status: 'underway', minSog: '0.5', maxSog: '30.25' }];
   for (const q of cases) {
     const g = AL.parseFilter(q);
     assert.ok(g, JSON.stringify(q));

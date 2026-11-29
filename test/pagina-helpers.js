@@ -117,10 +117,14 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
     constructor(...a) { super(...(a.length ? a : [pageNow()])); }
     static now() { return pageNow(); }
   }
+  // Come in Leaflet 1.9.4, ogni ridisegno (redraw, setLatLng, setStyle) e ogni fine zoom (page.setZoom) riproietta il
+  // marker: qui, per ShipMarker, ricalcola _spec come fa il suo _project (lotto A: pick() e _containsPoint leggono _spec)
+  const reproject = m => { if (typeof m.computeSpec === 'function') m._spec = m.computeSpec(); return m; };
   class FakeMarker {
     constructor(latlng, options) { this.latlng = latlng; this.options = { ...options }; }
-    on() { return this; } addTo() { return this; } bringToFront() { return this; } redraw() { return this; }
-    bindTooltip() { return this; } closeTooltip() { return this; } setLatLng(ll) { moves++; this.latlng = ll; return this; } setStyle(s) { Object.assign(this.options, s); return this; }
+    on() { return this; } addTo() { return this; } bringToFront() { return this; } redraw() { return reproject(this); }
+    bindTooltip() { return this; } closeTooltip() { return this; } setLatLng(ll) { moves++; this.latlng = ll; return reproject(this); }
+    setStyle(s) { Object.assign(this.options, s); return reproject(this); }
     getLatLng() { return { lat: this.latlng[0], lng: this.latlng[1] }; } remove() {}
   }
   // Mappa finta: eventi registrati (fire), dimensioni size e proiezione project(latlng) → punto del contenitore;
@@ -191,6 +195,8 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
     canvas: o => { canvasOptions.push(o); return canvas(); },
     control: { zoom: o => { zoomOptions.push(o); return { addTo() { return this; } }; } },
     popup: o => new FakePopup(o), Util: { wrapNum: x => x },
+    // L.bounds(a, b) come Leaflet: rettangolo { min, max } fra due punti (ShipMarker._updateBounds, test/pagina-confini.test.js)
+    bounds: (a, b) => ({ min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, max: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) } }),
     CircleMarker: { extend(proto) { class M extends FakeMarker {} Object.assign(M.prototype, proto); return M; } } };
   const abortError = () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
   const fetch = (url, opts = {}) => {
@@ -302,7 +308,7 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
   const cssVar = name => el('html').style[name];
   return { ctx, el, get, requests, dispatch, stop, bodyClasses, cssVar, child: childOf, frame, rafPending: () => rafQueue.size + animTimers.size, rafOnly: () => rafQueue.size,
     animTimers: () => [...animTimers.values()].map(t => t.due - pageNow()), setMedia, moves: () => moves,
-    setNow: t => { manual = t; }, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; }, setCenter: c => { centerNow = c; },
+    setNow: t => { manual = t; }, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; for (const m of get('markers').values()) reproject(m.marker); }, setCenter: c => { centerNow = c; },
     urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow, status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
     map, canvasOptions, mapOptions, zoomOptions, keydown, document,
     waitStatus: (re, what = String(re), ms) => until(() => re.test(status()), `${what} (stato: «${status()}»)`, ms) };

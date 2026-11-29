@@ -77,7 +77,7 @@ test('pagina: clic su «Cargo» nella legenda → localStorage aggiornato, marke
   page.get('select(247000001)');   // cargo selezionato: resta in mappa anche spento
   const before = views(page).length;
   clickType(page, 'cargo');
-  assert.equal(page.local.get(KEY), 'types=tanker,passenger,fishing,pleasure,service,other');
+  assert.equal(page.local.get(KEY), 'v=2&types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other');
   assert.equal(page.el('lt-cargo').attributes['aria-pressed'], 'false');
   assert.equal(has(page, 230000001), false, 'cargo del Baltico tolto subito');
   assert.equal(has(page, 247000001), true, 'la nave selezionata resta');
@@ -85,7 +85,7 @@ test('pagina: clic su «Cargo» nella legenda → localStorage aggiornato, marke
   assert.match(page.status(), /^4 in mappa · filtri attivi · agg\./, 'riga di stato aggiornata subito, senza aspettare il giro');
   // giro dopo il debounce: la vista porta il filtro, la nave selezionata (include=) resta
   await until(() => views(page).length > before, 'nuova richiesta della vista');
-  assert.match(views(page).at(-1).url, /&types=tanker,passenger,fishing,pleasure,service,other$/);
+  assert.match(views(page).at(-1).url, /&types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other$/);
   await sleep(30);
   assert.equal(has(page, 247000001), true, 'selezionata ancora in mappa dopo il giro');
   assert.equal(has(page, 230000001), false);
@@ -101,8 +101,8 @@ test('pagina: nessun tipo acceso → nessuna richiesta della vista né del Balti
   const page = startPage({ routes });
   await until(() => page.markers().size === 5, 'cinque navi');
   page.get('select(247000002); document.getElementById("panel").style.display = "block"');
-  for (const t of ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'service', 'other']) clickType(page, t);
-  assert.equal(page.local.get(KEY), 'types=');
+  for (const t of ['cargo', 'tanker', 'passenger', 'highspeed', 'fishing', 'pleasure', 'tug', 'authority', 'other']) clickType(page, t);
+  assert.equal(page.local.get(KEY), 'v=2&types=');
   assert.equal(page.el('filter-count').textContent, ' · 1 attivo');
   assert.deepEqual([...page.markers().keys()], [247000002], 'resta solo la selezionata');
   await sleep(60);   // il giro del debounce è passato
@@ -124,12 +124,12 @@ test('pagina: pannello Filtri → velocità, movimento, ricevute negli ultimi e 
   const page = startPage({ routes });
   await until(() => page.markers().size === 5, 'cinque navi');
   change(page, { id: 'f-min', value: '5' });
-  assert.equal(page.local.get(KEY), 'minSog=5');
+  assert.equal(page.local.get(KEY), 'v=2&minSog=5');
   assert.equal(has(page, 247000002), false, 'ferma (0 kn) tolta');
   assert.equal(has(page, 247000003), false, 'velocità non nota tolta');
   assert.equal(has(page, 247000001), true);
   change(page, { id: 'f-max', value: '10' });
-  assert.equal(page.local.get(KEY), 'minSog=5&maxSog=10');
+  assert.equal(page.local.get(KEY), 'v=2&minSog=5&maxSog=10');
   assert.equal(has(page, 247000001), false, '12 kn oltre il massimo');
   assert.equal(page.el('filter-count').textContent, ' · 1 attivo', 'velocità da e a contano una volta');
   change(page, { id: 'f-max', value: '' });
@@ -137,12 +137,12 @@ test('pagina: pannello Filtri → velocità, movimento, ricevute negli ultimi e 
   assert.equal(page.local.has(KEY), false);
   await until(() => page.markers().size === 5, 'di nuovo cinque navi al giro dopo');
   change(page, { name: 'f-moving', value: '1' });
-  assert.equal(page.local.get(KEY), 'moving=1');
+  assert.equal(page.local.get(KEY), 'v=2&moving=1');
   assert.equal(has(page, 247000003), true, 'in moto = non ferma: velocità non nota resta');
   assert.equal(has(page, 247000002), false, 'ormeggiata a 0 kn: ferma');
   change(page, { id: 'f-seen', value: '15' });
   change(page, { name: 'f-status', value: 'moored', checked: false });
-  assert.equal(page.local.get(KEY), 'status=underway,anchor,fishing,limited,other&seen=15&moving=1');
+  assert.equal(page.local.get(KEY), 'v=2&status=underway,anchor,fishing,limited,other&seen=15&moving=1');
   assert.equal(page.el('filter-count').textContent, ' · 3 attivi');
   assert.equal(page.el('fs-moored').checked, false);
   const n = views(page).length;
@@ -164,7 +164,7 @@ test('pagina: stato di navigazione, si spegne anche l\'ultima casella → come s
   await until(() => page.markers().size === 5, 'cinque navi');
   page.get('select(247000002); document.getElementById("panel").style.display = "block"');
   for (const g of ['underway', 'anchor', 'moored', 'fishing', 'limited', 'other']) change(page, { name: 'f-status', value: g, checked: false });
-  assert.equal(page.local.get(KEY), 'status=');
+  assert.equal(page.local.get(KEY), 'v=2&status=');
   assert.equal(page.el('fs-moored').checked, false, 'caselle spente');
   assert.equal(page.el('filter-count').textContent, ' · 1 attivo');
   assert.deepEqual([...page.markers().keys()], [247000002], 'resta solo la selezionata');
@@ -177,7 +177,7 @@ test('pagina: stato di navigazione, si spegne anche l\'ultima casella → come s
   assert.match(page.status(), /nessuno stato di navigazione selezionato nei filtri/);
   // una casella riaccesa: di nuovo vista, con quello stato solo
   change(page, { name: 'f-status', value: 'moored', checked: true });
-  assert.equal(page.local.get(KEY), 'status=moored');
+  assert.equal(page.local.get(KEY), 'v=2&status=moored');
   // ricaricando senza stati (anche con un tipo spento davanti): resta così, due criteri attivi
   const again = startPage({ routes, local: { [KEY]: 'types=&status=' } });
   await again.waitStatus(/nessun tipo di nave selezionato/);
