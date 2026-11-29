@@ -412,7 +412,7 @@ if (!window.L) {
 const { TYPES, typeOf, typeName, validHeading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, isNewer, mergeFeatures,
   clockSample, createClock, includeParam, toMs, ageStyle, formatAge, ageClass, DEFAULT_LIMITS, normLimits,
   apiList, createFailover, networkDown, validSog, pickRadius, canvasTolerance, nearbyMarkers, pickTouch, pickLimit, pickMaxHeight,
-  NAV_GROUPS, parseFilter, filterKey, passesFilter, filterCount,
+  NAV_GROUPS, parseFilter, filterKey, passesFilter, filterCount, migrateSavedFilter, savedFilterText,
   KN, R_EARTH, ANIM_DELAY_MS, canEstimate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority,
   pickAnimated, frameInterval, inViewBox, boundsBox, sheetStops, snapStop, listRows, panToKeepVisible } = AisLogic;
 
@@ -482,7 +482,7 @@ const renderer = L.canvas({ padding: 0.5, tolerance: canvasTolerance(TOUCH) });
 // _project (chiamato da Leaflet per ogni layer a zoomend e da redraw, cioè a ogni setLatLng, setStyle e setSymbol)
 // ricalcola _spec prima di _updateBounds; _updateBounds copre tutto ciò che _updatePath disegna, così il ridisegno
 // parziale del canvas (che pulisce e ridisegna solo i _pxBounds vecchi e nuovi) non lascia scie.
-const { lengthScale, symbolSpec, turnRate, turnSide, predictorPath } = AisLogic;
+const { lengthScale, symbolSpec, turnRate, turnSide, predictorPath, distToPolygon, dimFields } = AisLogic;
 const HOLLOW_FILL = '#0b1118';   // classe B: dentro il colore del fondo, bordo nel colore del tipo
 const HULL_DASH = [4, 3];        // sagoma orientata sulla rotta (punto 15)
 // Punto 14: vettore di rotta (dove sarà la nave fra 6 min, predictorPath di ais-logic.js) per la nave selezionata (con
@@ -491,6 +491,9 @@ const HULL_DASH = [4, 3];        // sagoma orientata sulla rotta (punto 15)
 // Disegnato solo se lungo almeno VECTOR_MIN_PX; tacche ogni minuto.
 const VECTOR_ZOOM = 12, VECTOR_MIN_PX = 8, VECTOR_TICK_PX = 3, VECTOR_FLAG_PX = 5;
 const VECTOR_COLOR = '#c9d4e0', VECTOR_SELECTED = '#ffc83d';
+// Revisione del lotto A, 9: il giallo della selezione è vicino a Pesca e ai rimorchi (test/pagina-confini.test.js): sotto
+// il bordo e il vettore della selezionata un contorno scuro di SELECTED_CASING_PX per lato, che lo stacca da ogni colore
+const SELECTED_CASING = '#0b1118', SELECTED_CASING_PX = 2;
 const VECTORS_KEY = 'boatradar:vettori';   // localStorage: '1' vettori di tutte le navi, '0' o niente solo la selezionata
 let vectorsAll = (() => { try { return localStorage.getItem(VECTORS_KEY) === '1'; } catch { return false; } })();
 // percorso del vettore in metri (est, nord) dal punto di partenza, per rotta, velocità e accostata: si ricalcola solo
@@ -534,8 +537,9 @@ const ShipMarker = L.CircleMarker.extend({
     }
     return sp;
   },
-  // raggio dell'area toccabile attorno al centro del simbolo (scelta, punto 10); senza simbolo il doppio della base
-  hitRadius() { const sp = this.computeSpec(); return sp ? sp.hit : (this.options.radius || 0) * 2; },
+  // raggio dell'area toccabile attorno al centro del simbolo (con la sagoma: il raggio che la contiene); senza simbolo
+  // il doppio della base. pick() e _containsPoint leggono _spec direttamente.
+  hitRadius() { const sp = this._spec; return sp ? sp.hit : (this.options.radius || 0) * 2; },
   _project() {
     this._spec = this.computeSpec();
     L.CircleMarker.prototype._project.call(this);   // _point, poi _updateBounds (sotto)
@@ -544,19 +548,21 @@ const ShipMarker = L.CircleMarker.extend({
   _updateBounds() {
     const sp = this._spec;
     if (!sp || !this._point) return L.CircleMarker.prototype._updateBounds.call(this);
-    const e = sp.shape === 'dot' ? sp.r : 2 * sp.r, t = this._clickTolerance() + 1;
+    const e = sp.shape === 'dot' ? sp.r : 2 * sp.r, t = this._clickTolerance() + 1 + (this.options.selected ? SELECTED_CASING_PX : 0);
     let x0 = -e, y0 = -e, x1 = e, y1 = e;
     for (const q of sp.poly || []) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }   // sagoma
-    if (sp.vec) {   // vettore di rotta con tacche e bandierina (al più VECTOR_FLAG_PX di lato)
-      const v = Math.max(VECTOR_TICK_PX, VECTOR_FLAG_PX) + 1;
+    if (sp.vec) {   // vettore di rotta con tacche e bandierina (al più VECTOR_FLAG_PX di lato) e il contorno della selezionata
+      const v = Math.max(VECTOR_TICK_PX, VECTOR_FLAG_PX) + 1 + (this.options.selected ? SELECTED_CASING_PX : 0);
       for (const q of sp.vecPx) { x0 = Math.min(x0, q.x - v); y0 = Math.min(y0, q.y - v); x1 = Math.max(x1, q.x + v); y1 = Math.max(y1, q.y + v); }
     }
     this._pxBounds = L.bounds(this._point.add([x0 - t, y0 - t]), this._point.add([x1 + t, y1 + t]));
   },
+  // hover e tooltip del canvas: con la sagoma il poligono, altrimenti il cerchio di raggio hit; più la tolleranza
   _containsPoint(p) {
-    const sp = this._spec;
+    const sp = this._spec, tol = this._renderer.options.tolerance || 0;
     if (!sp || !this._point) return L.CircleMarker.prototype._containsPoint.call(this, p);
-    return Math.hypot(p.x - this._point.x - sp.cx, p.y - this._point.y - sp.cy) <= sp.hit + (this._renderer.options.tolerance || 0);
+    if (sp.shape === 'hull') return distToPolygon({ x: p.x - this._point.x, y: p.y - this._point.y }, sp.poly) <= tol;
+    return Math.hypot(p.x - this._point.x - sp.cx, p.y - this._point.y - sp.cy) <= sp.hit + tol;
   },
   _updatePath() {
     const r = this._renderer;
@@ -579,6 +585,25 @@ const ShipMarker = L.CircleMarker.extend({
       ctx.restore();
     }
     this._paint(ctx, sp);
+    if (this.options.selected) this._casing(ctx, sp);
+  },
+  // selezionata (revisione 9): sul percorso appena disegnato un contorno scuro largo il bordo + 2 × SELECTED_CASING_PX,
+  // poi di nuovo il bordo giallo (con il suo tratteggio): il giallo resta in mezzo a due anelli scuri
+  _casing(ctx, sp) {
+    const o = this.options, w = sp.shape === 'hull' ? Math.min(o.weight, 2) : o.weight;
+    ctx.save();
+    if (ctx.setLineDash) ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = w + 2 * SELECTED_CASING_PX;
+    ctx.strokeStyle = SELECTED_CASING;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    if (ctx.setLineDash) ctx.setLineDash(o._dashArray || (sp.dashed ? HULL_DASH : []));
+    ctx.globalAlpha = o.opacity;
+    ctx.lineWidth = w;
+    ctx.strokeStyle = o.color;
+    ctx.stroke();
+    ctx.restore();
   },
   // vettore: linea, una tacca ogni minuto (perpendicolare, VECTOR_TICK_PX per lato) e, per la selezionata che accosta,
   // una bandierina di VECTOR_FLAG_PX sulla punta verso il lato dell'accostata
@@ -608,6 +633,12 @@ const ShipMarker = L.CircleMarker.extend({
       const n = normal(pts.length - 1), q = pts[pts.length - 1], k = sp.vecSide === 'right' ? 1 : -1;
       ctx.moveTo(p.x + q.x, p.y + q.y);
       ctx.lineTo(p.x + q.x + n.x * VECTOR_FLAG_PX * k, p.y + q.y + n.y * VECTOR_FLAG_PX * k);
+    }
+    if (sel) {   // revisione 9: contorno scuro sotto il vettore giallo
+      const lw = ctx.lineWidth, ss = ctx.strokeStyle;
+      ctx.lineWidth = lw + 2 * SELECTED_CASING_PX; ctx.strokeStyle = SELECTED_CASING;
+      ctx.stroke();
+      ctx.lineWidth = lw; ctx.strokeStyle = ss;
     }
     ctx.stroke();
     ctx.restore();
@@ -735,7 +766,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // anche al server (filterKey nella vista, applicato prima del campione: con lo zoom lontano tutte le petroliere, non un
 // loro campione). La nave selezionata non si filtra mai. Nessun tipo acceso (noTypes) o nessuno stato di navigazione
 // acceso (noStatus), che parseFilter non sa dire: niente vista né Baltico, solo la nave selezionata. Salvato in
-// localStorage come filterKey; nessun tipo = 'types=' davanti, nessuno stato = 'status=' davanti.
+// localStorage come filterKey con davanti il marcatore di versione 'v=2&' (savedFilterText; senza marcatore è un valore di
+// prima del punto 18, letto con migrateSavedFilter: other comprendeva anche le unità veloci); nessun tipo = 'types='
+// davanti, nessuno stato = 'status=' davanti.
 const FILTERS_KEY = 'boatradar:filtri';
 const SOG_FROM = [0, 0.5, 1, 3, 5, 10, 15, 20], SOG_TO = [1, 3, 5, 10, 15, 20, 30], SEEN_MIN = [5, 15, 30, 60, 180];
 let filter = null, noTypes = false, noStatus = false;
@@ -748,7 +781,7 @@ const queryOf = f => ({ types: f?.types?.join(',') ?? '', status: f?.status?.joi
 // (parseFilter non lancia mai). Velocità e «ricevute negli ultimi» fuori dalle liste delle tendine (salvate a mano o da
 // una versione con altri valori) vanno al valore più vicino: il minimo verso il basso, il massimo verso l'alto a parità
 function readFilter(raw) {
-  const q = new URLSearchParams(typeof raw === 'string' ? raw : ''), types = q.getAll('types'), status = q.getAll('status');
+  const q = new URLSearchParams(migrateSavedFilter(raw)), types = q.getAll('types'), status = q.getAll('status');
   const none = list => list.length > 0 && list.every(t => !t.trim());
   let f = parseFilter({ types: types.join(','), status: status.join(','), minSog: q.get('minSog'),
     maxSog: q.get('maxSog'), seen: q.get('seen'), moving: q.get('moving'), hazard: q.get('hazard') });
@@ -822,7 +855,7 @@ function setFilter(f, none = {}) {
   noTypes = !!none.types; noStatus = !!none.status;
   filter = f && (noTypes || noStatus) ? parseFilter({ ...queryOf(f), ...(noTypes && { types: '' }), ...(noStatus && { status: '' }) }) : f;
   const saved = activeFilterKey();
-  try { saved ? localStorage.setItem(FILTERS_KEY, saved) : localStorage.removeItem(FILTERS_KEY); } catch { /* vale solo in memoria */ }
+  try { saved ? localStorage.setItem(FILTERS_KEY, savedFilterText(saved)) : localStorage.removeItem(FILTERS_KEY); } catch { /* vale solo in memoria */ }
   syncFilterControls();
   if (pickPopup) map.closePopup();
   const now = clock.now();
@@ -1179,11 +1212,10 @@ async function loadBalticMeta() {
   const res = await fetch(`${BALTIC}/vessels`);
   if (!res.ok) throw new Error('vessels ' + res.status);
   for (const v of await res.json()) {
-    const length = (v.referencePointA || 0) + (v.referencePointB || 0), width = (v.referencePointC || 0) + (v.referencePointD || 0);
-    // lotto A: distanze dell'antenna A-D (sagoma e centro dello scafo, cleanDims le controlla)
-    const dim = [v.referencePointA, v.referencePointB, v.referencePointC, v.referencePointD];
-    meta.set(v.mmsi, { ...v, draught: v.draught / 10, length: length || null, width: width || null,
-      dim: dim.every(Number.isInteger) && length > 0 ? dim : null, eta: decodeEta(v.eta), staticTs: v.timestamp });
+    // lotto A: distanze dell'antenna A-D (sagoma e centro dello scafo) con le regole del server (dimFields): dim solo
+    // con quattro interi nei campi AIS e A + B > 0, length e width ognuna per conto suo, altrimenti null
+    const { length, width, dim } = dimFields(v.referencePointA, v.referencePointB, v.referencePointC, v.referencePointD);
+    meta.set(v.mmsi, { ...v, draught: v.draught / 10, length, width, dim, eta: decodeEta(v.eta), staticTs: v.timestamp });
   }
 }
 
@@ -1517,11 +1549,13 @@ function pick(point, touch = TOUCH) {
   if (map._animatingZoom) return;
   const r = pickRadius(touch), size = map.getSize(), items = [];
   for (const [mmsi, m] of markers) {
-    // lotto A: area toccabile del simbolo (hitRadius) attorno al suo centro (con la sagoma il centro dello scafo)
-    const sp = m.marker.computeSpec?.(), c = map.latLngToContainerPoint(m.marker.getLatLng());
+    // lotto A: simbolo già calcolato dal marker (_spec, ricalcolato da _project a ogni zoom e ridisegno). Freccia e
+    // punto: cerchio di raggio hit attorno al centro; sagoma: il poligono (poly, px dall'antenna) più il raggio r
+    const sp = m.marker._spec, c = map.latLngToContainerPoint(m.marker.getLatLng());
     const p = { x: c.x + (sp?.cx || 0), y: c.y + (sp?.cy || 0) };
-    const mr = Math.max(r, sp ? sp.hit : m.marker.hitRadius?.() ?? (m.marker.options.radius || 0) * 2);
-    if (p.x >= -mr && p.y >= -mr && p.x <= size.x + mr && p.y <= size.y + mr) items.push({ mmsi, x: p.x, y: p.y, r: mr });
+    const mr = Math.max(r, sp ? sp.hit + (sp.poly ? r : 0) : (m.marker.options.radius || 0) * 2);
+    if (p.x < -mr || p.y < -mr || p.x > size.x + mr || p.y > size.y + mr) continue;
+    items.push(sp?.shape === 'hull' ? { mmsi, x: c.x, y: c.y, poly: sp.poly } : { mmsi, x: p.x, y: p.y, r: mr });
   }
   const near = nearbyMarkers(point, items, r);
   if (near.length === 1) select(near[0].mmsi);
@@ -2262,11 +2296,21 @@ function freeArea() {
   }
   return { size, top, bottom, right };
 }
+// Punto della nave da tenere in vista (revisione del lotto A, 5): con la sagoma il centro dello scafo (cx, cy di _spec,
+// come il disegno) e reach, il raggio attorno a esso che contiene la sagoma (hit), così la prua non finisce sotto la
+// scheda; altrimenti l'antenna con reach 0. null se la nave non è né in mappa né fra i risultati della ricerca.
+function shipTarget(mmsi) {
+  const m = markers.get(mmsi), ll = m?.marker.getLatLng() || found.get(mmsi);
+  if (!ll) return null;
+  const p = map.latLngToContainerPoint(ll), sp = m?.marker._spec;
+  return sp?.shape === 'hull' ? { x: p.x + sp.cx, y: p.y + sp.cy, reach: sp.hit } : { x: p.x, y: p.y, reach: 0 };
+}
 function keepVisible(mmsi) {
-  const ll = markers.get(mmsi)?.marker.getLatLng() || found.get(mmsi);
-  if (!ll) return;
+  const t = shipTarget(mmsi);
+  if (!t) return;
   const { size, top, bottom, right } = freeArea();
-  const d = panToKeepVisible(map.latLngToContainerPoint(ll), size, bottom, top, 24, right);
+  // margine allargato del raggio della sagoma; se non ci sta, panToKeepVisible la mette al centro dell'area libera
+  const d = panToKeepVisible(t, size, bottom, top, 24 + t.reach, right);
   if (d.dx || d.dy) reducedMotion() ? map.panBy([d.dx, d.dy], { animate: false }) : map.panBy([d.dx, d.dy]);
 }
 applySheet();
@@ -2385,17 +2429,23 @@ function viewCovered(a = lastAsked) {
   const b = map.getBounds();
   return b.getWest() >= a.w && b.getEast() <= a.e && b.getSouth() >= a.s && b.getNorth() <= a.n;
 }
+// Area in cui «Segui» tiene la nave (t di shipTarget): l'area libera (freeArea) e, con la sagoma (revisione del lotto A,
+// 5), ristretta del suo raggio t.reach, così la prua resta fuori dalla scheda; se così non ci sta (meno di 2 × 44 px per
+// lato), l'area libera intera. In px del contenitore della mappa (anche per tools/smoke-browser.sh).
+function followArea(t) {
+  const { size, top, bottom, right } = freeArea();
+  const area = k => ({ left: k, top: top + k, right: size.x - right - k, bottom: size.y - bottom - k });
+  const free = area(t?.reach || 0);
+  return free.right - free.left < 2 * 44 || free.bottom - free.top < 2 * 44 ? area(0) : free;
+}
 function followCheck(force = false) {
   followStats.calls++;
   if (!follow || selected == null || followPanning || sheet.drag || userDrag || pickPopup || document.hidden || map._animatingZoom
     || $('panel').style.display !== 'block' || document.body.classList.contains('vf')) return;
   if (mapMoving && perfNow() - moveAt < MOVE_STUCK_MS) { followRetry = true; return; }   // es. keepVisible in corso
-  const m = markers.get(selected);
-  if (!m) return;
-  const { size, top, bottom, right } = freeArea();
+  if (!markers.has(selected)) return;
   // area libera troppo piccola (es. pannello aperto fin sotto l'header): followPan restituisce 0
-  const d = followPan(map.latLngToContainerPoint(m.marker.getLatLng()), { left: 0, top, right: size.x - right, bottom: size.y - bottom },
-    { margin: force ? 0.5 : 0.25 });
+  const t = shipTarget(selected), d = followPan(t, followArea(t), { margin: force ? 0.5 : 0.25 });
   if (!d.dx && !d.dy) return;
   followPanning = true;
   followStats.pans++;

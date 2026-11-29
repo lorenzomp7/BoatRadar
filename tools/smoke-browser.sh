@@ -329,9 +329,11 @@ follow_requests_check() {
     # nave a zoom 17, 20 px dentro il bordo destro della zona centrale (a ~7 px/s ne esce in ~3 s), a metà altezza
     # dell'area libera: spostamenti dell'utente senza animazione, il loro giro parte dopo 300 ms, ben prima di «Segui»
     local n0; n0=$(js "__frq.pans.length")
+    # con la sagoma (revisione del lotto A, 5) «Segui» guarda il centro dello scafo nell'area ristretta del raggio della
+    # sagoma: stessi shipTarget e followArea della pagina
     js "(() => { map.setView(markers.get($LINK_SHIP).marker.getLatLng(), 17, { animate: false });
-      const { size, top, bottom, right } = freeArea(), p = map.latLngToContainerPoint(markers.get($LINK_SHIP).marker.getLatLng());
-      const r = size.x - right, x = r - r / 4 - 20, y = (top + size.y - bottom) / 2;
+      const p = shipTarget($LINK_SHIP), a = followArea(p), w = a.right - a.left;
+      const x = a.right - w / 4 - 20, y = (a.top + a.bottom) / 2;
       map.panBy([Math.round(p.x - x), Math.round(p.y - y)], { animate: false }); __frq.place = performance.now(); return true; })()" >/dev/null
     "${AB[@]}" wait --fn "__frq.pans.length > $n0 && !followPanning && __frq.ends.length && __frq.ends.at(-1).t > __frq.pans.at(-1)" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$name-segui-errore.png" >/dev/null || true
@@ -376,8 +378,8 @@ link_check() {
   [ "$btns" = ok ] || fail "$name: link: $btns"
   ok "$name: ?mmsi=$LINK_SHIP&segui=1#45.4312,12.3355,14 → scheda di $(js "document.querySelector('#panel-head h2')?.textContent" | tr -d '"') a zoom 14, «Segui» acceso, «Segui» e «Condividi» ≥ 44 px, × libera"
   # posizione della nave sullo schermo rispetto all'area libera (freeArea): 'ok' se nella zona centrale (25 % per lato)
-  local zone_js="(() => { const { size, top, bottom, right } = freeArea(), p = map.latLngToContainerPoint(markers.get($LINK_SHIP).marker.getLatLng());
-    const l = 0, r = size.x - right, t = top, b = size.y - bottom, w = r - l, h = b - t;
+  local zone_js="(() => { const p = shipTarget($LINK_SHIP), a = followArea(p);
+    const l = a.left, r = a.right, t = a.top, b = a.bottom, w = r - l, h = b - t;
     const inside = p.x >= l + w / 4 && p.x <= r - w / 4 && p.y >= t + h / 4 && p.y <= b - h / 4;
     return (inside ? 'ok ' : 'fuori ') + Math.round(p.x) + ',' + Math.round(p.y) + ' in ' + Math.round(l) + '-' + Math.round(r) + ' × ' + Math.round(t) + '-' + Math.round(b); })()"
   local zone; zone=$(js "$zone_js" | tr -d '"')
@@ -536,6 +538,14 @@ check() {
   if [ -z "${SMOKE_URL:-}" ] && [ "$mmsi" = 247123450 ]; then
     "${AB[@]}" wait --fn "document.getElementById('content').textContent.includes('Viaggio (dichiarato dalla nave')" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$name-scheda-errore.png" >/dev/null || true; fail "$name: la scheda di LAGUNA PRIMA non ha il gruppo «Viaggio»"; }
+    # revisione del lotto A, 12: su telefono la scheda sale con una transizione; si misura solo a scheda ferma (nessuna
+    # animazione CSS in corso su #panel e la sua cima uguale per 3 letture di fila), altrimenti la riga del prossimo
+    # porto può risultare ancora sotto il bordo dello schermo
+    js "(window.__panelStill = { top: null, same: 0 }, true)" >/dev/null
+    "${AB[@]}" wait --fn "(() => { const p = document.getElementById('panel'), s = window.__panelStill;
+      const top = Math.round(p.getBoundingClientRect().top * 10) / 10, busy = (p.getAnimations?.() || []).some(a => a.playState === 'running');
+      s.same = !busy && top === s.top ? s.same + 1 : 0; s.top = top; return s.same >= 2; })()" >/dev/null \
+      || fail "$name: la scheda non smette di muoversi (cima $(js "window.__panelStill.top"))"
     local card
     card=$(js "(() => { const c = document.getElementById('content'), t = c.textContent;
       const rows = [...c.querySelectorAll('#facts tr')], rowOf = k => rows.find(r => r.cells[0]?.textContent === k);
@@ -776,7 +786,7 @@ check() {
   # filtri (punto 9): clic veri su «Cargo» nella legenda; LAGUNA PRIMA (247123450, tipo 70) della fixture sparisce e
   # torna, il filtro resta in localStorage anche ricaricando. Solo con il server locale (navi e tipi noti).
   if [ -z "${SMOKE_URL:-}" ]; then
-    local FKEY="'boatradar:filtri'" NOCARGO="'types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other'"
+    local FKEY="'boatradar:filtri'" NOCARGO="'v=2&types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other'"
     # centro di un elemento portato in vista (dentro la legenda che scorre), poi chi c'è davvero in quel punto
     local center_of="(sel => { const b = document.querySelector(sel); b.scrollIntoView({ block: 'nearest' });
       const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })"
@@ -860,7 +870,7 @@ check() {
     "${AB[@]}" wait --fn "map.getZoom() === 15 && markers.get(247123450).marker._spec?.shape === 'hull'" >/dev/null || fail "$name: a zoom 15 LAGUNA PRIMA senza sagoma"
     "${AB[@]}" wait 2500 >/dev/null
     "${AB[@]}" screenshot "$OUT/$name-simboli-z15.png" >/dev/null
-    ok "$name: LAGUNA PRIMA con la sagoma a zoom 14 e 15 ($(js "(() => { const s = markers.get(247123450).marker._spec; return Math.round(Math.hypot(s.cx, s.cy)) + ' px dal centro dello scafo all antenna, area toccabile ' + Math.round(s.hit) + ' px'; })()" | tr -d '"')), animazione accesa: screenshot <dim>-simboli-z14-sagoma.png e -z15.png"
+    ok "$name: LAGUNA PRIMA con la sagoma a zoom 14 e 15 ($(js "(() => { const s = markers.get(247123450).marker._spec; return Math.round(Math.hypot(s.cx, s.cy)) + ' px dal centro dello scafo all antenna, sagoma entro ' + Math.round(s.hit) + ' px dal centro (area toccabile: il poligono)'; })()" | tr -d '"')), animazione accesa: screenshot <dim>-simboli-z14-sagoma.png e -z15.png"
     "${AB[@]}" screenshot "$OUT/$name-simboli-vettore.png" >/dev/null
     js "(closePanel(), true)" >/dev/null
     "${AB[@]}" wait 800 >/dev/null   # su telefono il pannello torna giù e la legenda cambia altezza: si misura dopo

@@ -10,15 +10,16 @@
   // Categorie per colore e legenda (codici AIS del tipo di nave); l'ultima prende tutto il resto.
   // Punto 18: nove categorie (la vecchia «service» divisa in tug e authority, più le unità veloci), nell'ordine della
   // legenda. Colori ricavati dalla palette di Okabe-Ito, schiariti per la mappa scura: almeno 3:1 sul fondo senza tile e
-  // sulla mappa invertita, coppie distinte in OKLab anche con protanopia e deuteranopia simulate (test/simboli-logica.test.js).
+  // sulla mappa invertita, coppie distinte in OKLab anche con protanopia, deuteranopia e tritanopia simulate
+  // (test/simboli-logica.test.js; revisione del lotto A, 9: unità veloci, diporto e rimorchi cambiati per la tritanopia).
   const TYPES = [
     { key:'cargo',     label:'Cargo',            color:'#33e39a', test:t => t >= 70 && t <= 79 },
     { key:'tanker',    label:'Petroliera',       color:'#ff5a1f', test:t => t >= 80 && t <= 89 },
     { key:'passenger', label:'Passeggeri',       color:'#4a88ff', test:t => t >= 60 && t <= 69 },
-    { key:'highspeed', label:'Unità veloce / aliscafo', color:'#8fdcff', test:t => (t >= 40 && t <= 49) || (t >= 20 && t <= 29) },
+    { key:'highspeed', label:'Unità veloce / aliscafo', color:'#c8b0fc', test:t => (t >= 40 && t <= 49) || (t >= 20 && t <= 29) },
     { key:'fishing',   label:'Pesca',            color:'#f5b01a', test:t => t === 30 },
-    { key:'pleasure',  label:'Diporto / vela',   color:'#d98fd0', test:t => t === 36 || t === 37 },
-    { key:'tug',       label:'Rimorchio, pilota e servizi', color:'#f2f03a', test:t => [31, 32, 33, 34, 50, 52, 53, 54, 56, 57].includes(t) },
+    { key:'pleasure',  label:'Diporto / vela',   color:'#dc4cd4', test:t => t === 36 || t === 37 },
+    { key:'tug',       label:'Rimorchio, pilota e servizi', color:'#d8f000', test:t => [31, 32, 33, 34, 50, 52, 53, 54, 56, 57].includes(t) },
     { key:'authority', label:'Soccorso, autorità e militari', color:'#ffffff', test:t => [35, 51, 55, 58, 59].includes(t) },
     { key:'other',     label:'Altro / sconosciuto',  color:'#868b93', test:() => true },
   ];
@@ -68,8 +69,10 @@
   // B. hit: raggio dell'area toccabile attorno a (cx, cy) (px dal punto dell'antenna): la punta della freccia (2 r), mai
   // sotto il doppio della base (la base per i punti da lontano, come il cerchio di prima). Mai eccezioni.
   // Punto 15: con le dimensioni (dims, [A, B, C, D] o cleanDims), una direzione e hullWanted la sagoma: poly (hullPolygon,
-  // px dall'antenna), (cx, cy) centro dello scafo in px, hit metà della lunghezza, dashed se la direzione viene dalla
-  // rotta (fromCog). mPerPx: metri per pixel (se manca, da lat e zoom).
+  // px dall'antenna), (cx, cy) centro dello scafo in px, dashed se la direzione viene dalla rotta (fromCog). Con la sagoma
+  // l'area toccabile è il poligono più il raggio del dito o del mouse (distToPolygon, nearbyMarkers); hit è solo il raggio
+  // attorno a (cx, cy) che contiene tutta la sagoma (per scartare in fretta i marker lontani e per keepVisible).
+  // mPerPx: metri per pixel (se manca, da lat e zoom).
   function symbolSpec({ zoom, length, cls, heading: h, selected = false, base, dims, lat, mPerPx, fromCog = false } = {}) {
     const b = typeof base === 'number' && base > 0 ? base : selected ? 8 : 4;
     const z = typeof zoom === 'number' && Number.isFinite(zoom) ? zoom : 0, hollow = cls === 'B';
@@ -79,9 +82,9 @@
     if (h == null || !Number.isFinite(h)) return out('dot', r, Math.max(r, z <= 5 ? b : 2 * b));
     const k = dimsOf(dims), mpp = mPerPx > 0 ? mPerPx : finite(lat) ? metersPerPixel(lat, z) : 0;
     if (k && mpp > 0 && hullWanted({ zoom: z, length: k.length, lengthPx: k.length / mpp })) {
-      const c = shipToEN((k.a - k.b) / 2, (k.d - k.c) / 2, h);
-      return { ...out('hull', r, Math.max(k.length / mpp / 2, 2 * b)), hit: Math.max(k.length / mpp / 2, 2 * b),
-        dashed: !!fromCog, cx: c.east / mpp, cy: -c.north / mpp, poly: hullPolygon(k, h, mpp) };
+      const c = shipToEN((k.a - k.b) / 2, (k.d - k.c) / 2, h), cx = c.east / mpp, cy = -c.north / mpp, poly = hullPolygon(k, h, mpp);
+      const reach = Math.max(0, ...poly.map(q => Math.hypot(q.x - cx, q.y - cy)));
+      return { ...out('hull', r, reach), dashed: !!fromCog, cx, cy, poly };
     }
     return out('arrow', r, Math.max(2 * r, 2 * b));
   }
@@ -89,31 +92,39 @@
   // { length, width, a, b, c, d, antennaKnown, widthEstimated } o null (non interi o fuori dai campi AIS: A e B 0-511,
   // C e D 0-63; A + B = 0). A o B a zero: antenna non nota per lungo, lunghezza divisa a metà (idem C e D per largo);
   // senza larghezza, o con lunghezza / larghezza sotto 3,5 su una nave oltre 40 m (valore sospetto), larghezza stimata =
-  // lunghezza / 7 al centro. antennaKnown: A + B > 0, C + D > 0 e non A = B con C = D (antenna «al centro», di solito
-  // perché non indicata).
+  // lunghezza / 7 al centro. antennaKnown (revisione del lotto A, 6): dopo la pulizia l'antenna è fuori dal centro in modo
+  // noto (a ≠ b o c ≠ d), cioè proprio quando symbolSpec sposta il centro dello scafo (cx, cy); false con A = 0 e C = 0
+  // (punto di riferimento ignoto per ITU-R M.1371), con le due coppie a zero o con l'antenna «al centro» (A = B e C = D,
+  // di solito perché non indicata).
   function cleanDims(dim) {
     if (!Array.isArray(dim) || dim.length !== 4) return null;
     let [a, b, c, d] = dim;
     const ok = (x, max) => Number.isInteger(x) && x >= 0 && x <= max;
     if (!ok(a, 511) || !ok(b, 511) || !ok(c, 63) || !ok(d, 63) || a + b <= 0) return null;
-    const length = a + b, antennaKnown = c + d > 0 && !(a === b && c === d);
+    const length = a + b;
     if (a === 0 || b === 0) a = b = length / 2;
     let width = c + d, widthEstimated = false;
     if (c === 0 || d === 0) c = d = width / 2;
     if (width === 0 || (length > 40 && length / width < 3.5)) { width = length / 7; c = d = width / 2; widthEstimated = true; }
-    return { length, width, a, b, c, d, antennaKnown, widthEstimated };
+    return { length, width, a, b, c, d, antennaKnown: a !== b || c !== d, widthEstimated };
   }
+  // Revisione del lotto A, 3 e 4: distanze dell'antenna A-D di un messaggio AIS (server.js) o di Digitraffic
+  // (referencePointA-D, la pagina) → { length, width, dim }: length = A + B con A e B interi 0-511 e somma > 0, width =
+  // C + D con C e D interi 0-63 e somma > 0, dim [A, B, C, D] con tutti e quattro validi e A + B > 0; null altrimenti.
+  const dimField = (x, max) => Number.isInteger(x) && x >= 0 && x <= max;
+  function dimFields(a, b, c, d) {
+    const along = dimField(a, 511) && dimField(b, 511) && a + b > 0, across = dimField(c, 63) && dimField(d, 63);
+    return { length: along ? a + b : null, width: across && c + d > 0 ? c + d : null, dim: along && across ? [a, b, c, d] : null };
+  }
+  // Revisione del lotto A, 3: le quattro distanze A-D in un solo intero (A 9 bit, B 9, C 6, D 6: meno di 2^30, un intero
+  // piccolo di V8 senza oggetti) per la memoria del server; unpackDim → [A, B, C, D] o undefined se n non è un intero
+  // fra 0 e 2^30 − 1. packDim non controlla i campi: server.js lo chiama solo con A e B 0-511, C e D 0-63.
+  const packDim = (a, b, c, d) => a | b << 9 | c << 18 | d << 24;
+  const unpackDim = n => (Number.isInteger(n) && n >= 0 && n < 2 ** 30
+    ? [n & 511, n >> 9 & 511, n >> 18 & 63, n >> 24 & 63] : undefined);
   const dimsOf = dim => (Array.isArray(dim) ? cleanDims(dim) : dim && typeof dim === 'object' && dim.length > 0 ? dim : null);
   // spostamento in m (forward verso prua, starboard verso dritta) ruotato sulla prua h → { east, north }
   const shipToEN = (f, s, h) => { const r = h * RAD; return { east: f * Math.sin(r) + s * Math.cos(r), north: f * Math.cos(r) - s * Math.sin(r) }; };
-  // Centro dello scafo dalla posizione dell'antenna pos = { lat, lon }: (A − B) / 2 verso prua e (D − C) / 2 verso dritta,
-  // ruotati sulla prua heading (gradi). dim: [A, B, C, D] o cleanDims. Senza antennaKnown o direzione resta pos.
-  function hullCenter(pos, dim, heading) {
-    const k = dimsOf(dim);
-    if (!pos || !k || !k.antennaKnown || !finite(heading) || !finite(pos.lat) || !finite(pos.lon)) return pos;
-    const { east, north } = shipToEN((k.a - k.b) / 2, (k.d - k.c) / 2, heading);
-    return { lat: pos.lat + north / R_EARTH / RAD, lon: normLon(pos.lon + east / (R_EARTH * Math.cos(pos.lat * RAD)) / RAD) };
-  }
   // Punto 15: sagoma (come OpenCPN) in px attorno all'antenna, per lo schermo (y verso il basso): punta a prua (A, sulla
   // chiglia), spalle a A − 0,2 L sulle due murate (−C a sinistra, +D a dritta), poppa a −B; ruotata sulla prua.
   function hullPolygon(dims, headingDeg, mPerPx) {
@@ -527,6 +538,28 @@
     const keys = list.map(t => t.key).filter(k => asked.has(k));
     return keys.length && keys.length < list.length ? keys : null;
   }
+  // Revisione del lotto A, 2: service c'è solo nelle chiavi di prima del punto 18 (pagine vecchie, filtri salvati, link),
+  // quando «other» comprendeva anche le unità veloci: con service, other aggiunge highspeed. Senza service non si sa
+  // (deploy/README.md, «Compatibilità fra pagina e server»).
+  function legacyTypes(x) {
+    const text = paramText(x), keys = text.split(',').map(k => k.trim());
+    return keys.includes('service') && keys.includes('other') && !keys.includes('highspeed') ? text + ',highspeed' : x;
+  }
+  // Filtri salvati dalla pagina (localStorage['boatradar:filtri']): davanti FILTER_SAVE_MARK, così un valore senza è di
+  // prima del punto 18. migrateSavedFilter(raw) → la query del filtro nel formato di adesso: senza marcatore, other
+  // comprende anche highspeed (aggiunta a types). savedFilterText(key): il valore da salvare ('' = niente filtro).
+  const FILTER_SAVE_MARK = 'v=2';
+  function migrateSavedFilter(raw) {
+    if (typeof raw !== 'string') return '';
+    const parts = raw.split('&');
+    if (parts[0] === FILTER_SAVE_MARK) return parts.slice(1).join('&');
+    return parts.map(p => {
+      if (!p.startsWith('types=')) return p;
+      const keys = p.slice(6).split(',');
+      return keys.includes('other') && !keys.includes('highspeed') ? `${p},highspeed` : p;
+    }).join('&');
+  }
+  const savedFilterText = key => (typeof key === 'string' && key ? `${FILTER_SAVE_MARK}&${key}` : '');
   // Arrotondamento a 1/scale; + 0 trasforma -0 in 0
   const roundTo = (n, scale) => Math.round(n * scale) / scale + 0;
 
@@ -544,7 +577,7 @@
     if (minSog !== null && maxSog !== null && minSog > maxSog) minSog = maxSog = null;
     const seenN = decimal(q.seen), seenR = seenN === null ? null : roundTo(seenN, 100);
     const mv = paramText(q.moving);
-    const f = { types: keysOf(q.types, TYPES, TYPE_ALIASES), status: keysOf(q.status, NAV_GROUPS), minSog, maxSog,
+    const f = { types: keysOf(legacyTypes(q.types), TYPES, TYPE_ALIASES), status: keysOf(q.status, NAV_GROUPS), minSog, maxSog,
       seen: seenR > 0 && seenR <= 1440 ? seenR : null, moving: mv === '1' ? true : mv === '0' ? false : null,
       hazard: paramText(q.hazard) === '1' ? true : null };
     return Object.values(f).some(v => v !== null) ? f : null;
@@ -941,14 +974,37 @@
   // r facoltativo = raggio del singolo marker (la nave selezionata è più grande: la punta della sua freccia è a 2 × 8 px),
   // mai sotto radius; → [{mmsi, d}] dal più vicino, a parità di distanza per MMSI crescente (ordine stabile). Bordo
   // incluso; coordinate non numeriche scartate.
+  // Revisione del lotto A, 1: un elemento con poly (sagoma, punti in px da x, y) si sceglie se point è dentro il poligono
+  // o a non più di radius dal bordo (il raggio del dito o del mouse; r non conta), d = distToPolygon (0 dentro).
   function nearbyMarkers(point, items, radius) {
     const out = [];
     for (const it of items || []) {
+      if (Array.isArray(it.poly) && it.poly.length) {
+        const d = point ? distToPolygon({ x: point.x - it.x, y: point.y - it.y }, it.poly) : Infinity;
+        if (Number.isFinite(d) && d <= radius) out.push({ mmsi: it.mmsi, d });
+        continue;
+      }
       const d = Math.hypot(it.x - point.x, it.y - point.y);
       const r = Number.isFinite(it.r) ? Math.max(radius, it.r) : radius;
       if (Number.isFinite(d) && d <= r) out.push({ mmsi: it.mmsi, d });
     }
     return out.sort((a, b) => (a.d !== b.d ? a.d - b.d : a.mmsi < b.mmsi ? -1 : a.mmsi > b.mmsi ? 1 : 0));
+  }
+  // Distanza in px di pt ({x, y}) dal poligono poly ([{x, y}], chiuso fra l'ultimo e il primo punto): 0 dentro o sul
+  // bordo (regola pari-dispari), altrimenti la distanza dal lato più vicino (un punto o un segmento: da lì). Punto o
+  // poligono non validi (vuoto, coordinate non finite) = Infinity.
+  function distToPolygon(pt, poly) {
+    if (!pt || !finite(pt.x) || !finite(pt.y) || !Array.isArray(poly) || !poly.length) return Infinity;
+    if (!poly.every(q => q && finite(q.x) && finite(q.y))) return Infinity;
+    const { x, y } = pt, n = poly.length;
+    let inside = false, best = Infinity;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const a = poly[j], b = poly[i], dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len2)) : 0;
+      best = Math.min(best, Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy)));
+      if ((b.y > y) !== (a.y > y) && x < (a.x - b.x) * (y - b.y) / (a.y - b.y) + b.x) inside = !inside;
+    }
+    return n >= 3 && (inside || best === 0) ? 0 : best;
   }
   // Tocco o mouse per questo clic: pointerType dell'evento (PointerEvent di Chrome, Firefox, Safari recente) se c'è,
   // altrimenti fallback, il tipo di schermo (pointer: coarse). La penna è precisa come il mouse.
@@ -1281,12 +1337,12 @@
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
-    TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, hullCenter, hullPolygon, hullWanted,
-    NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount,
+    TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
+    NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,
     apiList, createRecheck, createFailover, networkDown,
-    pickRadius, canvasTolerance, nearbyMarkers, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
+    pickRadius, canvasTolerance, nearbyMarkers, distToPolygon, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
     sheetStops, snapStop, listRows, panToKeepVisible,

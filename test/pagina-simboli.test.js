@@ -43,7 +43,7 @@ test('punto 18: legenda con i nove tipi e il conteggio delle navi nella vista pe
   // filtro: il rimorchio spento sparisce dal conteggio subito
   clickType(page, 'tug');
   assert.equal(count('tug'), '0');
-  assert.equal(page.local.get(KEY), 'types=cargo,tanker,passenger,highspeed,fishing,pleasure,authority,other');
+  assert.equal(page.local.get(KEY), 'v=2&types=cargo,tanker,passenger,highspeed,fishing,pleasure,authority,other');
   // legenda chiusa: il conteggio non si aggiorna (nessun lavoro a ogni giro), all'apertura sì
   page.el('legend').open = false;
   clickType(page, 'tug');
@@ -67,7 +67,23 @@ test('punto 18: filtro salvato con la chiave vecchia service → rimorchi e auto
   const views = page.requests.filter(r => r.url.startsWith('/api/locations?bbox='));
   assert.match(views.at(-1).url, /&types=cargo,tug,authority$/, 'al server le chiavi nuove');
   clickType(page, 'authority');
-  assert.equal(page.local.get(KEY), 'types=cargo,tug');
+  assert.equal(page.local.get(KEY), 'v=2&types=cargo,tug');
+});
+
+test('revisione 2: filtro salvato prima del punto 18 con other → anche le unità veloci; quello nuovo (v=2) no', async () => {
+  const page = startPage({ routes, local: { [KEY]: 'types=cargo,other' } });
+  await until(() => page.markers().size === 4, 'tre cargo e l\'aliscafo');
+  assert.equal(page.markers().has(247000105), true, 'l\'aliscafo (tipo 40) era «altro»: resta');
+  assert.equal(page.el('lt-highspeed').attributes['aria-pressed'], 'true');
+  assert.equal(page.el('lt-tug').attributes['aria-pressed'], 'false');
+  assert.deepEqual(JSON.parse(page.get('JSON.stringify(filter.types)')), ['cargo', 'highspeed', 'other']);
+  clickType(page, 'tanker');
+  assert.equal(page.local.get(KEY), 'v=2&types=cargo,tanker,highspeed,other', 'salvato nel formato nuovo');
+  // formato nuovo: other è solo «altro»
+  const again = startPage({ routes, local: { [KEY]: 'v=2&types=cargo,other' } });
+  await until(() => again.markers().size === 3, 'tre cargo');
+  assert.equal(again.markers().has(247000105), false);
+  assert.equal(again.el('lt-highspeed').attributes['aria-pressed'], 'false');
 });
 
 // Punto 16: simbolo per zoom, lunghezza e classe B. La mappa finta proietta 1 px ogni 0,00001° attorno a 44,42 N 8,9 E.
@@ -109,11 +125,13 @@ test('punto 16: la scelta usa hitRadius del simbolo (nave lunga a zoom 12: punta
   const page = startPage({ routes: genovaRoutes, project, zoom: 12 });
   await until(() => page.markers().size === 3, 'tre navi');
   assert.equal(page.markers().get(247555101).marker.hitRadius(), 11);
-  click(page, 500, 410);   // 10 px sotto LUNGA: oltre gli 8 px del mouse, dentro la punta della freccia
+  // LUNGA va a est (prua 90): la punta della freccia è 11 px a destra dell'antenna. Clic 10 px a destra: oltre gli 8 px
+  // del mouse, dentro il disegno della freccia
+  click(page, 510, 400);
   assert.equal(page.get('selected'), 247555101);
   page.get('closePanel()');
-  page.setZoom(8);         // a zoom 8 la stessa nave è più piccola: 10 px sono fuori
-  click(page, 500, 410);
+  page.setZoom(8);         // a zoom 8 la stessa nave è più piccola (punta a 8,8 px): 10 px sono fuori
+  click(page, 510, 400);
   assert.equal(page.get('selected'), null);
 });
 
@@ -152,7 +170,7 @@ test('punto 14: vettore della selezionata a ogni zoom; interruttore #vectors sal
 });
 
 // Punti 15 e 64: sagoma da vicino e scelta attorno al centro dello scafo
-test('punti 15 e 64: con dim a zoom 15 la sagoma; la scelta è attorno al centro dello scafo', async () => {
+test('punti 15 e 64: con dim a zoom 15 la sagoma; un clic dentro la sagoma la sceglie', async () => {
   const hullWorld = now => [ship(247555201, 44.42, 8.9, { name: 'SAGOMA', shipType: 70, sog: 10, cog: 0, heading: 0, navStat: 0,
     length: 120, dim: [100, 20, 10, 10], timestampExternal: now() - 1000 })];
   const routes2 = (url, now) => {
@@ -170,7 +188,7 @@ test('punti 15 e 64: con dim a zoom 15 la sagoma; la scelta è attorno al centro
   assert.deepEqual(JSON.parse(JSON.stringify(page.get('meta').get(247555201).dim)), [100, 20, 10, 10], 'dim nei dati statici');
   const sp = mk.computeSpec();
   assert.ok(Math.abs(sp.cy + 40 / mpp(page)) < 1e-6, 'centro 40 m verso prua (in su)');
-  // clic 12 px sopra il centro dello scafo (cioè 23,7 px sopra l'antenna): dentro metà lunghezza
+  // clic 12 px sopra il centro dello scafo (cioè 23,7 px sopra l'antenna): dentro la sagoma
   const click2 = (x, y) => page.map.fire('click', { originalEvent: { clientX: x, clientY: y }, containerPoint: { x: -999, y: -999 } });
   click2(500, 400 + sp.cy - 12);
   assert.equal(page.get('selected'), 247555201);
@@ -178,4 +196,81 @@ test('punti 15 e 64: con dim a zoom 15 la sagoma; la scelta è attorno al centro
   // a zoom 13 la stessa nave (120 m, sotto 20 px) è una freccia
   page.setZoom(13);
   assert.equal(mk.computeSpec().shape, 'arrow');
+});
+
+// Revisione del lotto A, 1: con la sagoma l'area toccabile è il poligono più il raggio del mouse (8 px) o del dito (20 px)
+const AL = require('../public/ais-logic');
+const Z16 = AL.metersPerPixel(44.42, 16);   // m per px della mappa finta a zoom 16
+const projectZ16 = ll => ({ x: 500 + (ll.lng - 8.9) * 111319.49 * Math.cos(44.42 * Math.PI / 180) / Z16, y: 400 - (ll.lat - 44.42) * 111319.49 / Z16 });
+// m verso nord / est dall'antenna della nave grande (44,42 N 8,9 E) → lat, lon
+const offset = (north, east) => [44.42 + north / 111319.49, 8.9 + east / (111319.49 * Math.cos(44.42 * Math.PI / 180))];
+function hullRoutes(features) {
+  return (url, now) => {
+    if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
+    if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 2, serverTime: now() }) };
+    if (url.startsWith('/api/vessel?')) return { body: null };
+    if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 2, features: features(now) }) };
+  };
+}
+// portacontainer di 300 × 45 m, prua a nord, antenna 50 m da poppa: a zoom 16 (1,7 m/px) 176 × 26 px
+const BIG = 247555301, TUG = 247555302;
+const big = now => ship(BIG, 44.42, 8.9, { name: 'GRANDE', shipType: 70, sog: 0.2, cog: 0, heading: 0, navStat: 5, length: 300,
+  dim: [250, 50, 22, 23], timestampExternal: now() - 1000 });
+
+test('revisione 1: nave di 300 m a zoom 16, clic 30 px di lato (17 px fuori dalla murata) non la sceglie; dentro sì', async () => {
+  const page = startPage({ routes: hullRoutes(now => [big(now)]), zoom: 16, project: projectZ16 });
+  await until(() => page.markers().size === 1, 'una nave');
+  assert.equal(page.markers().get(BIG).marker._spec.shape, 'hull');
+  // a metà scafo (70 m a nord dell'antenna), 30 px a est della chiglia (murata a 23 m = 13,5 px)
+  const mid = projectZ16({ lat: offset(70, 0)[0], lng: 8.9 });
+  click(page, mid.x + 30, mid.y);
+  assert.equal(page.get('selected'), null, 'col mouse 30 px di lato sono acqua');
+  assert.equal(page.get('pickPopup'), null);
+  click(page, mid.x + 5, mid.y);
+  assert.equal(page.get('selected'), BIG, 'dentro la sagoma');
+  // tooltip e hover del canvas: stesso poligono (_containsPoint con la tolleranza del renderer, 4 px col mouse)
+  const mk = page.markers().get(BIG).marker;
+  // nella mappa finta Leaflet non proietta: punto dell'antenna e tolleranza del renderer come il canvas col mouse
+  mk._point = projectZ16({ lat: 44.42, lng: 8.9 });
+  mk._renderer = { options: { tolerance: page.get('canvasTolerance(false)') } };
+  assert.equal(mk._containsPoint({ x: mid.x + 30, y: mid.y }), false);
+  assert.equal(mk._containsPoint({ x: mid.x + 16, y: mid.y }), true, '2,5 px fuori dalla murata: entro la tolleranza');
+});
+
+test('revisione 1: rimorchiatore affiancato a una nave di 300 m: il clic sul rimorchiatore apre solo il rimorchiatore', async () => {
+  // rimorchiatore di 30 m a 40 m dalla chiglia (17 m dalla murata, 10 px) a metà scafo: a zoom 16 è una freccia
+  const [tlat, tlon] = offset(70, 40);
+  const features = now => [big(now), ship(TUG, tlat, tlon, { name: 'RIMORCHIO', shipType: 52, sog: 0.2, cog: 0, heading: 0,
+    navStat: 5, length: 30, dim: [20, 10, 5, 5], timestampExternal: now() - 1000 })];
+  const page = startPage({ routes: hullRoutes(features), zoom: 16, project: projectZ16 });
+  await until(() => page.markers().size === 2, 'due navi');
+  assert.equal(page.markers().get(TUG).marker._spec.shape, 'arrow');
+  const t = projectZ16({ lat: tlat, lng: tlon });
+  click(page, t.x, t.y);
+  assert.equal(page.get('pickPopup'), null, 'niente popup «2 navi qui»');
+  assert.equal(page.get('selected'), TUG);
+});
+
+// Revisione del lotto A, 4: dimensioni del Baltico (Digitraffic /vessels, referencePointA-D) in meta con le regole del
+// server: dim [A, B, C, D] solo con quattro interi nei campi AIS e A + B > 0; length e width per conto loro
+test('revisione 4: loadBalticMeta, referencePointA-D → meta.dim; null con valori non interi, fuori campo o A + B = 0', async () => {
+  const rp = (mmsi, A, B, C, D) => ({ mmsi, name: 'B' + mmsi, shipType: 70, draught: 52, eta: 0, timestamp: 1,
+    referencePointA: A, referencePointB: B, referencePointC: C, referencePointD: D });
+  const vessels = [rp(230000001, 100, 20, 10, 8), rp(230000002, 70, 0, 0, 0), rp(230000003, 100.5, 20, 10, 8),
+    rp(230000004, 0, 0, 5, 5), rp(230000005, 100, 20, null, 8), rp(230000006, 600, 20, 10, 8), rp(230000007, 100, 20, 10, 70),
+    rp(230000008, -1, 20, 10, 8), rp(230000009, '100', 20, 10, 8)];
+  const r = (url, now) => (url.includes('digitraffic') && url.endsWith('/vessels') ? { body: vessels } : routes(url, now));
+  const page = startPage({ routes: r });
+  await until(() => page.get('meta').has(230000009), 'dati del Baltico');
+  const m = mmsi => JSON.parse(JSON.stringify(page.get('meta').get(mmsi)));
+  assert.deepEqual(m(230000001).dim, [100, 20, 10, 8]);
+  assert.deepEqual([m(230000001).length, m(230000001).width], [120, 18]);
+  assert.deepEqual(m(230000002).dim, [70, 0, 0, 0], 'una distanza a zero è valida');
+  assert.deepEqual([m(230000002).length, m(230000002).width], [70, null]);
+  for (const mmsi of [230000003, 230000004, 230000005, 230000006, 230000007, 230000008, 230000009])
+    assert.equal(m(mmsi).dim, null, String(mmsi));
+  assert.deepEqual([m(230000003).length, m(230000003).width], [null, 18], 'A non intero: lunghezza non nota');
+  assert.deepEqual([m(230000004).length, m(230000004).width], [null, 10], 'A + B = 0');
+  assert.deepEqual([m(230000006).length, m(230000007).width, m(230000008).length], [null, null, null], 'fuori campo');
+  assert.equal(m(230000007).length, 120);
 });

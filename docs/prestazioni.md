@@ -227,6 +227,8 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-27 | dopo punto 46 | 30000 | 0.55 | 172.9 | 6000 | 255.8 (1550.5) | 1.3 / 1.8 | 1427 | 58.1 (366) | 0.8 / 1 | v22.23.5 |
 | 2026-11-29 | prima punto 16 (length, cls) | 30000 | 2.16 | 197.1 | 6000 | 254.8 (1550.5) | 1 / 2.3 | 1427 | 57.8 (366) | 0.5 / 0.8 | v22.23.5 |
 | 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (length, cls) | 30000 | 2.23 | 198.7 | 6000 | 254.1 (1626.6) | 0.9 / 5.3 | 1427 | 57.7 (384.1) | 0.4 / 0.6 | v22.23.5 |
+| 2026-11-29 | prima revisione A3 (dim array per nave), --expose-gc | 30000 | 0.62 | 175.4 | 6000 | 254 (1626.6) | 0.8 / 1.6 | 1427 | 57.6 (384.1) | 0.5 / 1.2 | v22.23.5 |
+| 2026-11-29 | dopo revisione A3 (dim in un intero, length/width validati), --expose-gc | 30000 | 0.55 | 173.5 | 6000 | 253.5 (1626.6) | 0.8 / 1.5 | 1427 | 57.5 (384.1) | 0.5 / 0.7 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Pagina
@@ -319,6 +321,14 @@ versioni sulla stessa macchina.
 | 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.2 | 0.1 · 4.6 · 0 | 0.1 / 0.2 / 0.2 (92) | 0.3 | 0 (max 0) · 0 (max 0), 4 risposte | 9.4 / 7.2 | 7.5 / 5.3 | 0.15 | 0.05 | 1.15 (IQR 0.8, 10 giri) |
 | 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z13 vettori | spenta | 318 | 0 / 0 | 60 | 0.1 · 0 · 0 | – (0) | 2.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.1 | 7.55 (IQR 6, 10 giri) |
 | 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z13 vettori | accesa | 316.5 | 57.5 / 57.5 | 60.1 | 0.1 · 1.8 · 0 | 0.9 / 1.5 / 3.1 (37) | 1.5 | 0 (max 0) · 0 (max 0), 4 risposte | 2.5 / 2.1 | 1.8 / 40.4 | 0.7 | 0.3 | 8.4 (IQR 4, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | mondo z3 | spenta | 6000 | 0 / 0 | 60 | 0.1 · 0 · 0 | – (0) | 5.3 | 0 (max 0) · 1 (max 65), 3 risposte | 0 / 0 | 0 / 0 | 0 | 5.55 | 56.3 (IQR 31.7, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | mondo z3 | accesa | 6000 | 500 / 3578 | 59.6 | 0.1 · 0 · 0 | – (0) | 8.8 | 0 (max 0) · 2 (max 111), 4 risposte | 1.7 / 1.2 | 0.9 / 0 | 0.8 | 9.35 | 48.05 (IQR 15.2, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 7 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 3.25 | 14 (IQR 5.3, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 853 | 60.2 | 0.1 · 1.1 · 0 | 5.3 / 7.4 / 7.4 (22) | 5.6 | 0 (max 0) · 0 (max 0), 4 risposte | 2.1 / 1 | 0.9 / 27.7 | 1.2 | 1.2 | 13.3 (IQR 6.3, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.3 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.8 | 3.05 (IQR 2.3, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z13 | accesa | 319.5 | 58 / 58 | 60.2 | 0.1 · 1.7 · 0 | 0.4 / 0.6 / 0.7 (35) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 2.3 / 2.1 | 1.9 / 41 | 0.4 | 0.25 | 6.6 (IQR 3.7, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.05 | 1.55 (IQR 1.7, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.2 | 0.1 · 4.5 · 0 | 0.1 / 0.2 / 0.2 (89) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 9.4 / 7.3 | 7.5 / 5.4 | 0.2 | 0.05 | 0.9 (IQR 0.6, 10 giri) |
 <!-- nuove righe della pagina (misura alternata) sopra questa linea -->
 
 Nota (2026-11-27, dopo le correzioni della revisione): soglie rispettate con il codice corretto, senza toccare
@@ -344,6 +354,50 @@ carica (altri processi, carico medio 2,6). La ripetizione a macchina scarica (ca
 parte (40 ridisegni completi del canvas per versione, 1437 navi a Rotterdam z9) dà la stessa mediana per il codice di
 prima e quello nuovo (3,5-4,9 ms contro 4,1-4,4 ms). Il 55 resta pronto se una misura futura supera le soglie in modo
 ripetuto.
+
+Revisione del lotto A (punto 10): la prova dei ridisegni completi ora è ripetibile, in `tools/misura-pagina.sh` (prima
+degli scenari, `MISURA_RIDISEGNI` ridisegni completi del canvas con `renderer._redraw()` senza `_redrawBounds`, ad
+animazione spenta). Per confrontare due versioni sulla stessa macchina, la pagina di prima da un worktree:
+
+```
+git worktree add --detach /tmp/prima <commit di prima>
+ln -s "$PWD/node_modules" /tmp/prima/node_modules
+MISURA_DIR=/tmp/prima MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh --registra "prima …"
+MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh --registra "dopo …"
+git worktree remove /tmp/prima
+```
+
+Misura del 2026-11-29 (due ripetizioni alternate, tabella sotto): prima del lotto A è `main_claude` ff6da3d (lotto B,
+frecce a ogni zoom), dopo è il lotto A con le correzioni della revisione. A mondo z3 il ridisegno completo scende da
+16,9-21,7 a 5,0-5,5 ms di mediana (p95 25,5-25,7 → 8,9-13,1 ms: sotto zoom 6 i simboli sono punti); a Rotterdam z9 resta
+uguale (mediana 3,8-6,0 → 3,7-6,2 ms, p95 5,2-7,2 → 4,3-7,9 ms, sotto gli 8 ms della soglia); a Rotterdam z15 con 31 sagome
+0,1 ms. Le altre due cifre chieste dalla revisione:
+
+- `loadLocations` a mondo z3 (mediana di 10 giri, misura alternata della pagina): prima del punto 16 58,75 ms spenta /
+  48,4 accesa; dopo i punti 16-64 68,3 / 48,5 e, ripetuta, 83,45 / 55,5 (IQR 73,2 nella ripetizione: macchina carica);
+  dopo le correzioni della revisione 56,3 / 48,05 (IQR 31,7 / 15,2). Nessun aumento stabile oltre lo scarto fra le misure.
+- Server, vista mondo p95 (`tools/carico.js`, 30000 navi): prima del punto 16 2,3 ms e dopo i punti 16-64 5,3 ms, entrambe
+  senza `--expose-gc` (memoria e tempi meno stabili); con `--expose-gc` prima delle correzioni 1,6 ms (0,62 MB ogni 1000
+  navi) e dopo 1,5 ms (0,55 MB ogni 1000 navi: le dimensioni in un intero, punto 3 della revisione). Mediana 0,8 ms in
+  entrambe.
+
+Quindi il punto 55 resta non necessario.
+
+| Data | Versione | Scenario | Marker | Ridisegni | Ridisegno completo mediana / p95 / max ms |
+|---|---|---|---|---|---|
+| 2026-11-29 | prima del lotto A, ripetizione 1 (ff6da3d) | mondo z3 | 6000 (0 sagome) | 40 | 16.9 / 25.5 / 41.8 |
+| 2026-11-29 | prima del lotto A, ripetizione 1 (ff6da3d) | Rotterdam z9 | 1437 (0 sagome) | 40 | 6 / 7.2 / 21.1 |
+| 2026-11-29 | prima del lotto A, ripetizione 1 (ff6da3d) | Rotterdam z15 | 31 (0 sagome) | 40 | 0.1 / 0.2 / 0.2 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 1 (f0460ce+modifiche) | mondo z3 | 6000 (0 sagome) | 40 | 5 / 8.9 / 13.8 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 1 (f0460ce+modifiche) | Rotterdam z9 | 1437 (0 sagome) | 40 | 6.2 / 7.9 / 8.5 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 1 (f0460ce+modifiche) | Rotterdam z15 | 31 (31 sagome) | 40 | 0.1 / 0.3 / 0.5 |
+| 2026-11-29 | prima del lotto A, ripetizione 2 (ff6da3d) | mondo z3 | 6000 (0 sagome) | 40 | 21.7 / 25.7 / 26.2 |
+| 2026-11-29 | prima del lotto A, ripetizione 2 (ff6da3d) | Rotterdam z9 | 1437 (0 sagome) | 40 | 3.8 / 5.2 / 14.9 |
+| 2026-11-29 | prima del lotto A, ripetizione 2 (ff6da3d) | Rotterdam z15 | 31 (0 sagome) | 40 | 0.1 / 0.1 / 0.2 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | mondo z3 | 6000 (0 sagome) | 40 | 5.5 / 13.1 / 15.4 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | Rotterdam z9 | 1437 (0 sagome) | 40 | 3.7 / 4.3 / 4.3 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | Rotterdam z15 | 31 (31 sagome) | 40 | 0.1 / 0.4 / 0.4 |
+<!-- nuove righe dei ridisegni completi sopra questa linea -->
 
 ### Misura precedente (una misura per stato, tutti i ridisegni)
 

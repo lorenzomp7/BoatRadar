@@ -62,9 +62,49 @@ test('dimensioni non valide (512, -1, decimali, tutte zero) ignorate: resta il v
   for (const bad of [{ A: 512, B: 10, C: 5, D: 5 }, { A: -1, B: 10, C: 5, D: 5 }, { A: 50.5, B: 10, C: 5, D: 5 },
     { A: 50, B: 10, C: 64, D: 5 }, { A: 0, B: 0, C: 5, D: 5 }, null, 'x']) {
     await sendAll(staticA(S, bad));
-    assert.deepEqual((await srv.getJson('/api/vessel?mmsi=' + S)).dim, [50, 10, 5, 5], JSON.stringify(bad));
+    const v = await srv.getJson('/api/vessel?mmsi=' + S);
+    assert.deepEqual(v.dim, [50, 10, 5, 5], JSON.stringify(bad));
+    // revisione 3: lunghezza e larghezza con le stesse regole (prima {A: 512, B: 10} dava 522, {A: -1, B: 10} 9)
+    assert.deepEqual([v.length, v.width], [60, 10], 'length e width: ' + JSON.stringify(bad));
   }
+  assert.equal(byMmsi(await srv.getJson(ZONE))[S].length, 60, 'anche nella vista');
+  // solo una coppia valida: si aggiorna quella (larghezza senza lunghezza valida e viceversa), dim resta
+  await sendAll(staticA(S, { A: 600, B: 10, C: 6, D: 6 }));
+  let v = await srv.getJson('/api/vessel?mmsi=' + S);
+  assert.deepEqual([v.length, v.width, v.dim], [60, 12, [50, 10, 5, 5]]);
+  await sendAll(staticA(S, { A: 40, B: 20, C: 6, D: 70 }));
+  v = await srv.getJson('/api/vessel?mmsi=' + S);
+  assert.deepEqual([v.length, v.width, v.dim], [60, 12, [50, 10, 5, 5]], 'A + B = 60 come prima, D fuori campo');
+  await sendAll(staticA(S, { A: 40, B: 30, C: 6, D: 70 }));
+  assert.deepEqual((await srv.getJson('/api/vessel?mmsi=' + S)).length, 70);
+  await sendAll(staticA(S, { A: 50, B: 10, C: 5, D: 5 }));
   // una sola delle due distanze longitudinali a zero è valida (antenna non indicata con precisione)
   await sendAll(staticA(S, { A: 70, B: 0, C: 0, D: 0 }));
   assert.deepEqual((await srv.getJson('/api/vessel?mmsi=' + S)).dim, [70, 0, 0, 0]);
+});
+
+test('revisione 3: in memoria un solo intero per le dimensioni; /api/vessel e include= mandano [A, B, C, D] e nessun campo interno', async () => {
+  const S = 247910005;
+  // valori ai limiti dei campi (511, 511, 63, 63): l'intero impacchettato resta esatto
+  await sendAll(posA(S, -20.5, 140.5), staticA(S, { A: 511, B: 511, C: 63, D: 63 }));
+  const v = await srv.getJson('/api/vessel?mmsi=' + S);
+  assert.deepEqual(v.dim, [511, 511, 63, 63]);
+  assert.deepEqual(Object.keys(v).filter(k => /^dim./i.test(k)), [], 'nessun campo interno delle dimensioni');
+  assert.deepEqual((await srv.getJson('/api/locations?include=' + S)).features[0].properties.dim, [511, 511, 63, 63]);
+  // nave senza dimensioni: dim mancante, non 0 né []
+  const N = 247910006;
+  await sendAll(posA(N, -20.6, 140.6), staticA(N, undefined));
+  assert.equal('dim' in (await srv.getJson('/api/vessel?mmsi=' + N)), false);
+  assert.equal((await srv.getJson('/api/locations?include=' + N)).features[0].properties.dim, undefined);
+});
+
+test('revisione 3: packDim / unpackDim (A | B << 9 | C << 18 | D << 24)', () => {
+  const { packDim, unpackDim } = require('../public/ais-logic');
+  for (const d of [[100, 20, 10, 8], [511, 511, 63, 63], [70, 0, 0, 0], [0, 1, 0, 0]]) {
+    const n = packDim(...d);
+    assert.ok(Number.isInteger(n) && n >= 0 && n < 2 ** 30, `${d}: intero piccolo (${n})`);
+    assert.deepEqual(unpackDim(n), d);
+  }
+  assert.equal(packDim(100, 20, 10, 8), 100 | 20 << 9 | 10 << 18 | 8 << 24);
+  for (const n of [undefined, null, -1, 1.5, 2 ** 30, 'x']) assert.equal(unpackDim(n), undefined, String(n));
 });

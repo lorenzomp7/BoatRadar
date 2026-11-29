@@ -40,9 +40,13 @@ test('punto 18: alias service = tug + authority nei filtri; filterKey scrive sem
   assert.equal(AL.parseFilter({ types: 'cargo,tanker,passenger,highspeed,fishing,pleasure,service,other' }), null);
   // l'alias vale solo per i tipi: status=service non è uno stato
   assert.equal(AL.parseFilter({ status: 'service' }), null);
-  // la pagina vecchia mandava le sette chiavi di prima (con service): resta un filtro, highspeed esclusa
-  assert.deepEqual(AL.parseFilter({ types: 'cargo,tanker,passenger,fishing,pleasure,service,other' }).types,
-    ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'tug', 'authority', 'other']);
+  // revisione 2: la pagina vecchia manda le sette chiavi di prima: service c'è solo lì, e allora other comprende anche le
+  // unità veloci (20-29 e 40-49 erano «altro»). Le sette chiavi di prima sono tutte le categorie: nessun filtro
+  assert.equal(AL.parseFilter({ types: 'cargo,tanker,passenger,fishing,pleasure,service,other' }), null);
+  assert.deepEqual(AL.parseFilter({ types: 'cargo,service,other' }).types, ['cargo', 'highspeed', 'tug', 'authority', 'other']);
+  // senza service (pagina nuova, o vecchia senza servizi accesi) other resta solo «altro»: la pagina vecchia che manda
+  // types=cargo,other a questo server perde le unità veloci (deploy/README.md, «Compatibilità fra pagina e server»)
+  assert.deepEqual(AL.parseFilter({ types: 'cargo,other' }).types, ['cargo', 'other']);
   // passesFilter con le chiavi nuove
   const f = AL.parseFilter({ types: 'service' }), p = { sog: 3, navStat: 0, ts: 0 };
   assert.equal(AL.passesFilter(p, { shipType: 31 }, f, 0), true);
@@ -51,32 +55,13 @@ test('punto 18: alias service = tug + authority nei filtri; filterKey scrive sem
 });
 
 // Palette (decisione 2): ricavata da Okabe-Ito. Ogni colore almeno 3:1 sul fondo senza tile (#0b1118) e sulla mappa
-// invertita (stesse formule di test/pagina-vm.test.js), e le coppie distinte in OKLab a vista normale e con protanopia e
-// deuteranopia simulate (matrici di Viénot, Brettel e Mollon 1999 in RGB lineare). Soglie: normale ≥ 0,15, simulate
-// ≥ 0,09 (la palette di prima con sette categorie: 0,10, 0,056, 0,040).
-const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
-const lin = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-const lum = c => { const l = c.map(lin); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; };
-const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
-const clamp = v => Math.max(0, Math.min(1, v));
-function tileFilter(c) {
-  c = c.map(v => 1 - v);
-  const m = [[-0.574, 1.43, 0.144], [0.426, 0.43, 0.144], [0.426, 1.43, -0.856]];
-  c = m.map(r => clamp(r[0] * c[0] + r[1] * c[1] + r[2] * c[2]));
-  return c.map(v => clamp((clamp(v * 0.9) - 0.5) * 0.9 + 0.5));
-}
-const mul = (m, v) => m.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
-const VIENOT = {
-  protanopia: [[0.11238, 0.88762, 0], [0.11238, 0.88762, 0], [0.00401, -0.00401, 1]],
-  deuteranopia: [[0.29275, 0.70725, 0], [0.29275, 0.70725, 0], [-0.02234, 0.02234, 1]],
-};
-function oklab(linear) {
-  const lms = mul([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566],
-    [0.0883024619, 0.2817188376, 0.6299787005]], linear).map(Math.cbrt);
-  return mul([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099],
-    [0.0259040371, 0.7827717662, -0.8086757660]], lms);
-}
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+// invertita (stesse formule di test/pagina-vm.test.js), e le coppie distinte in OKLab a vista normale e con protanopia,
+// deuteranopia e (revisione del lotto A, 9) tritanopia simulate (test/colori.js: Viénot, Brettel e Mollon 1999 per le
+// prime due, Machado, Oliveira e Fernandes 2009 per la tritanopia, in RGB lineare). Soglie: normale ≥ 0,15, simulate
+// ≥ 0,09 (la palette di prima con sette categorie: 0,10, 0,056, 0,040). Con la tritanopia la palette del punto 18 non
+// reggeva (cargo-unità veloci 0,049, pesca-diporto 0,066, rimorchi-autorità 0,083): cambiati unità veloci (#8fdcff →
+// #c8b0fc), diporto (#d98fd0 → #dc4cd4) e rimorchi (#f2f03a → #d8f000). Il giallo della selezione: test/pagina-confini.test.js.
+const { rgb, lin, ratio, clamp, tileFilter, mul, VIENOT, oklab, dist, seen: seenAs } = require('./colori');
 
 test('punto 18: palette, ogni colore almeno 3:1 sul fondo scuro e sulla mappa invertita', () => {
   const backgrounds = { 'senza tile': rgb('#0b1118'), terra: tileFilter(rgb('#f2efe9')), mare: tileFilter(rgb('#aad3df')),
@@ -87,13 +72,10 @@ test('punto 18: palette, ogni colore almeno 3:1 sul fondo scuro e sulla mappa in
   }
 });
 
-test('punto 18: palette distinta in OKLab a vista normale e con protanopia e deuteranopia simulate', () => {
-  const MIN = { normale: 0.15, protanopia: 0.09, deuteranopia: 0.09 };
+test('punto 18: palette distinta in OKLab a vista normale e con protanopia, deuteranopia e tritanopia simulate', () => {
+  const MIN = { normale: 0.15, protanopia: 0.09, deuteranopia: 0.09, tritanopia: 0.09 };
   for (const [vision, min] of Object.entries(MIN)) {
-    const seen = AL.TYPES.map(t => {
-      const l = rgb(t.color).map(lin);
-      return oklab(VIENOT[vision] ? mul(VIENOT[vision], l).map(clamp) : l);
-    });
+    const seen = AL.TYPES.map(t => seenAs(t.color, vision));
     for (let i = 0; i < seen.length; i++) for (let j = i + 1; j < seen.length; j++) {
       const d = dist(seen[i], seen[j]);
       assert.ok(d >= min, `${vision}: ${AL.TYPES[i].key}-${AL.TYPES[j].key} ${d.toFixed(3)} < ${min}`);
@@ -197,7 +179,8 @@ test('punto 64: cleanDims, dimensioni ripulite', () => {
   assert.deepEqual(AL.cleanDims([100, 20, 10, 8]), { length: 120, width: 18, a: 100, b: 20, c: 10, d: 8, antennaKnown: true, widthEstimated: false });
   assert.equal(AL.cleanDims([50, 50, 10, 10]).antennaKnown, false, 'A = B e C = D: antenna al centro, probabilmente non indicata');
   // A o B a zero: lunghezza divisa a metà (antenna non nota per lungo); idem C o D
-  assert.deepEqual(AL.cleanDims([80, 0, 0, 12]), { length: 80, width: 12, a: 40, b: 40, c: 6, d: 6, antennaKnown: true, widthEstimated: false });
+  // revisione 6: con B = 0 e C = 0 l'antenna non è nota né per lungo né per largo (prima antennaKnown: true)
+  assert.deepEqual(AL.cleanDims([80, 0, 0, 12]), { length: 80, width: 12, a: 40, b: 40, c: 6, d: 6, antennaKnown: false, widthEstimated: false });
   // 120 × 40 m: rapporto 3 su una nave oltre 40 m, larghezza stimata = lunghezza / 7
   const wide = AL.cleanDims([100, 20, 20, 20]);
   assert.equal(Math.round(wide.width), 17);
@@ -211,18 +194,22 @@ test('punto 64: cleanDims, dimensioni ripulite', () => {
     assert.equal(AL.cleanDims(bad), null, JSON.stringify(bad));
 });
 
-test('punto 64: hullCenter sposta dall\'antenna al centro dello scafo, ruotato sulla prua', () => {
-  const pos = { lat: 44, lon: 9 }, M = Math.PI / 180 * AL.R_EARTH;
-  assert.deepEqual(AL.hullCenter(pos, [50, 50, 10, 10], 30), pos, 'antenna al centro: posizione invariata');
-  const n = AL.hullCenter(pos, [150, 50, 10, 10], 0);
-  assert.ok(Math.abs((n.lat - 44) * M - 50) < 0.01 && Math.abs(n.lon - 9) < 1e-12, '50 m verso prua (nord)');
-  const e = AL.hullCenter(pos, [150, 50, 10, 10], 90);
-  assert.ok(Math.abs((e.lon - 9) * M * Math.cos(44 * Math.PI / 180) - 50) < 0.01 && Math.abs(e.lat - 44) < 1e-9, 'prua a est');
-  // antenna 6 m a sinistra del centro (C 2, D 14): il centro è 6 m a dritta (est con la prua a nord)
-  const s = AL.hullCenter(pos, [50, 50, 2, 14], 0);
-  assert.ok(Math.abs((s.lon - 9) * M * Math.cos(44 * Math.PI / 180) - 6) < 0.01);
-  assert.deepEqual(AL.hullCenter(pos, [150, 50, 10, 10], null), pos, 'senza direzione');
-  assert.deepEqual(AL.hullCenter(pos, null, 0), pos);
+// Revisione del lotto A, 5 e 6: hullCenter tolta (la pagina usa cx, cy di symbolSpec, come il disegno); antennaKnown =
+// dopo la pulizia l'antenna è fuori dal centro in modo noto, cioè proprio quando symbolSpec sposta il centro dello scafo
+test('revisione 6: antennaKnown (A = 0 e C = 0 = punto di riferimento ignoto, ITU-R M.1371) coincide con il centro di symbolSpec', () => {
+  assert.equal(AL.cleanDims([0, 80, 0, 12]).antennaKnown, false, 'forma ITU del punto di riferimento ignoto');
+  assert.equal(AL.cleanDims([80, 0, 0, 12]).antennaKnown, false);
+  assert.equal(AL.cleanDims([50, 50, 10, 10]).antennaKnown, false, 'al centro');
+  assert.equal(AL.cleanDims([100, 20, 0, 0]).antennaKnown, true, 'senza larghezza ma nota per lungo (C + D = 0, A ≠ B)');
+  assert.equal(AL.cleanDims([50, 50, 2, 14]).antennaKnown, true, 'nota solo per largo');
+  assert.equal(AL.cleanDims([80, 0, 3, 9]).antennaKnown, true, 'per lungo ignota, per largo nota');
+  assert.equal('hullCenter' in AL, false);
+  for (const dims of [[0, 80, 0, 12], [80, 0, 0, 12], [50, 50, 10, 10], [100, 20, 0, 0], [50, 50, 2, 14], [80, 0, 3, 9], [250, 50, 22, 23], [70, 0, 0, 0]]) {
+    const s = AL.symbolSpec({ zoom: 17, lat: 44, heading: 30, dims });
+    assert.equal(s.shape, 'hull', JSON.stringify(dims));
+    const off = Math.hypot(s.cx, s.cy) > 1e-9;
+    assert.equal(off, AL.cleanDims(dims).antennaKnown, JSON.stringify(dims));
+  }
 });
 
 test('punto 15: hullPolygon, poligono attorno all\'antenna in px, simmetrico con A = B e C = D', () => {
@@ -257,11 +244,80 @@ test('punto 15: hullWanted (tabella del punto 64) e symbolSpec con la sagoma', (
   assert.equal(AL.symbolSpec({ ...base, fromCog: true }).dashed, true);
   const mpp = AL.metersPerPixel(44, 15);
   assert.ok(Math.abs(s.cy - (-40 / mpp)) < 1e-6 && Math.abs(s.cx - (-1 / mpp)) < 1e-6, `centro ${s.cx},${s.cy}`);
-  assert.ok(Math.abs(s.hit - 60 / mpp) < 1e-3, 'area toccabile: metà della lunghezza');
+  // hit: raggio attorno al centro che contiene la sagoma (la poppa a 60 m dal centro, con le murate un po' di più);
+  // l'area toccabile vera è il poligono (revisione 1)
+  const reach = Math.max(...s.poly.map(q => Math.hypot(q.x - s.cx, q.y - s.cy)));
+  assert.ok(Math.abs(s.hit - Math.round(reach * 1000) / 1000) < 1e-9 && reach > 60 / mpp && reach < 62 / mpp, `hit ${s.hit}`);
   assert.ok(Array.isArray(s.poly) && s.poly.length >= 5);
   assert.equal(AL.symbolSpec({ ...base, zoom: 14 }).shape, 'arrow', '120 m a zoom 14 sono 17 px: freccia');
   assert.equal(AL.symbolSpec({ ...base, heading: null }).shape, 'dot', 'senza direzione niente sagoma');
   assert.equal(AL.symbolSpec({ ...base, dims: null, length: 120 }).shape, 'arrow', 'senza dimensioni niente sagoma');
   assert.equal(AL.symbolSpec({ ...base, zoom: 13, dims: [250, 50, 20, 20] }).shape, 'hull', '300 m a zoom 13 (22 px)');
   assert.equal(AL.symbolSpec({ ...base, cls: 'B' }).hollow, true);
+});
+
+// Revisione del lotto A, 1: con la sagoma l'area toccabile è il poligono (più il raggio del dito o del mouse), non un
+// cerchio di metà lunghezza attorno al centro dello scafo
+test('revisione 1: distToPolygon, 0 dentro, distanza dal bordo fuori; ingressi non validi = Infinity', () => {
+  const sq = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+  assert.equal(AL.distToPolygon({ x: 5, y: 5 }, sq), 0);
+  assert.equal(AL.distToPolygon({ x: 10, y: 5 }, sq), 0, 'sul bordo');
+  assert.equal(AL.distToPolygon({ x: 13, y: 5 }, sq), 3);
+  assert.equal(AL.distToPolygon({ x: 13, y: 14 }, sq), 5, 'dall\'angolo');
+  assert.equal(AL.distToPolygon({ x: -2, y: 5 }, sq), 2);
+  // triangolo (punta di una sagoma)
+  const tri = [{ x: 0, y: -10 }, { x: 5, y: 10 }, { x: -5, y: 10 }];
+  assert.equal(AL.distToPolygon({ x: 0, y: 0 }, tri), 0);
+  assert.ok(Math.abs(AL.distToPolygon({ x: 0, y: -12 }, tri) - 2) < 1e-9);
+  for (const [p, poly] of [[{ x: 1, y: 1 }, []], [{ x: 1, y: 1 }, null], [{ x: NaN, y: 1 }, sq], [null, sq],
+    [{ x: 1, y: 1 }, [{ x: 0, y: 0 }, { x: NaN, y: 3 }, { x: 3, y: 3 }]]])
+    assert.equal(AL.distToPolygon(p, poly), Infinity, JSON.stringify([p, poly]));
+  // un solo punto o un segmento: distanza da lì
+  assert.equal(AL.distToPolygon({ x: 3, y: 4 }, [{ x: 0, y: 0 }]), 5);
+  assert.equal(AL.distToPolygon({ x: 5, y: 3 }, [{ x: 0, y: 0 }, { x: 10, y: 0 }]), 3);
+});
+
+test('revisione 1: nearbyMarkers con poly (sagoma, px dal punto x, y): dentro o entro il raggio dal bordo; d = distanza dal poligono', () => {
+  const hull = [{ x: 0, y: -100 }, { x: 10, y: -60 }, { x: 10, y: 40 }, { x: -10, y: 40 }, { x: -10, y: -60 }];
+  const big = { mmsi: 1, x: 500, y: 400, poly: hull, r: 150 };   // r (raggio di prima) non conta più con il poligono
+  // 30 px di lato dalla chiglia (20 px dalla murata): fuori con il mouse (8), dentro con il dito (20)
+  assert.deepEqual(AL.nearbyMarkers({ x: 530, y: 380 }, [big], 8), []);
+  assert.deepEqual(AL.nearbyMarkers({ x: 530, y: 380 }, [big], 20), [{ mmsi: 1, d: 20 }]);
+  assert.deepEqual(AL.nearbyMarkers({ x: 505, y: 380 }, [big], 8), [{ mmsi: 1, d: 0 }], 'dentro la sagoma');
+  // rimorchiatore affiancato a 25 px dalla chiglia: il clic sul rimorchiatore lo trova da solo
+  const tug = { mmsi: 2, x: 525, y: 380, r: 8 };
+  assert.deepEqual(AL.nearbyMarkers({ x: 525, y: 380 }, [big, tug], 8), [{ mmsi: 2, d: 0 }]);
+  // ordine per distanza anche fra sagoma e freccia
+  assert.deepEqual(AL.nearbyMarkers({ x: 518, y: 380 }, [big, tug], 20).map(n => n.mmsi), [2, 1]);
+});
+
+// Revisione del lotto A, 2: filtri salvati nella pagina. Il valore salvato ha davanti il marcatore di versione v=2; uno
+// senza marcatore è di prima del punto 18, quando «other» comprendeva anche le unità veloci
+test('revisione 2: migrateSavedFilter e savedFilterText (marcatore v=2, other di prima → anche highspeed)', () => {
+  assert.equal(AL.FILTER_SAVE_MARK, 'v=2');
+  assert.equal(AL.savedFilterText('types=cargo,other'), 'v=2&types=cargo,other');
+  assert.equal(AL.savedFilterText(''), '', 'senza filtro niente da salvare');
+  assert.equal(AL.migrateSavedFilter('v=2&types=cargo,other'), 'types=cargo,other', 'formato nuovo: com\'è');
+  assert.equal(AL.migrateSavedFilter('v=2&types='), 'types=');
+  assert.equal(AL.migrateSavedFilter('v=2'), '');
+  assert.equal(AL.migrateSavedFilter('types=cargo,other&minSog=5'), 'types=cargo,other,highspeed&minSog=5', 'formato vecchio');
+  assert.equal(AL.migrateSavedFilter('types=cargo,service'), 'types=cargo,service', 'senza other niente da aggiungere');
+  assert.equal(AL.migrateSavedFilter('types=&status=moored'), 'types=&status=moored');
+  assert.equal(AL.migrateSavedFilter('minSog=5'), 'minSog=5');
+  for (const x of [null, undefined, 5, {}]) assert.equal(AL.migrateSavedFilter(x), '');
+  // giro completo: salvato e riletto dà lo stesso filtro
+  const key = AL.filterKey(AL.parseFilter({ types: 'cargo,other' }));
+  assert.equal(AL.migrateSavedFilter(AL.savedFilterText(key)), key);
+});
+
+test('revisioni 3 e 4: dimFields, length, width e dim con le regole dei campi AIS', () => {
+  assert.deepEqual(AL.dimFields(100, 20, 10, 8), { length: 120, width: 18, dim: [100, 20, 10, 8] });
+  assert.deepEqual(AL.dimFields(70, 0, 0, 0), { length: 70, width: null, dim: [70, 0, 0, 0] });
+  assert.deepEqual(AL.dimFields(512, 10, 5, 5), { length: null, width: 10, dim: null }, 'prima 522');
+  assert.deepEqual(AL.dimFields(-1, 10, 5, 5), { length: null, width: 10, dim: null }, 'prima 9');
+  assert.deepEqual(AL.dimFields(50, 10, 64, 5), { length: 60, width: null, dim: null });
+  assert.deepEqual(AL.dimFields(0, 0, 5, 5), { length: null, width: 10, dim: null });
+  assert.deepEqual(AL.dimFields(50.5, 10, 5, 5), { length: null, width: 10, dim: null });
+  assert.deepEqual(AL.dimFields(), { length: null, width: null, dim: null });
+  assert.deepEqual(AL.dimFields('50', 10, 5, 5), { length: null, width: 10, dim: null });
 });
