@@ -40,6 +40,9 @@
 #      la mappa da script la nave torni nella zona centrale entro 4 s con «Segui» acceso; un trascinamento vero spenga
 #      «Segui» e cambi location.hash; l'indirizzo segua lo spostamento della mappa, ricaricando torni la stessa vista con
 #      la scheda e un clic vero su «Condividi» mostri «Link copiato» o il link;
+#   3e. (solo con il server locale, punto 75, vedi notice_check) dopo 3d, rete tolta con CDP: avviso «Sei offline: mostro i
+#      dati delle HH:MM.» sotto l'header con la × della scheda libera e «Riprova» (≥ 44 px su telefono; clic vero, focus sul
+#      pulsante); rete tornata: un giro nuovo senza ricaricare e avviso tolto;
 #   4. (solo con il server locale) con l'orologio della pagina e serverTime 40 min avanti le navi in moto spariscano e
 #      quella ormeggiata della fixture resti tratteggiata, con il pallino rosso e «posizione di 40 min fa» in scheda;
 #   5. (solo con il server locale, punto 86) con due server in window.BOATRADAR_APIS, il primo morto (127.0.0.1:9) e il
@@ -429,6 +432,53 @@ link_check() {
   "${AB[@]}" screenshot "$OUT/$name-link-condividi.png" >/dev/null
   ok "$name: clic vero su «Condividi» → $shown"
   js "(document.getElementById('toast').style.display = 'none', true)" >/dev/null
+}
+
+# --- avviso offline (lotto B, punto 75) ------------------------------------
+# Solo con il server locale, dopo link_check (scheda di LAGUNA PRIMA aperta). Rete tolta con CDP (agent-browser set
+# offline on, Network.emulateNetworkConditions): #notice «Sei offline: mostro i dati delle HH:MM.» sotto l'header, la ×
+# della scheda libera (sopra c'è lei), «Riprova» da almeno 44 px su telefono; un clic vero su «Riprova» lascia il focus sul
+# pulsante. Rete tornata: senza ricaricare (window.__senzaRicarica resta) un giro nuovo («agg.» cambiato), navi in mappa e
+# avviso nascosto. Screenshot $name-avviso.png. Gli errori di rete di quei giri si tolgono dal registro della console.
+notice_check() {
+  local name="$1" agg0
+  js "(window.__senzaRicarica = true)" >/dev/null
+  agg0=$(js "document.getElementById('status').textContent.match(/agg\\. ([\\d:]+)/)?.[1] || ''" | tr -d '"')
+  "${AB[@]}" set offline on >/dev/null || fail "$name: avviso: non riesco a togliere la rete (set offline on)"
+  "${AB[@]}" wait --fn "navigator.onLine === false && !document.getElementById('notice').hidden
+    && /^Sei offline: mostro i dati delle \\d\\d:\\d\\d\\.$/.test(document.querySelector('#notice .ntext')?.textContent || '')" >/dev/null \
+    || { "${AB[@]}" set offline off >/dev/null || true; "${AB[@]}" screenshot "$OUT/$name-avviso-errore.png" >/dev/null || true
+         fail "$name: offline: nessun avviso («$(js "document.getElementById('notice').textContent")», onLine $(js "navigator.onLine"))"; }
+  local geo
+  geo=$(js "(() => { const n = document.getElementById('notice').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect();
+    const out = [], c = document.getElementById('close').getBoundingClientRect(), b = document.getElementById('notice-retry').getBoundingClientRect();
+    if (n.top < h.bottom) out.push('avviso sotto l\'header (' + Math.round(n.top) + ' < ' + Math.round(h.bottom) + ')');
+    const hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+    if (getComputedStyle(document.getElementById('panel')).display === 'none') out.push('scheda chiusa');
+    else if (hit?.id !== 'close') out.push('sopra la × c\'è ' + (hit?.id || hit?.className || hit?.tagName));
+    if (matchMedia('(max-width: 640px)').matches && (b.height < 44 || b.width < 44)) out.push('Riprova ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px');
+    const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    if (e?.id !== 'notice-retry') out.push('sopra «Riprova» c\'è ' + (e?.id || e?.tagName));
+    return out.length ? out.join('; ') : 'ok ' + Math.round(n.top) + '-' + Math.round(n.bottom) + ' px, Riprova ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px'; })()" | tr -d '"')
+  "${AB[@]}" screenshot "$OUT/$name-avviso.png" >/dev/null
+  case "$geo" in ok*) ;; *) "${AB[@]}" set offline off >/dev/null || true; fail "$name: offline: $geo (screenshot in $OUT/)" ;; esac
+  ok "$name: offline (CDP) → «$(js "document.querySelector('#notice .ntext').textContent" | tr -d '"')» ${geo#ok }, × della scheda libera"
+  local rx ry
+  read -r rx ry <<<"$(js "(() => { const b = document.getElementById('notice-retry').getBoundingClientRect();
+    return Math.round(b.left + b.width / 2) + ' ' + Math.round(b.top + b.height / 2); })()" | tr -d '"')"
+  click_at "$rx" "$ry"
+  "${AB[@]}" wait 400 >/dev/null
+  [ "$(js "document.activeElement?.id")" = '"notice-retry"' ] || { "${AB[@]}" set offline off >/dev/null || true
+    fail "$name: offline: dopo «Riprova» il focus è su $(js "document.activeElement?.id || document.activeElement?.tagName")"; }
+  ok "$name: offline: clic vero su «Riprova» → avviso ancora offline, focus sul pulsante"
+  "${AB[@]}" set offline off >/dev/null || fail "$name: avviso: non riesco a ridare la rete (set offline off)"
+  "${AB[@]}" wait --fn "navigator.onLine && window.__senzaRicarica === true && document.getElementById('notice').hidden && markers.size > 0
+    && /in mappa · agg\\. /.test(document.getElementById('status').textContent)
+    && document.getElementById('status').textContent.match(/agg\\. ([\\d:]+)/)?.[1] !== '$agg0'" >/dev/null \
+    || { "${AB[@]}" screenshot "$OUT/$name-avviso-errore.png" >/dev/null || true
+         fail "$name: rete tornata: avviso «$(js "document.getElementById('notice').textContent")», stato «$(js "document.getElementById('status').textContent")»"; }
+  ok "$name: rete tornata → senza ricaricare $(js "markers.size") navi, avviso tolto · stato «$(js "document.getElementById('status').textContent" | tr -d '"')»"
+  "${AB[@]}" errors --clear >/dev/null; "${AB[@]}" console --clear >/dev/null
 }
 
 # --- controlli per ogni dimensione ----------------------------------------
@@ -853,6 +903,9 @@ check() {
   [ -z "$problems" ] || fail "$name: $problems"
   ok "$name: nessun errore JavaScript"
   "${AB[@]}" errors --clear >/dev/null; "${AB[@]}" console --clear >/dev/null
+
+  # avviso offline (punto 75): dopo il controllo degli errori (i giri senza rete scrivono errori di rete in console)
+  [ -n "${SMOKE_URL:-}" ] || notice_check "$name"
 }
 
 block_unpkg

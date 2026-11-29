@@ -118,6 +118,8 @@
     body.list-open:not(.vf) #sheet { display:flex; position:absolute; top:12px; right:12px; bottom:12px; width:340px;
       max-width:calc(100% - 24px); border-radius:12px; }
     body.list-open:not(.vf) #sheet-body { padding-top:4px; }
+    /* punto 75: l'avviso resta a sinistra della scheda o dell'elenco, come l'header */
+    body.panel-open #notice, body.list-open #notice { max-width:min(520px, calc(100% - 56px - 352px - 8px)); }
   }
   .hbtn { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
   .hbtn:hover { border-color:var(--accent); }
@@ -169,6 +171,21 @@
     background:var(--panel); border:1px solid var(--accent); border-radius:10px; padding:12px 16px; font-size:14px; display:none;
     box-shadow:0 6px 24px rgba(0,0,0,.4); }
   #toast b { color:var(--accent); font-size:18px; letter-spacing:.5px; user-select:all; }
+  /* punto 75: avviso sotto l'header (offline, nessun dato, solo Baltico, mappa vuota), allineato a sinistra come l'header.
+     --header-b: fondo dell'header (ResizeObserver). z-index sotto pannello (990) e scheda (1000): mai sopra la × */
+  #notice { position:absolute; top:calc(var(--header-b, 60px) + 8px); left:56px; z-index:980; display:flex; flex-wrap:wrap;
+    align-items:center; gap:6px 10px; max-width:min(520px, calc(100% - 64px)); background:var(--panel); border:1px solid var(--line);
+    border-radius:10px; padding:8px 12px; font-size:13px; box-shadow:0 6px 24px rgba(0,0,0,.4); }
+  #notice[hidden] { display:none; }
+  /* problemi di rete o del server: bordo giallo come gli avvisi (il testo dice già cosa succede) */
+  #notice[data-kind="offline"], #notice[data-kind="all-down"], #notice[data-kind="world-down"], #notice[data-kind="waking"] { border-color:var(--accent); }
+  #notice .ntext { margin:0; flex:1 1 220px; line-height:1.4; }
+  #notice .nact { display:flex; flex-wrap:wrap; gap:8px; }
+  #notice .nbtn { min-height:32px; padding:4px 12px; background:#0f1720; border:1px solid var(--line); border-radius:6px; color:var(--text);
+    font:inherit; cursor:pointer; white-space:nowrap; }
+  #notice .nbtn:hover { border-color:var(--accent); }
+  #notice .nbtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  body.vf #notice { display:none !important; }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
@@ -229,6 +246,8 @@
     #legend[open] { padding-bottom:8px; }
     #legend .ltype, #legend .smooth, #filters label, #filters select, #f-reset { min-height:44px; }   /* righe e controlli da 44 px */
     #toast { bottom:calc(var(--sheet-h) + 12px); }
+    #notice { left:56px; right:8px; max-width:none; }   /* punto 75: largo come l'header */
+    #notice .nbtn { min-height:44px; }                  /* bersagli da 44 px */
   }
 </style>
 </head>
@@ -249,6 +268,8 @@
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
   <button id="mode" class="hbtn" title="Passa alla mappa di VesselFinder">🌍 VesselFinder</button>
 </header>
+<!-- punto 75: avviso (offline, nessun dato, solo Baltico, mappa vuota) con i suoi pulsanti; scritto da syncNotice -->
+<div id="notice" role="status" hidden></div>
 <iframe id="vf" title="Mappa VesselFinder"></iframe>
 <div id="toast"></div>
 <div id="toast-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -1078,6 +1099,7 @@ async function loadLocations() {
   // giro superato da uno più recente: l'esito delle richieste conta (sopra), la mappa no. Se era la vista lunga a Render
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }
+  roundDone(seq, noView, med.status === 'rejected', baltic.status === 'rejected');   // punto 75: esito per l'avviso
   if (med.status === 'rejected' && baltic.status === 'rejected') throw med.reason;
   const st = statusResult.status === 'fulfilled' ? statusResult.value : null;
   if (st) serverLimits = normLimits(st.limits);
@@ -1142,22 +1164,15 @@ async function loadLocations() {
   // riga di stato (punto 86): vista non riuscita → server in avvio, prossimo server provato subito, o attesa prima di
   // riprovare; vista riuscita → stato del server, e «server di riserva (Render)» se non è il primo dell'elenco
   // fromBackup: i dati del giro vengono da un server di riserva (la prova del primo può essere finita nel frattempo)
+  // (punto 75: testi in statusNote di public/ais-logic.js, test in test/messaggi-logica.test.js)
   const t = clock.now(), primary = backends.current() === API_LIST[0], fromBackup = server !== API_LIST[0].url;
-  const note = med.status === 'rejected'
-    ? (backends.waking() ? ` · Mondo: ${primary ? 'server' : 'server di riserva'} in avvio, circa un minuto…`
-      : backends.canTry(t) ? ` · Mondo: provo il ${primary ? 'server principale' : backupName()}…`
-      : ` · Mondo: server non raggiungibile, riprovo tra ${Math.ceil(backends.retryIn(t) / 1000)} s (ora solo Baltico)`)
-    : (!st ? ' · Mondo: server non raggiungibile (ora solo Baltico)'
-      : !st.hasKey ? ' · Mondo: manca la chiave gratuita di aisstream.io in aisstream-key.txt (ora solo Baltico)'
-      : st.error ? ' · Mondo: ' + st.error
-      : !st.connected ? ' · Mondo: connessione…'
-      : ` · ${st.vessels} nel mondo` + (worldTotal > markers.size ? ' (zoom per vederle tutte)' : '')
-        + (st.compression?.confirmed === false || (st.compression?.confirmed == null && st.compression?.negotiated === false)
-          ? ' · Mondo: connessione non compressa, alcuni messaggi possono essere scartati' : ''))
-      + (fromBackup ? ' · ' + backupName(API_LIST.find(b => b.url === server)) : '');
+  const note = statusNote({ viewFailed: med.status === 'rejected', waking: backends.waking(), primary, canTry: backends.canTry(t),
+    retryInS: Math.ceil(backends.retryIn(t) / 1000), backupName: backupName(), st, worldTotal, inMap: markers.size,
+    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null });
   $('status').textContent = `${markers.size} in mappa${filtersNote(noneTypes, noneStatus)} · agg. ${new Date(clock.now()).toLocaleTimeString('it-IT')}${note}`;
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco a ogni giro (le righe solo se l'elenco si vede)
+  syncNotice();   // punto 75: avviso sotto l'header
   // dati statici della nave aperta non ancora arrivati: li richiedo a ogni aggiornamento finché ci sono
   if (askSelected() && !meta.get(selected)?.staticTs) await loadDetail(selected);
   // scheda aggiornata a ogni giro (età), anche senza marker: con le ultime properties dice «posizione scaduta»
@@ -2087,6 +2102,62 @@ map.on('zoomend', () => setTimeout(followCheck, 0));   // dopo il moveend dello 
 // frecce con il focus sulla mappa (non sui pulsanti di zoom, sul popup o sull'attribuzione, che stanno dentro #map)
 $('map').addEventListener('keydown', e => { if (follow && e.target === $('map') && /^Arrow(Up|Down|Left|Right)$/.test(e.key)) setFollow(false, 'keys'); });
 
+// --- Avviso sotto l'header (punto 75) -------------------------------------------------------------------------------
+// #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora
+// dell'ultimo dato) [Riprova]; vista e Baltico in errore [Riprova]; server di riserva in avvio; solo Baltico; mappa vuota
+// con i filtri [Togli filtri] [Allarga la vista] o senza [Allarga la vista], mai sotto zoom 4 (noticeState di
+// ais-logic.js, test in test/messaggi-logica.test.js e test/pagina-messaggi.test.js). «Vuota» solo dopo un giro finito
+// (loadedSeq === roundSeq) che copre la vista (viewCovered), così non lampeggia fra uno spostamento e la fine del giro.
+// Aggiornato a fine giro (anche nel catch di tick), a ogni moveend e con gli eventi offline/online. Riscritto solo se
+// cambia; il focus su un suo pulsante resta sullo stesso pulsante, o va alla mappa se il pulsante sparisce. «Mostra
+// tutte» accanto alla riga di stato (punto 9) resta. Sta sotto l'header (--header-b, scritto da un ResizeObserver).
+const { noticeState, statusNote } = AisLogic;
+let loadedSeq = -1, lastDataAt = null, lastRound = { worldFailed: false, balticFailed: false }, noticeHtml = '';
+// esito del giro seq (non superato): vista e Baltico in errore (senza vista per i filtri nessuno dei due), ora dell'ultimo dato
+function roundDone(seq, noView, worldFailed, balticFailed) {
+  loadedSeq = seq;
+  lastRound = { worldFailed: !noView && worldFailed, balticFailed: !noView && balticFailed };
+  if (!noView && (!worldFailed || !balticFailed)) lastDataAt = clock.now();
+}
+function syncNotice() {
+  const t = clock.now(), b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
+  let inView = 0;
+  for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) inView++; }
+  const n = document.body.classList.contains('vf') ? null : noticeState({ online: navigator.onLine,
+    worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, waking: backends.waking(),
+    retryInS: backends.retryIn(t) / 1000, inView, filtersOn: filtersOn(), zoom: map.getZoom(), lastDataAt, now: t,
+    // giro finito che copre la vista; senza vista (nessun tipo o stato acceso nei filtri) basta il giro finito
+    loaded: loadedSeq === roundSeq && (lastAsked ? viewCovered(lastAsked) : noTypes || noStatus) });
+  const html = !n ? '' : `<p class="ntext">${esc(n.text)}</p>` + (n.actions.length ? `<span class="nact">${n.actions.map(a =>
+    `<button type="button" class="nbtn" id="notice-${a.key}" data-notice="${a.key}">${esc(a.label)}</button>`).join('')}</span>` : '');
+  if (html === noticeHtml) return;
+  const had = document.activeElement?.dataset?.notice;
+  noticeHtml = html;
+  $('notice').innerHTML = html;
+  $('notice').hidden = !n;
+  $('notice').dataset.kind = n ? n.kind : '';
+  if (had) (n?.actions.some(a => a.key === had) ? $('notice-' + had) : $('map')).focus();
+}
+$('notice').addEventListener('click', e => {
+  const key = e.target?.closest?.('[data-notice]')?.dataset.notice;
+  if (key === 'retry') {
+    $('notice-retry').focus();
+    // come la rete tornata (evento online): niente attesa del tentativo programmato dopo errori della rete dell'utente
+    if (backends.networkBack(clock.now())) { clearTimeout(retryTimer); retryTimer = null; }
+    tick();
+  } else if (key === 'clear-filters') setFilter(null);
+  else if (key === 'zoom-out') map.setView(map.getCenter(), Math.max(1, map.getZoom() - 2));
+});
+map.on('moveend', syncNotice);
+window.addEventListener('offline', syncNotice);
+window.addEventListener('online', syncNotice);
+{
+  const head = document.querySelector('header');
+  const syncHeaderVar = () => document.documentElement.style.setProperty('--header-b', Math.round(head.getBoundingClientRect().bottom) + 'px');
+  syncHeaderVar();
+  new ResizeObserver(syncHeaderVar).observe(head);
+}
+
 // --- Ricerca (punto 12) ---------------------------------------------------------------------------------------------
 // Ordine e punteggio come /api/search (normQuery, searchScore, compareSearch di ais-logic.js). La richiesta parte
 // SEARCH_WAIT_MS dopo l'ultimo tasto e va al server attivo (api(), punto 86) con il timeout di fetchApi; un tasto nuovo
@@ -2249,7 +2320,10 @@ $('results').addEventListener('click', e => openResult(Number(e.target.closest('
 
 async function tick() {
   try { await loadLocations(); }
-  catch (err) { $('status').textContent = 'Errore dati AIS: ' + err.message; }
+  catch (err) {
+    $('status').textContent = 'Errore dati AIS: ' + err.message;
+    syncNotice();   // punto 75: il testo tecnico resta nella riga di stato, l'avviso dice «nessun dato» o «offline»
+  }
 }
 
 // Un giro poco dopo uno spostamento della mappa o un cambio dei filtri (più eventi ravvicinati = un solo giro)

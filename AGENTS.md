@@ -182,6 +182,16 @@ Lavora su `main_claude` salvo indicazione diversa.
   Nel browser: passo 2 bis di `tools/smoke-browser.sh` (scheda di LAGUNA PRIMA: ordine dei gruppi, `scope`, virgola e
   prossimo porto in vista senza scorrere, anche a 390 con la scheda a metà; screenshot
   `diagnosi/smoke/<desktop|telefono>-scheda.png`).
+- Messaggi (lotto B, punto 75; test in `test/messaggi-logica.test.js` e `test/pagina-messaggi.test.js`): `#notice`
+  (`role="status"`, subito dopo l'header, sotto l'header con `--header-b` scritto da un `ResizeObserver`, z-index 980:
+  sotto pannello e scheda, mai sopra la ×) da `noticeState` di `public/ais-logic.js`: offline «Sei offline: mostro i dati
+  delle HH:MM.» [Riprova], vista e Baltico in errore (`all-down`, «Riprovo da solo tra N s») [Riprova], server di
+  riserva in avvio, solo Baltico, vuota con i filtri [Togli filtri] [Allarga la vista], vuota senza filtri [Allarga la
+  vista] mai sotto zoom 4. `syncNotice()` a fine giro (`roundDone` prima del `throw`, anche nel `catch` di `tick`), su
+  `moveend` e con `offline`/`online`; «vuota» solo con `loadedSeq === roundSeq` e `viewCovered(lastAsked)`; riscritto solo
+  se cambia, il focus resta sullo stesso pulsante o va alla mappa. [Riprova] = `backends.networkBack` + `tick()`;
+  [Allarga la vista] = zoom − 2; [Togli filtri] = `setFilter(null)` («Mostra tutte» accanto alla riga di stato resta). Il
+  testo della riga di stato dopo l'ora è `statusNote` (stessi testi di prima).
 - Link condivisibili (punto 25): `?mmsi=…&segui=1#lat,lon,zoom` (`parseLink`, `viewHash`, `linkUrl` di
   `public/ais-logic.js`: numeri senza esponente, al più 4 cifre intere e 10 decimali (zoom 2 intere), lat, lon e zoom
   finiti; lat oltre ±90 = vista non valida, altrimenti entro ±85,0511; lon normalizzata; zoom intero 1–18; MMSI 1–9 cifre
@@ -338,7 +348,10 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   di prova (primo server morto su 127.0.0.1:9, secondo il server di prova; `SMOKE_APIS` per cambiarli), che la pagina
   passi al secondo dopo due tentativi al primo, con «server di riserva (Render)» nella riga di stato, e che con il
   primo buono non chieda nulla al secondo; e che dal secondo, con il primo tornato e l'orologio 5 min avanti, la
-  pagina provi il primo con la stessa vista e ci torni (punto 86). Esce con 1 al primo problema; screenshot in `diagnosi/smoke/`.
+  pagina provi il primo con la stessa vista e ci torni (punto 86); dopo il link, rete tolta con CDP (`set offline on`) →
+  avviso «Sei offline: mostro i dati delle HH:MM.» con la × della scheda libera e «Riprova» ≥ 44 px su telefono (clic
+  vero, focus sul pulsante), rete tornata → giro nuovo e avviso tolto senza ricaricare (punto 75). Esce con 1 al primo
+  problema; screenshot in `diagnosi/smoke/`.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
   (`agent-browser network route … --abort`, `block_unpkg`) e la verifica controlla `L.version === '1.9.4'`, il CSS

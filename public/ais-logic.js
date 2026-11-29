@@ -935,6 +935,60 @@
       .filter(Boolean).join(' · ');
   }
 
+  // Lotto B, punto 75 (test in test/messaggi-logica.test.js): avviso sotto l'header. s = { online (navigator.onLine),
+  // worldFailed e balticFailed (vista e Baltico dell'ultimo giro), waking (server di riserva in avvio), retryInS (secondi al
+  // prossimo tentativo), inView (navi nella vista), filtersOn, loaded (giro finito che copre la vista), zoom, lastDataAt (ora
+  // corretta dell'ultimo dato arrivato) }. Priorità: offline, nessun dato, server in avvio, solo Baltico, vuota con i
+  // filtri, vuota (mai sotto zoom 4). → { kind, text, actions: [{ key, label }] } o null; mai eccezioni.
+  const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista' };
+  // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
+  function clockText(t) {
+    const d = new Date(t);
+    if (!finite(t) || !finite(d.getTime())) return null;
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function noticeState(s) {
+    try {
+      if (!s || typeof s !== 'object') return null;
+      const out = (kind, text, keys = []) => ({ kind, text, actions: keys.map(key => ({ key, label: NOTICE_ACTIONS[key] })) });
+      if (s.online === false) {
+        const at = clockText(s.lastDataAt);
+        return out('offline', at ? `Sei offline: mostro i dati delle ${at}.` : 'Sei offline: nessun dato è ancora arrivato.', ['retry']);
+      }
+      if (s.worldFailed && s.balticFailed) {
+        const n = finite(s.retryInS) && s.retryInS > 0 ? Math.ceil(s.retryInS) : 0;
+        return out('all-down', `Nessun dato: né il server né il Baltico rispondono. Riprovo da solo tra ${n ? n + ' s' : 'poco'}.`, ['retry']);
+      }
+      if (s.waking) return out('waking', 'Server di riserva in avvio, circa un minuto…');
+      if (s.worldFailed) return out('world-down', 'Il server dei dati mondiali non risponde: vedi solo il Baltico.');
+      if (!s.loaded || s.inView !== 0 || !finite(s.zoom)) return null;
+      const wider = s.zoom >= 4 ? ['zoom-out'] : [];
+      if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
+      return wider.length ? out('empty', 'Nessuna nave in quest\'area.', wider) : null;
+    } catch { return null; }
+  }
+  // Parte della riga di stato dopo «N in mappa · agg. HH:MM:SS» (stessi testi di prima del punto 75). viewFailed: vista
+  // del giro non riuscita (allora waking, primary, canTry, retryInS, backupName del server attivo); altrimenti st
+  // (/api/status), worldTotal e inMap, e fromBackup (nome del server di riserva da cui vengono i dati, o null).
+  function statusNote(opts) {
+    const { viewFailed = false, waking = false, primary = true, canTry = false, retryInS = 0, backupName = 'server di riserva',
+      st = null, worldTotal = 0, inMap = 0, fromBackup = null } = opts && typeof opts === 'object' ? opts : {};
+    if (viewFailed) {
+      return waking ? ` · Mondo: ${primary ? 'server' : 'server di riserva'} in avvio, circa un minuto…`
+        : canTry ? ` · Mondo: provo il ${primary ? 'server principale' : backupName}…`
+        : ` · Mondo: server non raggiungibile, riprovo tra ${retryInS} s (ora solo Baltico)`;
+    }
+    const c = st && typeof st === 'object' ? st.compression : null;
+    return (!st || typeof st !== 'object' ? ' · Mondo: server non raggiungibile (ora solo Baltico)'
+      : !st.hasKey ? ' · Mondo: manca la chiave gratuita di aisstream.io in aisstream-key.txt (ora solo Baltico)'
+      : st.error ? ' · Mondo: ' + st.error
+      : !st.connected ? ' · Mondo: connessione…'
+      : ` · ${st.vessels} nel mondo` + (worldTotal > inMap ? ' (zoom per vederle tutte)' : '')
+        + (c?.confirmed === false || (c?.confirmed == null && c?.negotiated === false)
+          ? ' · Mondo: connessione non compressa, alcuni messaggi possono essere scartati' : ''))
+      + (fromBackup ? ' · ' + fromBackup : '');
+  }
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -1072,6 +1126,7 @@
     apiList, createRecheck, createFailover, networkDown,
     pickRadius, canvasTolerance, nearbyMarkers, pickTouch, PICK_MAX_ROWS, pickLimit, PICK_MIN_HEIGHT, pickMaxHeight,
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
+    noticeState, statusNote,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan };
 });
