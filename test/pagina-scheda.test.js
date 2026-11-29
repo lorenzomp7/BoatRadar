@@ -120,7 +120,7 @@ test('pagina: casella «Solo carichi pericolosi o inquinanti» salvata, applicat
   page.get(`meta.set(${LIBERIA}, { name: 'MONROVIA', shipType: 71 }); meta.set(${SHIP}, { name: 'LAGUNA PRIMA', shipType: 70 })`);
   page.el('f-hazard').checked = true;
   page.fireEl('legend', 'change', { target: page.el('f-hazard') });
-  assert.equal(page.local.get(KEY), 'hazard=1');
+  assert.equal(page.local.get(KEY), 'v=2&hazard=1');
   assert.equal(page.el('filter-count').textContent, ' · 1 attivo');
   assert.deepEqual([...page.markers().keys()], [LIBERIA], 'restano solo i carichi pericolosi');
   const n = views(page).length;

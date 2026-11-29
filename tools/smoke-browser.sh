@@ -31,6 +31,9 @@
 #      rifaccia la ricerca «GEMELLA»; «Cancella recenti» → avviso «Recenti cancellati.» con «Annulla» (≥ 44 px su telefono,
 #      screenshot $name-recenti-annulla.png) e un clic vero su «Annulla» li riporti;
 #   3b. la pagina non abbia errori JavaScript né messaggi console.error;
+#   3a bis. (solo con il server locale, lotto A, punti 16, 14, 15 + 64) a Genova a zoom 6, 10 e 14 forma e grandezza dei
+#      simboli (_spec di ShipMarker: GEMELLA punto senza direzione, VELA BLU classe B freccia vuota), screenshot
+#      <dim>-simboli-z<zoom>.png.
 #   3b bis. (punto 71, vedi sheet_phone e sheet_desktop) a 390×844 il pannello in basso parta chiuso (72 px) con il numero
 #      di navi e l'attribuzione visibile sopra, si trascini con il mouse vero chiuso → metà → aperto → chiuso (± 8 px,
 #      legenda nascosta da aperto, nessun long task > 50 ms), un lancio veloce lo porti una tappa più in là (chiuso → metà,
@@ -331,9 +334,11 @@ follow_requests_check() {
     # nave a zoom 17, 20 px dentro il bordo destro della zona centrale (a ~7 px/s ne esce in ~3 s), a metà altezza
     # dell'area libera: spostamenti dell'utente senza animazione, il loro giro parte dopo 300 ms, ben prima di «Segui»
     local n0; n0=$(js "__frq.pans.length")
+    # con la sagoma (revisione del lotto A, 5) «Segui» guarda il centro dello scafo nell'area ristretta del raggio della
+    # sagoma: stessi shipTarget e followArea della pagina
     js "(() => { map.setView(markers.get($LINK_SHIP).marker.getLatLng(), 17, { animate: false });
-      const { size, top, bottom, right } = freeArea(), p = map.latLngToContainerPoint(markers.get($LINK_SHIP).marker.getLatLng());
-      const r = size.x - right, x = r - r / 4 - 20, y = (top + size.y - bottom) / 2;
+      const p = shipTarget($LINK_SHIP), a = followArea(p), w = a.right - a.left;
+      const x = a.right - w / 4 - 20, y = (a.top + a.bottom) / 2;
       map.panBy([Math.round(p.x - x), Math.round(p.y - y)], { animate: false }); __frq.place = performance.now(); return true; })()" >/dev/null
     "${AB[@]}" wait --fn "__frq.pans.length > $n0 && !followPanning && __frq.ends.length && __frq.ends.at(-1).t > __frq.pans.at(-1)" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$name-segui-errore.png" >/dev/null || true
@@ -378,8 +383,8 @@ link_check() {
   [ "$btns" = ok ] || fail "$name: link: $btns"
   ok "$name: ?mmsi=$LINK_SHIP&segui=1#45.4312,12.3355,14 → scheda di $(js "document.querySelector('#panel-head h2')?.textContent" | tr -d '"') a zoom 14, «Segui» acceso, «Segui» e «Condividi» ≥ 44 px, × libera"
   # posizione della nave sullo schermo rispetto all'area libera (freeArea): 'ok' se nella zona centrale (25 % per lato)
-  local zone_js="(() => { const { size, top, bottom, right } = freeArea(), p = map.latLngToContainerPoint(markers.get($LINK_SHIP).marker.getLatLng());
-    const l = 0, r = size.x - right, t = top, b = size.y - bottom, w = r - l, h = b - t;
+  local zone_js="(() => { const p = shipTarget($LINK_SHIP), a = followArea(p);
+    const l = a.left, r = a.right, t = a.top, b = a.bottom, w = r - l, h = b - t;
     const inside = p.x >= l + w / 4 && p.x <= r - w / 4 && p.y >= t + h / 4 && p.y <= b - h / 4;
     return (inside ? 'ok ' : 'fuori ') + Math.round(p.x) + ',' + Math.round(p.y) + ' in ' + Math.round(l) + '-' + Math.round(r) + ' × ' + Math.round(t) + '-' + Math.round(b); })()"
   local zone; zone=$(js "$zone_js" | tr -d '"')
@@ -538,6 +543,14 @@ check() {
   if [ -z "${SMOKE_URL:-}" ] && [ "$mmsi" = 247123450 ]; then
     "${AB[@]}" wait --fn "document.getElementById('content').textContent.includes('Viaggio (dichiarato dalla nave')" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$name-scheda-errore.png" >/dev/null || true; fail "$name: la scheda di LAGUNA PRIMA non ha il gruppo «Viaggio»"; }
+    # revisione del lotto A, 12: su telefono la scheda sale con una transizione; si misura solo a scheda ferma (nessuna
+    # animazione CSS in corso su #panel e la sua cima uguale per 3 letture di fila), altrimenti la riga del prossimo
+    # porto può risultare ancora sotto il bordo dello schermo
+    js "(window.__panelStill = { top: null, same: 0 }, true)" >/dev/null
+    "${AB[@]}" wait --fn "(() => { const p = document.getElementById('panel'), s = window.__panelStill;
+      const top = Math.round(p.getBoundingClientRect().top * 10) / 10, busy = (p.getAnimations?.() || []).some(a => a.playState === 'running');
+      s.same = !busy && top === s.top ? s.same + 1 : 0; s.top = top; return s.same >= 2; })()" >/dev/null \
+      || fail "$name: la scheda non smette di muoversi (cima $(js "window.__panelStill.top"))"
     local card
     card=$(js "(() => { const c = document.getElementById('content'), t = c.textContent;
       const rows = [...c.querySelectorAll('#facts tr')], rowOf = k => rows.find(r => r.cells[0]?.textContent === k);
@@ -778,7 +791,7 @@ check() {
   # filtri (punto 9): clic veri su «Cargo» nella legenda; LAGUNA PRIMA (247123450, tipo 70) della fixture sparisce e
   # torna, il filtro resta in localStorage anche ricaricando. Solo con il server locale (navi e tipi noti).
   if [ -z "${SMOKE_URL:-}" ]; then
-    local FKEY="'boatradar:filtri'" NOCARGO="'types=tanker,passenger,fishing,pleasure,service,other'"
+    local FKEY="'boatradar:filtri'" NOCARGO="'v=2&types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other'"
     # centro di un elemento portato in vista (dentro la legenda che scorre), poi chi c'è davvero in quel punto
     local center_of="(sel => { const b = document.querySelector(sel); b.scrollIntoView({ block: 'nearest' });
       const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })"
@@ -817,6 +830,76 @@ check() {
     cargo_click
     "${AB[@]}" wait --fn "markers.has(247123450) && localStorage.getItem($FKEY) === null" >/dev/null       || fail "$name: il secondo clic su «Cargo» non riporta 247123450 · localStorage $(js "localStorage.getItem($FKEY)")"
     ok "$name: secondo clic su «Cargo» → 247123450 di nuovo in mappa, localStorage vuoto"
+  fi
+
+  # simboli (lotto A, punti 16, 14, 15 + 64): a Genova (GEMELLA 247555001, 80 m, senza direzione; VELA BLU 247987650,
+  # classe B in moto) a zoom 6, 10 e 14 forma e grandezza di _spec (symbolSpec di ais-logic.js) e la classe B vuota, con
+  # uno screenshot per zoom (diagnosi/smoke/<dim>-simboli-z<zoom>.png). Solo con il server locale (navi note).
+  if [ -z "${SMOKE_URL:-}" ]; then
+    local z sym
+    js "(document.getElementById('legend').open = false, true)" >/dev/null   # le navi non sotto la legenda (telefono)
+    for z in 6 10 14; do
+      js "map.setView([44.4128, 8.9100], $z, { animate: false }), true" >/dev/null
+      "${AB[@]}" wait --fn "markers.has(247555001) && markers.has(247987650) && markers.get(247987650).marker._spec" >/dev/null \
+        || fail "$name: simboli a zoom $z: GEMELLA o VELA BLU non in mappa"
+      "${AB[@]}" wait 400 >/dev/null
+      sym=$(js "(() => { const s = m => markers.get(m).marker._spec, g = s(247555001), v = s(247987650), z = map.getZoom();
+        const want = { 6: ['dot', 3, 'arrow'], 10: ['dot', 3, 'arrow'], 14: ['dot', 3.75, 'arrow'] }[z];
+        const bad = [];
+        if (g.shape !== want[0] || g.r !== want[1]) bad.push('GEMELLA ' + g.shape + ' r ' + g.r + ' invece di ' + want[0] + ' r ' + want[1]);
+        if (v.shape !== want[2] || !v.hollow) bad.push('VELA BLU ' + v.shape + (v.hollow ? ' vuota' : ' piena') + ' invece di ' + want[2] + ' vuota');
+        if (!markers.get(247987650).marker.options.hollow) bad.push('VELA BLU senza options.hollow');
+        return bad.length ? '✗ ' + bad.join('; ') : 'GEMELLA ' + g.shape + ' r ' + g.r + ', VELA BLU ' + v.shape + ' vuota r ' + v.r; })()" | tr -d '"')
+      "${AB[@]}" screenshot "$OUT/$name-simboli-z$z.png" >/dev/null
+      case "$sym" in "✗"*) fail "$name: simboli a zoom $z: ${sym#✗ } (screenshot in $OUT/)" ;; esac
+      ok "$name: simboli a zoom $z: $sym"
+    done
+    # punto 14: LAGUNA PRIMA (11,2 kn) selezionata a zoom 14 → vettore di rotta lungo almeno 8 px; poi un clic vero sulla
+    # riga di #vectors (almeno 44 px su telefono) accende i vettori di tutte (localStorage '1'), un secondo li spegne
+    js "map.setView([45.4312, 12.3355], 14, { animate: false }), true" >/dev/null
+    "${AB[@]}" wait --fn "markers.has(247123450)" >/dev/null || fail "$name: LAGUNA PRIMA non è in mappa per il vettore di rotta"
+    js "(select(247123450), true)" >/dev/null
+    "${AB[@]}" wait --fn "(markers.get(247123450).marker._spec?.vec || 0) >= 8" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
+           fail "$name: la nave selezionata non ha il vettore di rotta (_spec.vec $(js "markers.get(247123450).marker._spec?.vec"))"; }
+    ok "$name: LAGUNA PRIMA selezionata a zoom 14 → vettore di rotta di $(js "Math.round(markers.get(247123450).marker._spec.vec)") px"
+    # punti 15 e 64: le dimensioni (dim di include=) danno la sagoma da 150 m a zoom 14 e 15; con l'animazione accesa la
+    # nave scorre: screenshot dopo 2,5 s per vedere che il ridisegno parziale del canvas non lascia scie
+    "${AB[@]}" wait --fn "markers.get(247123450).marker._spec?.shape === 'hull'" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
+           fail "$name: LAGUNA PRIMA a zoom 14 senza sagoma (_spec $(js "JSON.stringify({ shape: markers.get(247123450).marker._spec?.shape, dim: meta.get(247123450)?.dim })"))"; }
+    [ "$(js "anim.enabled")" = true ] || fail "$name: animazione spenta durante la prova delle scie"
+    "${AB[@]}" wait 2500 >/dev/null
+    "${AB[@]}" screenshot "$OUT/$name-simboli-z14-sagoma.png" >/dev/null
+    js "(map.setView(markers.get(247123450).marker.getLatLng(), 15, { animate: false }), keepVisible(247123450), true)" >/dev/null
+    "${AB[@]}" wait --fn "map.getZoom() === 15 && markers.get(247123450).marker._spec?.shape === 'hull'" >/dev/null || fail "$name: a zoom 15 LAGUNA PRIMA senza sagoma"
+    "${AB[@]}" wait 2500 >/dev/null
+    "${AB[@]}" screenshot "$OUT/$name-simboli-z15.png" >/dev/null
+    ok "$name: LAGUNA PRIMA con la sagoma a zoom 14 e 15 ($(js "(() => { const s = markers.get(247123450).marker._spec; return Math.round(Math.hypot(s.cx, s.cy)) + ' px dal centro dello scafo all antenna, sagoma entro ' + Math.round(s.hit) + ' px dal centro (area toccabile: il poligono)'; })()" | tr -d '"')), animazione accesa: screenshot <dim>-simboli-z14-sagoma.png e -z15.png"
+    "${AB[@]}" screenshot "$OUT/$name-simboli-vettore.png" >/dev/null
+    js "(closePanel(), true)" >/dev/null
+    "${AB[@]}" wait 800 >/dev/null   # su telefono il pannello torna giù e la legenda cambia altezza: si misura dopo
+    open_legend
+    "${AB[@]}" wait 300 >/dev/null
+    local vx vy vh hitv
+    read -r vx vy vh <<<"$(js "$center_of('#legend label:has(#vectors)')" | tr -d '"')"
+    hitv=$(js "document.elementFromPoint($vx, $vy)?.closest('label')?.contains(document.getElementById('vectors')) || false")
+    [ "$hitv" = true ] || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true; fail "$name: sopra la riga di #vectors ($vx $vy) c'è altro"; }
+    if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
+      [ "$vh" -ge 44 ] || fail "$name: la riga «Vettori di rotta» della legenda è alta $vh px, meno di 44"
+    fi
+    click_at "$vx" "$vy"
+    "${AB[@]}" wait --fn "vectorsAll && localStorage.getItem('boatradar:vettori') === '1' && (markers.get(247123450).marker._spec?.vec || 0) >= 8" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
+           fail "$name: il clic sulla riga di #vectors non accende i vettori di tutte: $(js "JSON.stringify({ vectorsAll, saved: localStorage.getItem('boatradar:vettori'), vec: markers.get(247123450)?.marker._spec?.vec, zoom: map.getZoom(), inView: map.getBounds().contains(markers.get(247123450)?.marker.getLatLng()) })")"; }
+    click_at "$vx" "$vy"
+    "${AB[@]}" wait --fn "!vectorsAll && localStorage.getItem('boatradar:vettori') === '0' && !markers.get(247123450).marker._spec?.vec" >/dev/null \
+      || fail "$name: il secondo clic sulla riga di #vectors non spegne i vettori"
+    ok "$name: clic veri sulla riga «Vettori di rotta» (alta $vh px) → vettori di tutte accesi, poi spenti"
+    js "(document.getElementById('legend').open = false, true)" >/dev/null
+    # di nuovo su Venezia, come dopo i filtri: il movimento fluido usa LAGUNA PRIMA
+    js "map.setView([45.4312, 12.3355], 10, { animate: false }), true" >/dev/null
+    "${AB[@]}" wait --fn "markers.has(247123450)" >/dev/null || fail "$name: LAGUNA PRIMA non torna in mappa dopo i simboli"
   fi
 
   # movimento fluido (punti 13, 63, 42): a zoom 14 su LAGUNA PRIMA (247123450, 11,2 kn verso est; smoke-server la fa

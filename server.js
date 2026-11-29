@@ -11,7 +11,7 @@ const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
-  encodeLocations } = require('./public/ais-logic');
+  dimFields, packDim, unpackDim, encodeLocations } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 
@@ -93,12 +93,27 @@ function readKey() {
 // stesse regole al ripristino (punto 22)
 const clean = cleanText;
 
-// Dimensioni AIS: distanze dell'antenna da prua (A), poppa (B), sinistra (C) e dritta (D)
+// Dimensioni AIS: distanze dell'antenna da prua (A), poppa (B), sinistra (C) e dritta (D), interi nei campi AIS (A e B
+// 0-511, C e D 0-63). length = A + B se A e B sono validi e la somma > 0, width = C + D se C e D sono validi e la somma
+// > 0, ognuna per conto suo; altrimenti resta il valore di prima (revisione del lotto A, 3: prima {A: 512, B: 10} dava
+// 522 e {A: -1, B: 10} 9).
+// Punto 16: anche le quattro distanze (per la sagoma del punto 15 e il centro dello scafo) se valgono tutte e A + B > 0,
+// in memoria come un solo intero (v.dimBits, packDim di public/ais-logic.js: con un array per nave circa 120 byte in più);
+// le risposte lo trasformano in [A, B, C, D] solo quando servono (shipFeature con { dim }, vesselJson).
+// Regole in dimFields di public/ais-logic.js (le stesse per il Baltico nella pagina).
 function setDimensions(v, d) {
-  if (!d) return;
-  const length = (d.A || 0) + (d.B || 0), width = (d.C || 0) + (d.D || 0);
-  if (length > 0) v.length = length;
-  if (width > 0) v.width = width;
+  if (!d || typeof d !== 'object') return;
+  const { length, width, dim } = dimFields(d.A, d.B, d.C, d.D);
+  if (length != null) v.length = length;
+  if (width != null) v.width = width;
+  if (dim) v.dimBits = packDim(...dim);
+}
+// dati statici di una nave per /api/vessel: dimBits → dim [A, B, C, D] (assente senza dimensioni)
+function vesselJson(v) {
+  if (!v) return null;
+  if (v.dimBits == null) return v;
+  const { dimBits, ...rest } = v;
+  return { ...rest, dim: unpackDim(dimBits) };
 }
 
 // ETA AIS: mese, giorno, ora e minuto in UTC, senza anno (0 / 24 / 60 = non disponibile).
@@ -376,12 +391,15 @@ function roundBox(box) {
   return [w, s, e, n];
 }
 
-// Feature GeoJSON di una nave; heading e rot mancanti (null) non vanno nella risposta: undefined = chiave omessa
-function shipFeature(mmsi, p) {
+// Feature GeoJSON di una nave; heading e rot mancanti (null) non vanno nella risposta: undefined = chiave omessa.
+// Punto 16: length (m, se nota) e cls: 'B' (solo per la classe B, dall'ultima posizione) per il simbolo; dim [A, B, C, D]
+// (punto 15, sagoma) solo con opts.dim: la nave selezionata (include=) e, dal lotto C, la vista con dim=1
+function shipFeature(mmsi, p, { dim = false } = {}) {
   const v = vessels.get(mmsi) || {};
   return { type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
-      rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts } };
+      rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
+      cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined } };
 }
 
 // Navi nel bbox con una posizione ancora valida (isLive: la pulizia periodica può non averle ancora tolte) che
@@ -693,7 +711,7 @@ process.on('SIGINT', onSignal);
 http.createServer((req, res) => {
   const { pathname: url, searchParams: query } = new URL(req.url, 'http://localhost');
   if (url === '/api/locations') return sendLocations(req, res, query);
-  if (url === '/api/vessel') return json(req, res, vessels.get(Number(query.get('mmsi'))) || null);
+  if (url === '/api/vessel') return json(req, res, vesselJson(vessels.get(Number(query.get('mmsi')))));
   if (url === '/api/search') return json(req, res, search(query.get('q') || ''));
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.

@@ -120,7 +120,7 @@ test('cache: senza filtro e con filtri non validi stessa voce; filtri equivalent
   const size0 = (await srv.getJson('/api/status')).locationsCache.size;
   assert.equal(await xcache(box), 'miss');
   for (const junk of ['types=foo&minSog=abc', 'types=&status=', 'minSog=0', 'seen=0', 'moving=si', 'minSog=5&maxSog=2',
-    'types=' + ['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'service', 'other'].join(',')]) {
+    'types=' + ['cargo', 'tanker', 'passenger', 'highspeed', 'fishing', 'pleasure', 'tug', 'authority', 'other'].join(',')]) {
     assert.equal(await xcache(`${box}&${junk}`), 'hit', `${junk}: nessun filtro, voce senza filtro`);
   }
   assert.equal((await srv.getJson('/api/status')).locationsCache.size, size0 + 1, 'una sola voce');
@@ -202,4 +202,24 @@ test('hazard=1: solo i carichi pericolosi, voce di cache sua (mancata poi colpit
   assert.equal(await xcache('/api/locations?bbox=159,-31,161,-29&hazard=1'), 'hit');
   assert.equal(await xcache('/api/locations?bbox=159,-31,161,-29&hazard=0'), 'miss', 'hazard=0 = voce senza filtro');
   assert.equal(await xcache('/api/locations?bbox=159,-31,161,-29'), 'hit', 'stessa voce di hazard=0');
+});
+
+// Punto 18: nove categorie; la pagina vecchia (o un filtro salvato) manda ancora types=service, che vale tug + authority
+test('punto 18: types=service = rimorchio/servizi (31) e autorità (51); chiave della cache con le chiavi nuove', async () => {
+  const Z = '/api/locations?bbox=159,-11,161,-9';
+  const TUG = 247905001, SAR = 247905002, FAST = 247905003, CAR = 247905004;
+  await sendAll(classA(TUG, -10.1, 160.1, 5, 0), staticA(TUG, 31), classA(SAR, -10.2, 160.2, 5, 0), staticA(SAR, 51),
+    classA(FAST, -10.3, 160.3, 25, 0), staticA(FAST, 45), classA(CAR, -10.4, 160.4, 12, 0), staticA(CAR, 70));
+  const old = await srv.getJson(Z + '&types=service');
+  assert.deepEqual(ids(old), [TUG, SAR]);
+  assert.equal(old.filter, 'types=tug,authority', 'filtro applicato con le chiavi nuove');
+  assert.deepEqual(ids(await srv.getJson(Z + '&types=tug')), [TUG]);
+  assert.deepEqual(ids(await srv.getJson(Z + '&types=authority')), [SAR]);
+  assert.deepEqual(ids(await srv.getJson(Z + '&types=highspeed')), [FAST]);
+  // stessa voce di cache: l'alias e le chiavi nuove danno la stessa chiave canonica
+  assert.equal(await xcache(Z + '&types=tug,authority'), 'hit');
+  assert.equal(await xcache(Z + '&types=authority,service,tug'), 'hit');
+  assert.equal(await xcache(Z + '&types=service,cargo'), 'miss');
+  assert.equal(await xcache(Z + '&types=cargo,tug,authority'), 'hit');
+  assert.deepEqual(ids(await srv.getJson(Z + '&types=service,cargo')), [TUG, SAR, CAR]);
 });

@@ -21,12 +21,13 @@ const FEATURES = [ship(SHIP, 44.1, 11.1, { name: 'LAGUNA PRIMA', sog: 8, cog: 90
 const STATIC = { mmsi: SHIP, name: 'LAGUNA PRIMA', shipType: 70, imo: 9074729, callSign: 'IABC1', length: 150, width: 22,
   destination: 'VENEZIA', staticTs: T0 - 60000 };
 // vessel: risposta di /api/vessel ({ body, delay, status }); locDelay: ritardo della vista (ms veri)
-function routes({ vessel = { body: STATIC, delay: 150 }, locDelay = 0 } = {}) {
+// features: posizioni della vista (con ora vera e timeScale vanno date rispetto all'ora vera, non a T0)
+function routes({ vessel = { body: STATIC, delay: 150 }, locDelay = 0, features = FEATURES } = {}) {
   return (url, now) => {
     if (url.includes('digitraffic')) return { body: url.endsWith('/vessels') ? [] : { type: 'FeatureCollection', features: [] } };
     if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 2, serverTime: now() }) };
     if (url.startsWith('/api/vessel?')) return vessel;
-    if (url.startsWith('/api/locations?')) return { delay: locDelay, body: () => ({ type: 'FeatureCollection', total: 2, features: FEATURES }) };
+    if (url.startsWith('/api/locations?')) return { delay: locDelay, body: () => ({ type: 'FeatureCollection', total: 2, features }) };
   };
 }
 const SK = '<span class="sk" aria-hidden="true"></span><span class="sr-only">in caricamento</span>';
@@ -119,7 +120,9 @@ test('primo giro fallito (server e Baltico giù): niente barre né aria-busy nel
 });
 
 test('/api/vessel che non risponde: dopo 20 s stato «failed», niente barre né aria-busy per sempre', async () => {
-  const page = await ready(startPage({ routes: routes({ vessel: { hang: true } }), timeScale: 200 }));
+  // ora vera accelerata: le posizioni sono di 1 s prima dell'avvio, altrimenti (con T0 fisso) scadrebbero col passare dei giorni
+  const fresh = FEATURES.map(f => ({ ...f, properties: { ...f.properties, timestampExternal: Date.now() - 1000 } }));
+  const page = await ready(startPage({ routes: routes({ vessel: { hang: true }, features: fresh }), timeScale: 200 }));
   page.get(`select(${NONAME})`);
   assert.equal(page.el('facts').attributes['aria-busy'], 'true');
   const t0 = page.pageNow();

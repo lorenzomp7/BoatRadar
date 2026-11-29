@@ -538,7 +538,7 @@ test('pagina: un solo setStyle per marker a ogni giro (colore del tipo e stile d
   const before = calls();
   await page.tick();
   assert.deepEqual(calls().map((c, i) => c - before[i]), [1, 1]);
-  assert.equal(page.markers().get(A).marker.options.fillColor, '#9aa7b6', 'colore del tipo (sconosciuto) nello stesso setStyle');
+  assert.equal(page.markers().get(A).marker.options.fillColor, '#868b93', 'colore del tipo (sconosciuto) nello stesso setStyle');
 });
 
 test('pagina: ricerca: risultati del server scaduti segnati «posizione scaduta» (pallino rosso) e la scheda lo dice; tratteggiati «posizione di 40 min fa»', async () => {

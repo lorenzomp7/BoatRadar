@@ -382,3 +382,38 @@ test('marcatura: #follow con aria-pressed prima di «Condividi» in #panel-actio
   assert.match(html, /#panel-actions \.pbtn\[aria-pressed="true"\] \{[^}]*background:var\(--accent\)/);
   assert.match(html, /#panel-actions \.pbtn\[aria-pressed="true"\]::before \{ content:'✓ '; content:'✓ ' \/ ''; \}/, 'segno di spunta, nascosto ai lettori di schermo');
 });
+
+// Revisione del lotto A, 5: con la sagoma keepVisible e «Segui» usano il centro dello scafo (cx, cy di _spec) e il
+// raggio che contiene la sagoma (hit): la prua non finisce sotto la scheda. Nave di 300 m a zoom 15 (3,44 m/px), prua a
+// est, antenna 50 m da poppa: prua 73 px a destra dell'antenna, centro dello scafo 29 px.
+test('revisione 5: keepVisible con la sagoma tiene la prua fuori dalla scheda; «Segui» centra il centro dello scafo', async () => {
+  const hull = { heading: 90, cog: 90, length: 300, dim: [250, 50, 22, 23] };
+  const lon = 11 + 80 / 1e5;   // antenna a x 580: dentro l'area libera (fino a 648 − 24), la prua (653) sotto la scheda
+  const state = { features: [fix(A, 44, lon, T0, hull)] };
+  const page = await ready(state, { zoom: 15 });
+  const sp = page.get(`markers.get(${A}).marker._spec`);
+  assert.equal(sp.shape, 'hull');
+  const bow = 580 + Math.max(...sp.poly.map(q => q.x));
+  assert.ok(bow > 648 - 24, `prua a ${bow}: sotto la scheda senza spostamento`);
+  page.get(`select(${A})`);
+  assert.equal(page.map.pans.length, 1, 'keepVisible sposta la mappa');
+  const dx = page.map.pans[0][0][0];
+  assert.ok(bow - dx <= 648 - 24, `prua a ${bow - dx} dopo lo spostamento`);
+  assert.ok(580 + sp.cx - dx - sp.hit >= 24, 'anche la poppa resta in vista');
+  endPan(page);
+  // «Segui»: al centro dell'area libera (324, 430) va il centro dello scafo, non l'antenna
+  clickFollow(page);
+  const [fx, fy] = page.map.pans.at(-1)[0];
+  assert.equal(fx, Math.round(580 - dx + sp.cx - 324));
+  assert.equal(fy, Math.round(400 + sp.cy - 430));
+});
+
+test('revisione 5: senza sagoma (freccia) keepVisible e «Segui» restano sull\'antenna', async () => {
+  const state = { features: [fix(A, 44, 11 + 80 / 1e5, T0, { heading: 90, length: 300 })] };
+  const page = await ready(state, { zoom: 15 });
+  assert.equal(page.get(`markers.get(${A}).marker._spec.shape`), 'arrow');
+  page.get(`select(${A})`);
+  assert.equal(page.map.pans.length, 0, 'antenna a 580: in vista');
+  clickFollow(page);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.map.pans.at(-1)[0])), [256, -30]);
+});

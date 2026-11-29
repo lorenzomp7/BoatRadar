@@ -229,6 +229,10 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-27 | dopo correzioni revisione punto 22 (tetti del ripristino, fsync) | 30000 | 0.55 | 173.8 | 6000 | 254.6 (1550.5) | 0.8 / 1.2 | 1427 | 57.8 (366) | 0.5 / 0.9 | v22.23.5 |
 | 2026-11-27 | prima punto 46 (carico.js con tipi 71 e 84) | 30000 | 0.55 | 172.7 | 6000 | 255.1 (1550.5) | 1 / 1.6 | 1427 | 57.9 (366) | 0.7 / 0.9 | v22.23.5 |
 | 2026-11-27 | dopo punto 46 | 30000 | 0.55 | 172.9 | 6000 | 255.8 (1550.5) | 1.3 / 1.8 | 1427 | 58.1 (366) | 0.8 / 1 | v22.23.5 |
+| 2026-11-29 | prima punto 16 (length, cls) | 30000 | 2.16 | 197.1 | 6000 | 254.8 (1550.5) | 1 / 2.3 | 1427 | 57.8 (366) | 0.5 / 0.8 | v22.23.5 |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (length, cls) | 30000 | 2.23 | 198.7 | 6000 | 254.1 (1626.6) | 0.9 / 5.3 | 1427 | 57.7 (384.1) | 0.4 / 0.6 | v22.23.5 |
+| 2026-11-29 | prima revisione A3 (dim array per nave), --expose-gc | 30000 | 0.62 | 175.4 | 6000 | 254 (1626.6) | 0.8 / 1.6 | 1427 | 57.6 (384.1) | 0.5 / 1.2 | v22.23.5 |
+| 2026-11-29 | dopo revisione A3 (dim in un intero, length/width validati), --expose-gc | 30000 | 0.55 | 173.5 | 6000 | 253.5 (1626.6) | 0.8 / 1.5 | 1427 | 57.5 (384.1) | 0.5 / 0.7 | v22.23.5 |
 | 2026-11-29 | prima punti 21, 66, 56 | 30000 | 0.55 | 173.1 | 6000 | 254.8 (1550.5) | 0.9 / 2.2 | 1427 | 57.8 (366) | 0.5 / 0.8 | v22.23.5 |
 | 2026-11-29 | dopo punti 21, 66, 56 (GeoJSON, fase C1) | 30000 | 0.55 | 173.8 | 6000 | 255.2 (1550.5) | 0.9 / 1.3 | 1427 | 57.9 (366) | 0.5 / 0.6 | v22.23.5 |
 | 2026-11-29 | dopo punti 21, 66 (fmt=2, fase C1) | 30000 | 0.55 | 174.2 | 6000 | 136.6 (415.4) | 1 / 1.9 | 1427 | 30.6 (95) | 0.6 / 0.9 | v22.23.5 |
@@ -351,6 +355,42 @@ versioni sulla stessa macchina.
 | 2026-11-27 | dopo correzioni revisione (51cac37+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 848.5 | 60.2 | 0.1 · 1.1 · 0 | 3.5 / 5.9 / 7.8 (23) | 4.6 | 0 (max 0) · 0 (max 0), 4 risposte | 2.1 / 1 | 0.9 / 25.5 | 1.2 | 2.8 | 10.15 (IQR 4.3, 10 giri) |
 | 2026-11-27 | dopo correzioni revisione (51cac37+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.1 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 1.1 | 3.5 (IQR 2.4, 10 giri) |
 | 2026-11-27 | dopo correzioni revisione (51cac37+modifiche) | Rotterdam z13 | accesa | 319.5 | 57.5 / 57.5 | 60.1 | 0.1 · 1.8 · 0 | 0.4 / 0.6 / 1.2 (37) | 0.8 | 0 (max 0) · 0 (max 0), 4 risposte | 2.4 / 2.1 | 1.9 / 40.8 | 0.6 | 0.3 | 4.35 (IQR 2, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | mondo z3 | spenta | 6000 | 0 / 0 | 59.7 | 0.1 · 0 · 0 | – (0) | 20.8 | 0 (max 0) · 2 (max 74), 4 risposte | 0 / 0 | 0 / 0 | 0 | 3.25 | 58.75 (IQR 44.7, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | mondo z3 | accesa | 6000 | 500 / 3578 | 59.4 | 0.1 · 0 · 0 | – (0) | 20.1 | 0 (max 0) · 3 (max 105), 4 risposte | 1.5 / 1.1 | 0.9 / 0 | 0.8 | 3.4 | 48.4 (IQR 14.8, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 5.3 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 1.75 | 13.15 (IQR 9.7, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 846 | 60.1 | 0.1 · 1.1 · 0 | 3.4 / 14.2 / 14.5 (23) | 3.4 | 0 (max 0) · 0 (max 0), 4 risposte | 2 / 1 | 0.9 / 27.7 | 1.4 | 3.95 | 11.3 (IQR 7, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 2.5 | 4.85 (IQR 3.1, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z13 | accesa | 319.5 | 57.5 / 57.5 | 60.1 | 0.1 · 1.9 · 0 | 0.4 / 0.5 / 0.5 (38) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 2.4 / 2.1 | 1.9 / 41.6 | 0.65 | 0.45 | 3.95 (IQR 1.3, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60 | 0.1 · 0 · 0 | – (0) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 2.05 | 1.25 (IQR 1.4, 10 giri) |
+| 2026-11-29 | prima punto 16 (3ff9a39+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.1 | 0.1 · 4.6 · 0 | 0.1 / 0.2 / 0.2 (92) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 9.6 / 7.2 | 7.4 / 5.3 | 0.2 | 0.15 | 0.9 (IQR 0.7, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | mondo z3 | spenta | 6000 | 0 / 0 | 59.5 | 0.1 · 0 · 0 | – (0) | 7 | 0 (max 0) · 3 (max 74), 4 risposte | 0 / 0 | 0 / 0 | 0 | 5.3 | 68.3 (IQR 12.5, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | mondo z3 | accesa | 6000 | 500 / 3578 | 59.6 | 0.1 · 0 · 0 | – (0) | 9.8 | 0 (max 0) · 3 (max 126), 4 risposte | 1.6 / 1.2 | 1 / 0 | 0.9 | 6.95 | 48.5 (IQR 11.8, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 6.4 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 3.45 | 11.95 (IQR 11.6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 853 | 60.1 | 0.1 · 1 · 0 | 5.7 / 9.1 / 9.2 (21) | 9.6 | 0 (max 0) · 0 (max 0), 4 risposte | 1.9 / 1 | 0.9 / 27 | 1.95 | 3.2 | 14 (IQR 3.8, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.1 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 1.85 | 3.9 (IQR 2.4, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z13 | accesa | 319.5 | 57.5 / 57.5 | 60.2 | 0.1 · 1.8 · 0 | 0.4 / 0.6 / 0.8 (37) | 1.3 | 0 (max 0) · 0 (max 0), 4 risposte | 2.8 / 2.1 | 1.8 / 40.4 | 1.8 | 0.3 | 3.35 (IQR 2.2, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.2 | 1.65 (IQR 2.2, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.1 | 0.1 · 4.4 · 0 | 0.1 / 0.2 / 0.2 (89) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 9.1 / 7.3 | 7.5 / 5.3 | 0.15 | 0.05 | 1.6 (IQR 0.8, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z13 vettori | spenta | 318 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.9 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.1 | 8.4 (IQR 6.6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (8e98ce9+modifiche) | Rotterdam z13 vettori | accesa | 316.5 | 57.5 / 57.5 | 60.2 | 0.1 · 1.7 · 0 | 1.1 / 1.6 / 1.7 (34) | 1.7 | 0 (max 0) · 0 (max 0), 4 risposte | 2.9 / 2.1 | 1.9 / 41 | 0.7 | 0.2 | 9.9 (IQR 3, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | mondo z3 | spenta | 6000 | 0 / 0 | 59.9 | 0.1 · 0 · 0 | – (0) | 9.7 | 0 (max 0) · 2 (max 69), 4 risposte | 0 / 0 | 0 / 0 | 0 | 5.15 | 83.45 (IQR 73.2, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | mondo z3 | accesa | 6000 | 500 / 3578 | 59.2 | 0.1 · 0 · 0 | – (0) | 15.5 | 0 (max 0) · 4 (max 142), 4 risposte | 1.7 / 1.2 | 1 / 0 | 0.8 | 3.85 | 55.5 (IQR 19.6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 6.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 3.65 | 16.5 (IQR 5.6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 846 | 60.2 | 0.1 · 1.1 · 0 | 4.4 / 6.4 / 7.4 (23) | 4.3 | 0 (max 0) · 0 (max 0), 4 risposte | 2 / 1 | 0.9 / 26.6 | 1.3 | 2.8 | 14.5 (IQR 9.9, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 0.9 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.65 | 3.95 (IQR 1.6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z13 | accesa | 319.5 | 57.5 / 57.5 | 60.2 | 0.1 · 1.7 · 0 | 0.4 / 0.7 / 1.4 (35) | 0.7 | 0 (max 0) · 0 (max 0), 4 risposte | 2.8 / 2.1 | 1.9 / 42.3 | 1.6 | 0.45 | 3.7 (IQR 1.6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.1 | 1 (IQR 1.6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.2 | 0.1 · 4.6 · 0 | 0.1 / 0.2 / 0.2 (92) | 0.3 | 0 (max 0) · 0 (max 0), 4 risposte | 9.4 / 7.2 | 7.5 / 5.3 | 0.15 | 0.05 | 1.15 (IQR 0.8, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z13 vettori | spenta | 318 | 0 / 0 | 60 | 0.1 · 0 · 0 | – (0) | 2.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.1 | 7.55 (IQR 6, 10 giri) |
+| 2026-11-29 | dopo punti 16, 14, 18, 15, 64 (ripetizione) (8e98ce9+modifiche) | Rotterdam z13 vettori | accesa | 316.5 | 57.5 / 57.5 | 60.1 | 0.1 · 1.8 · 0 | 0.9 / 1.5 / 3.1 (37) | 1.5 | 0 (max 0) · 0 (max 0), 4 risposte | 2.5 / 2.1 | 1.8 / 40.4 | 0.7 | 0.3 | 8.4 (IQR 4, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | mondo z3 | spenta | 6000 | 0 / 0 | 60 | 0.1 · 0 · 0 | – (0) | 5.3 | 0 (max 0) · 1 (max 65), 3 risposte | 0 / 0 | 0 / 0 | 0 | 5.55 | 56.3 (IQR 31.7, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | mondo z3 | accesa | 6000 | 500 / 3578 | 59.6 | 0.1 · 0 · 0 | – (0) | 8.8 | 0 (max 0) · 2 (max 111), 4 risposte | 1.7 / 1.2 | 0.9 / 0 | 0.8 | 9.35 | 48.05 (IQR 15.2, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 7 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 3.25 | 14 (IQR 5.3, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 853 | 60.2 | 0.1 · 1.1 · 0 | 5.3 / 7.4 / 7.4 (22) | 5.6 | 0 (max 0) · 0 (max 0), 4 risposte | 2.1 / 1 | 0.9 / 27.7 | 1.2 | 1.2 | 13.3 (IQR 6.3, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.3 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.8 | 3.05 (IQR 2.3, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z13 | accesa | 319.5 | 58 / 58 | 60.2 | 0.1 · 1.7 · 0 | 0.4 / 0.6 / 0.7 (35) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 2.3 / 2.1 | 1.9 / 41 | 0.4 | 0.25 | 6.6 (IQR 3.7, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.05 | 1.55 (IQR 1.7, 10 giri) |
+| 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.2 | 0.1 · 4.5 · 0 | 0.1 / 0.2 / 0.2 (89) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 9.4 / 7.3 | 7.5 / 5.4 | 0.2 | 0.05 | 0.9 (IQR 0.6, 10 giri) |
 <!-- nuove righe della pagina (misura alternata) sopra questa linea -->
 
 Nota (2026-11-27, dopo le correzioni della revisione): soglie rispettate con il codice corretto, senza toccare
@@ -360,6 +400,66 @@ e il ciclo fa 1,3-1,9 fotogrammi al secondo invece di 60 (risvegli con `setTimeo
 alti della misura precedente (0,4): dipendono da quante navi superano mezzo pixel nella finestra di 10 s, cioè da quando
 arrivano i fix nuovi; il codice di 51cac37 misurato a mano per 15 s con l'arrivo di fix nuovi ne fa 8,5/s. Il costo resta
 nei ridisegni dell'animatore (1,1/s, p95 5,9 ms), entro le soglie.
+
+Nota (2026-11-29, lotto A: simboli per zoom e lunghezza, vettori di rotta, sagome; punti 16, 14, 18, 15, 64). Server
+(`carico.js`, tabella «Risultati»): `length` in ogni nave della vista pesa +4,9 % non compresso (mondo 1550,5 → 1626,6
+KB, porto 366 → 384,1 KB; navi tutte di classe A, quindi senza `cls`), il gzip resta uguale (254,8 → 254,1 KB). Pagina:
+due scenari nuovi, «Rotterdam z15» (sagome: finché la vista non porta `dim`, lotto C, `misura-pagina.sh` mette nei dati
+statici le dimensioni di `carico.js`; 34-35 sagome su 34-35 navi) e, con `MISURA_VETTORI=1`, «Rotterdam z13 vettori»
+(vettori di rotta di tutte le navi). Soglie rispettate in entrambe le misure «dopo»: ridisegni dell'animatore a zoom 13
+p95 0,6-0,7 ms (con i vettori 1,5-1,6 ms), a zoom 15 0,2 ms, nel mondo nessuno; a zoom 3 il ridisegno dei dati scende da
+20 ms a 7-15 ms (da lontano punti piccoli invece di frecce).
+**Punto 55 (atlante dei simboli): non serve.** Criterio del piano: «Ridisegno dati p95» oltre 33 ms nel mondo z3 o oltre
+8 ms a Rotterdam z9, o una soglia dell'animatore che non regge. La prima misura «dopo» aveva Rotterdam z9 a 9,6 ms
+(animazione accesa) contro 3,4-5,3 ms prima: è il massimo di 4 campioni (un ridisegno dei dati per misura) con la macchina
+carica (altri processi, carico medio 2,6). La ripetizione a macchina scarica (carico 1,0) dà 6,2 e 4,3 ms, e una prova a
+parte (40 ridisegni completi del canvas per versione, 1437 navi a Rotterdam z9) dà la stessa mediana per il codice di
+prima e quello nuovo (3,5-4,9 ms contro 4,1-4,4 ms). Il 55 resta pronto se una misura futura supera le soglie in modo
+ripetuto.
+
+Revisione del lotto A (punto 10): la prova dei ridisegni completi ora è ripetibile, in `tools/misura-pagina.sh` (prima
+degli scenari, `MISURA_RIDISEGNI` ridisegni completi del canvas con `renderer._redraw()` senza `_redrawBounds`, ad
+animazione spenta). Per confrontare due versioni sulla stessa macchina, la pagina di prima da un worktree:
+
+```
+git worktree add --detach /tmp/prima <commit di prima>
+ln -s "$PWD/node_modules" /tmp/prima/node_modules
+MISURA_DIR=/tmp/prima MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh --registra "prima …"
+MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh --registra "dopo …"
+git worktree remove /tmp/prima
+```
+
+Misura del 2026-11-29 (due ripetizioni alternate, tabella sotto): prima del lotto A è `main_claude` ff6da3d (lotto B,
+frecce a ogni zoom), dopo è il lotto A con le correzioni della revisione. A mondo z3 il ridisegno completo scende da
+16,9-21,7 a 5,0-5,5 ms di mediana (p95 25,5-25,7 → 8,9-13,1 ms: sotto zoom 6 i simboli sono punti); a Rotterdam z9 resta
+uguale (mediana 3,8-6,0 → 3,7-6,2 ms, p95 5,2-7,2 → 4,3-7,9 ms, sotto gli 8 ms della soglia); a Rotterdam z15 con 31 sagome
+0,1 ms. Le altre due cifre chieste dalla revisione:
+
+- `loadLocations` a mondo z3 (mediana di 10 giri, misura alternata della pagina): prima del punto 16 58,75 ms spenta /
+  48,4 accesa; dopo i punti 16-64 68,3 / 48,5 e, ripetuta, 83,45 / 55,5 (IQR 73,2 nella ripetizione: macchina carica);
+  dopo le correzioni della revisione 56,3 / 48,05 (IQR 31,7 / 15,2). Nessun aumento stabile oltre lo scarto fra le misure.
+- Server, vista mondo p95 (`tools/carico.js`, 30000 navi): prima del punto 16 2,3 ms e dopo i punti 16-64 5,3 ms, entrambe
+  senza `--expose-gc` (memoria e tempi meno stabili); con `--expose-gc` prima delle correzioni 1,6 ms (0,62 MB ogni 1000
+  navi) e dopo 1,5 ms (0,55 MB ogni 1000 navi: le dimensioni in un intero, punto 3 della revisione). Mediana 0,8 ms in
+  entrambe.
+
+Quindi il punto 55 resta non necessario.
+
+| Data | Versione | Scenario | Marker | Ridisegni | Ridisegno completo mediana / p95 / max ms |
+|---|---|---|---|---|---|
+| 2026-11-29 | prima del lotto A, ripetizione 1 (ff6da3d) | mondo z3 | 6000 (0 sagome) | 40 | 16.9 / 25.5 / 41.8 |
+| 2026-11-29 | prima del lotto A, ripetizione 1 (ff6da3d) | Rotterdam z9 | 1437 (0 sagome) | 40 | 6 / 7.2 / 21.1 |
+| 2026-11-29 | prima del lotto A, ripetizione 1 (ff6da3d) | Rotterdam z15 | 31 (0 sagome) | 40 | 0.1 / 0.2 / 0.2 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 1 (f0460ce+modifiche) | mondo z3 | 6000 (0 sagome) | 40 | 5 / 8.9 / 13.8 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 1 (f0460ce+modifiche) | Rotterdam z9 | 1437 (0 sagome) | 40 | 6.2 / 7.9 / 8.5 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 1 (f0460ce+modifiche) | Rotterdam z15 | 31 (31 sagome) | 40 | 0.1 / 0.3 / 0.5 |
+| 2026-11-29 | prima del lotto A, ripetizione 2 (ff6da3d) | mondo z3 | 6000 (0 sagome) | 40 | 21.7 / 25.7 / 26.2 |
+| 2026-11-29 | prima del lotto A, ripetizione 2 (ff6da3d) | Rotterdam z9 | 1437 (0 sagome) | 40 | 3.8 / 5.2 / 14.9 |
+| 2026-11-29 | prima del lotto A, ripetizione 2 (ff6da3d) | Rotterdam z15 | 31 (0 sagome) | 40 | 0.1 / 0.1 / 0.2 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | mondo z3 | 6000 (0 sagome) | 40 | 5.5 / 13.1 / 15.4 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | Rotterdam z9 | 1437 (0 sagome) | 40 | 3.7 / 4.3 / 4.3 |
+| 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | Rotterdam z15 | 31 (31 sagome) | 40 | 0.1 / 0.4 / 0.4 |
+<!-- nuove righe dei ridisegni completi sopra questa linea -->
 
 ### Misura precedente (una misura per stato, tutti i ridisegni)
 

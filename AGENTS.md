@@ -107,9 +107,11 @@ Lavora su `main_claude` salvo indicazione diversa.
   avvicina la mappa» (zoom + 2), altezza sullo spazio fra header e scheda (`pickMaxHeight`, almeno ~3 righe).
 - Filtri nella pagina (punto 9 b): legenda «Legenda e filtri» con un pulsante per tipo (`aria-pressed`; spento = anello
   vuoto e testo barrato) e pannello «Filtri» (movimento, velocità da/a, «ricevute negli ultimi», stato di navigazione,
-  «Mostra tutte»), salvati in `localStorage['boatradar:filtri']` come `filterKey` (nessun tipo acceso = `types=` davanti,
-  nessuno stato di navigazione acceso = `status=` davanti; velocità e «ricevute negli ultimi» fuori dalle liste delle tendine
-  portate al valore più vicino).
+  «Mostra tutte»), salvati in `localStorage['boatradar:filtri']` come `filterKey` con davanti il marcatore di versione
+  `v=2&` (`savedFilterText`; nessun tipo acceso = `types=` dopo il marcatore, nessuno stato di navigazione acceso =
+  `status=`; velocità e «ricevute negli ultimi» fuori dalle liste delle tendine portate al valore più vicino). Un valore
+  senza marcatore è di prima del punto 18 e `readFilter` lo legge con `migrateSavedFilter`: `other` comprendeva anche le
+  unità veloci, quindi si aggiunge `highspeed`.
   Il filtro vale sempre nella pagina (`passesFilter` su tutte le fonti unite, anche il Baltico, anche su una risposta chiesta
   col filtro di prima) e, se attivo, va nella vista e nella prova della VM (`viewQuery`); la nave selezionata non si filtra
   mai; nessun tipo o nessuno stato acceso = niente vista né Baltico (`include=` sì; da un server di riserva la prova della VM
@@ -206,7 +208,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   «non disponibile» per i lettori di schermo; i dati AIS passano sempre da `esc()`. `render()` rifà tutta la scheda
   quando cambiano IMO o tipo (`knownKey`: sottotitolo, carico pericoloso, registri), altrimenti solo la tabella.
   Nel browser: passo 2 bis di `tools/smoke-browser.sh` (scheda di LAGUNA PRIMA: ordine dei gruppi, `scope`, virgola e
-  prossimo porto in vista senza scorrere, anche a 390 con la scheda a metà; screenshot
+  prossimo porto in vista senza scorrere, anche a 390 con la scheda a metà, misurato a scheda ferma: nessuna
+  animazione su `#panel` e cima uguale per 3 letture; screenshot
   `diagnosi/smoke/<desktop|telefono>-scheda.png`).
 - Messaggi (lotto B, punto 75; test in `test/messaggi-logica.test.js` e `test/pagina-messaggi.test.js`): `#notice`
   (senza `role`: il solo testo si annuncia, quando cambia, da `#notice-live`, sr-only con `role="status"` sempre presente;
@@ -294,6 +297,70 @@ Lavora su `main_claude` salvo indicazione diversa.
   cambiando la vista nell'indirizzo; senza avviso scegliendo un'altra nave, chiudendo la scheda, aprendo i registri; lo
   zoom lo lascia acceso. Nel link come `segui=1`. Test in `test/link-logica.test.js` e `test/pagina-segui.test.js`
   (proiezione che segue `page.map.pans`; `stop()` e `panBy([0, 0])` della mappa finta mandano `moveend` come Leaflet).
+- Simboli della mappa (lotto A). Punto 18: `TYPES` con nove categorie nell'ordine della legenda (cargo 70-79, tanker
+  80-89, passenger 60-69, highspeed «Unità veloce / aliscafo» 20-29 e 40-49, fishing 30, pleasure 36-37, tug «Rimorchio,
+  pilota e servizi» 31-34, 50, 52-54, 56, 57, authority «Soccorso, autorità e militari» 35, 51, 55, 58, 59, other il resto;
+  tabella in `test/fixtures/tipi-nave.json`); la vecchia chiave `service` resta come alias di `tug` + `authority`
+  (`TYPE_ALIASES`, solo per `types` in `keysOf`): pagine vecchie e filtri salvati continuano a funzionare e `filterKey`
+  scrive sempre le chiavi nuove. Con `service` (solo le chiavi di prima) anche `other` vale come prima, cioè comprende
+  `highspeed` (`legacyTypes` in `parseFilter`: le sette chiavi vecchie = nessun filtro); senza `service` non si può sapere,
+  e una pagina vecchia che manda `types=cargo,other` perde le unità veloci (compatibilità transitoria in `deploy/README.md`,
+  «Compatibilità fra pagina e server»). Colori da Okabe-Ito schiariti per la mappa scura, controllati da
+  `test/simboli-logica.test.js` (≥ 3:1 sul fondo e sulla mappa invertita, distanze OKLab normali e con protanopia,
+  deuteranopia e tritanopia simulate, formule in `test/colori.js`; per la tritanopia unità veloci `#c8b0fc`, diporto
+  `#dc4cd4` e rimorchi `#d8f000`). La selezionata (bordo e vettore `#ffc83d`, vicino a Pesca e rimorchi) ha sotto un
+  contorno scuro `SELECTED_CASING` di `SELECTED_CASING_PX` (2) px per lato (`_casing`, anche nel vettore e in
+  `_updateBounds`; test in `test/pagina-confini.test.js`). Legenda: un pulsante per tipo con il numero delle navi in mappa nella vista (`syncLegendCounts`,
+  solo a legenda aperta: fine giro, `moveend`, `setFilter`, apertura) e la nota sul tipo dichiarato; la spiegazione dei
+  simboli sta nel riquadro apribile «Simboli» (`#legend-sym`). Test della pagina in `test/pagina-simboli.test.js`.
+  Punto 16: `/api/locations` porta `length` (m, se nota) e `cls: 'B'` (solo classe B, dall'ultima posizione: `classA` del
+  fix); `setDimensions` usa `dimFields` di `public/ais-logic.js` (length = A + B con A e B interi 0-511 e somma > 0, width
+  = C + D con C e D 0-63 e somma > 0, ognuna per conto suo; le quattro distanze solo se valgono tutte, altrimenti il valore
+  di prima) e le tiene in un solo intero `v.dimBits` (`packDim`: A | B << 9 | C << 18 | D << 24, circa 70 byte per nave
+  meno di un array); `[A, B, C, D]` (`unpackDim`) solo nelle risposte: `dim` di `/api/vessel` (`vesselJson`, senza
+  `dimBits`) e di `include=` (`shipFeature(mmsi, p, { dim })`; la vista con `dim=1` è del lotto C). Il Baltico lo prende da
+  `referencePointA-D` con le stesse regole (`dimFields` in `loadBalticMeta`). `lengthScale` e `symbolSpec` di `public/ais-logic.js`:
+  zoom ≤ 5 punto da 0,6 × base (la selezionata resta freccia), 6-11 freccia × `lengthScale` (< 100 m 0,75, 100-200 m 0,9,
+  > 200 m 1,1, n.d. 0,75), da 12 × 1,25; classe B vuota (dentro `#0b1118`, bordo di 1,5 px nel colore del tipo).
+  `ShipMarker` tiene `options.radius` come base (4, selezionata 8, `markerStyle` passa anche `selected`) e non cambia
+  `_radius`: sovrascrive i metodi privati di Leaflet 1.9.4 `_project` (ricalcola `_spec` prima dei confini),
+  `_updateBounds` (rettangolo che copre tutto il disegno: niente scie nel ridisegno parziale del canvas),
+  `_containsPoint` e `_updatePath`; `pick()` e `_containsPoint` leggono `_spec` (ricalcolato da `_project` a ogni
+  ridisegno e fine zoom; la mappa finta di `test/pagina-helpers.js` fa lo stesso): freccia e punto, cerchio di raggio `hit`
+  (mai sotto il doppio della base) attorno al centro; sagoma, il poligono più il raggio del dito o del mouse
+  (`distToPolygon`, `nearbyMarkers` con `poly`, ordine per distanza dal poligono). `hitRadius()` legge `_spec.hit`.
+  Confini contro il disegno in `test/pagina-confini.test.js` (contesto canvas finto che registra i punti, `L.bounds` della
+  mappa finta). Test in `test/dimensioni.test.js`; nel browser il passo 3a bis di
+  `tools/smoke-browser.sh` (Genova a zoom 6, 10, 14, screenshot `<dim>-simboli-z<zoom>.png`).
+  Punto 14: `turnRate(rot)` (°/min = segno × (|ROT| / 4,733)²; −128, ±127, non interi → null), `turnSide(rot)` (lato
+  anche con ±127) e `predictorPath(fix, { minutes: 6, stepS: 10, rate })` (passi lungo la lossodromia, con `rate` la
+  rotta cresce di rate/6° a passo e si ferma a 180° di accostata; una tacca al minuto; vuoto se la nave non è in moto o
+  mancano rotta o velocità). Vettore di rotta sempre per la selezionata (con l'arco del ROT e una bandierina di 5 px sul
+  lato dell'accostata, giallo) e, con l'interruttore `#vectors` «Vettori di rotta di tutte le navi (zoom ≥ 12)»
+  (`localStorage['boatradar:vettori']` '1'/'0', spento di default), per tutte da zoom 12 (linee dritte, `#c9d4e0`);
+  parte dalla posizione mostrata (quella dell'animatore) con rotta, velocità e ROT dell'ultimo fix, disegnato sotto il
+  simbolo solo se lungo almeno 8 px, tacche di 3 px per lato; percorso in metri ricalcolato solo quando cambiano rotta,
+  velocità o accostata (`vectorMeters`), punti in px in `_spec.vecPx` (dentro `_updateBounds`). Al cambio
+  dell'interruttore `redraw()` dei marker nella vista.
+  Punti 15 e 64: `cleanDims(dim)` (dimensioni ripulite: A o B a zero → lunghezza divisa a metà, idem C e D; senza
+  larghezza o con lunghezza / larghezza sotto 3,5 oltre 40 m larghezza = lunghezza / 7, `widthEstimated`;
+  `antennaKnown` = dopo la pulizia l'antenna è fuori dal centro in modo noto, a ≠ b o c ≠ d: false con A = 0 e C = 0,
+  punto di riferimento ignoto per ITU-R M.1371, e con l'antenna «al centro»), `hullPolygon(dims, heading, mPerPx)` (sagoma come OpenCPN in px
+  attorno all'antenna: punta a A, spalle a A − 0,2 L, poppa a −B, murate −C e +D) e `hullWanted` (tabella del punto 64:
+  da zoom 13 oltre 100 m, da 14 oltre 60 m, da 15 tutte, sempre ≥ 20 px). `symbolSpec` con le dimensioni dà `shape:
+  'hull'` con `poly`, centro dello scafo `cx`/`cy` ((A − B) / 2 verso prua e (D − C) / 2 verso dritta, ruotati: diverso da
+  0 proprio quando `antennaKnown`), `hit` = raggio attorno al centro che contiene la sagoma (l'area toccabile è il
+  poligono) e `dashed` se la direzione viene dalla rotta (riempimento più leggero e bordo tratteggiato nel colore del
+  tipo); niente sagoma senza direzione o senza dimensioni. `hullCenter` non c'è più: `keepVisible` e «Segui» usano
+  `shipTarget(mmsi)` (con la sagoma il centro dello scafo e `reach` = `hit`: margine di `keepVisible` allargato e area di
+  «Segui» ristretta di `reach`, così la prua non finisce sotto la scheda; test in `test/pagina-segui.test.js`). Le dimensioni arrivano oggi solo per la nave selezionata
+  (`include=`) e per il Baltico (`dim=1` della vista è del lotto C). Smoke: LAGUNA PRIMA selezionata con la sagoma a
+  zoom 14 e 15 con l'animazione accesa (screenshot `<dim>-simboli-z14-sagoma.png`, `-z15.png`: nessuna scia).
+  `tools/misura-pagina.sh` misura anche «Rotterdam z15» (sagome, con le dimensioni di `carico.js` nei dati statici della
+  pagina) e, con `MISURA_VETTORI=1`, «Rotterdam z13 vettori»; prima degli scenari `MISURA_RIDISEGNI` (40) ridisegni
+  completi del canvas a mondo z3, Rotterdam z9 e z15 (`MISURA_SOLO_RIDISEGNI=1` solo quelli, `MISURA_DIR` per misurare la
+  pagina di un'altra cartella, es. un worktree della versione di prima); a fine misura dice se serve il punto 55 (atlante
+  dei simboli; per ora no, `docs/prestazioni.md`).
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di

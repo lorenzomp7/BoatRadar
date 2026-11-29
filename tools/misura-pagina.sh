@@ -8,18 +8,30 @@
 # di loadLocations e risposte di /api/locations e del Baltico), fotogrammi e risvegli del ciclo dell'animatore, passi e
 # setLatLng (anim.stats), e il tempo di loadLocations per aggiornare i marker (5 giri per misura, 10 per stato).
 # Ogni riga è la mediana delle due misure dello stesso stato. Scenari: mondo a zoom 3 (6000 marker, il campione del
-# server), Rotterdam a zoom 9 e a zoom 13.
+# server), Rotterdam a zoom 9, 13 e 15 (sagome delle navi, punto 15) e, con MISURA_VETTORI=1, Rotterdam a zoom 13 con i
+# vettori di rotta di tutte le navi (interruttore #vectors, punto 14; saltato se la pagina non lo ha).
 #
 #   bash tools/misura-pagina.sh                          # stampa la tabella e controlla le soglie
 #   bash tools/misura-pagina.sh --registra "dopo punto 13"   # e aggiunge le righe a docs/prestazioni.md («Pagina»)
 #
 # Soglie (docs/prestazioni.md, «Pagina», con il perché): fps ≥ 55 (con MISURA_CPU: ≥ 30 a zoom 13); con l'animazione
 # accesa, ridisegni causati dall'animatore: mondo ≤ 2/s e p95 ≤ 12 ms, zoom 13 p95 ≤ 6 ms (p95 con almeno 20 campioni,
-# altrimenti il massimo); nessun long task > 50 ms fuori dai dati; loadLocations (mediana di 10 giri) accesa al massimo
+# altrimenti il massimo), zoom 15 p95 ≤ 6 ms; nessun long task > 50 ms fuori dai dati; loadLocations (mediana di 10 giri) accesa al massimo
 # 2 ms più che spenta, più metà della somma degli scarti interquartili dei due gruppi.
 # Esce con 1 se una soglia non regge (le righe sono comunque stampate e, con --registra, registrate).
+# Punto 55 (atlante dei simboli, rimandato): alla fine dice se serve, cioè se «Ridisegno dati p95» supera 33 ms nel mondo
+# z3 o 8 ms a Rotterdam z9, o se non regge una soglia dell'animatore (docs/prestazioni.md, «Punto 55»).
+# Ridisegni completi (punto 55, revisione del lotto A, 10): prima degli scenari, ad animazione spenta e dopo due giri,
+# MISURA_RIDISEGNI ridisegni completi del canvas (renderer._redraw senza _redrawBounds: pulisce e ridisegna tutti i marker)
+# a mondo z3, Rotterdam z9 e Rotterdam z15, con mediana, p95 e massimo: il costo del disegno dei simboli senza rete né
+# animatore, ripetibile e confrontabile fra due versioni. Con MISURA_DIR la pagina e il server sono quelli di un'altra
+# cartella (es. un git worktree della versione di prima) mentre la misura resta questa; MISURA_SOLO_RIDISEGNI=1 salta
+# gli scenari. Confronto fra due versioni (docs/prestazioni.md, «Punto 55»):
+#   git worktree add /tmp/prima <commit> && MISURA_DIR=/tmp/prima MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh
+#   MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh
 # Variabili: MISURA_PORT (8930), MISURA_NAVI (30000), MISURA_SECONDI (10), MISURA_CPU (es. 4: CPU rallentata 4 volte
-# con Emulation.setCPUThrottlingRate via CDP; facoltativo), AGENT_BROWSER_EXECUTABLE_PATH. Leaflet viene da
+# con Emulation.setCPUThrottlingRate via CDP; facoltativo), MISURA_RIDISEGNI (40; 0 = niente ridisegni completi),
+# MISURA_SOLO_RIDISEGNI, MISURA_DIR (.), AGENT_BROWSER_EXECUTABLE_PATH. Leaflet viene da
 # vendor/leaflet/ (punto 85): come in tools/smoke-browser.sh le richieste a unpkg.com sono bloccate.
 # Headless e senza GPU i numeri valgono per confrontare due versioni sulla stessa macchina.
 set -euo pipefail
@@ -33,6 +45,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 PORT="${MISURA_PORT:-8930}" NAVI="${MISURA_NAVI:-30000}" SECS="${MISURA_SECONDI:-10}" CPU="${MISURA_CPU:-}"
+REDRAWS="${MISURA_RIDISEGNI:-40}" ONLY_REDRAWS="${MISURA_SOLO_RIDISEGNI:-}" DIR="${MISURA_DIR:-.}"
+[ -f "$DIR/boatradar.html" ] && [ -f "$DIR/tools/smoke-server.js" ] || { echo "MISURA_DIR=$DIR: non è una cartella di BoatRadar" >&2; exit 2; }
 SESSION="boatradar-misura-$$"
 AB=(agent-browser --session "$SESSION")
 TMP="$(mktemp -d)"
@@ -47,7 +61,7 @@ trap cleanup EXIT
 fail() { echo "✗ $*" >&2; exit 1; }
 command -v agent-browser >/dev/null || fail "agent-browser non trovato: npm install -g agent-browser && agent-browser install"
 
-node tools/smoke-server.js "$PORT" --navi "$NAVI" > "$TMP/server.log" 2>&1 &
+(cd "$DIR" && exec node tools/smoke-server.js "$PORT" --navi "$NAVI") > "$TMP/server.log" 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 700); do
   grep -q '^pronto ' "$TMP/server.log" && break
@@ -56,7 +70,7 @@ for _ in $(seq 1 700); do
 done
 grep -q '^pronto ' "$TMP/server.log" || { cat "$TMP/server.log" >&2; fail "il server di prova non è pronto dopo 70 s"; }
 URL="http://127.0.0.1:$PORT/"
-echo "✓ $NAVI navi sintetiche su $URL"
+echo "✓ $NAVI navi sintetiche su $URL (pagina e server di $DIR, $(git -C "$DIR" rev-parse --short HEAD 2>/dev/null || echo '?'))"
 
 # Leaflet 1.9.4 della repo (punto 85): richieste a unpkg.com annullate prima di aprire la pagina, come block_unpkg di
 # tools/smoke-browser.sh, così la misura fallisce se la pagina torna a dipendere dal CDN
@@ -146,17 +160,51 @@ MEASURE="new Promise(done => {
   requestAnimationFrame(loop);
 })"
 
+# Ridisegni completi (punto 55): vista, animazione spenta (se la pagina ha l'interruttore), due giri, poi REDRAWS volte
+# renderer._redraw() senza _redrawBounds (Leaflet 1.9.4 pulisce tutto il canvas e ridisegna ogni marker)
+REDRAW_RUNS="$TMP/redraws.jsonl"
+: > "$REDRAW_RUNS"
+redraws() {   # nome, lat, lon, zoom
+  local name="$1" lat="$2" lon="$3" zoom="$4" res
+  js "map.setView([$lat, $lon], $zoom, { animate: false }), true" >/dev/null
+  js "(() => { const s = document.getElementById('smooth'); if (s && s.checked) s.click(); return true; })()" >/dev/null
+  if [ "$zoom" -ge 15 ]; then   # come in run(): le dimensioni di carico.js nei dati statici della pagina
+    js "(() => { for (const m of markers.keys()) meta.set(m, { ...meta.get(m), dim: [100, 20, 10, 10] }); return true; })()" >/dev/null
+  fi
+  js "(async () => { await tick(); await tick(); return true; })()" >/dev/null
+  res=$(js "(() => { const t = []; for (let i = 0; i < $REDRAWS; i++) { renderer._redrawBounds = null; const a = performance.now(); renderer._redraw(); t.push(performance.now() - a); }
+    t.sort((x, y) => x - y); const r2 = x => Math.round(x * 100) / 100, at = p => t[Math.min(t.length - 1, Math.floor(p * t.length))];
+    return { markers: markers.size, hulls: [...markers.values()].filter(m => m.marker._spec?.shape === 'hull').length, n: t.length, p50: r2(at(0.5)), p95: r2(at(0.95)), max: r2(t[t.length - 1]) }; })()")
+  node -e 'const [n, r] = process.argv.slice(1); console.log(JSON.stringify({ scenario: n, ...JSON.parse(r) }));' "$name" "$res" >> "$REDRAW_RUNS"
+  echo "✓ ridisegno completo, $name: $(node -e 'const r = JSON.parse(process.argv[1]); console.log(`${r.markers} marker (${r.hulls} sagome), ${r.n} ridisegni: mediana ${r.p50} ms, p95 ${r.p95} ms, max ${r.max} ms`);' "$res")"
+}
+if [ "$REDRAWS" -gt 0 ]; then
+  redraws "mondo z3" 30 10 3
+  redraws "Rotterdam z9" 51.95 4.05 9
+  redraws "Rotterdam z15" 51.95 4.05 15
+fi
+
 RUNS="$TMP/runs.jsonl"
 : > "$RUNS"
 # Una misura: vista, interruttore, cinque giri per loadLocations (dati di questa vista, i 5 tempi), 3,5 s per la scelta
 # delle navi animate, poi MISURA_SECONDI secondi
-run() {   # nome, lat, lon, zoom, acceso (true/false)
-  local name="$1" lat="$2" lon="$3" zoom="$4" on="$5"
+run() {   # nome, lat, lon, zoom, acceso (true/false), vettori di tutte (true/false, facoltativo)
+  local name="$1" lat="$2" lon="$3" zoom="$4" on="$6" vec="${5:-false}"
   js "map.setView([$lat, $lon], $zoom, { animate: false }), true" >/dev/null
+  # punto 14: interruttore dei vettori di rotta di tutte le navi, se la pagina lo ha
+  js "(() => { const v = document.getElementById('vectors'); if (v && v.checked !== $vec) v.click(); return true; })()" >/dev/null
+  # punto 15: a zoom 15 le sagome. Finché la vista non porta dim (dim=1, lotto C) le dimensioni delle navi di carico.js
+  # (A 100, B 20, C 10, D 10) vanno nei dati statici della pagina, come farebbe la vista: il giro dopo le disegna
+  if [ "$zoom" -ge 15 ]; then
+    js "(() => { for (const m of markers.keys()) meta.set(m, { ...meta.get(m), dim: [100, 20, 10, 10] }); return true; })()" >/dev/null
+  fi
   [ "$(js "document.getElementById('smooth').checked")" = "$on" ] || js "(document.getElementById('smooth').click(), true)" >/dev/null
   [ "$(js "anim.enabled")" = "$on" ] || fail "$name: interruttore del movimento non a $on"
   local load res
   load=$(js "(async () => { const t = []; for (let i = 0; i < 5; i++) { await tick(); t.push(Math.round(anim.stats.loadMs * 100) / 100); } return t; })()")
+  if [ "$zoom" -ge 15 ]; then
+    echo "  · sagome a zoom $zoom: $(js "[...markers.values()].filter(m => m.marker._spec?.shape === 'hull').length + ' di ' + markers.size" | tr -d '"')"
+  fi
   "${AB[@]}" wait 3500 >/dev/null
   res=$(js "$MEASURE")
   node -e 'const [n, on, load, r] = process.argv.slice(1); console.log(JSON.stringify({ scenario: n, anim: on === "true", loadMs: JSON.parse(load), ...JSON.parse(r) }));' \
@@ -167,11 +215,40 @@ run() {   # nome, lat, lon, zoom, acceso (true/false)
 }
 # ordine alternato (spenta, accesa, accesa, spenta): la deriva della macchina durante la misura pesa uguale sui due casi
 scenario() { local on; for on in false true true false; do run "$@" "$on"; done; }
-scenario "mondo z3" 30 10 3
-scenario "Rotterdam z9" 51.95 4.05 9
-scenario "Rotterdam z13" 51.95 4.05 13
+VERSION="$(git -C "$DIR" rev-parse --short HEAD 2>/dev/null || echo '?')$(git -C "$DIR" diff --quiet 2>/dev/null || echo '+modifiche')"
+# tabella dei ridisegni completi; con --registra anche in docs/prestazioni.md («Punto 55»)
+report_redraws() {
+  [ -s "$REDRAW_RUNS" ] || return 0
+  node -e '
+    const fs = require("fs"), [file, label, version, cpu] = process.argv.slice(1);
+    const rows = fs.readFileSync(file, "utf8").trim().split("\n").map(l => JSON.parse(l));
+    const day = new Date().toISOString().slice(0, 10), ver = (label ? `${label} (${version})` : version) + (cpu ? ` · CPU ${cpu}×` : "");
+    const lines = rows.map(r => `| ${day} | ${ver} | ${r.scenario} | ${r.markers} (${r.hulls} sagome) | ${r.n} | ${r.p50} / ${r.p95} / ${r.max} |`);
+    console.log("\n| Data | Versione | Scenario | Marker | Ridisegni | Ridisegno completo mediana / p95 / max ms |\n|---|---|---|---|---|---|\n" + lines.join("\n"));
+    if (label) {
+      const doc = "docs/prestazioni.md", marker = "<!-- nuove righe dei ridisegni completi sopra questa linea -->", text = fs.readFileSync(doc, "utf8");
+      if (!text.includes(marker)) { console.error(`manca la riga «${marker}» in ${doc}`); process.exit(1); }
+      fs.writeFileSync(doc, text.replace(marker, lines.join("\n") + "\n" + marker));
+      console.log(`\nRighe dei ridisegni completi aggiunte a ${doc}`);
+    }
+    // stesse soglie del piano per il punto 55, sul ridisegno completo
+    const why = [...rows.filter(r => r.scenario === "mondo z3" && r.p95 > 33).map(r => `mondo z3 ridisegno completo p95 ${r.p95} ms > 33`),
+      ...rows.filter(r => r.scenario === "Rotterdam z9" && r.p95 > 8).map(r => `Rotterdam z9 ridisegno completo p95 ${r.p95} ms > 8`)];
+    if (!cpu) console.log(why.length ? `· punto 55, ridisegni completi: oltre le soglie (${why.join("; ")})` : "· punto 55, ridisegni completi: entro le soglie");
+  ' "$REDRAW_RUNS" "$LABEL" "$VERSION" "$CPU"
+}
+if [ -n "$ONLY_REDRAWS" ]; then report_redraws; exit 0; fi
 
-VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo '?')$(git diff --quiet 2>/dev/null || echo '+modifiche')"
+scenario "mondo z3" 30 10 3 false
+scenario "Rotterdam z9" 51.95 4.05 9 false
+scenario "Rotterdam z13" 51.95 4.05 13 false
+scenario "Rotterdam z15" 51.95 4.05 15 false
+if [ "${MISURA_VETTORI:-}" = 1 ]; then
+  if [ "$(js "!!document.getElementById('vectors')")" = true ]; then scenario "Rotterdam z13 vettori" 51.95 4.05 13 true
+  else echo "· MISURA_VETTORI=1: la pagina non ha #vectors, scenario dei vettori saltato"; fi
+fi
+
+report_redraws
 node -e '
   const fs = require("fs"), [file, label, version, cpu] = process.argv.slice(1);
   const runs = fs.readFileSync(file, "utf8").trim().split("\n").map(l => JSON.parse(l));
@@ -204,7 +281,7 @@ node -e '
     // ridisegni causati dall animatore (spenta non ce ne sono): quanti al secondo e quanto durano. Il p95 con almeno
     // MIN_SAMPLES campioni; con meno il massimo (più severo); nessuno = nessun costo
     if (r.anim) {
-      const a = r.animatore, perS = a.length / r.secs, lim = /mondo/.test(r.scenario) ? 12 : /z13/.test(r.scenario) ? 6 : null;
+      const a = r.animatore, perS = a.length / r.secs, lim = /mondo/.test(r.scenario) ? 12 : /z1[35]/.test(r.scenario) ? 6 : null;
       if (/mondo/.test(r.scenario) && perS > 2) bad.push(`${k}: ${r1(perS)} ridisegni/s dell animatore > 2`);
       if (lim != null && a.length) {
         const v = a.length >= MIN_SAMPLES ? pct(a, 0.95) : Math.max(...a), what = a.length >= MIN_SAMPLES ? "p95" : `massimo (${a.length} campioni)`;
@@ -237,6 +314,13 @@ node -e '
     fs.writeFileSync(doc, text.replace(marker, lines.join("\n") + "\n" + marker));
     console.log(`\nRighe aggiunte a ${doc}`);
   }
+  // punto 55: serve l atlante dei simboli? (soglie del piano: ridisegno dati p95 e soglie dell animatore)
+  const p95 = r => r && r.dati.length ? pct(r.dati, 0.95) : 0;
+  const w3 = rows.filter(x => x.scenario === "mondo z3"), r9 = rows.filter(x => x.scenario === "Rotterdam z9");
+  const why55 = [...w3.filter(r => p95(r) > 33).map(r => `mondo z3 ridisegno dati p95 ${r2(p95(r))} ms > 33`),
+    ...r9.filter(r => p95(r) > 8).map(r => `Rotterdam z9 ridisegno dati p95 ${r2(p95(r))} ms > 8`),
+    ...bad.filter(b => /animatore/.test(b))];
+  if (!cpu) console.log(why55.length ? `\n· punto 55 (atlante): SERVE (${why55.join("; ")})` : "\n· punto 55 (atlante): non serve (soglie rispettate)");
   if (bad.length) { console.log("\n✗ soglie non rispettate:\n  " + bad.join("\n  ")); process.exit(1); }
   console.log("\n✓ soglie rispettate");
 ' "$RUNS" "$LABEL" "$VERSION" "$CPU"
