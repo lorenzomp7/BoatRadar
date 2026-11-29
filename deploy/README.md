@@ -59,7 +59,7 @@ negativo) vale come il default. Lo stato della cache è in `locationsCache` di `
 | `LOCATIONS_CACHE_BYTES` | `33554432` (32 MB) | byte al massimo (JSON più gzip); oltre esce la voce più vecchia |
 | `LOCATIONS_CACHE_FILTERED` | `20` | quante delle `LOCATIONS_CACHE_SIZE` voci possono avere un filtro (`types`, `status`, `minSog`, `maxSog`, `seen`, `moving`; mai più di `LOCATIONS_CACHE_SIZE`, decimali arrotondati per difetto); `0` = le richieste filtrate non entrano in cache. Una voce filtrata oltre questa quota, o oltre i tetti di voci e byte, espelle la filtrata più vecchia: il traffico filtrato non espelle mai le viste senza filtro. Una voce senza filtro oltre i tetti espelle invece la più vecchia in assoluto |
 | `LOCATIONS_CACHE_CLEANUP_MS` | `60000` | ogni quanti ms si tolgono le voci che non si possono più riusare |
-| `DELTA_MAX_MS` | `600000` (10 min) | età massima di un `since=` di `/api/locations?fmt=2` (aggiornamenti incrementali, lotto C): più vecchio, la risposta completa; per lo stesso tempo si ricordano le posizioni tolte dalla pulizia (`removed` dei delta). `0` vale come il default |
+| `DELTA_MAX_MS` | `600000` (10 min) | età massima di un `since=` di `/api/locations?fmt=2` (aggiornamenti incrementali, lotto C): più vecchio, la risposta completa; per lo stesso tempo si ricordano le posizioni tolte dalla pulizia e le ancore lasciate dalle navi che si spostano (`removed` dei delta; voci in `delta.logEntries` di `/api/status`). `0` vale come il default |
 | `SNAPSHOT_FILE` | nessuno (in `compose.yml`: `/data/vessels.json.gz`) | file dei dati statici delle navi conservati fra un riavvio e l'altro (punto 22, sezione «Dati statici dopo un riavvio»); senza, il server parte vuoto |
 | `SNAPSHOT_INTERVAL_MS` | `600000` (10 min) | ogni quanti ms si salvano i dati statici (solo con `SNAPSHOT_FILE`) |
 | `SNAPSHOT_EXIT_MS` | `8000` | a SIGTERM/SIGINT, tempo massimo dell'ultimo salvataggio prima di uscire comunque (sotto il `stop_grace_period` di 20 s di `compose.yml`) |
@@ -266,7 +266,8 @@ non fanno richieste e **una scheda nascosta non chiede nulla a nessun server**. 
 regione) dopo il primo giro ricevono solo i cambi (`since=`, fase C2): con il 5 % delle navi cambiate fra due giri il
 delta del porto pesa 2,1 KB invece di 30,3 (6,9 %), quello di una regione come l'Europa (5203 navi) 6,0 KB invece di 108,3.
 Con dati veri la quota delle navi cambiate in 15 s è più alta (una nave in moto trasmette ogni 2-10 s, una ferma ogni
-3 min): nel caso peggiore, tutte cambiate, il delta pesa come la completa (più una risposta completa all'ora). La vista
+3 min): nel caso peggiore, tutte cambiate, il delta pesa come la completa (più una risposta completa all'ora; in una
+vista stretta di un porto affollato fino al 114 % per le navi del riquadro esterno, `docs/prestazioni.md`). La vista
 porto vale quindi da circa 680 ore (tutte cambiate) a molte migliaia (porto fermo).
 
 ### Creare il servizio su Render (una volta sola)

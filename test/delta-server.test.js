@@ -136,3 +136,63 @@ test('delta con filtro: nave che non passa più → removed', async () => {
   assert.deepEqual(d.removed, [S3]);
   assert.deepEqual(ids(d), []);
 });
+
+// Correzioni dalla revisione del lotto C
+const J1 = 247920021, J2 = 247920022, N1 = 247920031, E1 = 247920032;
+const confirmJump = async (mmsi, lon) => {   // salto: il primo resta candidato, il secondo coerente lo conferma
+  await sendAll(moving(mmsi, -19.9, lon));
+  await sendAll(moving(mmsi, -19.9, lon + 0.0005));
+};
+
+test('revisione 1: salto confermato oltre il riquadro esterno → removed (niente nave fantasma)', async () => {
+  await sendAll(moving(J1, -19.9, 150.1));
+  const f = await full();
+  assert.ok(f.rows.some(r => r[0] === J1));
+  await confirmJump(J1, 152);
+  const { d } = await get(deltaUrl(f));
+  assert.ok(d.removed.includes(J1), `removed: ${d.removed}`);
+  assert.equal(ids(d).includes(J1), false);
+});
+
+test('revisione 1: due salti di fila (il secondo parte da fuori) → removed resta, dalla prima posizione registrata', async () => {
+  await sendAll(moving(J2, -19.9, 150.11));
+  const f = await full();
+  await confirmJump(J2, 152);
+  await confirmJump(J2, 154);
+  const { d } = await get(deltaUrl(f));
+  assert.ok(d.removed.includes(J2), `removed: ${d.removed}`);
+});
+
+test('revisione 2: nome e tipo cambiati con una posizione scartata → la riga arriva nel delta', async () => {
+  const named = (mmsi, name, lat) => ({ MessageType: 'PositionReport', MetaData: { MMSI: mmsi, ShipName: name },
+    Message: { PositionReport: { Latitude: lat, Longitude: 150.08, Sog: 0, Cog: 0, TrueHeading: 10, NavigationalStatus: 5 } } });
+  const extB = (mmsi, type, lat) => ({ MessageType: 'ExtendedClassBPositionReport', MetaData: { MMSI: mmsi, ShipName: 'CLASSE B' },
+    Message: { ExtendedClassBPositionReport: { Latitude: lat, Longitude: 150.09, Sog: 0, Cog: 0, TrueHeading: 10, Type: type,
+      Dimension: { A: 10, B: 5, C: 2, D: 2 } } } });
+  await sendAll(named(N1, 'PRIMA', -19.95), extB(E1, 37, -19.95));
+  const f = await full();
+  const col = k => AL.LOC_COLS.indexOf(k);
+  assert.equal(f.rows.find(r => r[0] === N1)[col('name')], 'PRIMA');
+  await sleep(5);
+  await sendAll(named(N1, 'DOPO', 91), extB(E1, 70, 91));   // latitudine 91: posizione scartata, dati della nave sì
+  const { d } = await get(deltaUrl(f));
+  const byId = new Map(d.features.map(x => [x.mmsi, x.properties]));
+  assert.equal(byId.get(N1)?.name, 'DOPO', `righe: ${ids(d)}`);
+  assert.equal(byId.get(E1)?.shipType, 70);
+  // e il giro dopo non la rimanda più
+  const again = await get(deltaUrl((await get(deltaUrl(f))).b));
+  assert.equal(ids(again.d).includes(N1), false);
+});
+
+test('revisione 8: /api/status ha la voce delta (solo numeri)', async () => {
+  const before = (await srv.getJson('/api/status')).delta;
+  assert.ok(before && typeof before === 'object', 'voce delta');
+  for (const [k, v] of Object.entries(before)) assert.equal(typeof v, 'number', `delta.${k} è un numero`);
+  for (const k of ['served', 'sampled', 'rows', 'removed', 'logEntries', 'logShips', 'changed']) assert.ok(k in before, k);
+  const f = await full();
+  await sendAll(still(S1, -19.9, 150.05));
+  await get(deltaUrl(f));
+  const now = (await srv.getJson('/api/status')).delta;
+  assert.equal(now.served, before.served + 1);
+  assert.ok(now.rows >= before.rows + 1);
+});

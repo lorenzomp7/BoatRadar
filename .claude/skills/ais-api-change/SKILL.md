@@ -64,8 +64,10 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   `serverTime` nel corpo (può venire dalla cache). `dim=1` = dimensioni A-D (lotto A), in coda alla chiave della cache.
 - Aggiornamenti incrementali (fase C2, `delta.js`): `fmt=2&since=<time>&boot=<boot>` → solo le navi cambiate da `since`
   (`rows`) e gli MMSI da togliere (`removed`), fuori dalla cache. «Cambiata» = posizione o dati statici (`staticTs`) dopo
-  `since`: un campo nuovo che cambia senza toccare né `ts` né `staticTs` non arriverebbe nei delta, quindi va legato a uno
-  dei due. Una nave tolta dalla memoria fuori dalla pulizia periodica va scritta anche in `removedLog`. `since`, `boot` non
+  `since`, o un cambio registrato in `infoChanged` (nome, tipo, dimensioni cambiati senza `ts` né `staticTs` nuovi): un campo
+  nuovo della riga che può cambiare così va aggiunto al confronto di `handle()` che scrive `infoChanged`. Una nave tolta
+  dalla memoria fuori dalla pulizia periodica va scritta anche in `removedLog`; una posizione accettata passa sempre da
+  `anchorMove` (ancora `alat`/`alon`, revisione 1), altrimenti una nave che salta lontano resta fantasma nella pagina. `since`, `boot` non
   entrano nella chiave della cache; un `since` non valido, di un altro avvio o più vecchio di `DELTA_MAX_MS` = risposta
   completa, mai un errore.
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono

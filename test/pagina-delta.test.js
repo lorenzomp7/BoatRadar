@@ -117,3 +117,16 @@ test('cambio di server (VM giù → Render) e vista fallita: completa senza sinc
   assert.match(render.asked[1], /&since=\d+&boot=r1$/, 'poi i delta di Render');
   await sleep(10);
 });
+
+test('revisione 3: delta che non corrisponde alla vista tenuta (altro boot) = vista non riuscita: nessun marker tolto, completa al giro dopo', async () => {
+  const state = { asked: [], queue: [full([[A, 11], [B, 11.1], [C, 11.2]]), delta([[A, 11.05]], [B], 'altro'), full([[A, 11], [B, 11.1], [C, 11.2]])] };
+  const page = await ready(state);
+  await page.tick();
+  assert.match(state.asked[1], /&since=\d+&boot=b1$/);
+  assert.deepEqual([...page.markers().keys()].sort(), [A, B, C], 'nessun marker tolto');
+  assert.equal(page.get('worldView'), null, 'niente store');
+  assert.equal(page.get('viewStats.deltas'), 0, 'delta non applicato');
+  await page.tick();
+  assert.equal(sinceOf(state.asked[2]), null, 'giro dopo: completa');
+  assert.deepEqual([...page.markers().keys()].sort(), [A, B, C]);
+});

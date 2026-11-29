@@ -13,7 +13,7 @@ const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
   encodeLocations } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
-const { outerBox, deltaSelect, RemovedLog } = require('./delta');
+const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -58,12 +58,16 @@ const SNAPSHOT_INTERVAL_MS = envPositive('SNAPSHOT_INTERVAL_MS', 600000);
 const SNAPSHOT_EXIT_MS = envPositive('SNAPSHOT_EXIT_MS', 8000);
 const SNAPSHOT_RESTORE_MS = envPositive('SNAPSHOT_RESTORE_MS', 5000);
 // Aggiornamenti incrementali (lotto C, punti 21 e 66, delta.js): un since= vale al massimo DELTA_MAX_MS (10 min); più
-// vecchio, la risposta completa. Le posizioni tolte dalla pulizia restano in removedLog per lo stesso tempo.
+// vecchio, la risposta completa. Le posizioni tolte dalla pulizia e le ancore lasciate (salti, revisione 1) restano in
+// removedLog per lo stesso tempo.
 const DELTA_MAX_MS = envPositive('DELTA_MAX_MS', 600000);
 const DELTA_FUTURE_MS = 5000;   // since nel futuro oltre questo margine = risposta completa
 const removedLog = new RemovedLog();
+// Revisione 2: nome, tipo o dimensioni cambiati senza ts né staticTs nuovi (MetaData.ShipName, ExtendedClassB con la
+// posizione scartata): mmsi → ora del cambio, letta da changedAt del delta e potata a DELTA_MAX_MS (nessun campo per nave)
+const infoChanged = new Map();
 
-const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore }
+const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore, [alat, alon] (ancora se diversa, delta.js) }
 const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di conferma (position-check.js)
 const vessels = new Map();   // mmsi -> { mmsi, name, imo, callSign, shipType, destination, draught, aisClass, … }
 const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0 };
@@ -142,7 +146,9 @@ function handle(msg) {
   const mmsi = md.MMSI;
   if (!Number.isInteger(mmsi) || mmsi <= 0 || mmsi > 999999999) return;
   dataVersion++;
-  const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign;
+  const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width;
+  const oldStaticTs = v.staticTs;
+  let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
   if (clean(md.ShipName)) v.name = clean(md.ShipName);
 
   const m = msg.Message || {};
@@ -160,7 +166,17 @@ function handle(msg) {
     if (!isValidFix(pos)) status.rejected++;
     else {
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
-      if (r.accept) positions.set(mmsi, r.moving ? { ...fix, moving: true } : fix); else status.rejected++;
+      if (r.accept) {
+        const next = r.moving ? { ...fix, moving: true } : fix, old = positions.get(mmsi);
+        // revisione 1 (delta.js): ancora lasciata = la pagina che aveva la nave lì la deve togliere, ovunque sia ora
+        // (ancora in due numeri sulla posizione, alat e alon, solo se diversa dalla posizione stessa: niente oggetto in più
+        // per nave e niente numeri in più per le navi ferme e appena ancorate)
+        const a = old ? anchorMove({ lat: old.alat ?? old.lat, lon: old.alon ?? old.lon }, next) : null;
+        if (a?.left) removedLog.add(mmsi, fix.ts, a.left.lat, a.left.lon);
+        if (a && (a.anchor.lat !== next.lat || a.anchor.lon !== next.lon)) { next.alat = a.anchor.lat; next.alon = a.anchor.lon; }
+        positions.set(mmsi, next);
+        moved = true;
+      } else status.rejected++;
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
   }
@@ -185,6 +201,9 @@ function handle(msg) {
     v.staticTs = Date.now();
   }
   if (v.name !== oldName || v.callSign !== oldCall) indexNames(mmsi, v);
+  // revisione 2: dati della riga del delta (nome, tipo, dimensioni) cambiati senza ts né staticTs nuovi, di una nave in mappa
+  if (!moved && v.staticTs === oldStaticTs && positions.has(mmsi) && (v.name !== oldName || v.shipType !== oldType || v.length !== oldLen || v.width !== oldWid))
+    infoChanged.set(mmsi, Date.now());
   // parte statica del punteggio del campione (sample.js), ricalcolata qui perché i dati statici cambiano solo qui
   const cur = positions.get(mmsi);
   if (cur) cur.staticScore = staticImportance(v);
@@ -270,6 +289,7 @@ setInterval(() => {
   }
   if (removed) dataVersion++;
   removedLog.prune(now - DELTA_MAX_MS);
+  for (const [mmsi, t] of infoChanged) if (t < now - DELTA_MAX_MS) infoChanged.delete(mmsi);
   pruneOlder(candidates, now - LIMITS.movingMs);
   // i dati statici arrivano solo ogni 6 minuti: li conservo 48 ore, così una nave che riappare li ha subito
   const staticLimit = Date.now() - 48 * 3600 * 1000;
@@ -289,12 +309,14 @@ const acceptsGzip = req => (req.headers['accept-encoding'] || '').split(',').som
   return name === 'gzip' && !(q && Number(q.slice(2)) === 0);
 });
 
+// gzip asincrono (revisione 7, come compress() della cache): i delta e le altre risposte fuori dalla cache non bloccano il
+// ciclo degli eventi; se la compressione non riesce, la risposta parte non compressa
 function json(req, res, body, extra = {}) {
   const headers = { ...apiHeaders(), ...extra };
-  let data = Buffer.from(JSON.stringify(body));
-  if (acceptsGzip(req)) { data = zlib.gzipSync(data); headers['Content-Encoding'] = 'gzip'; }
-  res.writeHead(200, headers);
-  res.end(data);
+  const data = Buffer.from(JSON.stringify(body));
+  const send = (buf, more = {}) => { res.writeHead(200, { ...headers, ...more }); res.end(buf); };
+  if (!acceptsGzip(req)) return send(data);
+  gzipAsync(data).then(buf => send(buf, { 'Content-Encoding': 'gzip' }), () => send(data));
 }
 
 // bbox = "minLon,minLat,maxLon,maxLat"; con minLon > maxLon l'area attraversa l'antimeridiano
@@ -391,7 +413,7 @@ function locations({ box, limit, filter, dim = false }, now = Date.now()) {
 function included(include) {
   const now = Date.now();
   const features = include.filter(mmsi => positions.has(mmsi) && isLive(positions.get(mmsi), now))
-    .map(mmsi => shipFeature(mmsi, positions.get(mmsi)));
+    .map(mmsi => shipFeature(mmsi, positions.get(mmsi), { dim: true }));   // contratto del lotto A: dimensioni sempre
   return { type: 'FeatureCollection', total: features.length, features };
 }
 
@@ -452,7 +474,12 @@ setInterval(() => {
 }, LOCATIONS_CACHE_CLEANUP_MS).unref();
 
 // Ora del server all'invio e intestazioni leggibili da un'altra origine (GitHub Pages), per le risposte fuori dalla cache
-const deltaStats = { served: 0, sampled: 0 };   // delta mandati e richieste di delta servite complete (campione)
+// Osservabilità dei delta (revisione 8, voce delta di /api/status, solo numeri): served = delta mandati, sampled = richieste
+// di delta servite complete (campione), rows e removed = righe e MMSI tolti mandati in tutto (removed alti rispetto a rows =
+// riquadro esterno o registro troppo larghi), logEntries e logShips = voci e navi di removedLog (memoria), changed = navi in
+// infoChanged
+const deltaStats = { served: 0, sampled: 0, rows: 0, removed: 0 };
+const deltaStatus = () => ({ ...deltaStats, logEntries: removedLog.size, logShips: removedLog.ships, changed: infoChanged.size });
 const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Control-Expose-Headers': 'X-Cache, X-Server-Time' });
 // Stato del server nelle risposte fmt=2 (lotto C): quello che la pagina legge di /api/status, senza serverTime (la risposta
 // può venire dalla cache: l'ora va nell'intestazione X-Server-Time) e senza i contatori interni
@@ -464,14 +491,16 @@ const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, 
 // sarebbe un campione (oltre limit): allora la risposta completa.
 function deltaLocations({ box, limit, filter, dim, since }, now) {
   const seenMs = filter?.seen != null ? filter.seen * 60000 : Infinity;
-  const sel = deltaSelect(positions, { box, outer: outerBox(box), since, now, limit,
+  const sel = deltaSelect(positions, { box, outer: outerFor(box), since, now, limit,
     endOf: p => Math.min(expiresAt(p), p.ts + seenMs),
     passes: filter ? (mmsi, p) => passesFilter(p, vessels.get(mmsi), filter, now) : undefined,
-    changedAt: (mmsi, p) => { const st = vessels.get(mmsi)?.staticTs; return st > p.ts ? st : p.ts; } });
+    changedAt: (mmsi, p) => Math.max(p.ts, vessels.get(mmsi)?.staticTs || 0, infoChanged.get(mmsi) || 0) });
   if (sel.sampled) return null;
   const fc = { filter: filterKey(filter), total: sel.total, features: sel.rows.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) };
-  return encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), full: false, since,
-    removed: sel.removed.concat(removedLog.since(since, box)) });
+  const body = encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), full: false, since,
+    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))) });
+  deltaStats.rows += body.rows.length; deltaStats.removed += body.removed.length;
+  return body;
 }
 
 function sendLocations(req, res, query) {
@@ -669,7 +698,7 @@ http.createServer((req, res) => {
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
-    locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, serverTime: Date.now() });
+    locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(), serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });

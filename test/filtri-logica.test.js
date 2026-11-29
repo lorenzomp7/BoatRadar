@@ -187,3 +187,16 @@ test('hazard: passesFilter fa passare solo i tipi con categoria di carico (x1-x4
   assert.equal(AL.passesFilter(p, undefined, f, 0), false, 'senza dati statici');
   assert.equal(AL.passesFilter(p, { shipType: 71 }, AL.parseFilter({ hazard: '1', types: 'tanker' }), 0), false, 'e con types');
 });
+
+test('acceptedFilterKey (revisione 6): parte del filtro mandato che il server ha applicato, campo per campo', () => {
+  const k = AL.acceptedFilterKey;
+  assert.equal(k('types=tanker&hazard=1', 'types=tanker'), 'types=tanker', 'server senza hazard');
+  assert.equal(k('types=cargo,tanker&minSog=5&moving=1', 'minSog=5&moving=1'), 'minSog=5&moving=1');
+  assert.equal(k('types=cargo,tanker', 'types=cargo'), '', 'un tipo perso: tutto il campo resta solo nella pagina');
+  assert.equal(k('minSog=5', 'minSog=6'), '', 'valore diverso');
+  assert.equal(k('types=tanker', ''), '', 'nessun filtro applicato');
+  assert.equal(k('types=tanker', 'types=tanker&seen=15'), 'types=tanker', 'mai campi non mandati');
+  assert.equal(k('', 'types=tanker'), '');
+  assert.equal(k('seen=15&hazard=1', 'hazard=1&seen=15'), 'seen=15&hazard=1', 'ordine diverso, forma canonica');
+  assert.equal(k(null, undefined), '');
+});

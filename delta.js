@@ -13,8 +13,8 @@ function inBox(box, p) {
   return w <= e ? p.lon >= w && p.lon <= e : p.lon >= w || p.lon <= e;
 }
 
-// Riquadro esterno: box allargato di frac per lato (almeno minDeg), dove una nave cambiata ma fuori dal riquadro è
-// probabilmente appena uscita dalla vista (in 10 min una nave a 20 kn fa circa 0,1°). Longitudini riportate in
+// Riquadro allargato: box + frac per lato (almeno minDeg). server.js usa outerFor e logBoxFor qui sotto (frac 0, margini
+// legati a JUMP_DEG: revisioni 1 e 9); i default (10 %, almeno 0,1°) restano per chi la chiama senza opzioni. Longitudini riportate in
 // [-180, 180] (un bordo oltre 180 fa attraversare l'antimeridiano), latitudini entro ±90; un giro intero = [-180, 180].
 function outerBox(box, { frac = 0.1, minDeg = 0.1 } = {}) {
   if (!box) return null;
@@ -52,19 +52,51 @@ function deltaSelect(entries, { box = null, outer = null, since, now, limit = In
   return { rows, removed, total, sampled: false };
 }
 
-// Posizioni tolte dalla pulizia periodica di server.js: mmsi → { t (ora della fine, expiresAt), lat, lon }. since(t, box):
-// MMSI tolti da t in poi (incluso) con l'ultima posizione nel riquadro; prune(before) toglie quelli prima di before
-// (oltre DELTA_MAX_MS nessun since li chiede). Una nave tolta di nuovo tiene la rimozione più recente.
+// Revisione 1: nave che salta lontano. Ogni posizione tiene un'ancora (la posizione da cui si misura lo spostamento):
+// finché la nave resta entro JUMP_DEG dall'ancora (in gradi, per latitudine e longitudine, come i riquadri) non succede
+// niente; uscendone l'ancora va nel registro delle tolte (RemovedLog, con l'ora del cambio) e la posizione nuova diventa
+// l'ancora. Invariante: la posizione è sempre entro JUMP_DEG dalla sua ancora. Così una nave che la pagina aveva nel
+// riquadro (posizione all'ora since) e che ora è fuori o è ancora entro 2 × JUMP_DEG da dove era (riquadro esterno di
+// outerFor: deltaSelect la manda in removed), o ha lasciato dopo since l'ancora che aveva a since, entro JUMP_DEG dalla
+// posizione della pagina (riquadro del registro logBoxFor). Vale per salti confermati, posizioni dopo una lunga pausa e
+// catene di passi, a qualunque velocità; il riquadro esterno resta stretto anche nei porti affollati (revisione 9).
+const JUMP_DEG = 0.01;   // circa 1,1 km di latitudine: una nave a 12 kn lascia l'ancora ogni 3 min circa
+const lonDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+// → { anchor, left }: left = ancora lasciata (da registrare) o null; senza ancora la posizione diventa l'ancora
+function anchorMove(anchor, p, deg = JUMP_DEG) {
+  if (!anchor) return { anchor: { lat: p.lat, lon: p.lon }, left: null };
+  if (Math.abs(p.lat - anchor.lat) <= deg && lonDiff(p.lon, anchor.lon) <= deg) return { anchor, left: null };
+  return { anchor: { lat: p.lat, lon: p.lon }, left: anchor };
+}
+const outerFor = box => outerBox(box, { frac: 0, minDeg: 2 * JUMP_DEG });   // riquadro esterno di deltaSelect
+const logBoxFor = box => outerBox(box, { frac: 0, minDeg: JUMP_DEG });      // riquadro per RemovedLog.since
+
+// Posizioni tolte: dalla pulizia periodica di server.js (t = ora della fine, expiresAt, con l'ultima posizione) e ancore
+// lasciate (revisione 1, t = ora del cambio). mmsi → [{ t, lat, lon }]: ogni voce della finestra resta (una nave che
+// salta due volte ha due voci: la prima, nel riquadro, non va persa). since(t, box): MMSI con almeno una voce da t in poi
+// (incluso) nel riquadro; prune(before) toglie le voci prima di before (oltre DELTA_MAX_MS nessun since le chiede).
+// size = voci, ships = navi.
 class RemovedLog {
-  constructor() { this.map = new Map(); }
-  add(mmsi, t, lat, lon) { this.map.delete(mmsi); this.map.set(mmsi, { t, lat, lon }); }
+  constructor() { this.map = new Map(); this.entries = 0; }
+  add(mmsi, t, lat, lon) {
+    const list = this.map.get(mmsi);
+    if (list) list.push({ t, lat, lon }); else this.map.set(mmsi, [{ t, lat, lon }]);
+    this.entries++;
+  }
   since(t, box) {
     const out = [];
-    for (const [mmsi, e] of this.map) if (e.t >= t && inBox(box, e)) out.push(mmsi);
+    for (const [mmsi, list] of this.map) if (list.some(e => e.t >= t && inBox(box, e))) out.push(mmsi);
     return out;
   }
-  prune(before) { for (const [mmsi, e] of this.map) if (e.t < before) this.map.delete(mmsi); }
-  get size() { return this.map.size; }
+  prune(before) {
+    for (const [mmsi, list] of this.map) {
+      const keep = list.filter(e => e.t >= before);
+      this.entries -= list.length - keep.length;
+      if (!keep.length) this.map.delete(mmsi); else if (keep.length < list.length) this.map.set(mmsi, keep);
+    }
+  }
+  get size() { return this.entries; }
+  get ships() { return this.map.size; }
 }
 
-module.exports = { inBox, outerBox, deltaSelect, RemovedLog };
+module.exports = { inBox, outerBox, deltaSelect, RemovedLog, JUMP_DEG, anchorMove, outerFor, logBoxFor };

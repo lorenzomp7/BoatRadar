@@ -1017,20 +1017,22 @@ window.addEventListener('online', () => {
 // con la vista (inlineStatus: /status solo al primo giro e con un server vecchio), l'orologio da X-Server-Time. Uno
 // spostamento della mappa fa un giro solo se esce dal riquadro chiesto (viewWanted, needsNewView); un giro periodico salta
 // se un altro è in corso (periodicTick); un giro nuovo annulla la vista di quello superato (abortView: non conta come
-// errore del server, punto 86). Un filtro che il server non applica (filter della risposta diverso da quello mandato, per
-// esempio chiavi nuove su un server vecchio) non si manda più a quel server (filterRejected): vale solo nella pagina.
+// errore del server, punto 86). Un filtro che il server non applica tutto (filter della risposta diverso da quello mandato,
+// per esempio chiavi nuove su un server vecchio): a quel server si manda solo la parte accettata (filterRejected,
+// acceptedFilterKey), il resto vale solo nella pagina; con un boot nuovo (server aggiornato o ripartito) si riprova tutto.
 // Fase C2 (punti 21, 66): worldView tiene le navi dell'ultima vista presa (store) con server, query, boot e time della
 // risposta; il giro dopo chiede solo i cambi da quel time (deltaQuery: since=&boot=, stesso server e stessa vista, fmt=2
 // senza campione, ultima completa di meno di un'ora) e li applica (applyLocations). Vista fallita o cambio di server:
-// completa. Test in test/pagina-traffico.test.js e test/pagina-delta.test.js.
-const { decodeLocations, needsNewView, DIM_ZOOM, deltaQuery, applyLocations } = AisLogic;
+// completa. Un delta che non si applica alla vista tenuta (altro server, vista o boot) vale come vista non riuscita: nessun
+// marker tolto, worldView null e completa al giro dopo. Test in test/pagina-traffico.test.js e test/pagina-delta.test.js.
+const { decodeLocations, needsNewView, DIM_ZOOM, deltaQuery, applyLocations, acceptedFilterKey } = AisLogic;
 // skipped: spostamenti senza giro; busy: giri periodici saltati; aborted: viste annullate; statusSkipped: /status risparmiati;
 // deltas: aggiornamenti incrementali applicati
 const viewStats = { skipped: 0, busy: 0, aborted: 0, statusSkipped: 0, deltas: 0 };
 let worldView = null;   // { server, query, format, boot, time, sampled, fullAt, store: Map mmsi → feature }
 let askedZoom = null, askedDim = false, askedSampled = false;   // zoom, dim=1 e campione della vista chiesta (lastAsked)
 const inlineStatus = new Set();   // server la cui ultima vista aveva lo stato
-let filterRejected = null;        // { server, key }: filtro che quel server non ha applicato
+let filterRejected = null;        // { server, boot, key, send }: filtro (key) che quel server non ha applicato tutto; send = parte accettata
 let roundBusy = 0, viewCtl = null;
 function boundsNow() { const b = map.getBounds(); return { w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth() }; }
 function viewWanted() {
@@ -1040,7 +1042,7 @@ function viewWanted() {
 // filtro mandato al server attivo ('' senza filtro o se quel server non lo applica)
 function sentFilterKey() {
   const key = filterKey(filter);
-  return key && !(filterRejected && filterRejected.server === api() && filterRejected.key === key) ? key : '';
+  return filterRejected && filterRejected.server === api() && filterRejected.key === key ? filterRejected.send : key;
 }
 function newViewCtl() {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -1067,14 +1069,16 @@ async function fetchView(url, get, sample = true) {
 function takeView(d, server, fkey, sentKey, query) {
   if (!d) return [];
   if (d.status) inlineStatus.add(server); else inlineStatus.delete(server);
-  if (sentKey && d.filter != null && d.filter !== sentKey) filterRejected = { server, key: sentKey };
+  // server aggiornato o ripartito (boot nuovo): il filtro intero si riprova dal giro dopo
+  if (filterRejected && filterRejected.server === server && filterRejected.boot !== d.boot) filterRejected = null;
+  else if (sentKey && d.filter != null && d.filter !== sentKey)
+    filterRejected = { server, boot: d.boot, key: filterKey(filter), send: acceptedFilterKey(sentKey, d.filter) };
   askedSampled = d.sampled;
   worldTotal = d.total; worldKey = fkey;
   const w = worldView;
   if (!d.full && !(w && w.server === server && w.query === query && w.boot === d.boot)) {
-    worldView = null;   // delta che non si applica alla vista tenuta (non dovrebbe succedere): completa al giro dopo
-    worldShown = d.features.length;
-    return d.features;
+    worldView = null;   // delta che non si applica alla vista tenuta: come una vista non riuscita, completa al giro dopo
+    return null;        // null = nessun marker tolto in questo giro (loadLocations)
   }
   if (d.full) {
     worldView = { server, query, format: d.format, boot: d.boot, time: d.time, sampled: d.sampled, fullAt: clock.now(),
@@ -1231,10 +1235,11 @@ async function loadLocations() {
   // se è fallita la richiesta include=, la nave selezionata non è sparita: manca solo la risposta, resta dov'è
   // (ma non oltre il limite della sua posizione). Ogni marker rimasto prende lo stile della sua età di adesso,
   // anche se in questo giro non si è spostato (un solo setStyle per marker: colore del tipo e stile dell'età).
-  const keep = inc.status === 'rejected' ? selected : null;
+  // delta che non si applica (takeView null): nessun marker tolto perché manca dalla risposta
+  const keep = inc.status === 'rejected' ? selected : null, keepAll = viewList === null;
   for (const [mmsi, m] of markers) {
     if (mmsi === selected) selectedProps = m.props;   // la scheda le tiene anche se il marker sparisce
-    if ((!merged.has(mmsi) && mmsi !== keep) || ageOf(m.props, now).gone || hidden.has(mmsi) || hiddenByFilter(mmsi, m.props, now)) {
+    if ((!merged.has(mmsi) && mmsi !== keep && !keepAll) || ageOf(m.props, now).gone || hidden.has(mmsi) || hiddenByFilter(mmsi, m.props, now)) {
       m.marker.remove(); markers.delete(mmsi);
     }
     else m.marker.setStyle({ ...markerStyle(m.props, mmsi === selected, now), fillColor: typeOf(meta.get(mmsi)?.shipType).color });
@@ -2126,7 +2131,8 @@ $('share').addEventListener('click', shareLink);
 // mappa si sta muovendo (mapMoving, fra movestart e moveend: allora il controllo si ripete al moveend). Nessun map.stop():
 // in Leaflet 1.9.4 stop() manda sempre un moveend (setZoom → setView → panBy([0, 0])), anche a mappa ferma, che farebbe un
 // giro. Il moveend di uno spostamento di «Segui» non fa un giro se la vista chiesta l'ultima volta (lastAsked, già
-// allargata del 20 %) copre ancora la mappa (con l'antimeridiano sempre il giro): niente richieste in più, l'animatore
+// allargata del 20 %) copre ancora la mappa (viewCovered; con l'antimeridiano decide needsNewView, come per ogni altro
+// spostamento): niente richieste in più, l'animatore
 // riparte (moveend) e l'elenco aggiorna solo il conteggio (scheda aperta). Si spegne (avviso) trascinando la mappa per
 // più di FOLLOW_DRAG_PX (deciso a fine trascinamento: un pizzico a due dita che parte come trascinamento manda zoomstart
 // e non lo spegne), con le frecce con il focus sulla mappa o cambiando la vista nell'indirizzo; senza avviso scegliendo

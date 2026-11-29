@@ -5,11 +5,14 @@
 // `node --cpu-prof` / `--heap-prof` (e flameox, che li usa) profilano proprio server.js.
 //
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
-//                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2]
+//                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2] [--delta [--spostate 5]]
 //
 // --delta (lotto C, punti 21 e 66): dopo le viste prende la risposta completa fmt=2 di porto, regione (Europa, senza
 // campione) e mondo, sposta il 5 % delle navi (un nuovo PositionReport ciascuna) e misura N richieste since= della stessa
 // vista: KB gzip del delta contro la completa, righe e rimozioni, ms mediana e p95 (il mondo è un campione: completa).
+// --spostate P (revisione 7, con --delta): percentuale di navi spostate, da 1 a 100 (default 5). «Tolte inutili»
+// (revisione 9) = MMSI in removed che la risposta completa di prima non aveva (la pagina non li ha: costo del riquadro
+// esterno e del registro). La vista «stretto» (dentro Rotterdam, zoom 14 circa) misura il riquadro esterno nei porti affollati.
 // --formato 2 (lotto C, punto 21) chiede le viste nel formato compatto (fmt=2) invece del GeoJSON: stesse colonne della
 // tabella, così le due righe si confrontano (soglia: mondo gzip ≤ 70 % del GeoJSON, docs/prestazioni.md).
 // --filtro aggiunge una terza misura: la vista mondo con quei parametri di filtro (punto 9), solo stampata e nel JSON
@@ -39,18 +42,20 @@ const PORTS = [
 const PORT_BBOX = '3.5,51.7,4.6,52.2';                 // vista porto: Rotterdam
 const WORLD_BBOX = '-180,-90,180,90';                  // vista mondo, come la pagina a zoom basso
 const REGION_BBOX = '-10,30,40,60';                    // Europa (Rotterdam, Genova, Pireo): grande ma senza campione
+const NARROW_BBOX = '4.0,51.93,4.1,51.97';             // porto affollato a zoom 14 circa (revisione 9), solo con --delta
 // 71 e 84: cargo e petroliera con carico pericoloso (categorie X e OS, punto 46), per --filtro "hazard=1"
 const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
-  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false };
+  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
     if (k === 'snapshot' || k === 'delta') { o[k] = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste', 'formato'].includes(k) ? Number(argv[++i]) : argv[++i];
+    o[k] = ['navi', 'richieste', 'formato', 'spostate'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
+  if (!(o.spostate >= 1 && o.spostate <= 100)) throw new Error('--spostate vuole una percentuale da 1 a 100');
   if (!(o.navi > 0) || !(o.richieste > 0)) throw new Error('--navi e --richieste devono essere numeri positivi');
   if (o.filtro !== null && !o.filtro) throw new Error('--filtro vuole i parametri, es. --filtro "types=tanker"');
   if (o.cerca !== null && !o.cerca) throw new Error('--cerca vuole il testo da cercare, es. --cerca "NAVE 1"');
@@ -136,7 +141,11 @@ async function searchTimes(port, text, n) {
   return { risultati: list.length, kbGzip: round(gz / 1024), msMediana: round(percentile(times, 0.5)), msP95: round(percentile(times, 0.95)) };
 }
 
-// Lotto C: delta (since=) di una vista dopo lo spostamento del 5 % delle navi. before: risposte complete fmt=2 prese prima
+// Indici delle navi spostate per --delta: pct % distribuite uniformemente (5 % = una ogni 20, la 0, la 20, …)
+const movedIndexes = (n, pct) => Array.from({ length: n }, (_, i) => i)
+  .filter(i => Math.floor(i * pct / 100) !== Math.floor((i - 1) * pct / 100));
+
+// Lotto C: delta (since=) di una vista dopo lo spostamento del 5 % (--spostate) delle navi. before: risposte complete fmt=2 prese prima
 // dello spostamento ({ nome: { bbox, body } }); dopo lo spostamento: n richieste since=time&boot=boot per vista e una
 // completa (gzip) per il confronto.
 async function deltaTimes(port, before, n) {
@@ -151,7 +160,9 @@ async function deltaTimes(port, before, n) {
       if (!d) d = JSON.parse(require('node:zlib').gunzipSync(r.body).toString('utf8'));
     }
     const fullGz = (await request(port, `/api/locations?bbox=${bbox}&fmt=2`, true)).body.length;
+    const had = new Set(body.rows.map(r => r[0]));
     out[name] = { delta: d.full === false, righe: d.rows.length, tolte: (d.removed || []).length, totale: d.total,
+      tolteInutili: (d.removed || []).filter(m => !had.has(m)).length,
       kbGzip: round(gz / 1024, 2), kbGzipCompleta: round(fullGz / 1024), percento: round(gz / fullGz * 100),
       msMediana: round(percentile(times, 0.5), 2), msP95: round(percentile(times, 0.95), 2) };
   }
@@ -238,12 +249,12 @@ async function main(argv) {
   if (o.cerca) res.ricerca = { testo: o.cerca, ...await searchTimes(port, o.cerca, o.richieste) };
   if (o.delta) {
     const before = {};
-    for (const [name, bbox] of [['porto', PORT_BBOX], ['regione', REGION_BBOX], ['mondo', WORLD_BBOX]]) {
+    for (const [name, bbox] of [['porto', PORT_BBOX], ['stretto', NARROW_BBOX], ['regione', REGION_BBOX], ['mondo', WORLD_BBOX]]) {
       before[name] = { bbox, body: JSON.parse((await request(port, `/api/locations?bbox=${bbox}&fmt=2`, false)).body.toString('utf8')) };
     }
     await new Promise(r => setTimeout(r, 5));
-    // 5 % delle navi (una ogni 20) si sposta di 0,001° di longitudine (circa 100 m: posizione accettata)
-    const moved = list.filter((_, i) => i % 20 === 0);
+    // --spostate % delle navi (5 %: una ogni 20) si sposta di 0,001° di longitudine (circa 100 m: posizione accettata)
+    const moved = movedIndexes(list.length, o.spostate).map(i => list[i]);
     const start = JSON.parse((await request(port, '/api/status', false)).body).messages;
     for (const sh of moved) {
       const m = JSON.parse(JSON.stringify(sh.position));
@@ -254,7 +265,7 @@ async function main(argv) {
       if (JSON.parse((await request(port, '/api/status', false)).body).messages >= start + moved.length) break;
       await new Promise(r => setTimeout(r, 20));
     }
-    res.delta = { spostate: moved.length, ...await deltaTimes(port, before, o.richieste) };
+    res.delta = { spostate: moved.length, percento: o.spostate, ...await deltaTimes(port, before, o.richieste) };
   }
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
@@ -274,11 +285,12 @@ async function main(argv) {
   const c = res.ricerca;
   if (c) console.log(`Ricerca «${c.testo}»: ${c.risultati} risultati, ${c.kbGzip} KB gzip, ${c.msMediana} ms mediana, ${c.msP95} ms p95`);
   if (res.delta) {
-    console.log(`Delta dopo lo spostamento di ${res.delta.spostate} navi (5 %):`);
-    for (const name of ['porto', 'regione', 'mondo']) {
+    console.log(`Delta dopo lo spostamento di ${res.delta.spostate} navi (${res.delta.percento} %):`);
+    for (const name of ['porto', 'stretto', 'regione', 'mondo']) {
       const x = res.delta[name];
       console.log(`  ${name}: ${x.delta ? `delta ${x.righe} righe e ${x.tolte} tolte su ${x.totale}` : `completa (campione, ${x.totale} navi)`}, `
-        + `${x.kbGzip} KB gzip contro ${x.kbGzipCompleta} della completa (${x.percento} %), ${x.msMediana} ms mediana, ${x.msP95} ms p95`);
+        + `${x.kbGzip} KB gzip contro ${x.kbGzipCompleta} della completa (${x.percento} %), ${x.msMediana} ms mediana, ${x.msP95} ms p95`
+        + (x.delta ? `, ${x.tolteInutili} tolte inutili` : ''));
     }
   }
   const sn = res.snapshot;
@@ -292,4 +304,4 @@ async function main(argv) {
 if (require.main === module) {
   main(process.argv.slice(2)).then(() => process.exit(0), err => { console.error(err.message); process.exit(1); });
 }
-module.exports = { ships, args, percentile };
+module.exports = { ships, args, percentile, movedIndexes };

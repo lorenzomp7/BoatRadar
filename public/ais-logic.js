@@ -461,6 +461,18 @@
     return true;
   }
 
+  // Revisione 6 (lotto C): parte del filtro mandato (sent, forma di filterKey) che il server ha applicato (got, filter della
+  // risposta), confrontata campo per campo con parseFilter: restano solo i campi mandati con lo stesso valore. '' = niente.
+  // Un campo applicato a metà (es. un tipo sconosciuto tolto da types) non resta: lo applica solo la pagina.
+  function acceptedFilterKey(sent, got) {
+    const parse = key => parseFilter(Object.fromEntries(new URLSearchParams(typeof key === 'string' ? key : '')));
+    const a = parse(sent), b = parse(got);
+    if (!a || !b) return '';
+    const part = {};
+    for (const k of Object.keys(a)) part[k] = a[k] != null && JSON.stringify(a[k]) === JSON.stringify(b[k]) ? a[k] : null;
+    return filterKey(part);
+  }
+
   // Quanti criteri sono attivi (per «· 2 attivi»): tipi, stato, velocità (da e a contano una volta), ricezione, movimento,
   // carico pericoloso
   const filterCount = f => !f ? 0 : [f.types, f.status, f.minSog ?? f.maxSog, f.seen, f.moving, f.hazard].filter(x => x != null).length;
@@ -1170,7 +1182,7 @@
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
-    NAV_GROUPS, navGroup, parseFilter, filterKey, passesFilter, filterCount,
+    NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,
     etaTime, etaWords, voyageTitle,
     apiList, createRecheck, createFailover, networkDown,

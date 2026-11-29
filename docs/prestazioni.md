@@ -27,8 +27,9 @@ all'avvio (`restoreBuffer` e `mergeBatched` di `snapshot.js`): ms, blocco massim
 condividono lo stesso processo: i tempi servono per confrontare due versioni sulla stessa macchina,
 non come tempi assoluti visti dal browser. `--formato 2` (lotto C, punto 21) chiede le viste nel formato compatto
 (`fmt=2`) invece del GeoJSON: stesse colonne della tabella, «KB gzip (raw)» sul corpo compatto. `--delta` (fase C2) dopo
-le viste sposta il 5 % delle navi e misura le richieste `since=` di porto, Europa e mondo (solo stampato e nel JSON,
-`delta`; tabella «Aggiornamenti incrementali» qui sotto).
+le viste sposta il 5 % delle navi (`--spostate P` per un'altra percentuale) e misura le richieste `since=` di porto, porto
+stretto (zoom 14 circa), Europa e mondo, con le «tolte inutili» (solo stampato e nel JSON, `delta`; tabella «Aggiornamenti
+incrementali» qui sotto).
 
 ## Profili con flameox
 
@@ -233,6 +234,8 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-29 | dopo punti 21, 66 (fmt=2, fase C1) | 30000 | 0.55 | 174.2 | 6000 | 136.6 (415.4) | 1 / 1.9 | 1427 | 30.6 (95) | 0.6 / 0.9 | v22.23.5 |
 | 2026-11-29 | dopo punti 21, 66, 56 (GeoJSON, fase C2) | 30000 | 0.55 | 174.3 | 6000 | 254.4 (1550.5) | 0.8 / 1.8 | 1427 | 57.7 (366) | 0.5 / 0.6 | v22.23.5 |
 | 2026-11-29 | dopo punti 21, 66 (fmt=2, fase C2) | 30000 | 0.55 | 173.7 | 6000 | 136.2 (415) | 0.8 / 1.6 | 1427 | 30.3 (95) | 0.4 / 0.6 | v22.23.5 |
+| 2026-11-29 | dopo correzioni revisione C | 30000 | 0.55 | 174.7 | 6000 | 255 (1550.5) | 0.8 / 2.7 | 1427 | 57.8 (366) | 0.5 / 1.2 | v22.23.5 |
+| 2026-11-29 | dopo correzioni revisione C (fmt=2) | 30000 | 0.55 | 174.1 | 6000 | 136.4 (415.2) | 0.8 / 4.9 | 1427 | 30.5 (95) | 0.5 / 1.2 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -255,6 +258,31 @@ navi, 1500, manda una posizione nuova a 100 m; poi N richieste `since=` della st
 |---|---|---|---|---|---|---|---|
 | 2026-11-29 | 100 | 80 / 0, 2.1 contro 30.3 (6,9 %) | 2.69 / 3.79 | 257 / 12, 5.96 contro 108.3 (5,5 %) | 3.56 / 4 | campione: completa (136.2 KB) | regge (≤ 15 %, p95 ≤ 10 ms) senza indice delle navi cambiate |
 | 2026-11-29 | 200 | 80 / 0, 2.1 contro 30.4 (6,9 %) | 2.48 / 3.33 | 257 / 12, 5.95 contro 108.4 (5,5 %) | 3.58 / 4.77 | campione: completa (136.2 KB) | regge |
+
+Correzioni dalla revisione del lotto C (revisioni 1, 7, 9), `node --expose-gc tools/carico.js --formato 2 --delta --spostate P`
+(100 richieste; «stretto» = `4.0,51.93,4.1,51.97`, dentro Rotterdam a zoom 14 circa, 38 navi; «tolte inutili» = MMSI in
+`removed` che la completa di prima non aveva). Prima = b4e30fb (riquadro esterno + 10 % per lato, almeno 0,1°), dopo =
+riquadro esterno + 2 × `JUMP_DEG` (0,02°) e ancore lasciate in `removedLog` (revisione 1), gzip asincrono dei delta:
+
+| Spostate | Vista | Prima: righe / tolte (inutili), KB gzip delta contro completa | Dopo: righe / tolte (inutili), KB gzip delta contro completa | Dopo: ms mediana / p95 |
+|---|---|---|---|---|
+| 5 % | porto | 80 / 0 (0), 2.09 contro 30.4 (6,9 %) | 80 / 0 (0), 2.1 contro 30.4 (6,9 %) | 3.69 / 10.93 (200 richieste: 3.11-3.42 / 6.15-8.18, prima 3.15-3.24 / 6.2-8.86) |
+| 5 % | stretto | 1 / 15 (15), 0.41 contro 1.3 (33 %) | 1 / 3 (3), 0.36 contro 1.3 (28,4 %) | 2.4 / 6.03 |
+| 5 % | regione | 257 / 12 (12), 5.96 contro 108.4 (5,5 %) | 257 / 0 (0), 5.9 contro 108.4 (5,4 %) | 4.57 / 10.67 (200 richieste: 4.14-4.22 / 7.5-8.68) |
+| 50 % | porto | 694 / 0 (0), 14.9 contro 30.4 (49 %) | 694 / 0 (0), 14.95 contro 30.4 (49,1 %) | 6.11 / 12.79 |
+| 50 % | stretto | 21 / 160 (160), 1.45 contro 1.3 (116 %) | 21 / 19 (19), 0.94 contro 1.3 (74,9 %) | 2.46 / 5.11 |
+| 50 % | regione | 2581 / 142 (142), 54.93 contro 110.1 (49,9 %) | 2581 / 0 (0), 54.35 contro 110.2 (49,3 %) | 19.6 / 40.38 |
+| 100 % | porto | 1427 / 0 (0), 29.94 contro 30.4 (98,4 %) | 1427 / 0 (0), 30.01 contro 30.5 (98,3 %) | 9.45 / 17.11 |
+| 100 % | stretto | 38 / 328 (328), 2.47 contro 1.3 (195,9 %) | 38 / 38 (38), 1.43 contro 1.3 (113,8 %) | 2.53 / 8.99 |
+| 100 % | regione | 5203 / 281 (281), 109.35 contro 108.2 (101,1 %) | 5203 / 1 (1), 108.27 contro 108.2 (100,1 %) | 32.94 / 58.43 |
+
+Nei porti affollati le tolte inutili scendono di circa 9 volte (riquadro esterno di 0,02° invece di 0,1°); con il 100 % delle
+navi cambiate il delta della vista stretta resta un po' più pesante della completa (le 38 tolte inutili del riquadro
+esterno), con il 50 % e il 100 % il delta di porto e regione pesa quanto la parte cambiata. Le soglie (≤ 15 %, p95 ≤ 10 ms)
+restano quelle del 5 %; il p95 su questa macchina oscilla di qualche ms fra una misura e l'altra (anche prima). Memoria
+invariata (0,55 MB ogni 1000 navi, righe «dopo correzioni revisione C»): l'ancora sta sulla posizione (`alat`, `alon`) solo
+quando è diversa dalla posizione stessa. `removedLog` con dati veri: una voce ogni volta che una nave in moto lascia la sua
+ancora (a 12 kn circa ogni 3 min), al massimo 10 min (`DELTA_MAX_MS`); `logEntries` e `logShips` in `delta` di `/api/status`.
 
 Il delta scorre tutte le posizioni (`deltaSelect` di `delta.js`: riquadro, riquadro esterno, scadenza, filtro, ultimo cambio),
 circa 3 ms con 30000 navi: un indice delle navi cambiate non serve finché il p95 resta sotto i 10 ms. Il 5 % è uno scenario

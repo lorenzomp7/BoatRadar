@@ -98,3 +98,14 @@ test('con --delta misura gli aggiornamenti incrementali dopo lo spostamento del 
   assert.match(out, /  porto: delta \d+ righe e 0 tolte su \d+, [\d.]+ KB gzip contro [\d.]+ della completa \([\d.]+ %\), [\d.]+ ms mediana, [\d.]+ ms p95/);
   assert.match(out, /  mondo: delta 20 righe e 0 tolte su 400,/, '400 navi: il mondo non è un campione');
 });
+
+test('--spostate (revisione 7): percentuale di navi spostate per --delta, da 1 a 100, default 5', () => {
+  const { movedIndexes } = require('../tools/carico');
+  assert.equal(args([]).spostate, 5);
+  assert.equal(args(['--delta', '--spostate', '50']).spostate, 50);
+  assert.throws(() => args(['--spostate', '0']), /--spostate/);
+  assert.throws(() => args(['--spostate', '101']), /--spostate/);
+  assert.deepEqual(movedIndexes(100, 5), [0, 20, 40, 60, 80], '5 %: una ogni 20, come prima');
+  assert.equal(movedIndexes(1000, 50).length, 500);
+  assert.equal(movedIndexes(1000, 100).length, 1000);
+});

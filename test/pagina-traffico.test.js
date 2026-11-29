@@ -25,9 +25,10 @@ function newServer(state = {}) {
     if (path === '/status') return { body: () => ({ ...STATUS, serverTime: now() }) };
     if (path.startsWith('/locations?bbox=')) {
       const fmt2 = /[?&]fmt=2(&|$)/.test(path);
-      const fc = () => ({ type: 'FeatureCollection', filter: state.filter ?? (new URLSearchParams(path.split('?')[1]).get('types') ? 'types=' + new URLSearchParams(path.split('?')[1]).get('types') : ''),
+      const fc = () => ({ type: 'FeatureCollection', filter: typeof state.filter === 'function' ? state.filter(path) : state.filter ?? (new URLSearchParams(path.split('?')[1]).get('types') ? 'types=' + new URLSearchParams(path.split('?')[1]).get('types') : ''),
         total: state.total ?? 1, features: [feature(A, now)] });
-      return { delay: state.delay?.() || 0, headers: { 'X-Server-Time': n => n() }, body: () => (fmt2 ? AL.encodeLocations(fc(), { time: now(), boot: 'b', status: STATUS }) : fc()) };
+      return { delay: state.delay?.() || 0, headers: { 'X-Server-Time': n => n() + (state.shift || 0) },
+        body: () => (fmt2 ? AL.encodeLocations(fc(), { time: now(), boot: state.boot ?? 'b', status: STATUS }) : fc()) };
     }
     if (path.startsWith('/locations?include=')) return { body: () => ({ type: 'FeatureCollection', total: 1, features: [feature(A, now)] }) };
     if (path.startsWith('/vessel?')) return { body: null };
@@ -52,13 +53,16 @@ async function ready(opts) {
 const move = page => { page.map.fire('movestart'); page.map.fire('moveend'); };
 
 test('server nuovo: vista con fmt=2, /status solo al primo giro, orologio da X-Server-Time, stato della risposta', async () => {
-  const page = await ready({ routes: routesOf({ '/api': newServer() }) });
+  const SHIFT = 10 * 60000;   // X-Server-Time 10 min avanti (/status no): l'orologio della pagina lo segue
+  const page = await ready({ routes: routesOf({ '/api': newServer({ shift: SHIFT }) }) });
   assert.match(views(page)[0].url, /^\/api\/locations\?bbox=[-\d.,]+&fmt=2$/);
   assert.equal(statuses(page).length, 1, 'primo giro: /status (orologio pronto, server non ancora noto)');
   for (let i = 0; i < 3; i++) await page.tick();
   assert.equal(views(page).length, 4);
   assert.equal(statuses(page).length, 1, 'giri dopo: lo stato arriva con la vista');
   assert.equal(page.get('viewStats.statusSkipped'), 3);
+  const off = page.get('clock.now()') - page.pageNow();
+  assert.ok(Math.abs(off - SHIFT) < 2000, `orologio da X-Server-Time: ${off} ms invece di ${SHIFT}`);
   assert.match(page.status(), / · 3 nel mondo$/, 'riga di stato dallo stato della risposta');
   assert.deepEqual(JSON.parse(page.get('JSON.stringify(serverLimits)')), STATUS.limits);
 });
@@ -187,4 +191,22 @@ test('filtro non accettato dal server (filter della risposta diverso): le viste 
   page.get("setFilter(parseFilter({ types: 'cargo' }))");
   await until(() => views(page).at(-1).url.endsWith('&types=cargo&fmt=2'), 'filtro nuovo mandato');
   assert.equal(page.markers().has(A), false, 'la petroliera non passa cargo');
+});
+
+test('revisione 6: filtro accettato solo in parte → si manda la parte accettata; boot nuovo (server aggiornato) → di nuovo tutto', async () => {
+  // server che conosce types ma non seen: applica e rimanda solo types
+  const types = path => { const t = new URLSearchParams(path.split('?')[1]).get('types'); return t ? 'types=' + t : ''; };
+  const state = { filter: types, boot: 'v1' };
+  const page = await ready({ local: { 'boatradar:filtri': 'types=tanker&seen=60' }, routes: routesOf({ '/api': newServer(state) }) });
+  assert.match(views(page)[0].url, /&types=tanker&seen=60&fmt=2$/);
+  await page.tick();
+  assert.match(views(page).at(-1).url, /&types=tanker&fmt=2$/, 'la parte accettata (types) resta nella vista');
+  await page.tick();
+  assert.match(views(page).at(-1).url, /&types=tanker&fmt=2(&|$)/, 'e ci resta');
+  // il server si aggiorna (boot nuovo) e ora conosce anche seen
+  state.boot = 'v2';
+  state.filter = path => { const q = new URLSearchParams(path.split('?')[1]); return AL.filterKey(AL.parseFilter({ types: q.get('types'), seen: q.get('seen') })); };
+  await page.tick();   // risposta con il boot nuovo: filterRejected azzerato
+  await page.tick();
+  assert.match(views(page).at(-1).url, /&types=tanker&seen=60&fmt=2$/, 'boot nuovo: di nuovo il filtro intero');
 });

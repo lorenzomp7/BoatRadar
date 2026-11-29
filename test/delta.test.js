@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { outerBox, deltaSelect, RemovedLog, inBox } = require('../delta');
+const { outerBox, deltaSelect, RemovedLog, inBox, anchorMove, JUMP_DEG, outerFor, logBoxFor } = require('../delta');
 
 const ROOT = path.join(__dirname, '..');
 const NOW = 1_800_000_000_000, SINCE = NOW - 15000;
@@ -97,7 +97,7 @@ test('deltaSelect: antimeridiano e mondo intero', () => {
   assert.deepEqual(ids(w.rows), [1, 2, 3, 4]);
 });
 
-test('RemovedLog: since(t, box) dà le navi tolte da t in poi nel riquadro; prune; la più recente vince', () => {
+test('RemovedLog: since(t, box) dà le navi tolte da t in poi nel riquadro; prune; tiene ogni rimozione della finestra', () => {
   const log = new RemovedLog();
   log.add(1, NOW - 1000, 45, 15);
   log.add(2, NOW - 20000, 45, 15);   // prima di since
@@ -106,11 +106,62 @@ test('RemovedLog: since(t, box) dà le navi tolte da t in poi nel riquadro; prun
   assert.deepEqual(log.since(SINCE, BOX).sort(), [1, 4]);
   assert.deepEqual(log.since(SINCE, null).sort(), [1, 3, 4]);
   assert.equal(log.size, 4);
+  assert.equal(log.ships, 4);
   log.add(2, NOW - 10, 45, 15);
   assert.deepEqual(log.since(SINCE, BOX).sort(), [1, 2, 4], 'nuova rimozione della stessa nave');
+  // revisione 1: una seconda voce della stessa nave (salto da fuori) non cancella la prima (dentro)
+  log.add(1, NOW - 500, 45, 30);
+  assert.deepEqual(log.since(SINCE, BOX).sort(), [1, 2, 4], 'la prima voce, nel riquadro, resta');
+  assert.equal(log.size, 6);
+  assert.equal(log.ships, 4);
   log.prune(NOW - 500);
-  assert.equal(log.size, 1);
-  assert.deepEqual(log.since(0, null), [2]);
+  assert.equal(log.size, 2, 'restano la 2 (NOW - 10) e la seconda voce della 1 (NOW - 500)');
+  assert.deepEqual(log.since(0, null).sort(), [1, 2]);
+  assert.deepEqual(log.since(0, BOX), [2]);
+  log.prune(NOW);
+  assert.equal(log.size, 0);
+  assert.equal(log.ships, 0);
+});
+
+test('anchorMove (revisione 1): la posizione resta entro JUMP_DEG dall\'ancora; uscendone si registra l\'ancora', () => {
+  assert.ok(JUMP_DEG > 0 && JUMP_DEG <= 0.02, 'piccolo: riquadro esterno stretto');
+  const a = { lat: 45, lon: 15 };
+  assert.deepEqual(anchorMove(null, { lat: 45, lon: 15 }), { anchor: { lat: 45, lon: 15 }, left: null }, 'prima posizione');
+  const near = anchorMove(a, { lat: 45 + JUMP_DEG * 0.9, lon: 15 - JUMP_DEG * 0.9 });
+  assert.equal(near.anchor, a, 'stessa ancora (stesso oggetto: niente allocazioni)');
+  assert.equal(near.left, null);
+  const far = anchorMove(a, { lat: 45, lon: 15 + JUMP_DEG * 1.1 });
+  assert.equal(far.left, a, 'ancora lasciata: va nel registro');
+  assert.deepEqual(far.anchor, { lat: 45, lon: 15 + JUMP_DEG * 1.1 });
+  // antimeridiano: 179,999 → -179,999 sono 0,002°
+  const am = anchorMove({ lat: 0, lon: 179.999 }, { lat: 0, lon: -179.999 });
+  assert.equal(am.left, null, 'attraverso l\'antimeridiano la distanza è piccola');
+});
+
+test('outerFor e logBoxFor: riquadro + 2 × JUMP_DEG e + JUMP_DEG; spostamenti piccoli restano nel riquadro esterno', () => {
+  const r6 = x => x.map(v => Math.round(v * 1e6) / 1e6);
+  assert.deepEqual(r6(outerFor(BOX)), r6([10 - 2 * JUMP_DEG, 40 - 2 * JUMP_DEG, 20 + 2 * JUMP_DEG, 50 + 2 * JUMP_DEG]));
+  assert.deepEqual(r6(logBoxFor(BOX)), r6([10 - JUMP_DEG, 40 - JUMP_DEG, 20 + JUMP_DEG, 50 + JUMP_DEG]));
+  assert.equal(outerFor(null), null);
+  // proprietà: una nave che era nel riquadro e si sposta senza lasciare l'ancora (catena di passi) resta nel riquadro
+  // esterno; se la lascia, l'ancora registrata è nel riquadro del registro
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  for (let i = 0; i < 500; i++) {
+    let pos = { lat: 40 + rnd() * 10, lon: 10 + rnd() * 10 };
+    let anchor = anchorMove(null, { lat: pos.lat + (rnd() - 0.5) * JUMP_DEG, lon: pos.lon + (rnd() - 0.5) * JUMP_DEG }).anchor;
+    anchor = anchorMove(anchor, pos).anchor;   // pos entro JUMP_DEG dall'ancora (invariante)
+    const startInBox = inBox(BOX, pos), logged = [];
+    for (let k = 0; k < 20; k++) {
+      pos = { lat: pos.lat + (rnd() - 0.5) * 0.05, lon: pos.lon + (rnd() - 0.5) * 0.05 };
+      const r = anchorMove(anchor, pos);
+      if (r.left) logged.push(r.left);
+      anchor = r.anchor;
+    }
+    if (!startInBox || inBox(BOX, pos)) continue;
+    const caught = inBox(outerFor(BOX), pos) || (logged.length && inBox(logBoxFor(BOX), logged[0]));
+    assert.ok(caught, `nave uscita non segnalata: ${JSON.stringify(pos)}`);
+  }
 });
 
 test('delta.js è nell\'immagine Docker, nei paths dei workflow, nel buildFilter di Render e controllato da node --check', () => {
