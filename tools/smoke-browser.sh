@@ -31,7 +31,10 @@
 #      ferme; ricaricando con ?tipi=pleasure → solo KIELER; la × della scheda libera col nastro (screenshot $name-nastro.png);
 #      pillola «Filtri» con un clic vero → <dialog> modale con «Mostra N navi» (N = navi in mappa nella vista), bozza «Ferme»
 #      con un clic vero, «Cancella tutto» → di nuovo N, Esc chiude senza applicare, «Mostra» → in vista le navi annunciate,
-#      chip «Ferme ×» sotto il nastro tolto con un clic vero (screenshot $name-filtri-pannello.png);
+#      chip «Ferme ×» sotto il nastro tolto con un clic vero (screenshot $name-filtri-pannello.png); con 6 criteri attivi i
+#      chip su una riga sola e (a 390) l'header entro il 36 % dell'altezza, «Filtri · N» visibile senza scorrere il nastro
+#      (anche a 1280 con la scheda aperta) e i risultati della ricerca «GEMELLA» al più 8 px sotto il campo (screenshot
+#      $name-nastro-criteri.png);
 #   3a bis. (solo con il server locale, punto 12) la ricerca «GEMELLA» scritta con tasti veri dia 2 righe con «2 navi con
 #      questo nome» (almeno 44 px su telefono, nome accessibile = solo il nome), «2 risultati» nella regione aria-live
 #      nascosta, freccia giù + Invio apra la scheda della prima e Esc la chiuda; poi (punto 72) il focus dato da script al
@@ -639,6 +642,47 @@ ribbon_check() {
   "${AB[@]}" wait --fn "filter === null && document.getElementById('chips').hidden && document.activeElement?.id === 'rb-panel'" >/dev/null \
     || fail "$name: «Ferme ×» non toglie il filtro (filtro $(js "filterKey(filter)"))"
   ok "$name: clic vero su «Ferme ×» → filtro tolto, riga dei filtri attivi nascosta, focus su «Filtri»"
+  # revisione: con molti criteri attivi l'header non cresce oltre una riga di chip, «Filtri · N» si vede senza scorrere
+  # il nastro, i risultati della ricerca si aprono sotto il campo (non sotto nastro e chip)
+  js "(setFilter(parseFilter({ types: 'tanker', minSog: '5', maxSog: '20', seen: '15', moving: '0', hazard: '1', status: 'moored' })),
+    document.getElementById('ribbon').scrollLeft = 0, true)" >/dev/null
+  "${AB[@]}" wait 300 >/dev/null
+  local tall
+  tall=$(js "(() => { const h = document.querySelector('header').getBoundingClientRect(), c = document.getElementById('chips'), out = [];
+    const chips = [...c.querySelectorAll('button')], row = chips[0].getBoundingClientRect().height;
+    if (chips.length !== 7) out.push(chips.length + ' chip invece di 6 + «Cancella tutto»');
+    if (c.getBoundingClientRect().height > row + 8) out.push('chip su più righe (' + Math.round(c.getBoundingClientRect().height) + ' px)');
+    if ($phone && h.bottom > innerHeight * 0.36) out.push('header fino a ' + Math.round(h.bottom) + ' px (' + Math.round(100 * h.bottom / innerHeight) + ' %)');
+    const p = document.getElementById('rb-panel').getBoundingClientRect(), r = document.getElementById('ribbon').getBoundingClientRect();
+    const hit = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2)?.closest('button')?.id;
+    if (p.right > r.right + 0.5 || hit !== 'rb-panel') out.push('«Filtri» non visibile (' + Math.round(p.left) + '-' + Math.round(p.right) + ', nastro fino a ' + Math.round(r.right) + ', sopra ' + hit + ')');
+    if (document.getElementById('rb-panel').getAttribute('aria-label') !== 'Filtri, 6 attivi') out.push('nome di «Filtri»: ' + document.getElementById('rb-panel').getAttribute('aria-label'));
+    return out.length ? '✗ ' + out.join('; ') : 'header fino a ' + Math.round(h.bottom) + ' px (' + Math.round(100 * h.bottom / innerHeight) + ' %), ' + chips.length + ' chip su una riga, «Filtri» visibile'; })()" | tr -d '"')
+  "${AB[@]}" screenshot "$OUT/$name-nastro-criteri.png" >/dev/null
+  case "$tall" in "✗"*) fail "$name: molti criteri: ${tall#✗ }" ;; esac
+  ok "$name: 6 criteri attivi: $tall"
+  "${AB[@]}" focus "#q" >/dev/null
+  "${AB[@]}" keyboard type "GEMELLA" >/dev/null
+  "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('results')).display !== 'none' && document.getElementById('results').textContent.length > 0" >/dev/null \
+    || fail "$name: ricerca con il nastro: nessun risultato"
+  local gap
+  gap=$(js "Math.round(document.getElementById('results').getBoundingClientRect().top - document.getElementById('q').getBoundingClientRect().bottom)")
+  [ "$gap" -ge 0 ] && [ "$gap" -le 8 ] || { "${AB[@]}" screenshot "$OUT/$name-nastro-errore.png" >/dev/null || true; fail "$name: risultati della ricerca $gap px sotto il campo (al più 8)"; }
+  ok "$name: risultati della ricerca $gap px sotto il campo, anche con nastro e chip"
+  "${AB[@]}" fill "#q" "" >/dev/null
+  "${AB[@]}" press Escape >/dev/null
+  js "(setFilter(null), document.getElementById('q').blur(), true)" >/dev/null
+  if [ "$phone" != true ]; then
+    js "(select(247123450), true)" >/dev/null
+    "${AB[@]}" wait 500 >/dev/null
+    local vis
+    vis=$(js "(() => { document.getElementById('ribbon').scrollLeft = 0; const p = document.getElementById('rb-panel').getBoundingClientRect();
+      const hit = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2)?.closest('button')?.id;
+      return hit === 'rb-panel' ? 'ok' : 'sopra «Filtri» c\'è ' + hit; })()" | tr -d '"')
+    [ "$vis" = ok ] || fail "$name: scheda aperta: $vis"
+    "${AB[@]}" press Escape >/dev/null
+    ok "$name: con la scheda aperta «Filtri» è visibile senza scorrere il nastro"
+  fi
   pill_click still
   "${AB[@]}" wait --fn "markers.has(247555001) && !markers.has(247123450) && !markers.has(211555000)
     && [...markers.values()].every(m => AisLogic.isStill({ sog: m.props.sog, navStat: m.props.navStat }))" >/dev/null \

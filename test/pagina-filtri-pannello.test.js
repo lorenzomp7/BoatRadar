@@ -118,9 +118,71 @@ test('pannello: Esc chiude senza applicare (filtro invariato, nessun giro), prim
   assert.equal(page.get('fp.open'), false);
   openPanel(page);
   change(page, { name: 'fp-moving', value: '0', checked: true });
+  // premuto dentro (es. su una tendina) e rilasciato sullo sfondo: resta aperto con la bozza
+  page.fireEl('fpanel', 'pointerdown', { target: page.el('fp-min') });
+  page.fireEl('fpanel', 'click', { target: page.el('fpanel') });
+  assert.equal(page.get('fp.open'), true);
+  assert.equal(page.get('filterKey(fp.draft)'), 'types=cargo&moving=0');
+  // premuto e rilasciato sullo sfondo: chiude senza applicare
+  page.fireEl('fpanel', 'pointerdown', { target: page.el('fpanel') });
   page.fireEl('fpanel', 'click', { target: page.el('fpanel') });
   assert.equal(page.get('fp.open'), false);
   assert.equal(page.get('filterKey(filter)'), 'types=cargo');
+});
+
+test('pannello: richiesta di chiusura del browser (cancel, tasto Indietro di Android) e close: chiuso senza applicare', async () => {
+  const page = startPage({ routes });
+  await until(() => page.markers().size === 5, 'cinque navi');
+  openPanel(page);
+  change(page, { name: 'fp-moving', value: '0', checked: true });
+  let prevented = false;
+  page.fireEl('fpanel', 'cancel', { preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'la chiusura la fa la pagina');
+  assert.equal(page.get('fp.open'), false);
+  assert.equal(page.get('filter'), null, 'bozza non applicata');
+  assert.equal(page.el('fpanel').hidden, true);
+  assert.equal(page.document.activeElement.id, 'rb-panel');
+  // chiuso da fuori (close senza fpClose): fp segue e un giro non ricalcola più il numero
+  openPanel(page);
+  page.fireEl('fpanel', 'close');
+  assert.equal(page.get('fp.open'), false);
+  page.el('fp-apply').textContent = 'segno';
+  await page.tick();
+  assert.equal(page.el('fp-apply').textContent, 'segno');
+  openPanel(page);
+  assert.equal(page.get('fp.open'), true, 'si riapre');
+});
+
+test('pannello: campione del server (total > navi mandate) → «almeno» anche con la bozza uguale al filtro; non con una bozza senza tipi', async () => {
+  const sampled = (url, now) => (url.startsWith('/api/locations?')
+    ? { body: () => ({ type: 'FeatureCollection', total: 900, features: world(now) }) } : routes(url, now));
+  const page = startPage({ routes: sampled });
+  await until(() => page.markers().size === 5, 'cinque navi');
+  openPanel(page);
+  assert.equal(apply(page), 'Mostra almeno 4 navi');
+  for (const t of ['cargo', 'tanker', 'passenger', 'highspeed', 'fishing', 'pleasure', 'tug', 'authority', 'other'])
+    change(page, { name: 'fp-type', value: t, checked: false });
+  assert.equal(apply(page), 'Nessuna nave con questi filtri', 'nessun tipo: nessuna nave, anche con il campione');
+  assert.equal(page.el('fp-apply').attributes['aria-label'], 'Applica: Nessuna nave con questi filtri', 'nome con il verbo');
+  panelClick(page, 'fp-clear');
+  assert.equal(page.el('fp-apply').getAttribute('aria-label'), null, 'col numero il testo basta');
+});
+
+test('pillola «Filtri»: nome accessibile con il numero dei criteri («Filtri, 1 attivo», «Filtri, 2 attivi»)', async () => {
+  const page = startPage({ routes });
+  await until(() => page.markers().size === 5, 'cinque navi');
+  assert.equal(page.el('rb-panel').getAttribute('aria-label'), null, 'senza filtri: «Filtri»');
+  page.fireEl('ribbon', 'click', { target: { closest: sel => (sel === '[data-rb]' ? { dataset: { rb: 'still' } } : null) } });
+  assert.equal(page.el('rb-panel').getAttribute('aria-label'), 'Filtri, 1 attivo');
+  assert.equal(page.el('rb-panel-n').textContent, ' · 1');
+  page.fireEl('ribbon', 'click', { target: { closest: sel => (sel === '[data-rb]' ? { dataset: { rb: 'cargo' } } : null) } });
+  assert.equal(page.el('rb-panel').getAttribute('aria-label'), 'Filtri, 2 attivi');
+});
+
+test('ricerca: #results si apre sotto il campo (--q-b dell\'header), non sotto nastro e filtri attivi', async () => {
+  const page = startPage({ routes, rects: { header: { top: 12, bottom: 240 }, q: { top: 18, bottom: 48 } } });
+  await until(() => page.markers().size === 5, 'cinque navi');
+  assert.equal(page.el('header').style['--q-b'], '36px');
 });
 
 test('pannello: filtro applicato più stretto e bozza più larga → «Mostra almeno N navi»', async () => {
@@ -156,7 +218,7 @@ test('filtri attivi: un pulsante per criterio con «Cancella tutto»; «Ferme ×
   await sleep(30);
   assert.equal(page.el('chips').hidden, false);
   const html = page.el('chips').innerHTML;
-  assert.match(html, /id="chip-types" data-chip="types" aria-label="Togli il filtro: Petroliera">Petroliera<span aria-hidden="true">×<\/span>/);
+  assert.match(html, /id="chip-types" data-chip="types" aria-label="Togli il filtro: Cisterne">Cisterne<span aria-hidden="true">×<\/span>/);
   assert.match(html, /aria-label="Togli il filtro: Da 5 a 20 kn"/);
   assert.match(html, /aria-label="Togli il filtro: Ferme"/);
   assert.match(html, /id="chip-all"[^>]*>Cancella tutto</);

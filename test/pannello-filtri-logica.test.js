@@ -92,10 +92,13 @@ test('showLabel: «Mostra 1 nave», «Mostra 1.240 navi», «Mostra almeno …»
 test('activeChips: un pulsante per criterio, nell\'ordine del filtro, con testi brevi', () => {
   assert.deepEqual(AL.activeChips(null), []);
   assert.deepEqual(AL.activeChips(f({ types: 'tanker', status: 'moored', minSog: '5', maxSog: '20', seen: '15', moving: '0', hazard: '1' })), [
-    { key: 'types', label: 'Petroliera' }, { key: 'status', label: 'Ormeggiata' }, { key: 'sog', label: 'Da 5 a 20 kn' },
+    { key: 'types', label: 'Cisterne' }, { key: 'status', label: 'Ormeggiata' }, { key: 'sog', label: 'Da 5 a 20 kn' },
     { key: 'seen', label: 'Ultimi 15 min' }, { key: 'moving', label: 'Ferme' }, { key: 'hazard', label: 'Carichi pericolosi' }]);
   const one = (q, none) => AL.activeChips(f(q), none)[0]?.label;
-  assert.equal(one({ types: 'cargo,tanker' }), 'Cargo, Petroliera');
+  assert.equal(one({ types: 'cargo,tanker' }), 'Cargo, Cisterne');
+  // un tipo solo: il nome della sua pillola del nastro (la pillola «Cisterne» dà «Cisterne ×», non «Petroliera ×»)
+  assert.equal(one({ types: 'tug' }), 'Rimorchiatori');
+  assert.equal(one({ types: 'authority' }), 'Soccorso e autorità');
   assert.equal(one({ types: 'cargo,tanker,fishing' }), '3 tipi');
   assert.equal(one({ status: 'moored,anchor' }), '2 stati');
   assert.equal(one({ minSog: '0.5' }), 'Da 0,5 kn');

@@ -1536,7 +1536,7 @@
   function activeChips(f, none = {}) {
     const out = [];
     if (none?.types) out.push({ key: 'types', label: 'Nessun tipo' });
-    else if (f?.types) out.push({ key: 'types', label: listLabel(f.types, TYPES, 'tipi') });
+    else if (f?.types) out.push({ key: 'types', label: listLabel(f.types, RIBBON, 'tipi') });   // nomi del nastro
     if (none?.status) out.push({ key: 'status', label: 'Nessuno stato' });
     else if (f?.status) out.push({ key: 'status', label: listLabel(f.status, NAV_GROUPS, 'stati') });
     if (f?.minSog != null || f?.maxSog != null) out.push({ key: 'sog', label: f.minSog != null && f.maxSog != null

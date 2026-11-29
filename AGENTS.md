@@ -123,7 +123,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   non tocca marker né riga di stato. Test in `test/pagina-filtri.test.js`.
 - Filtri rapidi (lotto C media-3, punti 73, 74; funzioni pure nella sezione «Lotto C (media-3, punti 73, 74)» dopo
   `followPan` in `public/ais-logic.js`, sezione della pagina dopo l'avviso). Punto 73: nastro `#ribbon` (`role="toolbar"`,
-  «Filtri rapidi») dentro l'header, su una riga sua sotto la riga di stato (`order: 7`): «Tutte», una pillola per tipo
+  «Filtri rapidi») dentro l'header, su una riga sua sotto la riga di stato (`order: 7`; nel DOM dopo `#mode`, così l'ordine
+  di Tab segue quello visivo): «Tutte», una pillola per tipo
   (`RIBBON`: chiavi di `TYPES` con nomi corti, Cisterne = `tanker`, icone `aria-hidden`) e «Ferme»; `ribbonState(filter,
   { noTypes })` → pillole premute (`aria-pressed`, premuta = pieno giallo con testo scuro come «Segui»), `ribbonApply(key,
   filter, { noTypes, noStatus })` → `{ q, none }` per `setFilter(parseFilter(q), none)`: un tipo = `types` con solo quella
@@ -133,28 +134,35 @@ Lavora su `main_claude` salvo indicazione diversa.
   Tabindex mobile (un solo Tab; frecce sinistra/destra con il giro, Home, Fine; `scrollIntoView({ inline: 'nearest' })`,
   mai animato); pillole da 32 px, 44 px su telefono; scorre in orizzontale (`overflow-x: auto`; la rotella verticale lo
   gira lo script, solo se c'è da scorrere). L'header resta largo come prima: `flex-wrap: wrap`, nastro con
-  `contain: inline-size` e margine sinistro negativo pari al `gap` (nessun contributo alla larghezza), e su computer
-  `#status` con base 0 (prende lo spazio che resta e va a capo dentro di sé, come prima). Su telefono la legenda usa
-  `--header-b` per l'altezza massima (l'header cresce col nastro). Link (decisione 13 del piano): `?tipi=…&moto=0|1`
+  `contain: inline-size`, `width: 100%` e margine destro negativo pari al `gap` (nessun contributo alla larghezza,
+  allineato al titolo), e su computer `#status` con base 0 (prende lo spazio che resta e va a capo dentro di sé, come
+  prima). Su telefono la legenda usa `--header-b` per l'altezza massima (l'header cresce col nastro). `#results` si apre
+  sotto il campo di ricerca, non sotto l'header: `top` da `--q-b` (fondo di `#q` dentro l'header, scritto da un
+  `ResizeObserver` sull'header, al `resize` e al focus del campo). Link (decisione 13 del piano): `?tipi=…&moto=0|1`
   (`parseLink` dà `types`, `moving` solo se validi; `linkUrl` li scrive dopo `mmsi` e `segui`), all'avvio sostituiscono
   tipi e movimento del filtro salvato (`applyLinkFilter`, dal blocco di avvio dei filtri; gli altri criteri restano, e si
   salva); senza, il filtro salvato resta com'è. L'indirizzo segue il filtro (`currentLink`), anche «Condividi». Test in
   `test/nastro-logica.test.js`, `test/link-logica.test.js` e `test/pagina-nastro.test.js`.
-  Punto 74: ultima pillola del nastro «Filtri · N» (`#rb-panel`, N come il conteggio della legenda) che apre
+  Punto 74: ultima pillola del nastro «Filtri · N» (`#rb-panel`, N come il conteggio della legenda, nome accessibile
+  «Filtri, N attivi»; `position: sticky; right: 0`, sempre in vista anche a nastro non scorso, con `scroll-padding` perché
+  il focus delle altre pillole non le finisca sotto) che apre
   `<dialog id="fpanel">` con `showModal()` (top layer, il resto inerte; senza `showModal`, nei test, `hidden = false`; stato
   in `fp`, mai in `element.open`): una bozza (`fp.draft`, `fp.none`) presa dal filtro all'apertura, controlli in
   `<fieldset>` (tipi, movimento, velocità, ricevute negli ultimi, stato di navigazione, carichi pericolosi; id `fp-…`),
   piè fisso con «Cancella tutto» (bozza vuota, resta aperto) e «Mostra N navi» (`setFilter` e chiude). Il numero
   (`previewCount` sulle navi in mappa nella vista, senza richieste; `filterWithin(a, b)`: esatto se la bozza è uguale o
   più stretta del filtro applicato o non mostra niente, altrimenti «Mostra almeno N navi»; «almeno» anche con un campione
-  del server) si ricalcola a ogni modifica e alla fine di ogni giro mentre è aperto (riga dopo `renderList()` di
+  del server, salvo con una bozza senza tipi o senza stati; a 0 navi esatte «Nessuna nave con questi filtri» con nome
+  accessibile «Applica: …») si ricalcola a ogni modifica e alla fine di ogni giro mentre è aperto (riga dopo `renderList()` di
   `loadLocations`); `#fpanel-live` (sr-only, `aria-live`) lo annuncia dopo 400 ms di quiete. `showLabel`, `formatCount`
   (punto delle migliaia senza `Intl`). Focus sul primo controllo all'apertura, sulla pillola «Filtri» alla chiusura; Esc
   (listener `keydown` in capture, `preventDefault` + `stopPropagation`: prima di popup, legenda e scheda), × , clic sullo
-  sfondo e `cancel` chiudono senza applicare. Su computer 380 px a destra, su telefono a tutta altezza con controlli da
+  sfondo (solo se anche `pointerdown` era sullo sfondo) e `cancel` (tasto Indietro di Android) chiudono senza applicare;
+  `close` da fuori tiene `fp` allineato. Su computer 380 px a destra, su telefono a tutta altezza con controlli da
   44 px. La legenda e il suo «Filtri» restano com'erano (effetto immediato). Filtri attivi `#chips` (`role="group"`)
-  sotto il nastro (`order: 8`, stessa tecnica per la larghezza, va a capo): `activeChips(filter, none)` → un pulsante per
-  criterio («Petroliera», «Da 5 a 20 kn», «Ultimi 15 min», «Ferme», «Carichi pericolosi», «Nessun tipo»…, nome
+  sotto il nastro (`order: 8`, stessa tecnica per la larghezza, una riga sola che scorre: l'header non cresce con i
+  criteri): `activeChips(filter, none)` → un pulsante per criterio (un tipo col nome della sua pillola: «Cisterne»,
+  «Rimorchiatori»; «Da 5 a 20 kn», «Ultimi 15 min», «Ferme», «Carichi pericolosi», «Nessun tipo»…, nome
   accessibile «Togli il filtro: …»), `withoutChip` lo toglie (velocità da e a insieme); con 2 o più «Cancella tutto»
   (`setFilter(null)`); nascosta senza filtri; dopo il tocco il focus va al pulsante che ha preso il posto, altrimenti alla
   pillola «Filtri». Test in `test/pannello-filtri-logica.test.js` e `test/pagina-filtri-pannello.test.js`. Da fare dopo
@@ -570,8 +578,10 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   solo KIELER; × della scheda libera. Pannello (punto 74): clic vero su «Filtri» → `<dialog>` modale (`:modal`, 380 px a
   destra o a tutta larghezza a 390, piè visibile, pulsanti ≥ 44 px a 390) con «Mostra N navi» = navi in mappa nella
   vista, clic vero su «Ferme» nella bozza → il numero delle ferme, «Cancella tutto» → N, Esc chiude senza applicare,
-  «Mostra» → nella vista le navi annunciate, clic vero su «Ferme ×» lo toglie. Screenshot `<dim>-nastro.png`,
-  `<dim>-filtri-pannello.png`.
+  «Mostra» → nella vista le navi annunciate, clic vero su «Ferme ×» lo toglie. Con 6 criteri attivi: chip su una riga, a
+  390 header entro il 36 % dell'altezza, «Filtri · 6» visibile senza scorrere il nastro (anche a 1280 con la scheda
+  aperta), risultati della ricerca «GEMELLA» al più 8 px sotto il campo. Screenshot `<dim>-nastro.png`,
+  `<dim>-filtri-pannello.png`, `<dim>-nastro-criteri.png`.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 
 ## Prestazioni (flameox)

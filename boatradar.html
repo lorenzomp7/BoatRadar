@@ -22,7 +22,9 @@
   .linkbtn { background:none; border:0; padding:2px 4px; min-height:24px; color:var(--accent); font:inherit; font-size:12px;
     text-decoration:underline; cursor:pointer; white-space:nowrap; }
   .linkbtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; border-radius:4px; }
-  #results { position:absolute; top:calc(100% + 6px); left:0; z-index:1100; background:var(--panel); border:1px solid var(--line);
+  /* lotto C (media-3): sotto il campo di ricerca (--q-b, fondo di #q nell'header, scritto dallo script), non sotto l'header
+     che col nastro dei filtri è più alto */
+  #results { position:absolute; top:calc(var(--q-b, 100%) + 6px); left:0; z-index:1100; background:var(--panel); border:1px solid var(--line);
     border-radius:10px; max-height:300px; overflow:auto; width:330px; max-width:calc(100vw - 72px); display:none; }
   #results div { padding:7px 12px; cursor:pointer; font-size:13px; border-bottom:1px solid var(--line); }
   #results div:hover { background:#1f2c3b; }
@@ -242,8 +244,8 @@
      margine di −8 px compensa lo spazio (gap) che la riga in più aggiungerebbe alla riga di sopra; la larghezza di
      100 % + 8 px riporta il nastro largo quanto l'header. Premuto = pieno giallo con testo scuro e grassetto (come «Segui») */
   header { flex-wrap:wrap; }
-  #ribbon { order:7; display:flex; gap:6px; width:calc(100% + 8px); margin-left:-8px; overflow-x:auto; contain:inline-size;
-    overscroll-behavior-x:contain; scrollbar-width:thin; padding:2px 0; }
+  #ribbon { order:7; display:flex; gap:6px; width:100%; margin-right:-8px; overflow-x:auto; contain:inline-size;
+    overscroll-behavior-x:contain; scrollbar-width:thin; padding:2px 0; scroll-padding-inline-end:110px; }
   #ribbon .rb { flex:none; display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:0 12px; background:#0f1720;
     border:1px solid var(--line); border-radius:999px; color:var(--text); font:inherit; font-size:13px; white-space:nowrap; cursor:pointer; }
   #ribbon .rb:hover { border-color:var(--accent); }
@@ -255,12 +257,15 @@
      capo dentro di sé come prima */
   @media (min-width: 641px) { #status { flex:1 1 0; min-width:0; } }
   /* punto 74: pillola «Filtri · N» in fondo al nastro (apre #fpanel), riga dei filtri attivi #chips sotto il nastro (stessa
-     tecnica per non allargare l'header; va a capo) e pannello <dialog id="fpanel">: su computer 380 px a destra, su
-     telefono a tutta altezza, con il piè («Cancella tutto», «Mostra N navi») sempre in vista. Nessuna animazione */
-  #ribbon .rb-panel { border-color:#2c4a63; }
-  #chips { order:8; display:flex; flex-wrap:wrap; gap:6px; width:calc(100% + 8px); margin-left:-8px; contain:inline-size; }
+     tecnica per non allargare l'header; una riga sola che scorre, così l'header non cresce con i criteri) e pannello
+     <dialog id="fpanel">: su computer 380 px a destra, su telefono a tutta altezza, con il piè («Cancella tutto»,
+     «Mostra N navi») sempre in vista. Nessuna animazione. «Filtri · N» resta sempre in vista: attaccata al bordo destro
+     del nastro (sticky) con il fondo dell'header e un'ombra; scroll-padding perché il focus non finisca sotto di lei */
+  #ribbon .rb-panel { position:sticky; right:0; z-index:1; border-color:#2c4a63; box-shadow:-10px 0 8px -2px var(--panel); }
+  #chips { order:8; display:flex; gap:6px; width:100%; margin-right:-8px; overflow-x:auto; contain:inline-size;
+    overscroll-behavior-x:contain; scrollbar-width:thin; padding:0 0 2px; }
   #chips[hidden] { display:none; }
-  #chips .chip { display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 10px; background:#0f1720;
+  #chips .chip { flex:none; display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 10px; background:#0f1720;
     border:1px solid var(--accent); border-radius:999px; color:var(--text); font:inherit; font-size:12.5px; white-space:nowrap; cursor:pointer; }
   #chips .chip span { color:var(--accent); font-size:15px; line-height:1; }
   #chips .chip-all { border-color:var(--line); color:var(--accent); }
@@ -291,9 +296,9 @@
   #fpanel #fp-apply { flex:1 1 auto; padding:0 14px; background:var(--accent); border:1px solid var(--accent); color:#0f1720; font-weight:600; }
   #fpanel button:focus-visible, #fpanel input:focus-visible, #fpanel select:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
   @media (max-width: 640px) {
-    #ribbon { width:calc(100% + 6px); margin-left:-6px; }   /* gap dell'header 6 px su telefono */
+    #ribbon { margin-right:-6px; }   /* gap dell'header 6 px su telefono */
     #ribbon .rb { min-height:44px; padding:0 14px; }
-    #chips { width:calc(100% + 6px); margin-left:-6px; }
+    #chips { margin-right:-6px; }
     #chips .chip { min-height:44px; padding:0 14px; font-size:13px; }
     #fpanel { width:100%; border-left:0; }
     #fpanel label, #fpanel select, #fpanel .fp-foot button { min-height:44px; }
@@ -357,14 +362,15 @@
   <span id="status"><span class="sk sk-status" aria-hidden="true"></span><span class="sr-only">Carico le navi…</span></span>
   <!-- punto 9: filtri che svuotano la mappa (« · nessuna nave con questi filtri»): un clic li toglie tutti -->
   <button type="button" id="status-reset" class="linkbtn" hidden>Mostra tutte</button>
-  <!-- lotto C (media-3, punto 73): filtri rapidi, pulsanti (aria-pressed) scritti dallo script; frecce, Home e Fine -->
-  <div id="ribbon" role="toolbar" aria-label="Filtri rapidi"></div>
-  <!-- punto 74: un pulsante per filtro attivo che lo toglie (scritti da syncChips), con 2 o più anche «Cancella tutto» -->
-  <div id="chips" role="group" aria-label="Filtri attivi" hidden></div>
   <!-- punto 71: elenco delle navi in quest'area (solo computer; su telefono il pannello in basso c'è sempre) -->
   <button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet"><span aria-hidden="true">☰</span> Elenco</button>
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
   <button id="mode" class="hbtn" title="Passa alla mappa di VesselFinder">🌍 VesselFinder</button>
+  <!-- lotto C (media-3, punto 73): filtri rapidi, pulsanti (aria-pressed) scritti dallo script; frecce, Home e Fine. Dopo gli
+       altri pulsanti nel DOM come a schermo (order: 7 e 8), così l'ordine di Tab segue quello visivo -->
+  <div id="ribbon" role="toolbar" aria-label="Filtri rapidi"></div>
+  <!-- punto 74: un pulsante per filtro attivo che lo toglie (scritti da syncChips), con 2 o più anche «Cancella tutto» -->
+  <div id="chips" role="group" aria-label="Filtri attivi" hidden></div>
 </header>
 <!-- punto 75: avviso (offline, nessun dato, solo Baltico, mappa vuota) con i suoi pulsanti; scritto da syncNotice. Non è una
      regione live (passa da display:none e ha pulsanti): il solo testo si annuncia da #notice-live, sempre presente -->
@@ -2778,6 +2784,17 @@ window.addEventListener('offline', syncNotice);
 // orizzontale. Link (decisione 13): ?tipi=…&moto=0|1 sostituiscono tipi e movimento del filtro salvato all'avvio
 // (applyLinkFilter, chiamata dal blocco di avvio dei filtri: usa solo ciò che a quel punto esiste); currentLink li scrive.
 const { RIBBON, ribbonState, ribbonApply } = AisLogic;
+// fondo del campo di ricerca rispetto al bordo interno dell'header (--q-b): #results si apre lì sotto, non sotto il
+// nastro; ricalcolato quando l'header cambia misura, con la finestra e al focus del campo
+{
+  const head = document.querySelector('header');
+  const syncQ = () => head.style.setProperty('--q-b', Math.round($('q').getBoundingClientRect().bottom
+    - head.getBoundingClientRect().top - (head.clientTop || 0)) + 'px');
+  syncQ();
+  new ResizeObserver(syncQ).observe(head);
+  window.addEventListener('resize', syncQ);
+  $('q').addEventListener('focus', syncQ);
+}
 $('ribbon').innerHTML = RIBBON.map(r => `<button type="button" class="rb" id="rb-${r.key}" data-rb="${r.key}" aria-pressed="false" tabindex="-1">`
   + (r.icon ? `<span aria-hidden="true">${r.icon}</span>` : '') + `${esc(r.label)}</button>`).join('')
   // punto 74: ultima pillola «Filtri · N» (N = criteri attivi, come nella legenda), apre il pannello
@@ -2794,6 +2811,8 @@ function syncRibbon() {
   for (const k of ribbonKeys) if (k !== 'panel') $('rb-' + k).setAttribute('aria-pressed', String(on.includes(k)));
   const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0);
   $('rb-panel-n').textContent = n ? ` · ${n}` : '';
+  if (n) $('rb-panel').setAttribute('aria-label', `Filtri, ${n} ${n === 1 ? 'attivo' : 'attivi'}`);
+  else $('rb-panel').removeAttribute('aria-label');
   setRibbonTab(ribbonTab);
   syncChips();
 }
@@ -2879,7 +2898,7 @@ $('chips').addEventListener('click', e => {
 // prima di ogni altro Esc), × e un clic sullo sfondo chiudono senza applicare. Focus sul primo controllo all'apertura e
 // sulla pillola «Filtri» alla chiusura. Stato tenuto in fp (gli elementi finti dei test nascono «open»). La legenda e il
 // suo pannello «Filtri» restano com'erano (effetto immediato).
-const fp = { open: false, draft: null, none: { types: false, status: false }, liveTimer: null, live: '' };
+const fp = { open: false, draft: null, none: { types: false, status: false }, liveTimer: null, live: '', downOnBackdrop: false };
 $('fp-types').innerHTML = TYPES.map(t => `<label><input type="checkbox" name="fp-type" id="fpt-${t.key}" value="${t.key}">`
   + `<span class="dot" style="--c:${t.color}" aria-hidden="true"></span>${esc(t.label)}</label>`).join('');
 $('fp-status').innerHTML = NAV_GROUPS.map(g => `<label><input type="checkbox" name="fp-status" id="fps-${g.key}" value="${g.key}"> ${esc(g.label)}</label>`).join('');
@@ -2914,8 +2933,12 @@ function fpItems() {
 function fpCount() {
   const c = previewCount({ items: fpItems(), draft: fp.draft, draftNone: fp.none, applied: filter,
     appliedNone: { types: noTypes, status: noStatus }, now: clock.now() });
-  const exact = c.exact && !(worldTotal > worldShown);   // un campione del server: le navi in mappa non sono tutte
-  $('fp-apply').textContent = showLabel(c.n, exact);
+  // un campione del server: le navi in mappa non sono tutte (conta solo se la bozza mostra qualcosa)
+  const exact = c.exact && (fp.none.types || fp.none.status || !(worldTotal > worldShown));
+  const label = showLabel(c.n, exact);
+  $('fp-apply').textContent = label;
+  // «Nessuna nave con questi filtri» non dice l'azione: nome accessibile con il verbo (e il testo visibile dentro)
+  if (c.n > 0 || !exact) $('fp-apply').removeAttribute('aria-label'); else $('fp-apply').setAttribute('aria-label', `Applica: ${label}`);
   const live = c.n > 0 ? `${exact ? '' : 'almeno '}${formatCount(c.n)} ${c.n === 1 ? 'nave' : 'navi'}` : exact ? 'Nessuna nave' : $('fp-apply').textContent;
   clearTimeout(fp.liveTimer);
   fp.liveTimer = setTimeout(() => { if (fp.open && live !== fp.live) { fp.live = live; $('fpanel-live').textContent = live; } }, 400);
@@ -2960,8 +2983,11 @@ $('fpanel').addEventListener('change', e => {
   fpSync();
   fpCount();
 });
+// clic sullo sfondo (fuori dal contenuto): solo se anche la pressione era lì (premere dentro, ad esempio su una tendina, e
+// rilasciare fuori non chiude né perde la bozza)
+$('fpanel').addEventListener('pointerdown', e => { fp.downOnBackdrop = e.target === $('fpanel'); });
 $('fpanel').addEventListener('click', e => {
-  if (e.target === $('fpanel')) return fpClose(false);   // clic sullo sfondo (fuori dal contenuto)
+  if (e.target === $('fpanel')) { const down = fp.downOnBackdrop; fp.downOnBackdrop = false; return down ? fpClose(false) : undefined; }
   const id = e.target?.closest?.('button')?.id;
   if (id === 'fp-apply') fpClose(true);
   else if (id === 'fp-close') fpClose(false);
