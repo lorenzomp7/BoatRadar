@@ -22,7 +22,9 @@
   .linkbtn { background:none; border:0; padding:2px 4px; min-height:24px; color:var(--accent); font:inherit; font-size:12px;
     text-decoration:underline; cursor:pointer; white-space:nowrap; }
   .linkbtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; border-radius:4px; }
-  #results { position:absolute; top:calc(100% + 6px); left:0; z-index:1100; background:var(--panel); border:1px solid var(--line);
+  /* lotto C (media-3): sotto il campo di ricerca (--q-b, fondo di #q nell'header, scritto dallo script), non sotto l'header
+     che col nastro dei filtri è più alto */
+  #results { position:absolute; top:calc(var(--q-b, 100%) + 6px); left:0; z-index:1100; background:var(--panel); border:1px solid var(--line);
     border-radius:10px; max-height:300px; overflow:auto; width:330px; max-width:calc(100vw - 72px); display:none; }
   #results div { padding:7px 12px; cursor:pointer; font-size:13px; border-bottom:1px solid var(--line); }
   #results div:hover { background:#1f2c3b; }
@@ -332,6 +334,71 @@
   #listbtn:focus-visible, #list-legend:focus-visible {
     outline:2px solid #7cc4ff; outline-offset:-2px; }
   #listbtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+  /* lotto C (media-3, punti 73, 74): nastro dei filtri rapidi nell'header, su una riga sua sotto la riga di stato (order
+     dopo #status e «Mostra tutte», che su telefono hanno 5 e 6). Scorre in orizzontale (col dito; la rotella verticale la
+     gira lo script) e non allarga l'header: contain:inline-size toglie le pillole dalla larghezza intrinseca, e il
+     margine di −8 px compensa lo spazio (gap) che la riga in più aggiungerebbe alla riga di sopra; la larghezza di
+     100 % + 8 px riporta il nastro largo quanto l'header. Premuto = pieno giallo con testo scuro e grassetto (come «Segui») */
+  header { flex-wrap:wrap; }
+  #ribbon { order:7; display:flex; gap:6px; width:100%; margin-right:-8px; overflow-x:auto; contain:inline-size;
+    overscroll-behavior-x:contain; scrollbar-width:thin; padding:2px 0; scroll-padding-inline-end:110px; }
+  #ribbon .rb { flex:none; display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:0 12px; background:#0f1720;
+    border:1px solid var(--line); border-radius:999px; color:var(--text); font:inherit; font-size:13px; white-space:nowrap; cursor:pointer; }
+  #ribbon .rb:hover { border-color:var(--accent); }
+  #ribbon .rb[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  #ribbon .rb:focus-visible { outline:2px solid #7cc4ff; outline-offset:-3px; }
+  body.vf #ribbon { display:none !important; }
+  /* computer: con flex-wrap la riga di stato lunga andrebbe a capo da sola, portando giù «Registri» e «VesselFinder»;
+     con base 0 resta sulla prima riga e prende lo spazio che c'è (la larghezza dell'header la dà il suo testo), andando a
+     capo dentro di sé come prima */
+  @media (min-width: 641px) { #status { flex:1 1 0; min-width:0; } }
+  /* punto 74: pillola «Filtri · N» in fondo al nastro (apre #fpanel), riga dei filtri attivi #chips sotto il nastro (stessa
+     tecnica per non allargare l'header; una riga sola che scorre, così l'header non cresce con i criteri) e pannello
+     <dialog id="fpanel">: su computer 380 px a destra, su telefono a tutta altezza, con il piè («Cancella tutto»,
+     «Mostra N navi») sempre in vista. Nessuna animazione. «Filtri · N» resta sempre in vista: attaccata al bordo destro
+     del nastro (sticky) con il fondo dell'header e un'ombra; scroll-padding perché il focus non finisca sotto di lei */
+  #ribbon .rb-panel { position:sticky; right:0; z-index:1; border-color:#2c4a63; box-shadow:-10px 0 8px -2px var(--panel); }
+  #chips { order:8; display:flex; gap:6px; width:100%; margin-right:-8px; overflow-x:auto; contain:inline-size;
+    overscroll-behavior-x:contain; scrollbar-width:thin; padding:0 0 2px; }
+  #chips[hidden] { display:none; }
+  #chips .chip { flex:none; display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 10px; background:#0f1720;
+    border:1px solid var(--accent); border-radius:999px; color:var(--text); font:inherit; font-size:12.5px; white-space:nowrap; cursor:pointer; }
+  #chips .chip span { color:var(--accent); font-size:15px; line-height:1; }
+  #chips .chip-all { border-color:var(--line); color:var(--accent); }
+  #chips .chip:hover { background:#1f2c3b; }
+  #chips .chip:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  body.vf #chips { display:none !important; }
+  #fpanel { position:fixed; inset:0 0 0 auto; width:380px; max-width:100%; height:100%; max-height:none; margin:0; padding:0;
+    border:0; border-left:1px solid var(--line); background:var(--panel); color:var(--text); font-size:14px; }
+  #fpanel[open] { display:flex; flex-direction:column; }
+  #fpanel::backdrop { background:rgba(0,0,0,.45); }
+  #fpanel .fp-head { display:flex; align-items:center; justify-content:space-between; padding:6px 6px 6px 16px; border-bottom:1px solid var(--line); }
+  #fpanel h2 { margin:0; font-size:18px; }
+  #fpanel .fp-x { width:44px; height:44px; padding:0; background:none; border:0; border-radius:8px; color:var(--muted); font-size:24px; cursor:pointer; }
+  #fpanel .fp-x:hover { color:var(--accent); }
+  #fpanel .fp-body { flex:1 1 auto; min-height:0; overflow:auto; padding:10px 16px; }
+  #fpanel fieldset { border:0; margin:0 0 14px; padding:0; min-width:0; }
+  #fpanel legend, #fpanel .fp-lab { padding:0; margin-bottom:4px; color:var(--muted); font-size:12px; font-weight:600;
+    letter-spacing:.6px; text-transform:uppercase; }
+  #fpanel label { display:flex; align-items:center; gap:8px; min-height:32px; cursor:pointer; }
+  #fpanel .frow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+  #fpanel .frow label { display:inline-flex; }
+  #fpanel select { min-height:32px; background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:3px 6px; font:inherit; }
+  #fpanel .dot { flex:none; width:10px; height:10px; border-radius:50%; background:var(--c); }
+  #fpanel .fnote { color:var(--muted); font-size:12px; margin:4px 0 0; line-height:1.35; }
+  #fpanel .fp-foot { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); }
+  #fpanel .fp-foot button { min-height:40px; border-radius:8px; font:inherit; cursor:pointer; }
+  #fpanel #fp-clear { padding:0 14px; background:#0f1720; border:1px solid var(--line); color:var(--text); }
+  #fpanel #fp-apply { flex:1 1 auto; padding:0 14px; background:var(--accent); border:1px solid var(--accent); color:#0f1720; font-weight:600; }
+  #fpanel button:focus-visible, #fpanel input:focus-visible, #fpanel select:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  @media (max-width: 640px) {
+    #ribbon { margin-right:-6px; }   /* gap dell'header 6 px su telefono */
+    #ribbon .rb { min-height:44px; padding:0 14px; }
+    #chips { margin-right:-6px; }
+    #chips .chip { min-height:44px; padding:0 14px; font-size:13px; }
+    #fpanel { width:100%; border-left:0; }
+    #fpanel label, #fpanel select, #fpanel .fp-foot button { min-height:44px; }
+  }
   @media (max-width: 640px) {
     header { left:56px; right:8px; flex-wrap:wrap; padding:6px 8px; gap:6px; }
     header b { font-size:15px; }
@@ -361,8 +428,9 @@
        CSS di Leaflet, che può arrivare dopo questo) */
     .leaflet-container .leaflet-bottom { bottom:var(--sheet-h); }
     /* sopra il pannello e sopra l'attribuzione (due righe, come prima a 36 px dal fondo); in altezza fino a 8 px sotto
-       l'header (alto fino a ~140 px: 36 + 140 + 8 = 184) */
-    #legend { left:8px; bottom:calc(var(--sheet-h) + 36px); max-width:calc(100% - 16px); max-height:calc(100% - var(--sheet-h) - 184px);
+       l'header (lotto C, media-3: il fondo vero, --header-b, perché il nastro dei filtri lo fa crescere) */
+    #legend { left:8px; bottom:calc(var(--sheet-h) + 36px); max-width:calc(100% - 16px);
+      max-height:calc(100% - var(--sheet-h) - 36px - var(--header-b, 140px) - 8px);
       overflow:auto; padding:0 12px; }
     body.sheet-full #legend { visibility:hidden; }   /* pannello aperto: la legenda non ha spazio (si riapre da «Legenda e filtri») */
     #legend summary { min-height:44px; line-height:44px; padding:0; }   /* bersaglio da almeno 44 px */
@@ -394,6 +462,11 @@
   <button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet"><span aria-hidden="true">☰</span> Elenco</button>
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
   <button id="mode" class="hbtn" title="Passa alla mappa di VesselFinder">🌍 VesselFinder</button>
+  <!-- lotto C (media-3, punto 73): filtri rapidi, pulsanti (aria-pressed) scritti dallo script; frecce, Home e Fine. Dopo gli
+       altri pulsanti nel DOM come a schermo (order: 7 e 8), così l'ordine di Tab segue quello visivo -->
+  <div id="ribbon" role="toolbar" aria-label="Filtri rapidi"></div>
+  <!-- punto 74: un pulsante per filtro attivo che lo toglie (scritti da syncChips), con 2 o più anche «Cancella tutto» -->
+  <div id="chips" role="group" aria-label="Filtri attivi" hidden></div>
 </header>
 <!-- punto 75: avviso (offline, nessun dato, solo Baltico, mappa vuota) con i suoi pulsanti; scritto da syncNotice. Non è una
      regione live (passa da display:none e ha pulsanti): il solo testo si annuncia da #notice-live, sempre presente -->
@@ -467,6 +540,30 @@
     <button type="button" id="f-reset" class="hbtn">Mostra tutte</button>
   </details>
 </details>
+<!-- lotto C (media-3, punto 74): pannello dei filtri con una bozza e il numero delle navi che mostrerebbe; si apre dalla
+     pillola «Filtri» del nastro (showModal: sopra tutto, il resto inerte); Esc o × chiudono senza applicare -->
+<dialog id="fpanel" aria-labelledby="fpanel-title">
+  <div class="fp-head"><h2 id="fpanel-title">Filtri</h2><button type="button" id="fp-close" class="fp-x" aria-label="Chiudi senza applicare">×</button></div>
+  <div class="fp-body">
+    <fieldset><legend>Tipi di nave</legend><div id="fp-types"></div></fieldset>
+    <fieldset><legend>Movimento</legend>
+      <label><input type="radio" name="fp-moving" id="fpm-all" value=""> Tutte</label>
+      <label><input type="radio" name="fp-moving" id="fpm-1" value="1"> In moto o velocità n.d.</label>
+      <label><input type="radio" name="fp-moving" id="fpm-0" value="0"> Ferme</label>
+    </fieldset>
+    <fieldset><legend>Velocità</legend>
+      <div class="frow"><label for="fp-min">da</label><select id="fp-min"></select><label for="fp-max">fino a</label><select id="fp-max"></select></div>
+      <p class="fnote">Con un limite di velocità le navi che non la trasmettono non si vedono.</p>
+    </fieldset>
+    <fieldset><legend>Ricezione</legend>
+      <div class="frow"><label for="fp-seen">Ricevute negli ultimi</label><select id="fp-seen"></select></div>
+    </fieldset>
+    <fieldset><legend>Stato di navigazione</legend><div id="fp-status"></div></fieldset>
+    <fieldset><legend>Carico</legend><label><input type="checkbox" id="fp-hazard"> Solo carichi pericolosi o inquinanti</label></fieldset>
+  </div>
+  <div class="fp-foot"><button type="button" id="fp-clear">Cancella tutto</button><button type="button" id="fp-apply">Mostra le navi</button></div>
+  <div id="fpanel-live" class="sr-only" aria-live="polite"></div>
+</dialog>
 <!-- punto 71: navi in quest'area. Telefono: maniglia (tocco, frecce, trascinamento) a tre altezze; computer: a destra -->
 <section id="sheet" aria-label="Navi in quest'area">
   <button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false"><span class="grip" aria-hidden="true"></span><span><span class="sr-only">Elenco: </span><span id="sheet-count">Carico le navi…</span></span></button>
@@ -1045,6 +1142,7 @@ function setFilter(f, none = {}) {
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco senza le navi appena tolte (e senza la nota del totale del filtro di prima)
   syncLegendCounts();   // punto 18
+  syncRibbon(); syncUrl();   // lotto C (media-3, punto 73): pillole del nastro e indirizzo (tipi=, moto=)
   syncNotice();   // punto 75: via subito un avviso del filtro di prima («con questi filtri», «vuota»); il giro dirà il nuovo
   scheduleTick();
 }
@@ -1100,6 +1198,7 @@ document.addEventListener('keydown', e => {
   filter = s.filter && (noTypes || noStatus)
     ? parseFilter({ ...queryOf(s.filter), ...(noTypes && { types: '' }), ...(noStatus && { status: '' }) }) : s.filter;
   syncFilterControls();
+  if (applyLinkFilter()) syncFilterControls();   // lotto C (media-3, punto 73): tipi e movimento del link
   // dopo una ricarica con filtri del pannello (non solo i tipi della legenda) il pannello parte aperto: si vede perché
   // mancano navi
   $('filters').open = noStatus || favOnly || ['status', 'minSog', 'maxSog', 'seen', 'moving', 'hazard'].some(k => filter?.[k] != null);
@@ -1752,6 +1851,7 @@ async function loadLocations() {
   $('status').textContent = `${markers.size} in mappa${filtersNote(noneTypes, noneStatus)} · agg. ${new Date(clock.now()).toLocaleTimeString('it-IT')}${note}`;
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco a ogni giro (le righe solo se l'elenco si vede)
+  if (fp.open) fpCount();   // lotto C (media-3, punto 74): numero del pannello dei filtri aperto
   syncNotice();   // punto 75: avviso sotto l'header
   // dati statici della nave aperta non ancora arrivati: li richiedo a ogni aggiornamento finché ci sono
   if (askSelected() && !meta.get(selected)?.staticTs) await loadDetail(selected);
@@ -2633,7 +2733,8 @@ const URL_WAIT_MS = 300, URL_RETRY_MS = 1500, URL_RETRIES = 5;
 let urlTimer = null, urlFails = 0;
 function currentLink() {
   const c = map.getCenter(), open = $('panel').style.display === 'block' && selected != null;
-  return { view: { lat: c.lat, lon: c.lng, zoom: map.getZoom() }, mmsi: open ? selected : null, follow: open && follow };
+  return { view: { lat: c.lat, lon: c.lng, zoom: map.getZoom() }, mmsi: open ? selected : null, follow: open && follow,
+    types: filter?.types ?? null, moving: filter?.moving ?? null };   // lotto C (media-3, punto 73): tipi= e moto=
 }
 function writeUrl() {
   urlTimer = null;
@@ -3144,6 +3245,236 @@ window.addEventListener('offline', syncNotice);
   syncHeaderVar();
   new ResizeObserver(syncHeaderVar).observe(head);
 }
+
+// --- Filtri rapidi (lotto C, media-3, punti 73, 74) ------------------------------------------------------------------
+// Punto 73: nastro nell'header (#ribbon, role="toolbar"): «Tutte», una pillola per tipo (chiavi di TYPES, nomi corti di
+// RIBBON) e «Ferme» (moving=0). Una pillola di tipo = types con solo quella chiave (gli altri criteri restano), di nuovo
+// sulla stessa = «Tutte»; con più tipi accesi dalla legenda nessuna pillola di tipo è premuta (ribbonState/ribbonApply
+// di ais-logic.js). Scrive solo con setFilter, quindi filtro, salvataggio, legenda e indirizzo restano quelli di sempre;
+// setFilter chiama syncRibbon e syncUrl. Tabindex mobile: un solo Tab entra nel nastro, frecce sinistra/destra (con il
+// giro), Home e Fine spostano il focus, che si porta in vista senza animazione; la rotella verticale lo scorre in
+// orizzontale. Link (decisione 13): ?tipi=…&moto=0|1 sostituiscono tipi e movimento del filtro salvato all'avvio
+// (applyLinkFilter, chiamata dal blocco di avvio dei filtri: usa solo ciò che a quel punto esiste); currentLink li scrive.
+const { RIBBON, ribbonState, ribbonApply } = AisLogic;
+// fondo del campo di ricerca rispetto al bordo interno dell'header (--q-b): #results si apre lì sotto, non sotto il
+// nastro; ricalcolato quando l'header cambia misura, con la finestra e al focus del campo
+{
+  const head = document.querySelector('header');
+  const syncQ = () => head.style.setProperty('--q-b', Math.round($('q').getBoundingClientRect().bottom
+    - head.getBoundingClientRect().top - (head.clientTop || 0)) + 'px');
+  syncQ();
+  new ResizeObserver(syncQ).observe(head);
+  window.addEventListener('resize', syncQ);
+  $('q').addEventListener('focus', syncQ);
+}
+$('ribbon').innerHTML = RIBBON.map(r => `<button type="button" class="rb" id="rb-${r.key}" data-rb="${r.key}" aria-pressed="false" tabindex="-1">`
+  + (r.icon ? `<span aria-hidden="true">${r.icon}</span>` : '') + `${esc(r.label)}</button>`).join('')
+  // punto 74: ultima pillola «Filtri · N» (N = criteri attivi, come nella legenda), apre il pannello
+  + '<button type="button" class="rb rb-panel" id="rb-panel" data-rb="panel" aria-haspopup="dialog" aria-controls="fpanel" tabindex="-1">'
+  + 'Filtri<span id="rb-panel-n"></span></button>';
+const ribbonKeys = [...RIBBON.map(r => r.key), 'panel'];
+let ribbonTab = 0;   // indice della pillola raggiungibile con Tab
+function setRibbonTab(i) {
+  ribbonTab = i;
+  ribbonKeys.forEach((k, j) => $('rb-' + k).setAttribute('tabindex', j === i ? '0' : '-1'));
+}
+function syncRibbon() {
+  const on = ribbonState(filter, { noTypes });
+  for (const k of ribbonKeys) if (k !== 'panel') $('rb-' + k).setAttribute('aria-pressed', String(on.includes(k)));
+  const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0);
+  $('rb-panel-n').textContent = n ? ` · ${n}` : '';
+  if (n) $('rb-panel').setAttribute('aria-label', `Filtri, ${n} ${n === 1 ? 'attivo' : 'attivi'}`);
+  else $('rb-panel').removeAttribute('aria-label');
+  setRibbonTab(ribbonTab);
+  syncChips();
+}
+// tipi e movimento del link al posto di quelli del filtro salvato (gli altri criteri restano), salvati; false se il link
+// non li ha. Chiamata all'avvio, prima di questa sezione: niente costanti o let dichiarati qui sotto (TDZ)
+function applyLinkFilter() {
+  if (!LINK.types && LINK.moving == null) return false;
+  const q = queryOf(filter);
+  if (LINK.types) { q.types = LINK.types.join(','); noTypes = false; }
+  if (LINK.moving != null) q.moving = LINK.moving ? '1' : '0';
+  filter = parseFilter(q);
+  try {
+    const saved = activeFilterKey();
+    saved ? localStorage.setItem(FILTERS_KEY, savedFilterText(saved)) : localStorage.removeItem(FILTERS_KEY);
+  } catch { /* vale solo in memoria */ }
+  return true;
+}
+$('ribbon').addEventListener('click', e => {
+  const key = e.target?.closest?.('[data-rb]')?.dataset.rb;
+  if (!key || !ribbonKeys.includes(key)) return;
+  setRibbonTab(ribbonKeys.indexOf(key));
+  if (key === 'panel') return fpOpen();
+  const r = ribbonApply(key, filter, { noTypes, noStatus });
+  setFilter(parseFilter(r.q), r.none);
+});
+$('ribbon').addEventListener('keydown', e => {
+  const key = e.target?.closest?.('[data-rb]')?.dataset.rb, i = ribbonKeys.indexOf(key), n = ribbonKeys.length;
+  if (i < 0) return;
+  const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+  if (to == null) return;
+  e.preventDefault();
+  setRibbonTab(to);
+  const b = $('rb-' + ribbonKeys[to]);
+  b.focus();
+  b.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+});
+// il focus arrivato con un clic o un tocco: Tab torna lì
+$('ribbon').addEventListener('focusin', e => {
+  const i = ribbonKeys.indexOf(e.target?.closest?.('[data-rb]')?.dataset.rb);
+  if (i >= 0 && i !== ribbonTab) setRibbonTab(i);
+});
+// rotella verticale (mouse senza rotella orizzontale) → scorrimento orizzontale, solo se c'è da scorrere
+$('ribbon').addEventListener('wheel', e => {
+  const el = $('ribbon');
+  if (!(Math.abs(e.deltaY) > Math.abs(e.deltaX || 0)) || !(el.scrollWidth > el.clientWidth)) return;
+  el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
+  e.preventDefault();
+}, { passive: false });
+
+// Punto 74: riga dei filtri attivi (#chips) sotto il nastro: un pulsante per criterio (activeChips, «Petroliera ×», nome
+// accessibile «Togli il filtro: Petroliera») che lo toglie (withoutChip → setFilter) e, con 2 o più, «Cancella tutto»
+// (setFilter(null)); nascosta senza filtri. Dopo un tocco il focus va al pulsante che ha preso il suo posto (il dopo), o
+// alla pillola «Filtri» se non ce n'è. Riscritta solo se cambia (il focus resta).
+const { filterQuery, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip } = AisLogic;
+let chipsHtml = null;
+const chipList = () => {
+  const list = activeChips(filter, { types: noTypes, status: noStatus });
+  return list.length >= 2 ? [...list, { key: 'all', label: 'Cancella tutto' }] : list;
+};
+function syncChips() {
+  const list = chipList();
+  const html = list.map(c => c.key === 'all' ? '<button type="button" class="chip chip-all" id="chip-all" data-chip="all">Cancella tutto</button>'
+    : `<button type="button" class="chip" id="chip-${c.key}" data-chip="${c.key}" aria-label="Togli il filtro: ${esc(c.label)}">`
+      + `${esc(c.label)}<span aria-hidden="true">×</span></button>`).join('');
+  $('chips').hidden = !list.length;
+  if (html !== chipsHtml) { chipsHtml = html; $('chips').innerHTML = html; }
+}
+$('chips').addEventListener('click', e => {
+  const key = e.target?.closest?.('[data-chip]')?.dataset.chip;
+  if (!key) return;
+  const i = chipList().findIndex(c => c.key === key);
+  if (key === 'all') setFilter(null);
+  else { const r = withoutChip(filter, { types: noTypes, status: noStatus }, key); setFilter(parseFilter(r.q), r.none); }
+  const next = key === 'all' ? null : chipList()[i];
+  (next ? $('chip-' + next.key) : $('rb-panel')).focus();
+});
+
+// Punto 74: pannello dei filtri (<dialog id="fpanel">, decisione 14 del piano). Lavora su una bozza (fp.draft, fp.none)
+// presa dal filtro all'apertura; ogni modifica ricalcola «Mostra N navi» sulle navi in mappa nella vista, senza richieste
+// (previewCount: esatto se la bozza è uguale o più stretta del filtro applicato, altrimenti «almeno»; anche «almeno» se il
+// server ha mandato un campione), anche alla fine di ogni giro mentre è aperto; il numero si annuncia da #fpanel-live dopo
+// 400 ms di quiete. «Mostra» applica con setFilter e chiude; «Cancella tutto» svuota la bozza e resta aperto; Esc (capture,
+// prima di ogni altro Esc), × e un clic sullo sfondo chiudono senza applicare. Focus sul primo controllo all'apertura e
+// sulla pillola «Filtri» alla chiusura. Stato tenuto in fp (gli elementi finti dei test nascono «open»). La legenda e il
+// suo pannello «Filtri» restano com'erano (effetto immediato).
+const fp = { open: false, draft: null, none: { types: false, status: false }, liveTimer: null, live: '', downOnBackdrop: false };
+$('fp-types').innerHTML = TYPES.map(t => `<label><input type="checkbox" name="fp-type" id="fpt-${t.key}" value="${t.key}">`
+  + `<span class="dot" style="--c:${t.color}" aria-hidden="true"></span>${esc(t.label)}</label>`).join('');
+$('fp-status').innerHTML = NAV_GROUPS.map(g => `<label><input type="checkbox" name="fp-status" id="fps-${g.key}" value="${g.key}"> ${esc(g.label)}</label>`).join('');
+$('fp-min').innerHTML = SOG_FROM.map(v => `<option value="${v}">${v ? kn(v) : 'qualsiasi'}</option>`).join('');
+$('fp-max').innerHTML = '<option value="">nessun massimo</option>' + SOG_TO.map(v => `<option value="${v}">${kn(v)}</option>`).join('');
+$('fp-seen').innerHTML = '<option value="">sempre</option>'
+  + SEEN_MIN.map(v => `<option value="${v}">${v < 60 ? v + ' min' : v / 60 + ' h'}</option>`).join('');
+// controlli del pannello allineati alla bozza (come syncFilterControls per la legenda)
+function fpSync() {
+  const f = fp.draft, none = fp.none;
+  for (const t of TYPES) $('fpt-' + t.key).checked = !none.types && (!f?.types || f.types.includes(t.key));
+  for (const g of NAV_GROUPS) $('fps-' + g.key).checked = !none.status && (!f?.status || f.status.includes(g.key));
+  const mv = f?.moving ?? null;
+  $('fpm-all').checked = mv === null; $('fpm-1').checked = mv === true; $('fpm-0').checked = mv === false;
+  $('fp-min').value = String(f?.minSog ?? 0);
+  $('fp-max').value = f?.maxSog == null ? '' : String(f.maxSog);
+  $('fp-seen').value = f?.seen == null ? '' : String(f.seen);
+  $('fp-hazard').checked = !!f?.hazard;
+  for (const o of $('fp-max').options || []) o.disabled = o.value !== '' && f?.minSog != null && Number(o.value) < f.minSog;
+  for (const o of $('fp-min').options || []) o.disabled = f?.maxSog != null && Number(o.value) > f.maxSog;
+}
+// navi in mappa dentro la vista (non allargata), come le conta la legenda
+function fpItems() {
+  const b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()), out = [];
+  for (const [mmsi, m] of markers) {
+    const ll = m.marker.getLatLng();
+    if (!inViewBox(box, ll.lat, ll.lng)) continue;
+    out.push({ p: { sog: m.props.sog, navStat: m.props.navStat, ts: m.props.timestampExternal }, v: meta.get(mmsi), selected: mmsi === selected });
+  }
+  return out;
+}
+function fpCount() {
+  const c = previewCount({ items: fpItems(), draft: fp.draft, draftNone: fp.none, applied: filter,
+    appliedNone: { types: noTypes, status: noStatus }, now: clock.now() });
+  // un campione del server: le navi in mappa non sono tutte (conta solo se la bozza mostra qualcosa)
+  const exact = c.exact && (fp.none.types || fp.none.status || !(worldTotal > worldShown));
+  const label = showLabel(c.n, exact);
+  $('fp-apply').textContent = label;
+  // «Nessuna nave con questi filtri» non dice l'azione: nome accessibile con il verbo (e il testo visibile dentro)
+  if (c.n > 0 || !exact) $('fp-apply').removeAttribute('aria-label'); else $('fp-apply').setAttribute('aria-label', `Applica: ${label}`);
+  const live = c.n > 0 ? `${exact ? '' : 'almeno '}${formatCount(c.n)} ${c.n === 1 ? 'nave' : 'navi'}` : exact ? 'Nessuna nave' : $('fp-apply').textContent;
+  clearTimeout(fp.liveTimer);
+  fp.liveTimer = setTimeout(() => { if (fp.open && live !== fp.live) { fp.live = live; $('fpanel-live').textContent = live; } }, 400);
+}
+function fpOpen() {
+  if (fp.open) return;
+  if (pickPopup) map.closePopup();   // mai due finestre sopra la mappa
+  fp.draft = filter; fp.none = { types: noTypes, status: noStatus }; fp.live = '';
+  $('fpanel-live').textContent = '';
+  fpSync();
+  fp.open = true;
+  const d = $('fpanel');
+  if (typeof d.showModal === 'function') d.showModal(); else d.hidden = false;
+  fpCount();
+  $('fpt-' + TYPES[0].key).focus();
+}
+function fpClose(apply) {
+  if (!fp.open) return;
+  fp.open = false;
+  clearTimeout(fp.liveTimer);
+  const d = $('fpanel');
+  if (typeof d.close === 'function') { if (d.open) d.close(); } else d.hidden = true;
+  if (apply) setFilter(parseFilter(filterQuery(fp.draft)), fp.none);
+  $('rb-panel').focus();
+}
+$('fpanel').addEventListener('change', e => {
+  const t = e.target, q = filterQuery(fp.draft), none = { ...fp.none };
+  const toggle = (list, cur, isNone) => {
+    const on = new Set(isNone ? [] : cur || list.map(x => x.key));
+    if (t.checked) on.add(t.value); else on.delete(t.value);
+    return list.map(x => x.key).filter(k => on.has(k));
+  };
+  if (t.name === 'fp-type') { const k = toggle(TYPES, fp.draft?.types, none.types); none.types = !k.length; q.types = k.join(','); }
+  else if (t.name === 'fp-status') { const k = toggle(NAV_GROUPS, fp.draft?.status, none.status); none.status = !k.length; q.status = k.join(','); }
+  else if (t.name === 'fp-moving') q.moving = t.value;
+  else if (t.id === 'fp-min') q.minSog = t.value;
+  else if (t.id === 'fp-max') q.maxSog = t.value;
+  else if (t.id === 'fp-seen') q.seen = t.value;
+  else if (t.id === 'fp-hazard') q.hazard = t.checked ? '1' : '';
+  else return;
+  fp.draft = parseFilter(q); fp.none = none;
+  fpSync();
+  fpCount();
+});
+// clic sullo sfondo (fuori dal contenuto): solo se anche la pressione era lì (premere dentro, ad esempio su una tendina, e
+// rilasciare fuori non chiude né perde la bozza)
+$('fpanel').addEventListener('pointerdown', e => { fp.downOnBackdrop = e.target === $('fpanel'); });
+$('fpanel').addEventListener('click', e => {
+  if (e.target === $('fpanel')) { const down = fp.downOnBackdrop; fp.downOnBackdrop = false; return down ? fpClose(false) : undefined; }
+  const id = e.target?.closest?.('button')?.id;
+  if (id === 'fp-apply') fpClose(true);
+  else if (id === 'fp-close') fpClose(false);
+  else if (id === 'fp-clear') { fp.draft = null; fp.none = { types: false, status: false }; fpSync(); fpCount(); }
+});
+// Esc: prima di ogni altro Esc della pagina (capture) chiude il pannello senza applicare; anche la richiesta di chiusura
+// del browser (cancel, es. il tasto Indietro di Android) e una chiusura da fuori (close) tengono fp allineato
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !fp.open) return;
+  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+  fpClose(false);
+}, true);
+$('fpanel').addEventListener('cancel', e => { e.preventDefault(); fpClose(false); });
+$('fpanel').addEventListener('close', () => { if (fp.open) { fp.open = false; clearTimeout(fp.liveTimer); } });
+syncRibbon();
 
 // --- Ricerca (punto 12) ---------------------------------------------------------------------------------------------
 // Ordine e punteggio come /api/search (normQuery, searchScore, compareSearch di ais-logic.js). La richiesta parte

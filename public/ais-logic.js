@@ -1852,7 +1852,12 @@
       }
     }
     const mmsi = id != null && /^\d{1,9}$/.test(id) && Number(id) > 0 ? Number(id) : null;
-    return { view, mmsi, follow: mmsi != null && queryParam(s, 'segui') === '1' };
+    const link = { view, mmsi, follow: mmsi != null && queryParam(s, 'segui') === '1' };
+    // lotto C (media-3, punto 73): tipi e movimento del filtro, solo se validi (link di prima: lo stesso oggetto)
+    const types = linkTypes(queryParam(s, 'tipi')), mv = queryParam(s, 'moto');
+    if (types) link.types = types;
+    if (mv === '0' || mv === '1') link.moving = mv === '1';
+    return link;
   }
   // '#lat,lon,zoom' con le cifre che servono allo zoom (2 fino a 3, 3 fino a 7, 4 fino a 11, poi 5), senza zeri in coda
   // né «-0»; '' se la vista non è valida
@@ -1863,10 +1868,16 @@
     return `#${fmt(v.lat)},${fmt(v.lon)},${v.zoom}`;
   }
   const validLinkMmsi = m => Number.isInteger(m) && m > 0 && m <= 999999999;
-  // Link della pagina: base (percorso o indirizzo intero) + ?mmsi=…[&segui=1] + #vista, solo le parti valide
-  function linkUrl(base, { view = null, mmsi = null, follow = false } = {}) {
-    const ok = validLinkMmsi(mmsi);
-    return (typeof base === 'string' ? base : '') + (ok ? `?mmsi=${mmsi}${follow ? '&segui=1' : ''}` : '') + viewHash(view);
+  // Link della pagina: base (percorso o indirizzo intero) + ?mmsi=…[&segui=1][&tipi=…][&moto=0|1] + #vista, solo le parti
+  // valide, in quest'ordine; '?' solo con almeno un parametro. types: chiavi di TYPES (alias accettati, scritte nell'ordine
+  // di TYPES; tutte o nessuna = niente); moving: true/false (lotto C, media-3, punto 73)
+  function linkUrl(base, { view = null, mmsi = null, follow = false, types = null, moving = null } = {}) {
+    const parts = [];
+    if (validLinkMmsi(mmsi)) parts.push(`mmsi=${mmsi}`, ...(follow ? ['segui=1'] : []));
+    const t = Array.isArray(types) ? linkTypes(types.join(',')) : null;
+    if (t) parts.push('tipi=' + t.join(','));
+    if (moving === true || moving === false) parts.push('moto=' + (moving ? 1 : 0));
+    return (typeof base === 'string' ? base : '') + (parts.length ? '?' + parts.join('&') : '') + viewHash(view);
   }
 
   // Punto 24: «Segui». Spostamento { dx, dy } (px interi, per map.panBy) che riporta la nave pt al centro dell'area libera
@@ -1884,6 +1895,102 @@
     if (inside(pt.x, free.left, free.right) && inside(pt.y, free.top, free.bottom)) return { dx: 0, dy: 0 };
     const dx = Math.round(pt.x - (free.left + free.right) / 2), dy = Math.round(pt.y - (free.top + free.bottom) / 2);
     return { dx: dx || 0, dy: dy || 0 };
+  }
+
+  // Lotto C (media-3, punti 73, 74): filtri rapidi. Test in test/nastro-logica.test.js, test/link-logica.test.js e
+  // test/pannello-filtri-logica.test.js; la pagina in test/pagina-nastro.test.js e test/pagina-filtri-pannello.test.js.
+  // Tipi del link (tipi=…): chiavi di TYPES come in parseFilter (alias service, sconosciute scartate); nessuna o tutte = null
+  function linkTypes(text) { return text == null ? null : keysOf(legacyTypes(text), TYPES, TYPE_ALIASES); }
+  // Filtro → parametri di parseFilter (stringhe), da modificare e rileggere (come queryOf della pagina)
+  const filterQuery = f => ({ types: f?.types?.join(',') ?? '', status: f?.status?.join(',') ?? '', minSog: f?.minSog ?? '',
+    maxSog: f?.maxSog ?? '', seen: f?.seen ?? '', moving: f?.moving == null ? '' : f.moving ? '1' : '0', hazard: f?.hazard ? '1' : '' });
+  // Punto 73: pillole del nastro nell'header. «Tutte» = tipi liberi, una pillola per tipo (chiavi di TYPES), «Ferme» =
+  // moving=0. Nomi corti per il nastro (la legenda tiene quelli lunghi di TYPES); icone solo decorative (aria-hidden).
+  const RIBBON = Object.freeze([
+    { key: 'all', label: 'Tutte', icon: '' }, { key: 'cargo', label: 'Cargo', icon: '🚢' },
+    { key: 'tanker', label: 'Cisterne', icon: '🛢️' }, { key: 'passenger', label: 'Passeggeri', icon: '⛴️' },
+    { key: 'fishing', label: 'Pesca', icon: '🎣' }, { key: 'pleasure', label: 'Diporto', icon: '⛵' },
+    { key: 'tug', label: 'Rimorchiatori', icon: '⚓' }, { key: 'highspeed', label: 'Veloci', icon: '🚤' },
+    { key: 'authority', label: 'Soccorso e autorità', icon: '🛟' }, { key: 'other', label: 'Altro', icon: '' },
+    { key: 'still', label: 'Ferme', icon: '⏸' },
+  ].map(Object.freeze));
+  // Pillole premute per il filtro f: «Tutte» senza vincolo sui tipi, la pillola del tipo se ce n'è uno solo, nessuna con
+  // più tipi o nessun tipo acceso (noTypes); «Ferme» con moving=0, insieme al tipo
+  function ribbonState(f, { noTypes = false } = {}) {
+    const out = [];
+    if (!noTypes) { if (!f?.types) out.push('all'); else if (f.types.length === 1) out.push(f.types[0]); }
+    if (f?.moving === false) out.push('still');
+    return out;
+  }
+  // Pillola key premuta → { q, none } per la pagina: setFilter(parseFilter(q), none). Un tipo: types con solo quella
+  // chiave (gli altri criteri restano); di nuovo sulla stessa o «Tutte»: tipi liberi; «Ferme»: moving=0 acceso/spento,
+  // tipi come sono. Chiave sconosciuta: filtro com'è.
+  function ribbonApply(key, f, { noTypes = false, noStatus = false } = {}) {
+    const q = filterQuery(f), none = { types: !!noTypes, status: !!noStatus };
+    if (key === 'still') q.moving = f?.moving === false ? '' : '0';
+    else if (key === 'all' || (TYPES.some(t => t.key === key) && ribbonState(f, { noTypes }).includes(key))) { q.types = ''; none.types = false; }
+    else if (TYPES.some(t => t.key === key)) { q.types = key; none.types = false; }
+    return { q, none };
+  }
+
+  // Punto 74: pannello dei filtri con il conteggio. filterWithin(a, b): ogni nave che passa a passa anche b (null = nessun
+  // vincolo): tipi e stati di a dentro quelli di b, minimo di a ≥ quello di b, massimo ≤, «ricevute negli ultimi» ≤,
+  // movimento uguale o libero in b, carichi pericolosi di b ⇒ di a.
+  const within = (a, b) => b == null || (a != null && a.every(k => b.includes(k)));
+  function filterWithin(a, b) {
+    if (!b) return true;
+    if (!a) return false;
+    return within(a.types, b.types) && within(a.status, b.status)
+      && (b.minSog == null || (a.minSog != null && a.minSog >= b.minSog))
+      && (b.maxSog == null || (a.maxSog != null && a.maxSog <= b.maxSog))
+      && (b.seen == null || (a.seen != null && a.seen <= b.seen))
+      && (b.moving == null || a.moving === b.moving) && (!b.hazard || !!a.hazard);
+  }
+  // Navi che la bozza mostrerebbe fra quelle in mappa: items = [{ p: { sog, navStat, ts }, v: { shipType }, selected }]
+  // (la selezionata conta sempre). Le navi in mappa sono già filtrate col filtro applicato (anche dal server): il numero è
+  // esatto (exact) se la bozza è uguale o più stretta (filterWithin), o se non mostra niente (nessun tipo o nessuno stato
+  // acceso); altrimenti è un minimo. draftNone/appliedNone: { types, status } = nessuno acceso.
+  function previewCount({ items = [], draft = null, draftNone = {}, applied = null, appliedNone = {}, now = 0 } = {}) {
+    const nothing = !!(draftNone?.types || draftNone?.status);
+    let n = 0;
+    for (const it of items || []) if (it?.selected || (!nothing && passesFilter(it?.p || {}, it?.v, draft, now))) n++;
+    const exact = nothing || (!(appliedNone?.types || appliedNone?.status) && filterWithin(draft, applied));
+    return { n, exact };
+  }
+  // 1240 → '1.240' (punto delle migliaia; senza Intl, uguale ovunque); non valido o negativo → '0'
+  const formatCount = n => (Number.isFinite(n) && n > 0 ? String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '0');
+  // Testo del pulsante che applica la bozza
+  function showLabel(n, exact) {
+    if (!(n > 0)) return exact ? 'Nessuna nave con questi filtri' : 'Mostra le navi con questi filtri';
+    return `Mostra ${exact ? '' : 'almeno '}${formatCount(n)} ${n === 1 ? 'nave' : 'navi'}`;
+  }
+  // Punto 74: filtri attivi sotto il nastro, un pulsante per criterio [{ key, label }] nell'ordine del filtro; none =
+  // { types, status } nessuno acceso
+  const kn1 = x => String(x).replace('.', ',');
+  const listLabel = (keys, table, plural) => keys.length === 1 ? table.find(t => t.key === keys[0])?.label || keys[0]
+    : keys.length === 2 && plural === 'tipi' ? keys.map(k => table.find(t => t.key === k)?.label || k).join(', ') : `${keys.length} ${plural}`;
+  function activeChips(f, none = {}) {
+    const out = [];
+    if (none?.types) out.push({ key: 'types', label: 'Nessun tipo' });
+    else if (f?.types) out.push({ key: 'types', label: listLabel(f.types, RIBBON, 'tipi') });   // nomi del nastro
+    if (none?.status) out.push({ key: 'status', label: 'Nessuno stato' });
+    else if (f?.status) out.push({ key: 'status', label: listLabel(f.status, NAV_GROUPS, 'stati') });
+    if (f?.minSog != null || f?.maxSog != null) out.push({ key: 'sog', label: f.minSog != null && f.maxSog != null
+      ? `Da ${kn1(f.minSog)} a ${kn1(f.maxSog)} kn` : f.minSog != null ? `Da ${kn1(f.minSog)} kn` : `Fino a ${kn1(f.maxSog)} kn` });
+    if (f?.seen != null) out.push({ key: 'seen', label: f.seen < 60 ? `Ultimi ${kn1(f.seen)} min` : f.seen === 60 ? 'Ultima ora'
+      : `Ultime ${kn1(roundTo(f.seen / 60, 100))} h` });
+    if (f?.moving != null) out.push({ key: 'moving', label: f.moving ? 'In moto' : 'Ferme' });
+    if (f?.hazard) out.push({ key: 'hazard', label: 'Carichi pericolosi' });
+    return out;
+  }
+  // Il filtro senza il criterio key di activeChips → { q, none } per setFilter(parseFilter(q), none)
+  function withoutChip(f, none = {}, key) {
+    const q = filterQuery(f), n = { types: !!none?.types, status: !!none?.status };
+    if (key === 'types') { q.types = ''; n.types = false; }
+    else if (key === 'status') { q.status = ''; n.status = false; }
+    else if (key === 'sog') q.minSog = q.maxSog = '';
+    else if (key === 'seen' || key === 'moving' || key === 'hazard') q[key] = '';
+    return { q, none: n };
   }
 
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
@@ -1904,5 +2011,6 @@
     ALERT, ALERT_TYPES, placeLike, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule,
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     sheetStops, snapStop, listRows, panToKeepVisible,
-    parseLink, viewHash, linkUrl, followPan };
+    parseLink, viewHash, linkUrl, followPan,
+    filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip };
 });
