@@ -34,7 +34,8 @@
 #      chip «Ferme ×» sotto il nastro tolto con un clic vero (screenshot $name-filtri-pannello.png); con 6 criteri attivi i
 #      chip su una riga sola e (a 390) l'header entro il 36 % dell'altezza, «Filtri · N» visibile senza scorrere il nastro
 #      (anche a 1280 con la scheda aperta) e i risultati della ricerca «GEMELLA» al più 8 px sotto il campo (screenshot
-#      $name-nastro-criteri.png);
+#      $name-nastro-criteri.png); senza preferite un clic vero su «★ Le mie navi» → nessuna nave e nessuna vista, pannello
+#      «Nessuna nave con questi filtri», un clic vero su «Solo le mie navi ×» lo toglie;
 #   3a bis. (solo con il server locale, punto 12) la ricerca «GEMELLA» scritta con tasti veri dia 2 righe con «2 navi con
 #      questo nome» (almeno 44 px su telefono, nome accessibile = solo il nome), «2 risultati» nella regione aria-live
 #      nascosta, freccia giù + Invio apra la scheda della prima e Esc la chiuda; poi (punto 72) il focus dato da script al
@@ -863,6 +864,30 @@ ribbon_check() {
   ok "$name: clic vero su «Ferme» → solo navi ferme ($(js "[...markers.keys()].join(', ')" | tr -d '"'))"
   pill_click still
   "${AB[@]}" wait --fn "markers.has(247123450) && filter === null" >/dev/null || fail "$name: secondo clic su «Ferme»: filtro $(js "filterKey(filter)")"
+  # integrazione con il lotto B: «★ Le mie navi» senza preferite → nessuna nave e nessuna vista; nel pannello «Nessuna nave
+  # con questi filtri» (0); il chip «Solo le mie navi ×» lo toglie
+  [ "$(js "favs.size")" = 0 ] || fail "$name: preferite già salvate prima del nastro ($(js "favs.size"))"
+  local bbox0
+  sel_click '#rb-fav'
+  "${AB[@]}" wait --fn "favOnly && markers.size === 0 && document.getElementById('rb-fav').getAttribute('aria-pressed') === 'true'
+    && document.getElementById('chip-fav')?.getAttribute('aria-label') === 'Togli il filtro: Solo le mie navi'
+    && localStorage.getItem('boatradar:filtri') === 'v=2&fav=1'" >/dev/null \
+    || fail "$name: clic su «★ Le mie navi»: favOnly $(js "favOnly"), in mappa $(js "markers.size")"
+  bbox0=$(js "performance.getEntriesByType('resource').filter(e => /locations\\?bbox=/.test(e.name)).length")
+  js "tick().then(() => true)" >/dev/null
+  [ "$(js "performance.getEntriesByType('resource').filter(e => /locations\\?bbox=/.test(e.name)).length")" = "$bbox0" ] \
+    || fail "$name: con «Solo le mie navi» la pagina chiede ancora la vista"
+  [ "$(js "/fav/.test(location.search)")" = false ] || fail "$name: «Solo le mie navi» nell'indirizzo ($(js "location.search"))"
+  sel_click '#rb-panel'
+  "${AB[@]}" wait --fn "fp.open && document.getElementById('fp-fav').checked
+    && document.getElementById('fp-apply').textContent === 'Nessuna nave con questi filtri'" >/dev/null \
+    || fail "$name: pannello con «Solo le mie navi» senza preferite: «$(js "document.getElementById('fp-apply').textContent")»"
+  "${AB[@]}" press Escape >/dev/null
+  "${AB[@]}" wait --fn "!fp.open" >/dev/null || fail "$name: Esc non chiude il pannello"
+  sel_click '#chip-fav'
+  "${AB[@]}" wait --fn "!favOnly && markers.has(247123450) && document.getElementById('chips').hidden" >/dev/null \
+    || fail "$name: «Solo le mie navi ×» non lo toglie (favOnly $(js "favOnly"))"
+  ok "$name: clic vero su «★ Le mie navi» senza preferite → nessuna nave né vista, pannello «Nessuna nave con questi filtri», «Solo le mie navi ×» lo toglie"
   # link con ?tipi=pleasure: solo KIELER (diporto), anche con il filtro salvato vuoto
   "${AB[@]}" open "${URL}?tipi=pleasure" >/dev/null || fail "$name: la pagina con ?tipi=pleasure non si apre"
   "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.has(211555000) && !markers.has(247123450)
@@ -1834,6 +1859,14 @@ JS
     js "(map.setView([45.40, 12.40], 12, { animate: false }), true)" >/dev/null
     # legenda aperta (su telefono parte chiusa) e clic vero sulla riga «Navi sparite»
     if [ "$(js "document.getElementById('legend').open")" != true ]; then
+      # su telefono, chiusa la scheda, il pannello in basso scende e la legenda (sopra di lui, --sheet-h) si sposta a fine
+      # discesa: il clic solo con il titolo fermo (stessa posizione in due letture a 300 ms) e scoperto
+      "${AB[@]}" wait 300 >/dev/null
+      "${AB[@]}" wait --fn "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(), y = Math.round(r.top);
+        const still = window.__legY === y && performance.now() - window.__legT >= 300;
+        if (window.__legY !== y) { window.__legY = y; window.__legT = performance.now(); }
+        return still && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id === 'legend-sum'; })()" >/dev/null \
+        || fail "storico $1: il titolo della legenda non si ferma o resta coperto"
       read -r lx ly <<<"$(js "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
       click_at "$lx" "$ly"
       "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "storico $1: la legenda non si apre"

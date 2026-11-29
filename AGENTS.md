@@ -180,8 +180,15 @@ Lavora su `main_claude` salvo indicazione diversa.
   «Rimorchiatori»; «Da 5 a 20 kn», «Ultimi 15 min», «Ferme», «Carichi pericolosi», «Nessun tipo»…, nome
   accessibile «Togli il filtro: …»), `withoutChip` lo toglie (velocità da e a insieme); con 2 o più «Cancella tutto»
   (`setFilter(null)`); nascosta senza filtri; dopo il tocco il focus va al pulsante che ha preso il posto, altrimenti alla
-  pillola «Filtri». Test in `test/pannello-filtri-logica.test.js` e `test/pagina-filtri-pannello.test.js`. Da fare dopo
-  l'unione col lotto B (commit d'integrazione): pillola «★ Le mie navi», chip «Solo le mie navi ×» e casella nella bozza.
+  pillola «Filtri». Test in `test/pannello-filtri-logica.test.js` e `test/pagina-filtri-pannello.test.js`.
+  Integrazione con il lotto B («Solo le mie navi», `favOnly`, `fav=1` solo della pagina: mai nella vista, al server o nel
+  link): pillola «★ Le mie navi» (`#rb-fav`, dopo «Ferme», `aria-pressed` = `favOnly`) che chiama `setFavOnly(!favOnly)`
+  (tipi e altri criteri restano; anche le pillole di tipo e i chip lasciano `favOnly` com'è, «Cancella tutto» lo spegne);
+  conta in «Filtri · N»; chip «Solo le mie navi ×» per primo (`activeChips(filter, { …, fav })`, `withoutChip` dà `none.fav`
+  solo se c'era); casella `#fp-fav` nella bozza del pannello (`fp.none.fav`, applicata con `setFilter(…, fp.none)`).
+  `previewCount` con `draftNone.fav` conta solo le preferite (`it.fav`) più la selezionata: esatto se la bozza è dentro il
+  filtro applicato (le preferite arrivano tutte con `include=`, quindi il campione del server non conta) e sempre con
+  `favCount === 0` («Nessuna nave con questi filtri»); acceso solo nel filtro applicato → «almeno».
 - Movimento fluido (punti 13, 63, 42): ogni marker tiene gli ultimi 3 fix (`m.track`, `pushFix`: stessa ora con
   coordinate diverse sostituisce l'ultimo, come `m.props`) e la posizione disegnata (`m.shown`); la mappa mostra le navi
   all'ora di riproduzione (ora corretta − 15 s, `ANIM_DELAY_MS`; `playbackTime` riparte dall'ora vera se è avanti più di
@@ -725,7 +732,9 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   vista, clic vero su «Ferme» nella bozza → il numero delle ferme, «Cancella tutto» → N, Esc chiude senza applicare,
   «Mostra» → nella vista le navi annunciate, clic vero su «Ferme ×» lo toglie. Con 6 criteri attivi: chip su una riga, a
   390 header entro il 36 % dell'altezza, «Filtri · 6» visibile senza scorrere il nastro (anche a 1280 con la scheda
-  aperta), risultati della ricerca «GEMELLA» al più 8 px sotto il campo. Screenshot `<dim>-nastro.png`,
+  aperta), risultati della ricerca «GEMELLA» al più 8 px sotto il campo. Senza preferite un clic vero su «★ Le mie navi» →
+  nessuna nave e nessuna `/locations?bbox` al giro dopo, `fav` mai nell'indirizzo, pannello «Nessuna nave con questi
+  filtri» con «Solo le mie navi» spuntata, un clic vero su «Solo le mie navi ×» lo toglie. Screenshot `<dim>-nastro.png`,
   `<dim>-filtri-pannello.png`, `<dim>-nastro-criteri.png`.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 

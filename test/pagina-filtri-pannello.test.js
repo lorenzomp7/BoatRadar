@@ -251,3 +251,56 @@ test('filtri attivi: «Cancella tutto» toglie tutto (anche nessun tipo acceso);
   assert.equal(none.el('chips').hidden, true);
   assert.equal(none.document.activeElement.id, 'rb-panel');
 });
+
+// Integrazione con il lotto B: «Solo le mie navi» nel pannello (bozza fp.none.fav) e fra i filtri attivi
+const FAVS = 'boatradar:preferite';
+const favs = (...mmsi) => ({ [FAVS]: JSON.stringify({ v: 1, ships: mmsi.map(m => ({ mmsi: m, alias: '', emoji: '', added: 1 })) }) });
+
+test('pannello: casella «Solo le mie navi» nella bozza → conta solo le preferite; «Mostra» la accende', async () => {
+  const page = startPage({ routes, local: favs(247000003) });
+  await until(() => page.markers().size === 5, 'cinque navi');
+  openPanel(page);
+  assert.equal(page.el('fp-fav').checked, false);
+  change(page, { id: 'fp-fav', checked: true });
+  assert.equal(page.get('fp.none.fav'), true);
+  assert.equal(apply(page), 'Mostra 1 nave');
+  assert.equal(page.get('favOnly'), false, 'la bozza non cambia il filtro');
+  panelClick(page, 'fp-apply');
+  assert.equal(page.get('favOnly'), true);
+  assert.equal(page.local.get(KEY), 'v=2&fav=1');
+  assert.deepEqual([...page.markers().keys()], [247000003]);
+  // riaperto: la casella è accesa; «Cancella tutto» la spegne (e il numero torna «almeno»: in mappa solo la preferita)
+  openPanel(page);
+  assert.equal(page.el('fp-fav').checked, true);
+  assert.equal(apply(page), 'Mostra 1 nave');
+  panelClick(page, 'fp-clear');
+  assert.equal(page.el('fp-fav').checked, false);
+  assert.equal(apply(page), 'Mostra almeno 1 nave');
+});
+
+test('pannello: «Solo le mie navi» senza preferite → «Nessuna nave con questi filtri» (0); il chip si toglie', async () => {
+  const page = startPage({ routes, local: { [KEY]: 'v=2&types=cargo' } });
+  await until(() => page.markers().size === 3, 'i tre cargo');
+  openPanel(page);
+  change(page, { id: 'fp-fav', checked: true });
+  assert.equal(apply(page), 'Nessuna nave con questi filtri');
+  await sleep(60);
+  assert.equal(page.el('fpanel-live').textContent, 'Nessuna nave');
+  panelClick(page, 'fp-apply');
+  assert.equal(page.get('favOnly'), true);
+  assert.equal(page.markers().size, 0);
+  assert.match(page.el('chips').innerHTML, /id="chip-fav" data-chip="fav" aria-label="Togli il filtro: Solo le mie navi"/);
+  assert.match(page.el('chips').innerHTML, /chip-fav[\s\S]*chip-types[\s\S]*chip-all/, 'per primo, poi il tipo e «Cancella tutto»');
+  chip(page, 'fav');
+  assert.equal(page.get('favOnly'), false);
+  assert.equal(page.get('filterKey(filter)'), 'types=cargo', 'gli altri criteri restano');
+  assert.doesNotMatch(page.el('chips').innerHTML, /chip-fav/);
+  assert.equal(page.local.get(KEY), 'v=2&types=cargo');
+  await until(() => page.markers().size === 3, 'di nuovo i tre cargo');
+  // «Cancella tutto» spegne anche «Solo le mie navi»
+  page.get('setFavOnly(true)');
+  assert.match(page.el('chips').innerHTML, /chip-fav/);
+  chip(page, 'all');
+  assert.equal(page.get('favOnly'), false);
+  assert.equal(page.el('chips').hidden, true);
+});

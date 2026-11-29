@@ -1950,11 +1950,15 @@
   // (la selezionata conta sempre). Le navi in mappa sono già filtrate col filtro applicato (anche dal server): il numero è
   // esatto (exact) se la bozza è uguale o più stretta (filterWithin), o se non mostra niente (nessun tipo o nessuno stato
   // acceso); altrimenti è un minimo. draftNone/appliedNone: { types, status } = nessuno acceso.
-  function previewCount({ items = [], draft = null, draftNone = {}, applied = null, appliedNone = {}, now = 0 } = {}) {
-    const nothing = !!(draftNone?.types || draftNone?.status);
+  // Integrazione con il lotto B: draftNone.fav / appliedNone.fav = «Solo le mie navi» (solo della pagina); con la bozza
+  // accesa contano solo le preferite (it.fav), che arrivano sempre con include=: esatto se la bozza è dentro il filtro
+  // applicato, e sempre con favCount === 0 (nessuna preferita: 0); acceso solo nel filtro applicato → almeno.
+  function previewCount({ items = [], draft = null, draftNone = {}, applied = null, appliedNone = {}, favCount = null, now = 0 } = {}) {
+    const nothing = !!(draftNone?.types || draftNone?.status), favD = !!draftNone?.fav, favA = !!appliedNone?.fav;
     let n = 0;
-    for (const it of items || []) if (it?.selected || (!nothing && passesFilter(it?.p || {}, it?.v, draft, now))) n++;
-    const exact = nothing || (!(appliedNone?.types || appliedNone?.status) && filterWithin(draft, applied));
+    for (const it of items || []) if (it?.selected || (!nothing && (!favD || it?.fav) && passesFilter(it?.p || {}, it?.v, draft, now))) n++;
+    const exact = nothing || (favD && favCount === 0)
+      || (!(appliedNone?.types || appliedNone?.status) && (!favA || favD) && filterWithin(draft, applied));
     return { n, exact };
   }
   // 1240 → '1.240' (punto delle migliaia; senza Intl, uguale ovunque); non valido o negativo → '0'
@@ -1971,6 +1975,7 @@
     : keys.length === 2 && plural === 'tipi' ? keys.map(k => table.find(t => t.key === k)?.label || k).join(', ') : `${keys.length} ${plural}`;
   function activeChips(f, none = {}) {
     const out = [];
+    if (none?.fav) out.push({ key: 'fav', label: 'Solo le mie navi' });   // integrazione con il lotto B
     if (none?.types) out.push({ key: 'types', label: 'Nessun tipo' });
     else if (f?.types) out.push({ key: 'types', label: listLabel(f.types, RIBBON, 'tipi') });   // nomi del nastro
     if (none?.status) out.push({ key: 'status', label: 'Nessuno stato' });
@@ -1990,6 +1995,8 @@
     else if (key === 'status') { q.status = ''; n.status = false; }
     else if (key === 'sog') q.minSog = q.maxSog = '';
     else if (key === 'seen' || key === 'moving' || key === 'hazard') q[key] = '';
+    // «Solo le mie navi» (lotto B): none.fav solo se c'era (setFilter senza none.fav la lascia com'è)
+    if (none && 'fav' in none) n.fav = key === 'fav' ? false : !!none.fav;
     return { q, none: n };
   }
 
