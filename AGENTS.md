@@ -200,6 +200,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   riscritti solo se cambiano. Prima del primo giro finito (`loadedOnce`, da `roundDone`) «Carico le navi…» e 5 righe
   grigie in `#list` (`aria-busy`); riga di stato iniziale con una barra e «Carico le navi…» sr-only (`textContent` la
   sostituisce). `.sk` pulsa piano, ferma con `prefers-reduced-motion`.
+  Scheda a ogni giro (punto 56, parte scheda; test in `test/pagina-scheda-giri.test.js`): `facts()` non ha l'età (riga
+  «Ultimo segnale» = segnaposto `<tr id="last-seen"></tr>`, riempito da `withLastSeen`/`syncLastSeen`, come `#pos-mode`);
+  `writeFacts` riscrive `#facts` solo se `facts()` è cambiato (`factsHtml`), altrimenti aggiorna solo `#last-seen`.
 - Link condivisibili (punto 25): `?mmsi=…&segui=1#lat,lon,zoom` (`parseLink`, `viewHash`, `linkUrl` di
   `public/ais-logic.js`: numeri senza esponente, al più 4 cifre intere e 10 decimali (zoom 2 intere), lat, lon e zoom
   finiti; lat oltre ±90 = vista non valida, altrimenti entro ±85,0511; lon normalizzata; zoom intero 1–18; MMSI 1–9 cifre

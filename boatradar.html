@@ -1429,7 +1429,7 @@ function facts(mmsi) {
       ${row('Prua', hdg != null ? hdg + '°' : null)}
       ${row('Stato', statusWords(p.navStat, p.sog))}
       <tr><td>Posizione</td><td id="pos-mode">${esc(positionWords(mmsi))}</td></tr>
-      <tr><td>Ultimo segnale</td><td>${ageText(p) ? ageDot(p) + esc(ageText(p)) : ND_HTML}</td></tr>
+      <tr id="last-seen"></tr>
       ${row('Fonte', SOURCE_LABEL[p.source])}`)}`;
 }
 
@@ -1454,9 +1454,27 @@ function writeHead(mmsi, v) {
   const h = headOf(mmsi, v);
   if (h !== headHtml) $('panel-head').innerHTML = headHtml = h;
 }
-// tabella della scheda; #facts con aria-busy mentre arrivano i dati statici (punto 76)
+// Tabella della scheda; #facts con aria-busy mentre arrivano i dati statici (punto 76). Punto 56 (parte scheda): facts()
+// non ha l'età della posizione (riga «Ultimo segnale», segnaposto <tr id="last-seen">), che cambia a ogni giro e si
+// aggiorna a parte come «Posizione» (#pos-mode); la tabella si riscrive solo se il suo HTML cambia (factsHtml), così
+// lettori di schermo, selezione del testo e scorrimento non si perdono a ogni giro.
+let factsHtml = null, lastSeenHtml = null;
+const LAST_SEEN_ROW = '<tr id="last-seen"></tr>';
+const lastSeenCells = mmsi => { const p = propsOf(mmsi), age = ageText(p);
+  return `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`; };
+// html di facts() con la riga dell'età di adesso
+function withLastSeen(html, mmsi) {
+  lastSeenHtml = lastSeenCells(mmsi);
+  return html.replace(LAST_SEEN_ROW, `<tr id="last-seen">${lastSeenHtml}</tr>`);
+}
+function syncLastSeen(mmsi) {
+  const h = lastSeenCells(mmsi);
+  if (h !== lastSeenHtml && $('last-seen')) $('last-seen').innerHTML = lastSeenHtml = h;
+}
 function writeFacts(mmsi) {
-  $('facts').innerHTML = facts(mmsi);
+  const html = facts(mmsi);
+  if (html !== factsHtml) $('facts').innerHTML = withLastSeen(factsHtml = html, mmsi);
+  else syncLastSeen(mmsi);
   $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
 }
 function render(mmsi) {
@@ -1479,7 +1497,7 @@ function render(mmsi) {
   // schermo prima il nome della nave, poi le azioni, poi i dati; #content si riscrive senza toccare i pulsanti
   writeHead(mmsi, v);
   $('content').innerHTML = `
-    <table id="facts">${facts(mmsi)}</table>
+    <table id="facts">${withLastSeen(factsHtml = facts(mmsi), mmsi)}</table>
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
       <small>Dati che il segnale AIS non trasmette: scheda completa su VesselFinder</small></a>
 
