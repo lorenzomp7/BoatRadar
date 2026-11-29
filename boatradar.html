@@ -118,6 +118,9 @@
   #legend svg .fading { fill-opacity:.5; stroke:#c9d4e0; stroke-width:1; }
   #legend svg .hollow { fill:#0b1118; stroke:var(--text); stroke-width:1.5; }
   #legend svg .vec { fill:none; stroke:#c9d4e0; stroke-width:1.5; }
+  /* Lotto A (media-3, punti 20, 65, 45): scia della nave scelta nella legenda (tre tratti dei colori di speedColor) */
+  #legend svg .trail { fill:none; stroke-width:2; stroke-linecap:round; }
+  #legend svg .tr1 { stroke:#6886e0; } #legend svg .tr2 { stroke:#3fbfa6; } #legend svg .tr3 { stroke:#fff3a0; }
   /* scheda aperta (desktop): l'header (z-index 1100) non si allarga sopra la scheda (destra 12 px + 340 px) e va
      a capo; prima con una riga di stato lunga copriva la × e il clic arrivava al pulsante VesselFinder */
   @media (min-width: 641px) {
@@ -333,6 +336,8 @@
          tratteggiate dopo 30 min -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="old"/></svg>sbiadita, tratteggiata = posizione vecchia (ferma)</div>
+    <!-- lotto A (media-3, punto 20): scia della nave scelta, colorata per velocità (speedColor di ais-logic.js) -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M-5,6L-2,1" class="trail tr1"/><path d="M-2,1L2,-3" class="trail tr2"/><path d="M2,-3L5,-8" class="trail tr3"/></svg>scia della nave scelta: colore = velocità, dal blu (lenta) al giallo (veloce)</div>
   </details>
   <!-- punti 13, 42: navi che scorrono fra due segnali (in differita di 15 s) e posizione stimata da velocità e rotta
        dopo l'ultimo; salvato in localStorage['boatradar:movimento'], acceso salvo prefers-reduced-motion -->
@@ -992,6 +997,7 @@ function draw(m, pos, zoom = map.getZoom(), force = false) {
   m.shown = pos;
   m.movedAt = perfNow();
   m.marker.setLatLng([pos.lat, pos.lon]);
+  if (m.marker.options.selected) syncTrailHead(pos);   // lotto A (punto 20): tratto finale della scia fino alla nave
   return true;
 }
 const lastFix = m => m.track[m.track.length - 1];
@@ -1577,6 +1583,7 @@ async function loadLocations() {
   // punto 25: nave del link arrivata, o giro riuscito (vista e include=) senza di lei
   linkRound(world && !noView && asked && med.status === 'fulfilled' && inc.status === 'fulfilled');
   followCheck();   // punto 24: con l'animazione spenta «Segui» lavora solo qui, a ogni giro
+  trailRound();    // lotto A (punto 20): scia locale delle navi solo del Baltico
 }
 
 // Nessuna nave scelta: tolgo il bordo giallo; senza selected la pagina non chiede più la nave con include=
@@ -1584,6 +1591,7 @@ function deselect() {
   if (selected && markers.has(selected)) markers.get(selected).marker.setStyle(markerStyle(markers.get(selected).props, false));
   selected = null;
   selectedProps = null;
+  trailClear();   // lotto A (punto 20)
 }
 
 // Scheda aperta e chiusa. La classe panel-open tiene l'header fuori dalla scheda su desktop (CSS). Alla chiusura il
@@ -1644,6 +1652,7 @@ function select(mmsi, props) {
   if (!m) scheduleTick();
   linkDead = null;   // punto 25: scelta dall'utente, anche la nave di un link chiuso si chiede di nuovo
   rememberShip(mmsi);   // punto 72: navi aperte di recente
+  trailOpen(mmsi);      // lotto A (punto 20): scia della nave, una richiesta
   detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
   syncUrl();
@@ -1817,7 +1826,8 @@ function facts(mmsi) {
       ${row('Stato', statusWords(p.navStat, p.sog))}
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
       <tr id="last-seen"></tr>
-      ${row('Fonte', SOURCE_LABEL[p.source])}`)}`;
+      ${row('Fonte', SOURCE_LABEL[p.source])}
+      <tr><td>Scia</td><td id="trail-info"></td></tr>`)}`;
 }
 
 // dati che decidono sottotitolo, carico pericoloso e registri della scheda: se cambiano, render() la rifà tutta
@@ -1852,10 +1862,10 @@ function liveParts(mmsi) {
   const p = propsOf(mmsi), age = ageText(p), v = meta.get(mmsi) || {}, now = clock.now(), eta = etaWords(v.eta, now);
   return { 'last-seen': `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`,
     'pos-mode': esc(positionWords(mmsi)), 'eta-val': eta ? esc(`${eta.date} (${eta.rel})`) : '',
-    'voyage-title': esc(voyageTitle(v.staticTs, now)) };
+    'voyage-title': esc(voyageTitle(v.staticTs, now)), 'trail-info': esc(trailText(mmsi, now)) };
 }
 // html di facts() con i segnaposto riempiti (replace con una funzione: i testi non diventano modelli come $&)
-const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title)"><\/\1>/g;
+const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title|trail-info)"><\/\1>/g;
 const fillLive = (html, parts) => html.replace(LIVE_RE, (_, tag, attrs, id) => `<${tag}${attrs} id="${id}">${parts[id]}</${tag}>`);
 // segnaposto della scheda aperta aggiornati a parte, solo quelli cambiati (only: solo quella chiave, es. 'pos-mode')
 function syncLive(mmsi, only = null) {
@@ -2593,6 +2603,119 @@ map.on('dragend', e => {
 map.on('zoomend', () => setTimeout(followCheck, 0));   // dopo il moveend dello zoom
 // frecce con il focus sulla mappa (non sui pulsanti di zoom, sul popup o sull'attribuzione, che stanno dentro #map)
 $('map').addEventListener('keydown', e => { if (follow && e.target === $('map') && /^Arrow(Up|Down|Left|Right)$/.test(e.key)) setFollow(false, 'keys'); });
+
+// --- Lotto A (media-3, punti 20, 65, 45): storico ------------------------------------------------------------------
+// Punto 20: scia della nave scelta. Una richiesta /api/track all'apertura della scheda (a scheda del browser visibile;
+// 404 o errore = nessuna scia e nessun nuovo tentativo fino alla prossima scelta), mai a ogni giro. Disegnata solo per la
+// nave selezionata in un pane suo (trail, zIndex 380: sotto le navi dell'overlayPane, 400) con un renderer canvas suo,
+// creati alla prima scia (L.canvas una volta sola). Un tratto per colore e opacità: colore per velocità (speedColor),
+// opacità da 0,35 (punto più vecchio) a 0,9 (più recente) in 4 gradini; un tratto finale dall'ultimo punto alla posizione
+// mostrata (quella dell'animatore, syncTrailHead da draw). Navi solo del Baltico (source digitraffic) senza scia dal
+// server: campionamento locale con sampleStep sui giri finché la scheda è aperta (trail.local). Riga «Scia» della scheda
+// (segnaposto trail-info di liveParts). Test in test/pagina-scia.test.js.
+const { sampleStep, mergeTrack, speedColor, trailWords } = AisLogic;
+const TRAIL_WEIGHT = 3, TRAIL_OPACITY = [0.35, 0.53, 0.72, 0.9];
+// rows: righe del server [t, lon, lat, sog, cog]; local: righe del campionamento locale; state: 'idle' | 'loading' |
+// 'done' | 'none' (non disponibile); seq: richiesta in corso (una superata non scrive); layers: tratti disegnati
+const trail = { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', seq: 0, ctl: null,
+  timer: null, layers: [], head: null, pane: null, renderer: null };
+const CAN_TRAIL = typeof L.polyline === 'function' && typeof map.createPane === 'function';
+const trailPoints = () => mergeTrack(trail.rows, trail.local);
+function trailRendererOf() {
+  if (!trail.renderer) {
+    trail.pane = map.createPane('trail');
+    trail.pane.style.zIndex = '380';
+    trail.pane.style.pointerEvents = 'none';
+    trail.renderer = L.canvas({ pane: 'trail', padding: 0.5 });
+  }
+  return trail.renderer;
+}
+function trailRemoveLayers() {
+  for (const l of trail.layers) l.remove();
+  trail.layers = [];
+  trail.head?.remove();
+  trail.head = null;
+}
+function trailClear() {
+  trail.seq++;
+  trail.ctl?.abort?.();
+  clearTimeout(trail.timer);
+  trailRemoveLayers();
+  Object.assign(trail, { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', ctl: null, timer: null });
+}
+// righe valide del server (t e coordinate finite), t crescente senza doppioni
+const cleanRows = rows => mergeTrack([], (Array.isArray(rows) ? rows : []).filter(r => Array.isArray(r)
+  && [r[0], r[1], r[2]].every(Number.isFinite) && Math.abs(r[2]) <= 90));
+function trailOpen(mmsi) {
+  trailClear();
+  trail.mmsi = mmsi;
+  if (document.hidden) return;
+  const seq = trail.seq, server = api();
+  trail.server = server; trail.state = 'loading';
+  trail.ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  fetchApi(`${server}/track?mmsi=${mmsi}`, API_TIMEOUT_MS, trail.ctl?.signal).then(r => (r.ok ? r.json() : null)).catch(() => null)
+    .then(b => {
+      if (seq !== trail.seq) return;
+      trail.ctl = null;
+      if (!b || !Array.isArray(b.rows)) trail.state = 'none';
+      else Object.assign(trail, { state: 'done', boot: typeof b.boot === 'string' ? b.boot : null, rows: cleanRows(b.rows) });
+      drawTrail();
+      syncTrailInfo();
+    });
+}
+// testo della riga «Scia»
+function trailText(mmsi, now = clock.now()) {
+  if (trail.mmsi !== mmsi || trail.state === 'idle') return '';
+  if (trail.state === 'loading') return 'in caricamento…';
+  const pts = trailPoints();
+  if (trail.state === 'none' && !pts.length) return 'non disponibile su questo server';
+  return trailWords(pts, now);
+}
+function syncTrailInfo() { if (selected != null && selected === trail.mmsi && $('panel').style.display === 'block') syncLive(selected, 'trail-info'); }
+// tratti della scia: punti consecutivi con lo stesso stile in una sola linea
+function drawTrail() {
+  trailRemoveLayers();
+  if (!CAN_TRAIL || trail.mmsi == null || trail.mmsi !== selected) return;
+  const pts = trailPoints();
+  if (!pts.length) return;
+  const renderer = trailRendererOf(), n = pts.length - 1;
+  let cur = null;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const style = { color: speedColor(a[3]), opacity: TRAIL_OPACITY[Math.min(3, Math.floor(i / n * 4))] };
+    if (!cur || cur.color !== style.color || cur.opacity !== style.opacity) {
+      cur = { ...style, latlngs: [[a[2], a[1]]] };
+      trail.layers.push(cur);
+    }
+    cur.latlngs.push([b[2], b[1]]);
+  }
+  trail.layers = trail.layers.map(t => L.polyline(t.latlngs, { renderer, pane: 'trail', interactive: false, weight: TRAIL_WEIGHT,
+    color: t.color, opacity: t.opacity, lineCap: 'round', lineJoin: 'round' }).addTo(map));
+  const last = pts[pts.length - 1], m = markers.get(trail.mmsi), shown = m?.shown;
+  trail.head = L.polyline([[last[2], last[1]], shown ? [shown.lat, shown.lon] : [last[2], last[1]]], { renderer, pane: 'trail',
+    interactive: false, weight: 2, color: speedColor(last[3]), opacity: 0.9, dashArray: '2 4' }).addTo(map);
+}
+// tratto finale fino alla posizione mostrata (chiamata da draw per la nave selezionata)
+function syncTrailHead(pos) {
+  if (!trail.head || trail.mmsi !== selected) return;
+  const pts = trailPoints(), last = pts[pts.length - 1];
+  if (last) trail.head.setLatLngs([[last[2], last[1]], [pos.lat, pos.lon]]);
+}
+// fine di ogni giro: nave solo del Baltico senza scia dal server → campionamento locale dell'ultimo fix
+function trailRound() {
+  if (selected == null || trail.mmsi !== selected || $('panel').style.display !== 'block') return;
+  const m = markers.get(selected), p = m?.props;
+  if (m && p?.source === 'digitraffic' && trail.state !== 'loading' && !trail.rows.length) {
+    const f = lastFix(m), out = sampleStep(trail.localSt, { t: f.ts, lat: f.lat, lon: f.lon, sog: f.sog, cog: f.cog, navStat: f.navStat });
+    trail.localSt = out.st;
+    if (out.keep.length) {
+      trail.local = mergeTrack(trail.local, out.keep.map(k => [k.t, k.lon, k.lat, validSog(k.sog) ? k.sog : null,
+        Number.isFinite(k.cog) && k.cog >= 0 && k.cog < 360 ? k.cog : null]));
+      drawTrail();
+    }
+  }
+  syncTrailInfo();
+}
 
 // --- Avviso sotto l'header (punto 75) -------------------------------------------------------------------------------
 // #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora
