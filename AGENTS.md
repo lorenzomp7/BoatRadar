@@ -121,6 +121,25 @@ Lavora su `main_claude` salvo indicazione diversa.
   prima «Filtri», poi la legenda (dopo gli Esc del popup e della ricerca); su telefono il titolo resta fisso in cima.
   Un cambio di filtro chiude il popup «N navi qui». I giri sono numerati (`roundSeq`): uno più vecchio dell'ultimo avviato
   non tocca marker né riga di stato. Test in `test/pagina-filtri.test.js`.
+- Filtri rapidi (lotto C media-3, punti 73, 74; funzioni pure nella sezione «Lotto C (media-3, punti 73, 74)» dopo
+  `followPan` in `public/ais-logic.js`, sezione della pagina dopo l'avviso). Punto 73: nastro `#ribbon` (`role="toolbar"`,
+  «Filtri rapidi») dentro l'header, su una riga sua sotto la riga di stato (`order: 7`): «Tutte», una pillola per tipo
+  (`RIBBON`: chiavi di `TYPES` con nomi corti, Cisterne = `tanker`, icone `aria-hidden`) e «Ferme»; `ribbonState(filter,
+  { noTypes })` → pillole premute (`aria-pressed`, premuta = pieno giallo con testo scuro come «Segui»), `ribbonApply(key,
+  filter, { noTypes, noStatus })` → `{ q, none }` per `setFilter(parseFilter(q), none)`: un tipo = `types` con solo quella
+  chiave (gli altri criteri restano), di nuovo sulla stessa o «Tutte» = tipi liberi (anche da «nessun tipo acceso»), con
+  più tipi accesi dalla legenda nessuna pillola di tipo premuta; «Ferme» = `moving=0` acceso/spento, il tipo resta.
+  `filterQuery` = `queryOf` della pagina. Il nastro scrive solo con `setFilter`, che chiama `syncRibbon()` e `syncUrl()`.
+  Tabindex mobile (un solo Tab; frecce sinistra/destra con il giro, Home, Fine; `scrollIntoView({ inline: 'nearest' })`,
+  mai animato); pillole da 32 px, 44 px su telefono; scorre in orizzontale (`overflow-x: auto`; la rotella verticale lo
+  gira lo script, solo se c'è da scorrere). L'header resta largo come prima: `flex-wrap: wrap`, nastro con
+  `contain: inline-size` e margine sinistro negativo pari al `gap` (nessun contributo alla larghezza), e su computer
+  `#status` con base 0 (prende lo spazio che resta e va a capo dentro di sé, come prima). Su telefono la legenda usa
+  `--header-b` per l'altezza massima (l'header cresce col nastro). Link (decisione 13 del piano): `?tipi=…&moto=0|1`
+  (`parseLink` dà `types`, `moving` solo se validi; `linkUrl` li scrive dopo `mmsi` e `segui`), all'avvio sostituiscono
+  tipi e movimento del filtro salvato (`applyLinkFilter`, dal blocco di avvio dei filtri; gli altri criteri restano, e si
+  salva); senza, il filtro salvato resta com'è. L'indirizzo segue il filtro (`currentLink`), anche «Condividi». Test in
+  `test/nastro-logica.test.js`, `test/link-logica.test.js` e `test/pagina-nastro.test.js`.
 - Movimento fluido (punti 13, 63, 42): ogni marker tiene gli ultimi 3 fix (`m.track`, `pushFix`: stessa ora con
   coordinate diverse sostituisce l'ultimo, come `m.props`) e la posizione disegnata (`m.shown`); la mappa mostra le navi
   all'ora di riproduzione (ora corretta − 15 s, `ANIM_DELAY_MS`; `playbackTime` riparte dall'ora vera se è avanti più di
@@ -264,7 +283,7 @@ Lavora su `main_claude` salvo indicazione diversa.
 - Link condivisibili (punto 25): `?mmsi=…&segui=1#lat,lon,zoom` (`parseLink`, `viewHash`, `linkUrl` di
   `public/ais-logic.js`: numeri senza esponente, al più 4 cifre intere e 10 decimali (zoom 2 intere), lat, lon e zoom
   finiti; lat oltre ±90 = vista non valida, altrimenti entro ±85,0511; lon normalizzata; zoom intero 1–18; MMSI 1–9 cifre
-  > 0; `segui=1` solo con l'MMSI). Vista iniziale dal link; con `?mmsi=` `select` prima del primo giro (la nave arriva con
+  > 0; `segui=1` solo con l'MMSI; lotto C media-3: anche `&tipi=…&moto=0|1` del filtro, vedi «Filtri rapidi»). Vista iniziale dal link; con `?mmsi=` `select` prima del primo giro (la nave arriva con
   `include=`, i dati statici da `/api/vessel`) e il link in sospeso (`linkPending`), completato da `linkRound` alla fine di
   `loadLocations` quando la nave è in mappa (anche dopo giri falliti): senza vista nel link `setView` sulla nave a zoom
   almeno 11, sempre `keepVisible`, con `segui=1` «Segui» acceso. L'avviso «Nessuna posizione recente» (scheda con i dati
@@ -524,6 +543,12 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   (`agent-browser network route … --abort`, `block_unpkg`) e la verifica controlla `L.version === '1.9.4'`, il CSS
   applicato (`.leaflet-pane` con `position: absolute`) e nessuna richiesta a unpkg.com: la pagina usa solo
   `vendor/leaflet/` (anche `tools/misura-pagina.sh`). Senza tile (rete limitata) la mappa resta scura: è normale.
+- Filtri rapidi (lotto C media-3, punti 73, 74; `ribbon_check`, solo server locale, a 1280 e 390): nastro nell'header
+  sotto la riga di stato, header largo uguale (± 1 px) col nastro nascosto a 1280; a 390 pillole ≥ 44 px e nastro più
+  largo dello schermo, scorso con la rotella vera di agent-browser (`mouse wheel 0 150` orizzontale, `mouse wheel 150`
+  verticale → `scrollLeft > 0`; agent-browser 0.44.0 ha lo swipe touch solo con `-p ios`); frecce vere; clic veri su
+  «Cargo» (solo cargo, KIELER no, `tipi=cargo` nell'indirizzo), «Tutte», «Ferme» (solo navi ferme); `?tipi=pleasure` →
+  solo KIELER; × della scheda libera. Screenshot `<dim>-nastro.png`.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 
 ## Prestazioni (flameox)

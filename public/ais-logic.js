@@ -1416,7 +1416,12 @@
       }
     }
     const mmsi = id != null && /^\d{1,9}$/.test(id) && Number(id) > 0 ? Number(id) : null;
-    return { view, mmsi, follow: mmsi != null && queryParam(s, 'segui') === '1' };
+    const link = { view, mmsi, follow: mmsi != null && queryParam(s, 'segui') === '1' };
+    // lotto C (media-3, punto 73): tipi e movimento del filtro, solo se validi (link di prima: lo stesso oggetto)
+    const types = linkTypes(queryParam(s, 'tipi')), mv = queryParam(s, 'moto');
+    if (types) link.types = types;
+    if (mv === '0' || mv === '1') link.moving = mv === '1';
+    return link;
   }
   // '#lat,lon,zoom' con le cifre che servono allo zoom (2 fino a 3, 3 fino a 7, 4 fino a 11, poi 5), senza zeri in coda
   // né «-0»; '' se la vista non è valida
@@ -1427,10 +1432,16 @@
     return `#${fmt(v.lat)},${fmt(v.lon)},${v.zoom}`;
   }
   const validLinkMmsi = m => Number.isInteger(m) && m > 0 && m <= 999999999;
-  // Link della pagina: base (percorso o indirizzo intero) + ?mmsi=…[&segui=1] + #vista, solo le parti valide
-  function linkUrl(base, { view = null, mmsi = null, follow = false } = {}) {
-    const ok = validLinkMmsi(mmsi);
-    return (typeof base === 'string' ? base : '') + (ok ? `?mmsi=${mmsi}${follow ? '&segui=1' : ''}` : '') + viewHash(view);
+  // Link della pagina: base (percorso o indirizzo intero) + ?mmsi=…[&segui=1][&tipi=…][&moto=0|1] + #vista, solo le parti
+  // valide, in quest'ordine; '?' solo con almeno un parametro. types: chiavi di TYPES (alias accettati, scritte nell'ordine
+  // di TYPES; tutte o nessuna = niente); moving: true/false (lotto C, media-3, punto 73)
+  function linkUrl(base, { view = null, mmsi = null, follow = false, types = null, moving = null } = {}) {
+    const parts = [];
+    if (validLinkMmsi(mmsi)) parts.push(`mmsi=${mmsi}`, ...(follow ? ['segui=1'] : []));
+    const t = Array.isArray(types) ? linkTypes(types.join(',')) : null;
+    if (t) parts.push('tipi=' + t.join(','));
+    if (moving === true || moving === false) parts.push('moto=' + (moving ? 1 : 0));
+    return (typeof base === 'string' ? base : '') + (parts.length ? '?' + parts.join('&') : '') + viewHash(view);
   }
 
   // Punto 24: «Segui». Spostamento { dx, dy } (px interi, per map.panBy) che riporta la nave pt al centro dell'area libera
@@ -1450,6 +1461,42 @@
     return { dx: dx || 0, dy: dy || 0 };
   }
 
+  // Lotto C (media-3, punti 73, 74): filtri rapidi. Test in test/nastro-logica.test.js, test/link-logica.test.js e
+  // test/pannello-filtri-logica.test.js; la pagina in test/pagina-nastro.test.js e test/pagina-filtri-pannello.test.js.
+  // Tipi del link (tipi=…): chiavi di TYPES come in parseFilter (alias service, sconosciute scartate); nessuna o tutte = null
+  function linkTypes(text) { return text == null ? null : keysOf(legacyTypes(text), TYPES, TYPE_ALIASES); }
+  // Filtro → parametri di parseFilter (stringhe), da modificare e rileggere (come queryOf della pagina)
+  const filterQuery = f => ({ types: f?.types?.join(',') ?? '', status: f?.status?.join(',') ?? '', minSog: f?.minSog ?? '',
+    maxSog: f?.maxSog ?? '', seen: f?.seen ?? '', moving: f?.moving == null ? '' : f.moving ? '1' : '0', hazard: f?.hazard ? '1' : '' });
+  // Punto 73: pillole del nastro nell'header. «Tutte» = tipi liberi, una pillola per tipo (chiavi di TYPES), «Ferme» =
+  // moving=0. Nomi corti per il nastro (la legenda tiene quelli lunghi di TYPES); icone solo decorative (aria-hidden).
+  const RIBBON = Object.freeze([
+    { key: 'all', label: 'Tutte', icon: '' }, { key: 'cargo', label: 'Cargo', icon: '🚢' },
+    { key: 'tanker', label: 'Cisterne', icon: '🛢️' }, { key: 'passenger', label: 'Passeggeri', icon: '⛴️' },
+    { key: 'fishing', label: 'Pesca', icon: '🎣' }, { key: 'pleasure', label: 'Diporto', icon: '⛵' },
+    { key: 'tug', label: 'Rimorchiatori', icon: '⚓' }, { key: 'highspeed', label: 'Veloci', icon: '🚤' },
+    { key: 'authority', label: 'Soccorso e autorità', icon: '🛟' }, { key: 'other', label: 'Altro', icon: '' },
+    { key: 'still', label: 'Ferme', icon: '⏸' },
+  ].map(Object.freeze));
+  // Pillole premute per il filtro f: «Tutte» senza vincolo sui tipi, la pillola del tipo se ce n'è uno solo, nessuna con
+  // più tipi o nessun tipo acceso (noTypes); «Ferme» con moving=0, insieme al tipo
+  function ribbonState(f, { noTypes = false } = {}) {
+    const out = [];
+    if (!noTypes) { if (!f?.types) out.push('all'); else if (f.types.length === 1) out.push(f.types[0]); }
+    if (f?.moving === false) out.push('still');
+    return out;
+  }
+  // Pillola key premuta → { q, none } per la pagina: setFilter(parseFilter(q), none). Un tipo: types con solo quella
+  // chiave (gli altri criteri restano); di nuovo sulla stessa o «Tutte»: tipi liberi; «Ferme»: moving=0 acceso/spento,
+  // tipi come sono. Chiave sconosciuta: filtro com'è.
+  function ribbonApply(key, f, { noTypes = false, noStatus = false } = {}) {
+    const q = filterQuery(f), none = { types: !!noTypes, status: !!noStatus };
+    if (key === 'still') q.moving = f?.moving === false ? '' : '0';
+    else if (key === 'all' || (TYPES.some(t => t.key === key) && ribbonState(f, { noTypes }).includes(key))) { q.types = ''; none.types = false; }
+    else if (TYPES.some(t => t.key === key)) { q.types = key; none.types = false; }
+    return { q, none };
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -1463,5 +1510,6 @@
     cleanText, isIMO, norm, normQuery, scoreFields, searchScore, compareSearch, insertTop, twinsText, homonymCounts, resultLine,
     noticeState, statusNote, RECENT_MAX, parseRecent, pushRecent,
     sheetStops, snapStop, listRows, panToKeepVisible,
-    parseLink, viewHash, linkUrl, followPan };
+    parseLink, viewHash, linkUrl, followPan,
+    filterQuery, RIBBON, ribbonState, ribbonApply };
 });

@@ -142,3 +142,43 @@ test('followPan: area libera troppo piccola (meno di 2 × 44 px per lato, pannel
   for (const [pt, free] of [[null, PHONE_FREE], [{ x: NaN, y: 1 }, PHONE_FREE], [{ x: 1, y: 1 }, null], [{ x: 1, y: 1 }, { left: 0, top: 0 }]])
     assert.deepEqual(AL.followPan(pt, free), { dx: 0, dy: 0 }, JSON.stringify([pt, free]));
 });
+
+// Lotto C (media-3), punto 73: il link porta anche i tipi e il movimento del filtro (?…&tipi=tanker,cargo&moto=0).
+// Solo se validi: un link senza (o con valori non validi) dà lo stesso oggetto di prima (casi qui sopra invariati).
+test('parseLink: tipi (chiavi di TYPES nell\'ordine di TYPES, alias service) e moto (0 o 1)', () => {
+  assert.deepEqual(AL.parseLink('?tipi=tanker,service', '').types, ['tanker', 'tug', 'authority']);
+  assert.deepEqual(AL.parseLink('?tipi=cargo,tanker', '').types, ['cargo', 'tanker']);
+  assert.deepEqual(AL.parseLink('?tipi=tanker%2Ccargo', '').types, ['cargo', 'tanker'], 'virgola codificata');
+  assert.equal(AL.parseLink('?moto=0', '').moving, false);
+  assert.equal(AL.parseLink('?moto=1', '').moving, true);
+  assert.deepEqual(AL.parseLink('?mmsi=5&segui=1&tipi=cargo&moto=0', '#10,10,5'),
+    { view: { lat: 10, lon: 10, zoom: 5 }, mmsi: 5, follow: true, types: ['cargo'], moving: false });
+  // tipi senza mmsi: valgono lo stesso
+  assert.deepEqual(AL.parseLink('?tipi=pleasure', ''), { ...NONE, types: ['pleasure'] });
+});
+
+test('parseLink: tipi o moto non validi → come se mancassero', () => {
+  for (const s of ['?tipi=pippo', '?tipi=', '?tipi=,', '?moto=2', '?moto=', '?moto=true', '?tipi=pippo&moto=x'])
+    assert.deepEqual(AL.parseLink(s, ''), NONE, s);
+  // tutti i tipi = nessun vincolo sui tipi
+  assert.equal(AL.parseLink('?tipi=' + AL.TYPES.map(t => t.key).join(','), '').types, undefined);
+  assert.deepEqual(AL.parseLink('?tipi=pippo,cargo', '').types, ['cargo'], 'le sconosciute si scartano');
+});
+
+test('linkUrl: tipi e moto dopo mmsi e segui, nell\'ordine fisso; andata e ritorno', () => {
+  const view = { lat: 45.4312, lon: 12.3355, zoom: 14 };
+  assert.equal(AL.linkUrl('/', { view, mmsi: 247123450, follow: true, types: ['tanker', 'cargo'], moving: false }),
+    '/?mmsi=247123450&segui=1&tipi=cargo,tanker&moto=0#45.4312,12.3355,14');
+  assert.equal(AL.linkUrl('/', { types: ['pleasure'] }), '/?tipi=pleasure', '? solo con almeno un parametro');
+  assert.equal(AL.linkUrl('/', { moving: true }), '/?moto=1');
+  assert.equal(AL.linkUrl('/', { types: [], moving: null }), '/', 'nessun tipo / nessun movimento: niente');
+  assert.equal(AL.linkUrl('/', { types: ['pippo'] }), '/', 'chiavi sconosciute: niente');
+  assert.equal(AL.linkUrl('/', { types: ['service'] }), '/?tipi=tug,authority', 'alias: chiavi nuove');
+  assert.equal(AL.linkUrl('/', { types: AL.TYPES.map(t => t.key) }), '/', 'tutti i tipi: niente');
+  assert.equal(AL.linkUrl('/', { types: 'cargo' }), '/', 'solo array');
+  for (const link of [{ view, mmsi: 1, follow: false, types: ['fishing'], moving: true },
+    { view: null, mmsi: null, follow: false, types: ['cargo', 'other'] }, { view, mmsi: null, follow: false, moving: false }]) {
+    const url = AL.linkUrl('/p', link), [path, hash = ''] = url.split('#'), search = path.slice(2);
+    assert.deepEqual(AL.parseLink(search, hash ? '#' + hash : ''), link, url);
+  }
+});

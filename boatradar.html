@@ -236,6 +236,28 @@
   #listbtn:focus-visible, #list-legend:focus-visible {
     outline:2px solid #7cc4ff; outline-offset:-2px; }
   #listbtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+  /* lotto C (media-3, punti 73, 74): nastro dei filtri rapidi nell'header, su una riga sua sotto la riga di stato (order
+     dopo #status e «Mostra tutte», che su telefono hanno 5 e 6). Scorre in orizzontale (col dito; la rotella verticale la
+     gira lo script) e non allarga l'header: contain:inline-size toglie le pillole dalla larghezza intrinseca, e il
+     margine di −8 px compensa lo spazio (gap) che la riga in più aggiungerebbe alla riga di sopra; la larghezza di
+     100 % + 8 px riporta il nastro largo quanto l'header. Premuto = pieno giallo con testo scuro e grassetto (come «Segui») */
+  header { flex-wrap:wrap; }
+  #ribbon { order:7; display:flex; gap:6px; width:calc(100% + 8px); margin-left:-8px; overflow-x:auto; contain:inline-size;
+    overscroll-behavior-x:contain; scrollbar-width:thin; padding:2px 0; }
+  #ribbon .rb { flex:none; display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:0 12px; background:#0f1720;
+    border:1px solid var(--line); border-radius:999px; color:var(--text); font:inherit; font-size:13px; white-space:nowrap; cursor:pointer; }
+  #ribbon .rb:hover { border-color:var(--accent); }
+  #ribbon .rb[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  #ribbon .rb:focus-visible { outline:2px solid #7cc4ff; outline-offset:-3px; }
+  body.vf #ribbon { display:none !important; }
+  /* computer: con flex-wrap la riga di stato lunga andrebbe a capo da sola, portando giù «Registri» e «VesselFinder»;
+     con base 0 resta sulla prima riga e prende lo spazio che c'è (la larghezza dell'header la dà il suo testo), andando a
+     capo dentro di sé come prima */
+  @media (min-width: 641px) { #status { flex:1 1 0; min-width:0; } }
+  @media (max-width: 640px) {
+    #ribbon { width:calc(100% + 6px); margin-left:-6px; }   /* gap dell'header 6 px su telefono */
+    #ribbon .rb { min-height:44px; padding:0 14px; }
+  }
   @media (max-width: 640px) {
     header { left:56px; right:8px; flex-wrap:wrap; padding:6px 8px; gap:6px; }
     header b { font-size:15px; }
@@ -265,8 +287,9 @@
        CSS di Leaflet, che può arrivare dopo questo) */
     .leaflet-container .leaflet-bottom { bottom:var(--sheet-h); }
     /* sopra il pannello e sopra l'attribuzione (due righe, come prima a 36 px dal fondo); in altezza fino a 8 px sotto
-       l'header (alto fino a ~140 px: 36 + 140 + 8 = 184) */
-    #legend { left:8px; bottom:calc(var(--sheet-h) + 36px); max-width:calc(100% - 16px); max-height:calc(100% - var(--sheet-h) - 184px);
+       l'header (lotto C, media-3: il fondo vero, --header-b, perché il nastro dei filtri lo fa crescere) */
+    #legend { left:8px; bottom:calc(var(--sheet-h) + 36px); max-width:calc(100% - 16px);
+      max-height:calc(100% - var(--sheet-h) - 36px - var(--header-b, 140px) - 8px);
       overflow:auto; padding:0 12px; }
     body.sheet-full #legend { visibility:hidden; }   /* pannello aperto: la legenda non ha spazio (si riapre da «Legenda e filtri») */
     #legend summary { min-height:44px; line-height:44px; padding:0; }   /* bersaglio da almeno 44 px */
@@ -294,6 +317,8 @@
   <span id="status"><span class="sk sk-status" aria-hidden="true"></span><span class="sr-only">Carico le navi…</span></span>
   <!-- punto 9: filtri che svuotano la mappa (« · nessuna nave con questi filtri»): un clic li toglie tutti -->
   <button type="button" id="status-reset" class="linkbtn" hidden>Mostra tutte</button>
+  <!-- lotto C (media-3, punto 73): filtri rapidi, pulsanti (aria-pressed) scritti dallo script; frecce, Home e Fine -->
+  <div id="ribbon" role="toolbar" aria-label="Filtri rapidi"></div>
   <!-- punto 71: elenco delle navi in quest'area (solo computer; su telefono il pannello in basso c'è sempre) -->
   <button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet"><span aria-hidden="true">☰</span> Elenco</button>
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
@@ -869,6 +894,7 @@ function setFilter(f, none = {}) {
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco senza le navi appena tolte (e senza la nota del totale del filtro di prima)
   syncLegendCounts();   // punto 18
+  syncRibbon(); syncUrl();   // lotto C (media-3, punto 73): pillole del nastro e indirizzo (tipi=, moto=)
   syncNotice();   // punto 75: via subito un avviso del filtro di prima («con questi filtri», «vuota»); il giro dirà il nuovo
   scheduleTick();
 }
@@ -923,6 +949,7 @@ document.addEventListener('keydown', e => {
   filter = s.filter && (noTypes || noStatus)
     ? parseFilter({ ...queryOf(s.filter), ...(noTypes && { types: '' }), ...(noStatus && { status: '' }) }) : s.filter;
   syncFilterControls();
+  if (applyLinkFilter()) syncFilterControls();   // lotto C (media-3, punto 73): tipi e movimento del link
   // dopo una ricarica con filtri del pannello (non solo i tipi della legenda) il pannello parte aperto: si vede perché
   // mancano navi
   $('filters').open = noStatus || ['status', 'minSog', 'maxSog', 'seen', 'moving', 'hazard'].some(k => filter?.[k] != null);
@@ -2440,7 +2467,8 @@ const URL_WAIT_MS = 300, URL_RETRY_MS = 1500, URL_RETRIES = 5;
 let urlTimer = null, urlFails = 0;
 function currentLink() {
   const c = map.getCenter(), open = $('panel').style.display === 'block' && selected != null;
-  return { view: { lat: c.lat, lon: c.lng, zoom: map.getZoom() }, mmsi: open ? selected : null, follow: open && follow };
+  return { view: { lat: c.lat, lon: c.lng, zoom: map.getZoom() }, mmsi: open ? selected : null, follow: open && follow,
+    types: filter?.types ?? null, moving: filter?.moving ?? null };   // lotto C (media-3, punto 73): tipi= e moto=
 }
 function writeUrl() {
   urlTimer = null;
@@ -2672,6 +2700,75 @@ window.addEventListener('offline', syncNotice);
   syncHeaderVar();
   new ResizeObserver(syncHeaderVar).observe(head);
 }
+
+// --- Filtri rapidi (lotto C, media-3, punti 73, 74) ------------------------------------------------------------------
+// Punto 73: nastro nell'header (#ribbon, role="toolbar"): «Tutte», una pillola per tipo (chiavi di TYPES, nomi corti di
+// RIBBON) e «Ferme» (moving=0). Una pillola di tipo = types con solo quella chiave (gli altri criteri restano), di nuovo
+// sulla stessa = «Tutte»; con più tipi accesi dalla legenda nessuna pillola di tipo è premuta (ribbonState/ribbonApply
+// di ais-logic.js). Scrive solo con setFilter, quindi filtro, salvataggio, legenda e indirizzo restano quelli di sempre;
+// setFilter chiama syncRibbon e syncUrl. Tabindex mobile: un solo Tab entra nel nastro, frecce sinistra/destra (con il
+// giro), Home e Fine spostano il focus, che si porta in vista senza animazione; la rotella verticale lo scorre in
+// orizzontale. Link (decisione 13): ?tipi=…&moto=0|1 sostituiscono tipi e movimento del filtro salvato all'avvio
+// (applyLinkFilter, chiamata dal blocco di avvio dei filtri: usa solo ciò che a quel punto esiste); currentLink li scrive.
+const { RIBBON, ribbonState, ribbonApply } = AisLogic;
+$('ribbon').innerHTML = RIBBON.map(r => `<button type="button" class="rb" id="rb-${r.key}" data-rb="${r.key}" aria-pressed="false" tabindex="-1">`
+  + (r.icon ? `<span aria-hidden="true">${r.icon}</span>` : '') + `${esc(r.label)}</button>`).join('');
+const ribbonKeys = RIBBON.map(r => r.key);
+let ribbonTab = 0;   // indice della pillola raggiungibile con Tab
+function setRibbonTab(i) {
+  ribbonTab = i;
+  ribbonKeys.forEach((k, j) => $('rb-' + k).setAttribute('tabindex', j === i ? '0' : '-1'));
+}
+function syncRibbon() {
+  const on = ribbonState(filter, { noTypes });
+  for (const k of ribbonKeys) if (k !== 'panel') $('rb-' + k).setAttribute('aria-pressed', String(on.includes(k)));
+  setRibbonTab(ribbonTab);
+}
+// tipi e movimento del link al posto di quelli del filtro salvato (gli altri criteri restano), salvati; false se il link
+// non li ha. Chiamata all'avvio, prima di questa sezione: niente costanti o let dichiarati qui sotto (TDZ)
+function applyLinkFilter() {
+  if (!LINK.types && LINK.moving == null) return false;
+  const q = queryOf(filter);
+  if (LINK.types) { q.types = LINK.types.join(','); noTypes = false; }
+  if (LINK.moving != null) q.moving = LINK.moving ? '1' : '0';
+  filter = parseFilter(q);
+  try {
+    const saved = activeFilterKey();
+    saved ? localStorage.setItem(FILTERS_KEY, savedFilterText(saved)) : localStorage.removeItem(FILTERS_KEY);
+  } catch { /* vale solo in memoria */ }
+  return true;
+}
+$('ribbon').addEventListener('click', e => {
+  const key = e.target?.closest?.('[data-rb]')?.dataset.rb;
+  if (!key || !ribbonKeys.includes(key)) return;
+  setRibbonTab(ribbonKeys.indexOf(key));
+  const r = ribbonApply(key, filter, { noTypes, noStatus });
+  setFilter(parseFilter(r.q), r.none);
+});
+$('ribbon').addEventListener('keydown', e => {
+  const key = e.target?.closest?.('[data-rb]')?.dataset.rb, i = ribbonKeys.indexOf(key), n = ribbonKeys.length;
+  if (i < 0) return;
+  const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+  if (to == null) return;
+  e.preventDefault();
+  setRibbonTab(to);
+  const b = $('rb-' + ribbonKeys[to]);
+  b.focus();
+  b.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+});
+// il focus arrivato con un clic o un tocco: Tab torna lì
+$('ribbon').addEventListener('focusin', e => {
+  const i = ribbonKeys.indexOf(e.target?.closest?.('[data-rb]')?.dataset.rb);
+  if (i >= 0 && i !== ribbonTab) setRibbonTab(i);
+});
+// rotella verticale (mouse senza rotella orizzontale) → scorrimento orizzontale, solo se c'è da scorrere
+$('ribbon').addEventListener('wheel', e => {
+  const el = $('ribbon');
+  if (!(Math.abs(e.deltaY) > Math.abs(e.deltaX || 0)) || !(el.scrollWidth > el.clientWidth)) return;
+  el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
+  e.preventDefault();
+}, { passive: false });
+syncRibbon();
 
 // --- Ricerca (punto 12) ---------------------------------------------------------------------------------------------
 // Ordine e punteggio come /api/search (normQuery, searchScore, compareSearch di ais-logic.js). La richiesta parte
