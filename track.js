@@ -24,19 +24,25 @@ function unpackFix(a, i) {
     sog: s === SOG_ND ? null : s / 10, cog: c === COG_ND ? null : c / 10 };
 }
 
-// Capacità del buffer di una nave (fix): cresce solo quando si riempie, così le navi ferme (un fix ogni 6 h) restano piccole
+// Capacità del buffer di una nave (fix): cresce solo quando si riempie, così le navi ferme (un fix ogni 6 h) restano piccole.
+// maxFixes (TRACK_MAX_FIXES di server.js, revisione del lotto A, 6) la ferma prima di 60: su Render 32.
 const CAPACITIES = [4, 8, 16, 32, 60];
-const SHIP_BYTES = 200;   // stima dei byte fissi per nave (oggetto, Int32Array, ArrayBuffer, voce della Map)
+const EXTRA = 2;          // slot in più per nave: report precedente e candidato all'accostata (sampleStep)
+// byte fissi per nave oltre agli slot (oggetto, Int32Array e ArrayBuffer, voce della Map): ~250 B misurati con
+// tools/carico.js (revisione del lotto A, 8: riga «dopo punti 20, 65, 45», +0,27 MB ogni 1000 navi con un buffer da 4 fix)
+const SHIP_BYTES = 250;
 
-// Scie di tutte le navi: Map mmsi → { a, cap, head, n, prev } con a = Int32Array((cap + 1) × 4): cap fix in un buffer
-// circolare (head = il più vecchio, n quanti) e, nell'ultimo slot, il report precedente (prev: c'è), che serve al
-// campionamento per l'accostata. Ordine della Map = ultimo fix conservato (delete + set a ogni fix conservato, come la LRU
-// di AIS-catcher): oltre maxSlots slot allocati (capacità + 1 per nave: il tetto conta la memoria vera, non i fix usati) o
-// maxShips navi escono intere quelle aggiornate meno di recente (evicted), in O(1). Fix più vecchi di maxAgeMs: tolti
-// scrivendo e saltati leggendo; prune(now) toglie dall'inizio della Map le navi senza fix recenti.
+// Scie di tutte le navi: Map mmsi → { a, cap, head, n, prev, cand } con a = Int32Array((cap + 2) × 4): cap fix in un buffer
+// circolare (head = il più vecchio, n quanti) e, negli ultimi due slot, il report precedente e il candidato all'accostata
+// (prev, cand: ci sono), lo stato di sampleStep. Ordine della Map = ultimo fix conservato (delete + set a ogni fix
+// conservato, come la LRU di AIS-catcher): oltre maxSlots slot allocati (capacità + 2 per nave: il tetto conta la memoria
+// vera, non i fix usati) o maxShips navi escono intere quelle aggiornate meno di recente (evicted), in O(1). Fix più vecchi
+// di maxAgeMs: tolti scrivendo e saltati leggendo; prune(now) toglie dall'inizio della Map le navi senza fix recenti.
 class TrackStore {
-  constructor({ maxSlots = 2_000_000, maxShips = 60_000, maxAgeMs = 12 * 3600e3, sampler = SAMPLER } = {}) {
-    Object.assign(this, { maxSlots, maxShips, maxAgeMs, sampler });
+  constructor({ maxSlots = 2_000_000, maxShips = 60_000, maxAgeMs = 12 * 3600e3, maxFixes = 60, sampler = SAMPLER } = {}) {
+    const caps = CAPACITIES.filter(c => c < maxFixes);
+    Object.assign(this, { maxSlots, maxShips, maxAgeMs, sampler,
+      caps: [...caps, Math.max(1, Math.min(60, Math.floor(maxFixes) || 60))] });
     this.ships = new Map();
     this.slots = 0; this.fixes = 0; this.evicted = 0;
   }
@@ -46,17 +52,19 @@ class TrackStore {
     if (!fix || ![fix.t, fix.lat, fix.lon].every(Number.isFinite)) return 0;
     let e = this.ships.get(mmsi);
     const st = e ? { kept: e.n ? unpackFix(e.a, ((e.head + e.n - 1) % e.cap) * 4) : null,
-      prev: e.prev ? unpackFix(e.a, e.cap * 4) : null } : null;
-    const { keep } = sampleStep(st, fix, this.sampler);
+      prev: e.prev ? unpackFix(e.a, e.cap * 4) : null, cand: e.cand ? unpackFix(e.a, (e.cap + 1) * 4) : null } : null;
+    const { st: next, keep } = sampleStep(st, fix, this.sampler);
     if (!e) {
       if (!keep.length) return 0;
-      e = { a: new Int32Array((CAPACITIES[0] + 1) * 4), cap: CAPACITIES[0], head: 0, n: 0, prev: false };
-      this.slots += e.cap + 1;
+      e = { a: new Int32Array((this.caps[0] + EXTRA) * 4), cap: this.caps[0], head: 0, n: 0, prev: false, cand: false };
+      this.slots += e.cap + EXTRA;
     }
-    packFix(fix, e.a, e.cap * 4);   // report precedente per il passo dopo
+    if (keep.length) for (const f of keep) this.push(e, f);
+    packFix(fix, e.a, e.cap * 4);   // stato del campionamento per il passo dopo (dopo push: il buffer può essere cresciuto)
     e.prev = true;
+    e.cand = !!next?.cand;
+    if (e.cand) packFix(next.cand, e.a, (e.cap + 1) * 4);
     if (!keep.length) return 0;
-    for (const f of keep) this.push(e, f);
     // fix più vecchi della conservazione: fuori
     const oldest = (fix.t - this.maxAgeMs);
     while (e.n && unpackFix(e.a, e.head * 4).t < oldest) { e.head = (e.head + 1) % e.cap; e.n--; this.fixes--; }
@@ -67,11 +75,10 @@ class TrackStore {
   }
   push(e, f) {
     if (e.n === e.cap) {
-      const next = CAPACITIES.find(c => c > e.cap);
+      const next = this.caps.find(c => c > e.cap);
       if (next) {
-        const a = new Int32Array((next + 1) * 4);
+        const a = new Int32Array((next + EXTRA) * 4);
         for (let k = 0; k < e.n; k++) a.set(e.a.subarray(((e.head + k) % e.cap) * 4, ((e.head + k) % e.cap) * 4 + 4), k * 4);
-        a.set(e.a.subarray(e.cap * 4, e.cap * 4 + 4), next * 4);
         this.slots += next - e.cap;
         Object.assign(e, { a, cap: next, head: 0 });
       } else { e.head = (e.head + 1) % e.cap; e.n--; this.fixes--; }   // pieno: sovrascrive il più vecchio
@@ -83,7 +90,7 @@ class TrackStore {
     const e = this.ships.get(mmsi);
     if (!e) return;
     this.ships.delete(mmsi);
-    this.slots -= e.cap + 1; this.fixes -= e.n;
+    this.slots -= e.cap + EXTRA; this.fixes -= e.n;
   }
   evict(keepMmsi) {
     while ((this.slots > this.maxSlots || this.ships.size > this.maxShips) && this.ships.size) {
@@ -93,14 +100,17 @@ class TrackStore {
       this.evicted++;
     }
   }
-  // righe [t (ms), lon, lat, sog, cog] con t > since e non più vecchie della conservazione, t crescente
+  // righe [t (ms), lon, lat (5 decimali), sog (1 decimale), cog (intero)] con null per n.d., t > since e non più vecchie
+  // della conservazione, t crescente: scritte direttamente dagli interi, senza oggetti intermedi (revisione del lotto A, 7)
   rows(mmsi, since = -Infinity, now = Date.now()) {
     const e = this.ships.get(mmsi), out = [];
     if (!e) return out;
-    const from = Math.max(Number.isFinite(since) ? since : -Infinity, now - this.maxAgeMs - 1);
+    const from = Math.max(Number.isFinite(since) ? since : -Infinity, now - this.maxAgeMs - 1), a = e.a;
     for (let k = 0; k < e.n; k++) {
-      const f = unpackFix(e.a, ((e.head + k) % e.cap) * 4);
-      if (f.t > from) out.push([f.t, f.lon, f.lat, f.sog, f.cog]);
+      const i = ((e.head + k) % e.cap) * 4, t = (a[i] + T0_SEC) * 1000;
+      if (t <= from) continue;
+      const sc = a[i + 3], s = sc & 0x7ff, c = sc >>> 11;
+      out.push([t, a[i + 2] / 1e5, a[i + 1] / 1e5, s === SOG_ND ? null : s / 10, c === COG_ND ? null : Math.round(c / 10) % 360]);
     }
     return out;
   }
@@ -108,7 +118,7 @@ class TrackStore {
   prune(now) {
     const limit = now - this.maxAgeMs;
     for (const [mmsi, e] of this.ships) {
-      if (e.n && unpackFix(e.a, ((e.head + e.n - 1) % e.cap) * 4).t >= limit) break;
+      if (e.n && (e.a[((e.head + e.n - 1) % e.cap) * 4] + T0_SEC) * 1000 >= limit) break;
       this.remove(mmsi);
     }
   }
@@ -130,4 +140,4 @@ function ghostSelect(ghosts, { box = null, limit = 1500, now = Date.now(), maxAg
   return { total: hits.length, rows: hits.length > limit ? hits.slice(0, limit) : hits };
 }
 
-module.exports = { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC, ghostSelect };
+module.exports = { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC, SHIP_BYTES, ghostSelect };

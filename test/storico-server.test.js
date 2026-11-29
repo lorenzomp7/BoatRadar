@@ -34,10 +34,11 @@ before(async () => {
   await sendAll(report(A, 44.002, 9.004, 0));
 });
 
-test('punto 20: /api/track con le righe [t, lon, lat, sog, cog], gzip, fuori dalla cache, X-Server-Time', async () => {
+test('punto 20: /api/track con le righe [t, lon, lat, sog, cog], fuori dalla cache, X-Server-Time; sotto 1 KB non compressa', async () => {
   const { res, b } = await getBody(`/api/track?mmsi=${A}`);
   assert.equal(res.status, 200);
-  assert.equal(res.headers['content-encoding'], 'gzip');
+  assert.equal(res.headers['content-encoding'], undefined, 'revisione del lotto A, 7: sotto 1 KB niente gzip');
+  assert.match(res.headers.vary, /Accept-Encoding/);
   assert.ok(Number.isFinite(Number(res.headers['x-server-time'])));
   assert.match(res.headers['access-control-expose-headers'], /X-Server-Time/);
   assert.equal(b.mmsi, A);
@@ -167,4 +168,13 @@ test('punto 45: /api/ghosts in cache per 30 s per bbox arrotondato e limit (X-Ca
   assert.equal(c.headers['content-encoding'], undefined);
   assert.deepEqual(JSON.parse(c.body.toString('utf8')).rows, []);
   assert.match(c.headers.vary, /Accept-Encoding/);
+});
+
+test('revisione del lotto A, 7: /api/track da 1 KB in su in gzip', async () => {
+  const B = 247930002;
+  // TRACK_MIN_GAP_MS=0: anche i report dello stesso secondo sono fix (40 righe, oltre 1 KB)
+  await sendAll(...Array.from({ length: 40 }, (_, i) => report(B, 45 + i * 0.001, 9 + i * 0.001, (i * 37) % 360)));
+  const res = await srv.get(`/api/track?mmsi=${B}`, GZ);
+  assert.equal(res.headers['content-encoding'], 'gzip');
+  assert.equal(JSON.parse(zlib.gunzipSync(res.body)).rows.length, 40);
 });

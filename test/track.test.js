@@ -46,7 +46,7 @@ test('punto 20: capacità che cresce 4 → 8 → 16 → 32 → 60 e buffer circo
   const st = s.stats();
   assert.equal(st.ships, 1);
   assert.equal(st.fixes, 60);
-  assert.equal(st.slots, 61, '60 fix + il report precedente');
+  assert.equal(st.slots, 62, '60 fix + il report precedente + il candidato all\'accostata');
 });
 
 test('punto 20: campionamento vero (SAMPLER): report ogni 10 s in rotta dritta → pochi fix', () => {
@@ -57,19 +57,20 @@ test('punto 20: campionamento vero (SAMPLER): report ogni 10 s in rotta dritta �
 
 test('punto 20: tetto di slot e di navi → escono le aggiornate meno di recente, evicted cresce, slots ≤ maxSlots', () => {
   const s = new TrackStore({ sampler: ALL, maxSlots: 30, maxShips: 100 });
-  for (let m = 1; m <= 10; m++) s.add(m, fixAt(m));   // 10 navi da 5 slot (4 + precedente) = 50 > 30
+  for (let m = 1; m <= 10; m++) s.add(m, fixAt(m));   // 10 navi da 6 slot (4 + precedente + candidato) = 60 > 30
   let st = s.stats();
   assert.ok(st.slots <= 30, `slots ${st.slots}`);
-  assert.equal(st.ships, 6);
-  assert.equal(st.evicted, 4);
+  assert.equal(st.ships, 5);
+  assert.equal(st.evicted, 5);
   assert.deepEqual(s.rows(1), [], 'la prima nave è uscita');
   assert.equal(s.rows(10, -Infinity, T + 20 * 60000).length, 1);
   // una nave aggiornata (fix conservato) torna in fondo: esce la successiva
   s.add(7, fixAt(20));
   for (let m = 11; m <= 12; m++) s.add(m, fixAt(m));
   assert.ok(s.rows(7, -Infinity, T + 30 * 60000).length > 0, 'la 7, aggiornata, resta');
-  assert.deepEqual(s.rows(5), []);
   assert.deepEqual(s.rows(6), []);
+  assert.deepEqual(s.rows(8), []);
+  assert.ok(s.rows(9, -Infinity, T + 30 * 60000).length > 0);
   const n = new TrackStore({ sampler: ALL, maxShips: 3 });
   for (let m = 1; m <= 5; m++) n.add(m, fixAt(m));
   st = n.stats();
@@ -118,4 +119,31 @@ test('track.js è nell\'immagine Docker, nei paths dei workflow, nel buildFilter
   assert.match(y, /- key: TRACK_MAX_SLOTS\s+value: "600000"/);
   assert.match(y, /- key: TRACK_MAX_SHIPS\s+value: "20000"/);
   assert.match(y, /- key: GHOSTS_MAX\s+value: "30000"/);
+  assert.match(y, /- key: TRACK_MAX_FIXES\s+value: "32"/);
+});
+
+test('revisione del lotto A, 6: maxFixes (TRACK_MAX_FIXES, Render 32) ferma la crescita del buffer', () => {
+  const s = new TrackStore({ sampler: ALL, maxFixes: 32 });
+  for (let i = 0; i < 40; i++) s.add(1, fixAt(i));
+  assert.equal(s.capacity(1), 32);
+  const rows = s.rows(1, -Infinity, T + 41 * 60000);
+  assert.equal(rows.length, 32);
+  assert.equal(rows[0][0], T + 8 * 60000, 'gli ultimi 32');
+  assert.equal(s.stats().slots, 34);
+  const small = new TrackStore({ sampler: ALL, maxFixes: 10 });
+  for (let i = 0; i < 12; i++) small.add(1, fixAt(i));
+  assert.equal(small.capacity(1), 10);
+});
+
+test('revisione del lotto A, 1: il candidato all\'accostata resta nel buffer fra un report e l\'altro', () => {
+  const KN = 0.514444, R = 6371008.8, DEG = Math.PI / 180, v = 10 * KN;
+  const at = (dx, dy) => ({ lat: 44 + dy / R / DEG, lon: 9 + dx / (R * Math.cos(44 * DEG)) / DEG });
+  const s = new TrackStore();
+  for (let t = 0; t <= 600; t += 2) {
+    const p = t <= 300 ? at(v * t, 0) : at(v * 300, v * (t - 300));
+    s.add(1, { t: T + t * 1000, ...p, sog: 10, cog: t <= 300 ? 90 : 0, navStat: 0 });
+  }
+  const turn = at(v * 300, 0);
+  const rows = s.rows(1, -Infinity, T + 700e3);
+  assert.ok(rows.some(r => Math.abs(r[2] - turn.lat) < 0.0005 && Math.abs(r[1] - turn.lon) < 0.001), JSON.stringify(rows));
 });

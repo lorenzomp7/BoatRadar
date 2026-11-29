@@ -98,11 +98,12 @@ Lavora su `main_claude` salvo indicazione diversa.
 - `track.js` (lotto A, media-3, punti 20, 65, 45): storico in memoria, funzioni e classi pure. `TrackStore` (scia campionata
   di ogni nave: un `Int32Array` per nave con 4 interi per fix, `packFix`/`unpackFix`: secondi da `T0_SEC` 1.700.000.000,
   lat e lon × 1e5, `sog×10 | cog×10 << 11` con 1023 e 3600 = n.d.; buffer circolare con capacità `CAPACITIES` 4 → 8 → 16 →
-  32 → 60 e il report precedente nell'ultimo slot, che serve all'accostata; `add` chiama `sampleStep` di
+  32 → 60, fermata prima da `maxFixes` (`TRACK_MAX_FIXES`, Render 32), e negli ultimi due slot il report precedente e il
+  candidato all'accostata (stato di `sampleStep`); `add` chiama `sampleStep` di
   `public/ais-logic.js`, ordine della Map = ultimo fix conservato con `delete` + `set`; oltre `maxSlots` slot *allocati* o
   `maxShips` navi escono intere le aggiornate meno di recente, `evicted`; fix più vecchi di `maxAgeMs` tolti scrivendo e
   saltati leggendo, `prune(now)` dall'inizio della Map; `rows(mmsi, since, now)` → `[t, lon, lat, sog, cog]`; `stats()` →
-  `{ ships, fixes, slots, bytes, evicted }`) e `ghostSelect` (navi sparite nel riquadro, le più recenti prima, raccolte e
+  `{ ships, fixes, slots, bytes, evicted }`, `bytes` = slot × 16 + navi × `SHIP_BYTES` 250, misurati) e `ghostSelect` (navi sparite nel riquadro, le più recenti prima, raccolte e
   ordinate: un inserimento ordinato costava 126 ms con 30.000). `server.js`: `TRACK_MAX_SLOTS` (2.000.000), `TRACK_MAX_SHIPS`
   (60.000), `TRACK_MAX_AGE_MS` (12 h), `TRACK_MIN_GAP_MS`/`TRACK_MOVING_MS` (solo test, smoke e misure; `0` = ogni report in
   moto è un fix); scia scritta a ogni posizione accettata, `prune` nella pulizia, `track` in `/api/status`. Va nella `COPY` del
@@ -408,8 +409,10 @@ Lavora su `main_claude` salvo indicazione diversa.
 - Storico (lotto A, media-3, punti 20, 65, 45; funzioni pure nella sezione «Lotto A (media-3…)» dopo `inViewBox` in
   `public/ais-logic.js`, test in `test/scia-logica.test.js`, `test/track.test.js`, `test/sparite-logica.test.js`,
   `test/storico-server.test.js`, `test/pagina-scia.test.js`, `test/pagina-sparite.test.js`). Punto 20: `SAMPLER` (regole di
-  FixSampler di AIS-catcher: primo report sempre, mai due fix a meno di 30 s; in moto il report *precedente* se dista più
-  di 50 m dalla linea ultimo conservato → attuale, cioè il punto di svolta, e l'attuale con un cambio di velocità ≥ 2 kn o
+  FixSampler di AIS-catcher: primo report sempre, mai due fix a meno di 30 s; in moto il *candidato* se dista più di 50 m
+  dalla linea ultimo conservato → attuale, cioè il punto di svolta (candidato = fra i report dopo l'ultimo conservato quello
+  più lontano da quella linea: il report precedente lo sostituisce solo se se ne scosta di più; revisione 1, con report
+  ogni 2 s il solo report precedente perdeva la svolta), e l'attuale con un cambio di velocità ≥ 2 kn o
   dopo 10 min; da ferma, `isStill`, solo con una deriva oltre `idleBand`, ormeggiata 50 m, all'ancora 200 m, altrimenti 100 m,
   o dopo 6 h), `crossTrackM`, `sampleStep` (mai eccezioni, ora non finita o all'indietro = ignorato), `mergeTrack` (t
   crescente, stesso t → la riga nuova), `speedColor`/`SPEED_COLORS` (`#6886e0` < 1 kn, `#4f9fc8` 1-5, `#3fbfa6` 5-10,
@@ -417,12 +420,13 @@ Lavora su `main_claude` salvo indicazione diversa.
   invertita) e `trailWords` («34 punti nelle ultime 9 h · 1 buco»). `/api/track?mmsi=N[&since=T&boot=B]` → `{ mmsi, boot,
   time, full, since, cols: ['t','lon','lat','sog','cog'], rows }` (t in ms, 5 decimali, sog 1 decimale, cog intero, null per
   n.d.; con `since` e il `boot` di questo avvio solo `t > since` e `full: false`; MMSI non valido → 400 `{ error }`; nave
-  senza scia → `rows: []`; gzip, fuori cache, `X-Server-Time`). Pagina: `trail` (`{ mmsi, server, boot, rows, local,
+  senza scia → `rows: []`; gzip solo da 1 KB, `minGzip` di `json()`, fuori cache, `X-Server-Time`). Pagina: `trail` (`{ mmsi, server, boot, rows, local,
   localSt, state, seq, ctl, fetchedAt, layers, head }`), `trailOpen` da `select` (una richiesta a scheda del browser
   visibile; 404 o errore = `state: 'none'`, nessun nuovo tentativo fino alla prossima scelta), `trailClear` da `deselect`,
   `drawTrail` (pane `trail` zIndex 380 sotto le navi e `L.canvas({ pane: 'trail' })` creati alla prima scia; un tratto per
   colore, opacità da 0,35 a 0,9 in 4 gradini e tratteggio; tratto finale fino alla posizione mostrata, `syncTrailHead` da
-  `draw`), `trailRound` a fine giro (navi solo del Baltico senza scia dal server: `sampleStep` sui giri, `trail.local`), riga
+  `draw`), `trailRound` a fine giro (scelta a scheda del browser nascosta: la prima richiesta quando torna visibile; navi solo del
+  Baltico senza scia dal server: `sampleStep` sui giri, `trail.local`), riga
   «Scia» in scheda (segnaposto `trail-info` di `liveParts`) e riga in legenda. Punto 65: `arrowIntervalMs` (5760 ×
   (1/5760)^(z/15) min: 4 giorni a zoom 0, ~5,4 h a zoom 5, 1 min da zoom 15), `thinTrack` (frecce diradate, direzione in 64
   passi dalla rotta o dal punto vicino), `segmentStyle` (tratteggio oltre `TRAIL_GAP_MS`, 2 h), `splitAntimeridian`
@@ -444,10 +448,13 @@ Lavora su `main_claude` salvo indicazione diversa.
   `syncGhosts` da `moveend` e dalla fine di `loadLocations` (solo a scheda visibile e da `GHOST_ZOOM` 7; richiesta con
   `boxParam(lastAsked)` solo quando cambia, cambia il server o ogni 5 min), `drawGhosts` (`L.layerGroup` di `L.circleMarker`
   raggio 3, opacità 0,4, senza bordo, pane `ghosts` zIndex 350 sotto scia e navi; esclusi gli MMSI vivi e i tipi spenti; la
-  selezionata con l'anello giallo), `ghostLocal` (una nave che scade nella pagina diventa subito fantasma, dal ciclo di
-  rimozione di `loadLocations`), `pickGhost` da `pick` dopo le vive (`select(mmsi, { ...props, ghost: true })`), riga «Perché
+  selezionata con l'anello giallo; ricreati solo quando cambia la firma `ghost.drawnKey`, `ghost.stats.draws`),
+  `ghostLocal` (una nave che scade nella pagina diventa subito fantasma sul suo ultimo segnale `lastFix`, dal ciclo di
+  rimozione di `loadLocations`), `ghostAlive` (una nave arrivata viva nel giro esce dalle sparite anche se un filtro o il
+  campione del server la tengono fuori dalla mappa), `pickGhost` da `pick` dopo le vive (`select(mmsi, { ...props, ghost: true })`), riga «Perché
   non si vede» in scheda (segnaposto `why-gone`, anche per la selezionata che scade). Le navi sparite non entrano nella ricerca
-  né nell'elenco. Misure: `tools/carico.js --scia R` e `--fantasmi` (`docs/prestazioni.md`, «Storico»); memoria e traffico in
+  né nell'elenco. Misure: `tools/carico.js --scia R` e `--fantasmi`, `tools/carico-scia.js` (server in un processo suo: RSS
+  e `/api/track`), scenario «Genova z9 fantasmi» di `tools/misura-pagina.sh` (`MISURA_SOLO_FANTASMI=1`) (`docs/prestazioni.md`, «Storico»); memoria e traffico in
   `deploy/README.md`, «Storico: memoria e traffico». Smoke: `trail_check` e la sezione «storico» di `tools/smoke-browser.sh`
   con `tools/smoke-server.js --storico` (nave SPARITA, 247000999).
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili

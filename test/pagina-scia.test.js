@@ -44,7 +44,7 @@ test('scia: select → una sola /api/track, giri dopo nessuna; tratti nel pane t
   const colors = ls.map(l => l.options.color);
   assert.ok(colors.includes('#6886e0') && colors.includes('#3fbfa6') && colors.includes('#7fd77a'), colors.join());
   // sfumatura: il tratto più vecchio meno opaco del più recente
-  const head = page.get('trail.head'), body = ls.filter(l => !l.options.arrow && l !== head);
+  const head = page.get('trail.head'), body = ls.filter(l => !l.options.fill && l !== head);
   assert.ok(body[0].options.opacity < body[body.length - 1].options.opacity);
   assert.equal(body[0].options.opacity, 0.35);
   // tratto finale dall'ultimo punto alla nave
@@ -170,12 +170,12 @@ test('scia: buco di 3 h tratteggiato, 1 h 59 min no; frecce triangolari ridisegn
   await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
   page.get(`select(${SHIP})`);
   await until(() => lines(page).length > 0, 'scia');
-  const head = page.get('trail.head'), ls = lines(page).filter(l => !l.options.arrow && l !== head);
+  const head = page.get('trail.head'), ls = lines(page).filter(l => !l.options.fill && l !== head);
   const dashed = ls.filter(l => l.options.dashArray === '6 6');
   assert.equal(dashed.length, 1, 'un tratto tratteggiato');
   assert.equal(JSON.stringify(dashed[0].latlngs), JSON.stringify([[44.1, 11.0], [44.1, 11.02]]), 'il buco di 3 h (meno un minuto)');
   assert.ok(ls.some(l => !l.options.dashArray && JSON.stringify(l.latlngs).includes('[44.1,11.04]')), '1 h 29 min e 1 h 28 min: pieni');
-  const arrows = () => lines(page).filter(l => l.options.arrow);
+  const arrows = () => lines(page).filter(l => l.options.fill);
   assert.equal(arrows().length, 4, 'a zoom 15 una freccia per punto (più di un minuto fra i punti)');
   assert.equal(arrows()[0].latlngs.length, 4, 'triangolo chiuso');
   assert.equal(arrows()[0].options.fill, true);
@@ -183,4 +183,15 @@ test('scia: buco di 3 h tratteggiato, 1 h 59 min no; frecce triangolari ridisegn
   page.map.fire('zoomend');
   assert.equal(arrows().length, 1, 'a zoom 3 una sola freccia');
   assert.match(page.get(`liveParts(${SHIP})['trail-info']`), /4 punti nelle ultime 6 h · 1 buco/);
+});
+
+test('revisione 2: nave scelta a scheda del browser nascosta → la scia arriva quando la scheda torna visibile', async () => {
+  const page = startPage({ routes: routes(), manualTime: T0, raf: false });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  page.setHidden(true);
+  page.get(`select(${SHIP})`);
+  assert.equal(trackReqs(page).length, 0, 'a scheda nascosta nessuna richiesta');
+  page.setHidden(false);   // visibilitychange → un giro subito → trailRound
+  await until(() => trackReqs(page).length === 1 && page.get('trail.state') === 'done', 'scia dopo il ritorno');
+  assert.ok(lines(page).length > 0);
 });

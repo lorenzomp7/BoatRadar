@@ -327,9 +327,28 @@ viste). Righe della tabella: «prima punti 20, 65, 45», «dopo punti 20, 65, 45
 | `/api/ghosts` con 100.000 navi sparite (`--navi 100000 --fantasmi`) | senza cache porto 12,6 / 30 ms, mondo 26,9 / 46 ms; con la cache 0,52 / 2,71 e 0,45 / 1,03 ms; heap 174 MB con 100.000 navi | p95 ≤ 10 ms | regge con la cache |
 | Selezione dei fantasmi (`ghostSelect`) | inserimento ordinato nei primi 1.500 (come `insertTop`): mondo 126 / 170 ms; raccolta e ordinamento: 8 / 19 ms | — | scelto l'ordinamento: la Map è in ordine di scadenza e quasi ogni fantasma andava in testa |
 
+Revisione del lotto A (dopo il rebase su 5876aa8). Il campionamento tiene due slot in più per nave (report precedente e
+candidato all'accostata, che prima con report fitti si perdeva), `TRACK_MAX_FIXES` (Render 32), `/api/track` senza gzip
+sotto 1 KB e righe scritte direttamente dagli interi. Misura con `node tools/carico-scia.js` (server.js in un processo
+suo, il generatore e le richieste in questo; 30.000 navi, 61 giri, 300 richieste `/api/track` su navi a caso con
+`Accept-Encoding: gzip`):
+
+| Misura | Valore | Soglia | Esito |
+|---|---|---|---|
+| RSS di `server.js`, scia piena (1.860.000 slot, `track.bytes` 37,3 MB) | 128,6 MB dopo la prima ricezione → 341,6 MB dopo i giri | ≤ 300 MB | con il campionamento normale (`--normale`, 180.000 slot) lo stesso traffico a raffica porta a 305,4 MB: la scia piena costa 36 MB (1,2 MB ogni 1000 navi, ≤ 1,5); il resto è il carico di 1,8 M messaggi in 30 s |
+| `/api/track`, scia piena (60 righe, 473 byte gzip) | 0,82 ms mediana, 2,01 ms p95 (dopo 3 s di pausa 0,82 / 1,99) | p95 ≤ 2 ms | al limite (prima 0,93 / 3,33 con il generatore nello stesso processo) |
+| `/api/track`, campionamento normale (1 riga, 175 byte non compressi) | 0,57 ms mediana, 1,02 ms p95 (0,47 / 0,87 dopo la pausa) | p95 ≤ 2 ms | regge |
+
+Gzip sotto 1 KB: solo per `/api/track`. Applicato a `json()` per tutte le risposte romperebbe il contratto delle altre API
+piccole (`include=` sempre in gzip, `test/api-pagina.test.js`), quindi resta un parametro di `json()` (`minGzip`).
+
 Pagina: la scia è una richiesta all'apertura della scheda e una ogni 60 s, le navi sparite solo con lo strato acceso (da
-zoom 7, a vista chiesta cambiata o ogni 5 min). Lo scenario «Genova z9 fantasmi» di `tools/misura-pagina.sh` non è stato
-aggiunto in questo lotto (resta da fare, vedi la consegna del lotto A).
+zoom 7, a vista chiesta cambiata o ogni 5 min); i pallini si ricreano solo quando cambia la loro firma (revisione 4).
+Scenario «Genova z9 fantasmi» di `tools/misura-pagina.sh` (`MISURA_SOLO_FANTASMI=1`: Rotterdam z9 di riferimento e
+Genova a zoom 9 con 1.500 navi sparite finte, richieste `/api/ghosts` bloccate; righe «revisione lotto A (media-3)» nella
+tabella «Pagina»): ridisegno dati p95 5 ms accesa e 4,9 spenta (Rotterdam z9 4,8 / 3,6), 60 fps, nessun long task; 40
+ridisegni completi del canvas dei fantasmi con 1.500 pallini: mediana 0,8 ms, p95 3,2 ms, max 5,5 ms. Soglia ≤ 8 ms:
+regge.
 
 ## Pagina
 
@@ -429,6 +448,10 @@ versioni sulla stessa macchina.
 | 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z13 | accesa | 319.5 | 58 / 58 | 60.2 | 0.1 · 1.7 · 0 | 0.4 / 0.6 / 0.7 (35) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 2.3 / 2.1 | 1.9 / 41 | 0.4 | 0.25 | 6.6 (IQR 3.7, 10 giri) |
 | 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.05 | 1.55 (IQR 1.7, 10 giri) |
 | 2026-11-29 | dopo correzioni della revisione del lotto A (f0460ce+modifiche) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.2 | 0.1 · 4.5 · 0 | 0.1 / 0.2 / 0.2 (89) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 9.4 / 7.3 | 7.5 / 5.4 | 0.2 | 0.05 | 0.9 (IQR 0.6, 10 giri) |
+| 2026-11-29 | revisione lotto A (media-3) (e10e85a+modifiche) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 60.2 | 0 · 0 · 0 | – (0) | 3.6 | 0 (max 0) · 0 (max 0), 2 risposte | 0 / 0 | 0 / 0 | 0 | 2.7 | 19.8 (IQR 14.7, 10 giri) |
+| 2026-11-29 | revisione lotto A (media-3) (e10e85a+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 839 | 60.1 | 0 · 1.1 · 0 | 4.5 / 6.2 / 6.4 (22) | 4.8 | 0 (max 0) · 0 (max 0), 3 risposte | 2.1 / 1 | 0.9 / 26.9 | 1 | 2.15 | 11.55 (IQR 5.1, 10 giri) |
+| 2026-11-29 | revisione lotto A (media-3) (e10e85a+modifiche) | Genova z9 fantasmi | spenta | 1527 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 4.9 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 2.75 | 13.6 (IQR 4.4, 10 giri) |
+| 2026-11-29 | revisione lotto A (media-3) (e10e85a+modifiche) | Genova z9 fantasmi | accesa | 1527 | 500 / 917 | 60.1 | 0.1 · 1 · 0 | 4.1 / 6.1 / 6.1 (20) | 5 | 0 (max 0) · 0 (max 0), 4 risposte | 2.4 / 1 | 0.9 / 25 | 1.2 | 2.45 | 10.15 (IQR 2.5, 10 giri) |
 <!-- nuove righe della pagina (misura alternata) sopra questa linea -->
 
 Nota (2026-11-27, dopo le correzioni della revisione): soglie rispettate con il codice corretto, senza toccare

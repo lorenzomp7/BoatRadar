@@ -71,9 +71,11 @@ const infoChanged = new Map();
 // public/ais-logic.js), al massimo TRACK_MAX_SLOTS slot da 16 byte allocati (2.000.000, 32 MB) e TRACK_MAX_SHIPS navi
 // (60.000), per TRACK_MAX_AGE_MS (12 h); oltre i tetti escono le navi aggiornate meno di recente. TRACK_MIN_GAP_MS (30 s) e
 // TRACK_MOVING_MS (10 min) cambiano il campionamento solo per test, smoke e misure (0 = ogni report in moto è un fix).
+// TRACK_MAX_FIXES (60, al massimo 60) = fix per nave: su Render 32, così 600.000 slot bastano per ~17.000 navi in moto con
+// la scia piena e l'uscita delle navi aggiornate meno di recente scatta molto meno (revisione del lotto A, 6).
 // Render Free (512 MB): tetti più bassi in render.yaml. Non va nello snapshot (punto 22): dopo un riavvio riparte vuota.
 const tracks = new TrackStore({ maxSlots: envPositive('TRACK_MAX_SLOTS', 2_000_000), maxShips: envPositive('TRACK_MAX_SHIPS', 60_000),
-  maxAgeMs: envPositive('TRACK_MAX_AGE_MS', 12 * 3600e3),
+  maxAgeMs: envPositive('TRACK_MAX_AGE_MS', 12 * 3600e3), maxFixes: Math.min(60, envPositive('TRACK_MAX_FIXES', 60)),
   sampler: { ...SAMPLER, minGapMs: envNumber('TRACK_MIN_GAP_MS', SAMPLER.minGapMs), movingMs: envNumber('TRACK_MOVING_MS', SAMPLER.movingMs) } });
 
 const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore, [alat, alon] (ancora se diversa, delta.js) }
@@ -355,11 +357,13 @@ const acceptsGzip = req => (req.headers['accept-encoding'] || '').split(',').som
 
 // gzip asincrono (revisione 7, come compress() della cache): i delta e le altre risposte fuori dalla cache non bloccano il
 // ciclo degli eventi; se la compressione non riesce, la risposta parte non compressa
-function json(req, res, body, extra = {}, code = 200) {
+// minGzip (revisione del lotto A, 7): sotto questi byte nessuna compressione. Solo /api/track lo usa (1024): applicato a
+// tutte le risposte romperebbe il contratto di include= e delle altre API piccole, sempre in gzip (test/api-pagina.test.js).
+function json(req, res, body, extra = {}, code = 200, minGzip = 0) {
   const headers = { ...apiHeaders(), ...extra };
   const data = Buffer.from(JSON.stringify(body));
   const send = (buf, more = {}) => { res.writeHead(code, { ...headers, ...more }); res.end(buf); };
-  if (!acceptsGzip(req)) return send(data);
+  if (!acceptsGzip(req) || data.length < minGzip) return send(data, minGzip ? { Vary: headers.Vary ? headers.Vary + ', Accept-Encoding' : 'Accept-Encoding' } : {});
   gzipAsync(data).then(buf => send(buf, { 'Content-Encoding': 'gzip' }), () => send(data));
 }
 
@@ -641,7 +645,8 @@ function search(text) {
 // rows } con le righe [t (ms), lon, lat (5 decimali), sog (1 decimale), cog (intero)], null per n.d.; nave senza scia = rows
 // vuote. Con since intero e boot di questo avvio solo le righe con t > since (full: false: la pagina le unisce con
 // mergeTrack), altrimenti tutte (full: true, since null). MMSI non valido (non 1-9 cifre o 0) → 400. Fuori dalla cache (una
-// nave per richiesta), gzip asincrono di json(), X-Server-Time.
+// nave per richiesta), gzip asincrono di json() solo da 1 KB (una scia di qualche riga o un aggiornamento vuoto costa
+// meno non compresso), X-Server-Time.
 const TRACK_COLS = Object.freeze(['t', 'lon', 'lat', 'sog', 'cog']);
 const r5 = x => Math.round(x * 1e5) / 1e5 + 0;
 function sendTrack(req, res, query) {
@@ -649,9 +654,8 @@ function sendTrack(req, res, query) {
   if (!/^\d{1,9}$/.test(text) || Number(text) === 0) return json(req, res, { error: 'mmsi non valido' }, timeHeaders(), 400);
   const mmsi = Number(text), now = Date.now(), sinceText = query.get('since') || '';
   const since = query.get('boot') === BOOT && /^\d{1,16}$/.test(sinceText) ? Number(sinceText) : null;
-  const rows = tracks.rows(mmsi, since ?? -Infinity, now).map(([t, lon, lat, sog, cog]) =>
-    [t, r5(lon), r5(lat), sog == null ? null : Math.round(sog * 10) / 10, cog == null ? null : Math.round(cog) % 360]);
-  return json(req, res, { mmsi, boot: BOOT, time: now, full: since == null, since, cols: TRACK_COLS, rows }, timeHeaders());
+  const rows = tracks.rows(mmsi, since ?? -Infinity, now);   // già arrotondate (track.js)
+  return json(req, res, { mmsi, boot: BOOT, time: now, full: since == null, since, cols: TRACK_COLS, rows }, timeHeaders(), 200, 1024);
 }
 
 // Navi sparite (punto 45): /api/ghosts?bbox=…&limit=… (limit 1-2000, default 1500; bbox arrotondato con roundBox come

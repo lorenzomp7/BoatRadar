@@ -111,3 +111,49 @@ test('sparite: nave selezionata la cui posizione scade → «Perché non si vede
   const shown = page.get(`fillLive(facts(${GONE}), liveParts(${GONE}))`);
   assert.match(shown, /<td id="why-gone">Ultima posizione nota: probabilmente AIS spento in porto o all&#39;ancora<\/td>/);
 });
+
+// --- Revisione del lotto A (3, 4, 5) ------------------------------------------------------------------------------------
+test('revisione 3: una nave sparita che torna viva ma nascosta dal filtro «Ferme» non resta fra le sparite', async () => {
+  let live = [feature(LIVE, 11.1, 44.1)];
+  const page = startPage({ routes: routes({ live: () => live }), manualTime: T0, raf: false, zoom: 9, local: { 'boatradar:fantasmi': '1' } });
+  await until(() => dots(page).length === 2, 'pallini');
+  page.get(`setFilter(parseFilter({ moving: '0' }))`);   // solo ferme: GONE in moto a 12 kn non entra in mappa
+  live = [feature(LIVE, 11.1, 44.1), feature(GONE, 11.001, 44.001, { sog: 12, timestampExternal: T0 + 500 })];
+  page.advance(1000);
+  await page.tick();
+  assert.equal(page.markers().has(GONE), false, 'nascosta dal filtro');
+  assert.equal(page.get(`ghost.rows.has(${GONE})`), false, 'tolta dalle sparite del server');
+  assert.ok(!dots(page).some(d => d.options.ghost === GONE), 'nessun pallino');
+});
+
+test('revisione 4: i pallini si ricreano solo quando cambia qualcosa (giri, moveend e scelta di una nave viva no)', async () => {
+  const page = startPage({ routes: routes(), manualTime: T0, raf: false, zoom: 9, local: { 'boatradar:fantasmi': '1' } });
+  await until(() => dots(page).length === 2, 'pallini');
+  const made = () => page.layers.filter(l => l.kind === 'circle').length, draws = () => page.get('ghost.stats.draws');
+  const n = made(), d = draws();
+  await page.tick();
+  await page.tick();
+  page.map.fire('moveend');
+  page.get(`select(${LIVE})`);
+  page.get('closePanel()');
+  assert.equal(made(), n, 'nessun circleMarker nuovo');
+  assert.equal(draws(), d);
+  page.get(`setFilter(parseFilter({ types: 'cargo' }))`);
+  await page.tick();
+  assert.equal(draws(), d + 1, 'filtro dei tipi cambiato: un ridisegno');
+  assert.equal(dots(page).length, 1);
+});
+
+test('revisione 5: il fantasma locale sta sull\'ultimo segnale, non sulla posizione stimata dall\'animatore', async () => {
+  let live = [feature(LIVE, 11.1, 44.1), feature(GONE, 11.0005, 44.0005)];
+  const page = startPage({ routes: routes({ ghosts: false, live: () => live }), manualTime: T0, raf: false, zoom: 9,
+    local: { 'boatradar:fantasmi': '1' } });
+  await until(() => page.markers().has(GONE) && /in mappa/.test(page.status()), 'primo giro');
+  page.markers().get(GONE).marker.setLatLng([44.01, 11.01]);   // come se l'animatore l'avesse portata avanti
+  live = [feature(LIVE, 11.1, 44.1, { timestampExternal: T0 + H })];
+  page.advance(H);
+  await page.tick();
+  const g = page.get(`JSON.stringify(ghost.local.get(${GONE}))`);
+  assert.equal(JSON.parse(g).lat, 44.0005);
+  assert.equal(JSON.parse(g).lon, 11.0005);
+});

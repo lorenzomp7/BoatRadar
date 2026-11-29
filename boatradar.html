@@ -1524,6 +1524,7 @@ async function loadLocations() {
   const hidden = new Set();   // marker che i filtri tolgono in questo giro (la loro posizione nuova non passa)
   for (const [mmsi, f] of merged) {
     if (ageOf(f.properties, now).gone) continue;
+    ghostAlive(mmsi);   // lotto A (punto 45): di nuovo viva, anche se un filtro la nasconde
     const [lon, lat] = f.geometry.coordinates;
     const { name, shipType, length, dim } = f.properties;
     if (name || shipType != null || length != null || dim) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
@@ -1563,7 +1564,7 @@ async function loadLocations() {
   for (const [mmsi, m] of markers) {
     if (mmsi === selected) selectedProps = m.props;   // la scheda le tiene anche se il marker sparisce
     if ((!merged.has(mmsi) && mmsi !== keep && !keepAll) || ageOf(m.props, now).gone || hidden.has(mmsi) || hiddenByFilter(mmsi, m.props, now)) {
-      if (ageOf(m.props, now).gone) ghostLocal(mmsi, m.props, m.marker.getLatLng());   // lotto A (punto 45): subito fantasma
+      if (ageOf(m.props, now).gone) ghostLocal(mmsi, m.props, lastFix(m));   // lotto A (punto 45): subito fantasma
       m.marker.remove(); markers.delete(mmsi);
     }
     else m.marker.setStyle({ ...markerStyle(m.props, mmsi === selected, now), fillColor: typeOf(meta.get(mmsi)?.shipType).color });
@@ -2642,7 +2643,7 @@ const ARROW_LEN_PX = 9, ARROW_HALF_PX = 3.5;                   // freccia: lungh
 // 'done' | 'none' (non disponibile); seq: richiesta in corso (una superata non scrive); layers: tratti disegnati
 // fetchedAt: ora (clock) dell'ultima richiesta, per l'aggiornamento
 const trail = { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', seq: 0, ctl: null,
-  timer: null, fetchedAt: -Infinity, layers: [], head: null, pane: null, renderer: null };
+  fetchedAt: -Infinity, layers: [], head: null, pane: null, renderer: null };
 const CAN_TRAIL = typeof L.polyline === 'function' && typeof map.createPane === 'function';
 const trailPoints = () => mergeTrack(trail.rows, trail.local);
 function trailRendererOf() {
@@ -2663,10 +2664,9 @@ function trailRemoveLayers() {
 function trailClear() {
   trail.seq++;
   trail.ctl?.abort?.();
-  clearTimeout(trail.timer);
   trailRemoveLayers();
-  if (ghost.layer) drawGhosts();   // punto 45: via l'anello giallo di una nave sparita deselezionata
-  Object.assign(trail, { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', ctl: null, timer: null,
+  if (ghost.layer) drawGhosts();   // punto 45: via l'anello giallo di una nave sparita deselezionata (solo se c'era)
+  Object.assign(trail, { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', ctl: null,
     fetchedAt: -Infinity });
 }
 // righe valide del server (t e coordinate finite), t crescente senza doppioni
@@ -2743,7 +2743,7 @@ function drawTrail() {
     const tri = [ll(ARROW_LEN_PX / 2, 0), ll(-ARROW_LEN_PX / 2, ARROW_HALF_PX), ll(-ARROW_LEN_PX / 2, -ARROW_HALF_PX), ll(ARROW_LEN_PX / 2, 0)];
     const color = speedColor(pts[a.i][3]);
     trail.layers.push(L.polyline(tri, { ...base, weight: 1, color: '#0b1118', opacity: 0.9, fill: true, fillColor: color,
-      fillOpacity: 0.9, arrow: true }).addTo(map));
+      fillOpacity: 0.9 }).addTo(map));
   }
   const last = pts[pts.length - 1], m = markers.get(trail.mmsi), shown = m?.shown;
   trail.head = L.polyline([[last[2], last[1]], shown ? [shown.lat, shown.lon] : [last[2], last[1]]], { ...base, weight: 2,
@@ -2761,6 +2761,8 @@ function syncTrailHead(pos) {
 function trailRound() {
   if (selected == null || trail.mmsi !== selected || $('panel').style.display !== 'block') return;
   if (!document.hidden && trail.state === 'done' && !trail.ctl && clock.now() - trail.fetchedAt >= TRACK_REFRESH_MS) trailFetch();
+  // revisione del lotto A, 2: nave scelta a scheda del browser nascosta (link aperto in background): la prima richiesta ora
+  if (!document.hidden && trail.state === 'idle' && !trail.ctl) trailFetch();
   const m = markers.get(selected), p = m?.props;
   if (m && p?.source === 'digitraffic' && trail.state !== 'loading' && !trail.rows.length) {
     const f = lastFix(m), out = sampleStep(trail.localSt, { t: f.ts, lat: f.lat, lon: f.lon, sog: f.sog, cog: f.cog, navStat: f.navStat });
@@ -2790,15 +2792,25 @@ const GHOST_MAX_AGE_MS = 48 * 3600e3, GHOST_LOCAL_MAX = 2000;
 // che ha risposto 404; shown: pallini disegnati (per pickGhost)
 const ghost = { on: (() => { try { return localStorage.getItem(GHOSTS_KEY) === '1'; } catch { return false; } })(),
   rows: new Map(), local: new Map(), key: null, server: null, fetchedAt: -Infinity, unavailable: null, busy: false, seq: 0,
+  version: 0, drawnKey: '', stats: { draws: 0 },
   layer: null, renderer: null, shown: [] };
 const CAN_GHOSTS = typeof L.circleMarker === 'function' && typeof L.layerGroup === 'function' && typeof map.createPane === 'function';
 const ghostsWanted = () => ghost.on && CAN_GHOSTS && !document.hidden && map.getZoom() >= GHOST_ZOOM && !noTypes;
 function ghostNote(text) { $('ghosts-note').textContent = text; $('ghosts-note').hidden = !text; }
-function ghostLocal(mmsi, props, ll) {
-  if (!ll || !Number.isFinite(ll.lat) || !Number.isFinite(ll.lng)) return;
+// fix: l'ultimo segnale ricevuto (lastFix del marker, non la posizione stimata dall'animatore: revisione del lotto A, 5)
+function ghostLocal(mmsi, props, fix) {
+  if (!fix || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lon)) return;
   ghost.local.delete(mmsi);
-  ghost.local.set(mmsi, { ...props, lat: ll.lat, lon: ll.lng, shipType: meta.get(mmsi)?.shipType ?? null });
+  ghost.local.set(mmsi, { ...props, lat: fix.lat, lon: fix.lon, shipType: meta.get(mmsi)?.shipType ?? null });
   if (ghost.local.size > GHOST_LOCAL_MAX) ghost.local.delete(ghost.local.keys().next().value);
+  ghost.version++;
+}
+// nave arrivata viva in un giro (revisione del lotto A, 3): non è più sparita, anche se un filtro o il campione del server
+// la tengono fuori dalla mappa (allora markers non la esclude)
+// (nessun version++: se era disegnata, l'MMSI che sparisce dall'elenco cambia già la firma di drawGhosts)
+function ghostAlive(mmsi) {
+  ghost.local.delete(mmsi);
+  ghost.rows.delete(mmsi);
 }
 function fetchGhosts(server, key) {
   const seq = ++ghost.seq;
@@ -2818,6 +2830,7 @@ function fetchGhosts(server, key) {
         source: 'aisstream' });
     }
     ghost.rows = rows;
+    ghost.version++;
     drawGhosts();
   });
 }
@@ -2832,6 +2845,9 @@ function syncGhosts() {
   drawGhosts();
 }
 // pallini: server e locali (la più recente per MMSI), senza le vive, i tipi spenti e quelle di più di 48 h
+// pallini: server e locali (la più recente per MMSI), senza le vive, i tipi spenti e quelle di più di 48 h. Revisione del
+// lotto A, 4: i pallini si cancellano e ricreano solo quando cambia la firma di quelli da disegnare (MMSI, colore e
+// selezionata, con version per le posizioni nuove): a fine giro, moveend e scelta di una nave di solito non cambia niente
 function drawGhosts() {
   if (!CAN_GHOSTS) return;
   if (!ghost.layer && !ghostsWanted()) return;
@@ -2842,20 +2858,27 @@ function drawGhosts() {
     ghost.renderer = L.canvas({ pane: 'ghosts', padding: 0.5 });
     ghost.layer = L.layerGroup().addTo(map);
   }
-  ghost.layer.clearLayers();
-  ghost.shown = [];
-  if (!ghostsWanted()) return;
-  const now = clock.now(), all = new Map(ghost.rows);
-  for (const [mmsi, p] of ghost.local) if (!all.has(mmsi) || toMs(all.get(mmsi).timestampExternal) < toMs(p.timestampExternal)) all.set(mmsi, p);
-  for (const [mmsi, p] of all) {
-    if (markers.has(mmsi) || !(now - toMs(p.timestampExternal) <= GHOST_MAX_AGE_MS)) continue;
-    const type = typeOf(p.shipType ?? meta.get(mmsi)?.shipType);
-    if (filter?.types && !filter.types.includes(type.key) && mmsi !== selected) continue;
-    const sel = mmsi === selected;
-    ghost.layer.addLayer(L.circleMarker([p.lat, p.lon], { renderer: ghost.renderer, pane: 'ghosts', interactive: false, radius: sel ? 5 : 3,
-      stroke: sel, color: '#ffc83d', weight: 2, fillColor: type.color, fillOpacity: sel ? 0.6 : 0.4, ghost: mmsi }));
-    ghost.shown.push({ mmsi, p });
+  const list = [];
+  if (ghostsWanted()) {
+    const now = clock.now(), all = new Map(ghost.rows);
+    for (const [mmsi, p] of ghost.local) if (!all.has(mmsi) || toMs(all.get(mmsi).timestampExternal) < toMs(p.timestampExternal)) all.set(mmsi, p);
+    for (const [mmsi, p] of all) {
+      if (markers.has(mmsi) || !(now - toMs(p.timestampExternal) <= GHOST_MAX_AGE_MS)) continue;
+      const type = typeOf(p.shipType ?? meta.get(mmsi)?.shipType);
+      if (filter?.types && !filter.types.includes(type.key) && mmsi !== selected) continue;
+      list.push({ mmsi, p, color: type.color, sel: mmsi === selected });
+    }
   }
+  const key = ghost.version + '|' + list.map(g => g.mmsi + (g.sel ? '*' : '') + g.color).join(',');
+  if (key === ghost.drawnKey) return;
+  ghost.drawnKey = key;
+  ghost.layer.clearLayers();
+  ghost.shown = list.map(({ mmsi, p }) => ({ mmsi, p }));
+  for (const { mmsi, p, color, sel } of list) {
+    ghost.layer.addLayer(L.circleMarker([p.lat, p.lon], { renderer: ghost.renderer, pane: 'ghosts', interactive: false, radius: sel ? 5 : 3,
+      stroke: sel, color: '#ffc83d', weight: 2, fillColor: color, fillOpacity: sel ? 0.6 : 0.4, ghost: mmsi }));
+  }
+  ghost.stats.draws++;
 }
 // tocco sulla mappa senza navi vive vicine: la nave sparita più vicina entro r px
 function pickGhost(point, r) {

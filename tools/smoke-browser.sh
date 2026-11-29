@@ -1475,10 +1475,15 @@ JS
       click_at "$lx" "$ly"
       "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "storico $1: la legenda non si apre"
     fi
-    read -r gx gy gh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#ghosts)'); b.scrollIntoView({ block: 'nearest' });
-      const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
-    [ "$(js "document.elementFromPoint($gx, $gy)?.closest('label')?.contains(document.getElementById('ghosts')) === true")" = true ] \
-      || fail "storico $1: sopra la riga «Navi sparite» ($gx $gy) c'è altro"
+    # la legenda e il pannello in basso possono essere ancora in movimento (transizioni su telefono): fino a 6 letture
+    gwho=""
+    for gtry in 1 2 3 4 5 6; do
+      read -r gx gy gh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#ghosts)'); b.scrollIntoView({ block: 'nearest' });
+        const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
+      [ "$(js "document.elementFromPoint($gx, $gy)?.closest('label')?.contains(document.getElementById('ghosts')) === true")" = true ] && { gwho=ok; break; }
+      sleep 0.5
+    done
+    [ "$gwho" = ok ] || fail "storico $1: sopra la riga «Navi sparite» ($gx $gy) c'è $(js "(e => e ? e.tagName + '#' + e.id + '.' + e.className : 'niente')(document.elementFromPoint($gx, $gy))")"
     if [ "$1" = telefono ]; then [ "$gh" -ge 44 ] || fail "storico $1: la riga «Navi sparite» è alta $gh px, meno di 44"; fi
     click_at "$gx" "$gy"
     "${AB[@]}" wait --fn "ghost.on && localStorage.getItem('boatradar:fantasmi') === '1'

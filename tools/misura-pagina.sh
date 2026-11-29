@@ -29,6 +29,11 @@
 # gli scenari. Confronto fra due versioni (docs/prestazioni.md, «Punto 55»):
 #   git worktree add /tmp/prima <commit> && MISURA_DIR=/tmp/prima MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh
 #   MISURA_SOLO_RIDISEGNI=1 bash tools/misura-pagina.sh
+# Navi sparite (lotto A, media-3, punto 45): scenario «Genova z9 fantasmi» con lo strato acceso e GHOST_LIMIT (1500)
+# navi sparite finte attorno a Genova messe nella pagina (il server di prova non ne ha: nessuna nave scade), con la
+# richiesta /api/ghosts bloccata durante la misura (ghost.busy); in più MISURA_RIDISEGNI ridisegni completi del canvas
+# dei fantasmi. Soglia: «Ridisegno dati p95» ≤ 8 ms come Rotterdam z9 (docs/prestazioni.md, «Storico»).
+# MISURA_SOLO_FANTASMI=1: solo Rotterdam z9 (riferimento) e Genova z9 fantasmi, senza i ridisegni completi delle navi.
 # Variabili: MISURA_PORT (8930), MISURA_NAVI (30000), MISURA_SECONDI (10), MISURA_CPU (es. 4: CPU rallentata 4 volte
 # con Emulation.setCPUThrottlingRate via CDP; facoltativo), MISURA_RIDISEGNI (40; 0 = niente ridisegni completi),
 # MISURA_SOLO_RIDISEGNI, MISURA_DIR (.), AGENT_BROWSER_EXECUTABLE_PATH. Leaflet viene da
@@ -178,7 +183,7 @@ redraws() {   # nome, lat, lon, zoom
   node -e 'const [n, r] = process.argv.slice(1); console.log(JSON.stringify({ scenario: n, ...JSON.parse(r) }));' "$name" "$res" >> "$REDRAW_RUNS"
   echo "✓ ridisegno completo, $name: $(node -e 'const r = JSON.parse(process.argv[1]); console.log(`${r.markers} marker (${r.hulls} sagome), ${r.n} ridisegni: mediana ${r.p50} ms, p95 ${r.p95} ms, max ${r.max} ms`);' "$res")"
 }
-if [ "$REDRAWS" -gt 0 ]; then
+if [ "$REDRAWS" -gt 0 ] && [ -z "${MISURA_SOLO_FANTASMI:-}" ]; then
   redraws "mondo z3" 30 10 3
   redraws "Rotterdam z9" 51.95 4.05 9
   redraws "Rotterdam z15" 51.95 4.05 15
@@ -239,10 +244,33 @@ report_redraws() {
 }
 if [ -n "$ONLY_REDRAWS" ]; then report_redraws; exit 0; fi
 
+# Navi sparite finte attorno a Genova (lotto A, punto 45) e ridisegni completi del loro canvas
+ghosts_on() {
+  js "map.setView([44.40, 8.92], 9, { animate: false }), true" >/dev/null
+  [ "$(js "typeof ghost === 'object' && !!document.getElementById('ghosts')")" = true ] || return 1
+  # ghost.busy prima del clic e ghost.seq++ dopo: nessuna richiesta parte e una già partita non sovrascrive i pallini finti
+  js "(() => { ghost.busy = true; const g = document.getElementById('ghosts'); if (!g.checked) g.click(); ghost.seq++;
+    const now = clock.now(), rows = new Map(); let k = 0;
+    for (let i = 0; i < GHOST_LIMIT; i++) { const mmsi = 990000000 + i; if (markers.has(mmsi)) continue;
+      rows.set(mmsi, { mmsi, lat: 44.40 + Math.sin(i * 1.7) * 0.9, lon: 8.92 + Math.cos(i * 2.3) * 1.4, timestampExternal: now - (i % 48) * 3600e3,
+        sog: (i % 20), navStat: 0, shipType: [70, 80, 60, 30, 37, 52][i % 6], source: 'aisstream' }); }
+    ghost.rows = rows; ghost.version++; drawGhosts(); return true; })()" >/dev/null
+  local res
+  res=$(js "(() => { const r = ghost.renderer, t = []; for (let i = 0; i < Math.max(1, $REDRAWS); i++) { r._redrawBounds = null; const a = performance.now(); r._redraw(); t.push(performance.now() - a); }
+    t.sort((x, y) => x - y); const r2 = x => Math.round(x * 100) / 100, at = p => t[Math.min(t.length - 1, Math.floor(p * t.length))];
+    return ghost.shown.length + ' pallini, ' + t.length + ' ridisegni completi del canvas dei fantasmi: mediana ' + r2(at(0.5)) + ' ms, p95 ' + r2(at(0.95)) + ' ms, max ' + r2(t[t.length - 1]) + ' ms'; })()" | tr -d '"')
+  echo "✓ Genova z9 fantasmi: $res"
+}
+if [ -n "${MISURA_SOLO_FANTASMI:-}" ]; then
+  scenario "Rotterdam z9" 51.95 4.05 9 false
+  if ghosts_on; then scenario "Genova z9 fantasmi" 44.40 8.92 9 false; else echo "· la pagina non ha le navi sparite: scenario saltato"; fi
+else
 scenario "mondo z3" 30 10 3 false
 scenario "Rotterdam z9" 51.95 4.05 9 false
 scenario "Rotterdam z13" 51.95 4.05 13 false
 scenario "Rotterdam z15" 51.95 4.05 15 false
+if ghosts_on; then scenario "Genova z9 fantasmi" 44.40 8.92 9 false; else echo "· la pagina non ha le navi sparite: scenario saltato"; fi
+fi
 if [ "${MISURA_VETTORI:-}" = 1 ]; then
   if [ "$(js "!!document.getElementById('vectors')")" = true ]; then scenario "Rotterdam z13 vettori" 51.95 4.05 13 true
   else echo "· MISURA_VETTORI=1: la pagina non ha #vectors, scenario dei vettori saltato"; fi
@@ -319,6 +347,7 @@ node -e '
   const w3 = rows.filter(x => x.scenario === "mondo z3"), r9 = rows.filter(x => x.scenario === "Rotterdam z9");
   const why55 = [...w3.filter(r => p95(r) > 33).map(r => `mondo z3 ridisegno dati p95 ${r2(p95(r))} ms > 33`),
     ...r9.filter(r => p95(r) > 8).map(r => `Rotterdam z9 ridisegno dati p95 ${r2(p95(r))} ms > 8`),
+    ...rows.filter(x => x.scenario === "Genova z9 fantasmi" && p95(x) > 8).map(r => `Genova z9 fantasmi ridisegno dati p95 ${r2(p95(r))} ms > 8`),
     ...bad.filter(b => /animatore/.test(b))];
   if (!cpu) console.log(why55.length ? `\n· punto 55 (atlante): SERVE (${why55.join("; ")})` : "\n· punto 55 (atlante): non serve (soglie rispettate)");
   if (bad.length) { console.log("\n✗ soglie non rispettate:\n  " + bad.join("\n  ")); process.exit(1); }

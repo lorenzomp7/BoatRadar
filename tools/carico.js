@@ -246,7 +246,9 @@ async function trackTimes(port, list, n) {
     const mmsi = list[Math.floor(r() * list.length)].position.MetaData.MMSI;
     const res = await request(port, `/api/track?mmsi=${mmsi}`, true);
     times.push(res.ms); gz = res.body.length;
-    righe = JSON.parse(require('node:zlib').gunzipSync(res.body).toString('utf8')).rows.length;
+    // sotto 1 KB /api/track risponde senza gzip (revisione del lotto A, 7): gzip solo se il corpo inizia con 1f 8b
+    const raw = res.body[0] === 0x1f && res.body[1] === 0x8b ? require('node:zlib').gunzipSync(res.body) : res.body;
+    righe = JSON.parse(raw.toString('utf8')).rows.length;
   }
   return { righe, kbGzip: round(gz / 1024, 2), msMediana: round(percentile(times, 0.5), 2), msP95: round(percentile(times, 0.95), 2) };
 }
@@ -390,7 +392,7 @@ async function main(argv) {
   const sc = res.scia;
   if (sc) console.log(`Scia (${sc.giri} giri): ${sc.mbOgni1000} MB ogni 1000 navi in più (ogni 1000 navi con scia: ${sc.curva.join(', ')}) · `
     + `${sc.track.fixes} fix, ${sc.track.slots} slot, ${round(sc.track.bytes / 1048576)} MB stimati, ${sc.track.evicted} uscite · `
-    + `/api/track ${sc.api.righe} righe, ${sc.api.kbGzip} KB gzip, ${sc.api.msMediana} ms mediana, ${sc.api.msP95} ms p95`);
+    + `/api/track ${sc.api.righe} righe, ${sc.api.kbGzip} KB trasferiti (gzip solo da 1 KB), ${sc.api.msMediana} ms mediana, ${sc.api.msP95} ms p95`);
   const fa = res.fantasmi;
   if (fa) console.log(`Navi sparite: ${fa.size} (uscite ${fa.evicted}) · heap ${fa.heapMb} MB, RSS ${fa.rssMb} MB · `
     + `/api/ghosts porto ${fa.porto.righe} di ${fa.porto.totale}, ${fa.porto.kbGzip} KB gzip, ${fa.porto.msMediana} / ${fa.porto.msP95} ms · `

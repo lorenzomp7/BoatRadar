@@ -67,6 +67,7 @@ negativo) vale come il default. Lo stato della cache è in `locationsCache` di `
 | `TRACK_MAX_SLOTS` | `2000000` (32 MB; Render `600000`) | storico (lotto A, punto 20): slot da 16 byte *allocati* per le scie (capacità più il report precedente di ogni nave, non i fix usati); oltre escono intere le navi aggiornate meno di recente (`track.evicted` di `/api/status`) |
 | `TRACK_MAX_SHIPS` | `60000` (Render `20000`) | navi con una scia al massimo, stesso criterio |
 | `TRACK_MAX_AGE_MS` | `43200000` (12 h) | per quanto si tiene un fix della scia |
+| `TRACK_MAX_FIXES` | `60` (Render `32`, al massimo 60) | fix tenuti per nave (il buffer cresce 4 → 8 → 16 → 32 → 60 e si ferma qui); pieno, ogni fix nuovo sostituisce il più vecchio della stessa nave |
 | `TRACK_MIN_GAP_MS`, `TRACK_MOVING_MS` | `30000`, `600000` | campionamento della scia (mai due fix a meno di 30 s, in moto uno almeno ogni 10 min): da cambiare solo per test, smoke e misure (`0` = ogni report in moto è un fix) |
 | `GHOST_MS` | `172800000` (48 h) | punto 45: per quanto resta una nave sparita (posizione scaduta) dopo la sua ultima posizione |
 | `GHOSTS_MAX` | `100000` (circa 20 MB; Render `30000`) | navi sparite al massimo; oltre esce la scaduta per prima (`ghosts.evicted` di `/api/status`) |
@@ -129,8 +130,9 @@ memoria (non nello snapshot del punto 22: dopo un riavvio ripartono vuote). Misu
 
 | Voce | VM (container da 1 GB) | Render Free (512 MB) |
 |---|---|---|
-| Scie: tetto | 2.000.000 slot (32 MB) e 60.000 navi | 600.000 slot (circa 10 MB) e 20.000 navi |
-| Scie: memoria vera con 30.000 navi | circa 8 MB con il campionamento normale (un fix ogni 10 min in rotta dritta: buffer da 4 fix), 37 MB di RSS in più con la scia piena (60 fix per nave) | escono prima le navi aggiornate meno di recente |
+| Scie: tetto | 2.000.000 slot (32 MB), 60.000 navi, 60 fix per nave | 600.000 slot (circa 10 MB), 20.000 navi, 32 fix per nave |
+| Scie: oltre il tetto | escono intere le navi aggiornate meno di recente (`track.evicted`); con 30.000 navi a scia piena servono 1.860.000 slot, sotto il tetto | con 60 fix per nave 600.000 slot sarebbero 9.700 navi a scia piena: con ~30.000 navi in moto l'uscita LRU toglierebbe scie intere di continuo. Con 32 fix (34 slot per nave) ci stanno ~17.600 navi a scia piena; le navi oltre perdono la scia intera, partendo da quelle aggiornate meno di recente, e la scia di ogni nave copre al massimo 32 fix (in rotta dritta un fix ogni 10 min: ~5 h invece di 10) |
+| Scie: memoria vera con 30.000 navi | circa 10 MB con il campionamento normale (un fix ogni 10 min in rotta dritta: buffer da 4 fix più 2 slot per il campionamento, `track.bytes` 10,4 MB), 36 MB di RSS in più con la scia piena (60 fix per nave) | escono prima le navi aggiornate meno di recente |
 | Navi sparite: tetto | 100.000 (circa 20 MB: lo stesso oggetto della posizione, nessuna copia) | 30.000 (circa 6 MB) |
 | RSS stimato in tutto | ≤ ~265 MB con 30.000 navi (oggi ~175-200 MB) | sotto i 512 MB con i tetti di `render.yaml` |
 

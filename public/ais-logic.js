@@ -519,32 +519,38 @@
     return Math.hypot(op.x - k * ob.x, op.y - k * ob.y);
   }
   const validFix = f => !!f && typeof f === 'object' && finite(f.t) && finite(f.lat) && finite(f.lon);
-  // Un passo del campionamento. st = { kept, prev } (ultimo fix conservato e report precedente; null all'inizio), fix =
-  // { t (ms), lat, lon, sog, cog, navStat }. Restituisce il nuovo stato e i fix da conservare (0, 1 o 2, in ordine di t).
-  // Regole: primo report sempre; mai due fix a meno di minGapMs; in moto (!isStill) il report precedente se dista più di
-  // turnM dalla linea ultimo conservato → report attuale (accostata), il report attuale se la velocità cambia di almeno
-  // sogDeltaKn o dopo movingMs; da ferma solo con una deriva oltre idleBand o dopo stillMs. Report senza ora o posizione
-  // finita, o più vecchio dell'ultimo conservato: ignorato (stato invariato). Mai eccezioni.
+  // Un passo del campionamento. st = { kept, prev, cand } (ultimo fix conservato, report precedente e candidato
+  // all'accostata; null all'inizio), fix = { t (ms), lat, lon, sog, cog, navStat }. Restituisce il nuovo stato e i fix da
+  // conservare (0, 1 o 2, in ordine di t). Regole: primo report sempre; mai due fix a meno di minGapMs; in moto (!isStill)
+  // il candidato se dista più di turnM dalla linea ultimo conservato → report attuale (accostata: il fix cade sul punto di
+  // svolta), il report attuale se la velocità cambia di almeno sogDeltaKn o dopo movingMs; da ferma solo con una deriva oltre
+  // idleBand o dopo stillMs. Candidato (revisione del lotto A, 1) = fra i report dopo l'ultimo conservato quello più lontano
+  // dalla linea ultimo conservato → report attuale: a ogni passo il report precedente lo sostituisce solo se se ne scosta di
+  // più. Con il solo report precedente, a report fitti (classe A in accostata ogni 2 s) lo scostamento restava sotto turnM e
+  // la scia tagliava l'angolo. Report senza ora o posizione finita, o più vecchio dell'ultimo conservato: ignorato (stato
+  // invariato). Mai eccezioni.
   function sampleStep(st, fix, opts = SAMPLER) {
     const o = opts || SAMPLER;
     if (!validFix(fix)) return { st: st || null, keep: [] };
     const kept = st?.kept;
-    if (!validFix(kept)) return { st: { kept: fix, prev: null }, keep: [fix] };
+    if (!validFix(kept)) return { st: { kept: fix, prev: null, cand: null }, keep: [fix] };
     if (fix.t < kept.t) return { st, keep: [] };
     const keep = [];
-    let last = kept;
+    let last = kept, cand = null;
     const gap = f => f.t - last.t >= o.minGapMs;
     if (!isStill(fix)) {
-      const prev = st.prev;
-      if (validFix(prev) && prev.t > last.t && prev.t < fix.t && gap(prev)
-        && crossTrackM(last, fix, prev) > o.turnM) { keep.push(prev); last = prev; }
+      const after = f => validFix(f) && f.t > last.t && f.t < fix.t;
+      let dev = after(st.cand) ? crossTrackM(last, fix, st.cand) : -1;
+      cand = dev >= 0 ? st.cand : null;
+      if (after(st.prev)) { const d = crossTrackM(last, fix, st.prev); if (d > dev) { cand = st.prev; dev = d; } }
+      if (cand && gap(cand) && dev > o.turnM) { keep.push(cand); last = cand; cand = after(st.prev) ? st.prev : null; }
       const dSog = validSog(fix.sog) && validSog(last.sog) ? Math.abs(fix.sog - last.sog) : 0;
-      if (gap(fix) && (dSog >= o.sogDeltaKn - 1e-9 || fix.t - last.t >= o.movingMs)) { keep.push(fix); last = fix; }
+      if (gap(fix) && (dSog >= o.sogDeltaKn - 1e-9 || fix.t - last.t >= o.movingMs)) { keep.push(fix); last = fix; cand = null; }
     } else {
       const o2 = offsetM(last, fix), drift = Math.hypot(o2.x, o2.y);
       if (gap(fix) && (drift > idleBand(fix.navStat, o.idleM || SAMPLER.idleM) || fix.t - last.t >= o.stillMs)) { keep.push(fix); last = fix; }
     }
-    return { st: { kept: last, prev: fix }, keep };
+    return { st: { kept: last, prev: fix, cand }, keep };
   }
   // Unione di due elenchi di righe [t, …] (scia del server e aggiornamenti since=, o campionamento locale): t crescente,
   // stesso t → la riga di b. Righe senza t finito scartate.

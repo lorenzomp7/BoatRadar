@@ -44,14 +44,30 @@ test('punto 20: rotta dritta a 10 kn per 20 min, un report ogni 10 s → al più
   assert.equal(kept[0].t, 0, 'primo report sempre');
 });
 
-test('punto 20: accostata di 90° dopo 5 min → un fix entro 100 m dal punto di svolta', () => {
+// revisione del lotto A, 1: con report fitti (classe A in accostata ogni 2 s) lo scostamento del solo report precedente
+// resta sotto i 50 m e la svolta si perdeva; il candidato è il report più lontano dalla linea ultimo conservato → attuale
+for (const step of [10, 5, 2]) {
+  test(`punto 20: accostata di 90° dopo 5 min, report ogni ${step} s → un fix entro 100 m dal punto di svolta`, () => {
+    const v = 10 * KN, reports = [];
+    for (let s = 0; s <= 600; s += step) {
+      const p = s <= 300 ? at(v * s, 0) : at(v * 300, v * (s - 300));
+      reports.push({ t: s * 1000, ...p, sog: 10, cog: s <= 300 ? 90 : 0, navStat: 0 });
+    }
+    const turn = at(v * 300, 0), kept = run(reports);
+    assert.ok(kept.some(f => distM(f, turn) <= 100), JSON.stringify(kept.map(f => f.t)));
+    // la scia non taglia l'angolo: ogni report entro 60 m dalla spezzata dei fix conservati (più l'ultimo report)
+    const line = [...kept, reports[reports.length - 1]];
+    for (const r of reports) {
+      const d = Math.min(...line.slice(1).map((b, i) => AL.crossTrackM(line[i], b, r)));
+      assert.ok(d <= 60, `report a ${r.t / 1000} s a ${d.toFixed(0)} m dalla scia`);
+    }
+  });
+}
+
+test('punto 20: rotta dritta con report ogni 2 s e scostamenti di 20 m → nessun fix di accostata', () => {
   const v = 10 * KN, reports = [];
-  for (let s = 0; s <= 600; s += 10) {
-    const p = s <= 300 ? at(v * s, 0) : at(v * 300, v * (s - 300));
-    reports.push({ t: s * 1000, ...p, sog: 10, cog: s <= 300 ? 90 : 0, navStat: 0 });
-  }
-  const turn = at(v * 300, 0), kept = run(reports);
-  assert.ok(kept.some(f => distM(f, turn) <= 100), JSON.stringify(kept.map(f => f.t)));
+  for (let s = 0; s <= 590; s += 2) reports.push({ t: s * 1000, ...at(v * s, (s % 6 === 0 ? 20 : -20)), sog: 10, cog: 90, navStat: 0 });
+  assert.equal(run(reports).length, 1);
 });
 
 test('punto 20: all\'ancora derive fino a 190 m per 5 h → nessun fix nuovo; a 210 m uno; dopo 6 h uno', () => {
