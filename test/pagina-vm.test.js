@@ -196,7 +196,7 @@ test('pagina: include= solo con una nave selezionata e la scheda aperta; la nave
   } });
   await page.firstTickDone();
   assert.equal(page.requests.some(r => r.url.includes('include')), false, 'senza nave selezionata niente include');
-  assert.ok(page.requests.some(r => r.url === '/api/locations?bbox=10.000,43.000,12.000,45.000'), 'vista senza include');
+  assert.ok(page.requests.some(r => r.url === '/api/locations?bbox=10.000,43.000,12.000,45.000&fmt=2'), 'vista senza include');
   assert.deepEqual([...page.markers().keys()], [A]);
 
   // nave scelta dalla ricerca, lontana dalla vista: scheda aperta, include al giro dopo

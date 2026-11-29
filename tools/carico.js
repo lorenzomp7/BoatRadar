@@ -5,8 +5,10 @@
 // `node --cpu-prof` / `--heap-prof` (e flameox, che li usa) profilano proprio server.js.
 //
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
-//                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot]
+//                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2]
 //
+// --formato 2 (lotto C, punto 21) chiede le viste nel formato compatto (fmt=2) invece del GeoJSON: stesse colonne della
+// tabella, così le due righe si confrontano (soglia: mondo gzip ≤ 70 % del GeoJSON, docs/prestazioni.md).
 // --filtro aggiunge una terza misura: la vista mondo con quei parametri di filtro (punto 9), solo stampata e nel JSON
 // (la riga di --registra resta quella delle viste senza filtro). --cerca misura allo stesso modo /api/search con quel testo
 // (punto 12: punteggio di tutte le navi e ordinamento delle corrispondenze; i nomi sintetici sono «NAVE <n>»).
@@ -37,13 +39,14 @@ const WORLD_BBOX = '-180,-90,180,90';                  // vista mondo, come la p
 const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
-  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false };
+  const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
     if (k === 'snapshot') { o.snapshot = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste'].includes(k) ? Number(argv[++i]) : argv[++i];
+    o[k] = ['navi', 'richieste', 'formato'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
+  if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (!(o.navi > 0) || !(o.richieste > 0)) throw new Error('--navi e --richieste devono essere numeri positivi');
   if (o.filtro !== null && !o.filtro) throw new Error('--filtro vuole i parametri, es. --filtro "types=tanker"');
   if (o.cerca !== null && !o.cerca) throw new Error('--cerca vuole il testo da cercare, es. --cerca "NAVE 1"');
@@ -105,16 +108,18 @@ const percentile = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return 
 const round = (x, d = 1) => Math.round(x * 10 ** d) / 10 ** d;
 const mb = b => round(b / 1048576);
 
-async function view(port, bbox, n) {
-  const raw = await request(port, `/api/locations?bbox=${bbox}`, false);
+// fmt: 1 = GeoJSON, 2 = formato compatto (righe in rows)
+async function view(port, bbox, n, fmt = 1) {
+  const url = `/api/locations?bbox=${bbox}${fmt === 2 ? '&fmt=2' : ''}`;
+  const raw = await request(port, url, false);
   const fc = JSON.parse(raw.body.toString('utf8'));
   const times = [];
   let gz = 0;
   for (let i = 0; i < n; i++) {
-    const r = await request(port, `/api/locations?bbox=${bbox}`, true);
+    const r = await request(port, url, true);
     times.push(r.ms); gz = r.body.length;
   }
-  return { navi: fc.features.length, totale: fc.total, kb: round(raw.body.length / 1024), kbGzip: round(gz / 1024),
+  return { navi: (fc.rows || fc.features).length, totale: fc.total, kb: round(raw.body.length / 1024), kbGzip: round(gz / 1024),
     msMediana: round(percentile(times, 0.5)), msP95: round(percentile(times, 0.95)) };
 }
 
@@ -195,15 +200,15 @@ async function main(argv) {
   const after = process.memoryUsage();
 
   const res = {
-    data: new Date().toISOString(), node: process.version, navi: o.navi, richieste: o.richieste,
+    data: new Date().toISOString(), node: process.version, navi: o.navi, richieste: o.richieste, formato: o.formato,
     gcEsplicito: typeof global.gc === 'function',
     memoria: { heapMb: mb(after.heapUsed), rssMb: mb(after.rss),
       mbOgni1000: round((after.heapUsed - before.heapUsed) / 1048576 / o.navi * 1000, 2) },
     ricezione: { ms: ingestMs, messaggiAlSecondo: Math.round(o.navi * 2 / (ingestMs / 1000)) },
-    mondo: await view(port, WORLD_BBOX, o.richieste),
-    porto: await view(port, PORT_BBOX, o.richieste),
+    mondo: await view(port, WORLD_BBOX, o.richieste, o.formato),
+    porto: await view(port, PORT_BBOX, o.richieste, o.formato),
   };
-  if (o.filtro) res.mondoFiltrata = { filtro: o.filtro, ...await view(port, `${WORLD_BBOX}&${o.filtro}`, o.richieste) };
+  if (o.filtro) res.mondoFiltrata = { filtro: o.filtro, ...await view(port, `${WORLD_BBOX}&${o.filtro}`, o.richieste, o.formato) };
   if (o.cerca) res.ricerca = { testo: o.cerca, ...await searchTimes(port, o.cerca, o.richieste) };
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
@@ -211,7 +216,8 @@ async function main(argv) {
   console.log = log;
   const w = res.mondo, p = res.porto;
   console.log([
-    `Navi: ${res.navi} (ricevute in ${ingestMs} ms) · Node ${res.node}${res.gcEsplicito ? '' : ' · senza --expose-gc: memoria meno precisa'}`,
+    `Navi: ${res.navi} (ricevute in ${ingestMs} ms) · Node ${res.node}${res.gcEsplicito ? '' : ' · senza --expose-gc: memoria meno precisa'}`
+      + (o.formato === 2 ? ' · formato compatto (fmt=2)' : ''),
     `Memoria: heap ${res.memoria.heapMb} MB, RSS ${res.memoria.rssMb} MB, ${res.memoria.mbOgni1000} MB ogni 1000 navi`,
     `Vista mondo: ${w.navi} navi su ${w.totale}, ${w.kbGzip} KB gzip (${w.kb} KB), ${w.msMediana} ms mediana, ${w.msP95} ms p95`,
     `Vista porto: ${p.navi} navi su ${p.totale}, ${p.kbGzip} KB gzip (${p.kb} KB), ${p.msMediana} ms mediana, ${p.msP95} ms p95`,

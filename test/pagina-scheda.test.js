@@ -113,7 +113,8 @@ test('pagina: carico pericoloso in scheda (riga «Carico») e nel sottotitolo, i
 });
 
 const KEY = 'boatradar:filtri';
-const views = page => page.requests.filter(r => r.url.startsWith('/api/locations?bbox='));
+// lotto C: ogni vista finisce con &fmt=2 (test/pagina-traffico.test.js), tolto qui per confrontare i filtri
+const views = page => page.requests.filter(r => r.url.startsWith('/api/locations?bbox=')).map(r => ({ ...r, url: r.url.replace(/&fmt=2$/, '') }));
 test('pagina: casella «Solo carichi pericolosi o inquinanti» salvata, applicata in pagina e chiesta con &hazard=1', async () => {
   const page = await ready();
   page.get(`meta.set(${LIBERIA}, { name: 'MONROVIA', shipType: 71 }); meta.set(${SHIP}, { name: 'LAGUNA PRIMA', shipType: 70 })`);

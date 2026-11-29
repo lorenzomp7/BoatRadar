@@ -24,7 +24,7 @@ async function until(fn, what, ms = 5000) {
 
 // Avvia la pagina. config = proprietà di window scritte da config.js (es. { BOATRADAR_APIS: [...] }); session = contenuto
 // iniziale di sessionStorage, oppure 'throw' per un sessionStorage che lancia (Safari privato); routes(url, pageNow) →
-// { body, delay, status } | { fail: true } (rete giù) | { hang: true } (nessuna risposta) | undefined (404). delay in ms
+// { body, delay, status, headers } | { fail: true } (rete giù) | { hang: true } (nessuna risposta) | undefined (404). delay in ms
 // veri. Ogni richiesta registrata ha url, at (ora della pagina alla partenza), outcome e end (ora della pagina alla fine).
 // timeScale: quante volte l'ora e i timer della pagina corrono più veloci di quelli veri (TIME_SCALE; di più per i test
 // che devono far passare minuti, come il ritorno al server principale dopo 5 min).
@@ -54,6 +54,8 @@ async function until(fn, what, ms = 5000) {
 // scritto da replaceState in page.urls, e location lo segue; senza href la pagina non ha né location né history, come
 // in alcuni contesti di test); nav = proprietà in più di navigator (es. share e clipboard finti); trackView: setView
 // aggiorna getCenter e zoom della mappa finta (page.setCenter per cambiarli a mano).
+// Lotto C (punti 21, 66, 56): headers della risposta nelle routes (es. { 'X-Server-Time': now => now() }, letti con
+// res.headers.get); page.setBounds({w, s, e, n}) cambia l'area visibile della mappa finta (getBounds e pad()).
 function startPage({ routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
   size = { x: 1000, y: 800 }, project = ll => ({ x: 500 + (ll.lng - 11) * 1e5, y: 400 - (ll.lat - 44) * 1e5 }),
   manualTime = null, raf = manualTime != null, zoom = 6, bounds = { w: 10, s: 43, e: 12, n: 45 }, canvas = () => ({}),
@@ -130,6 +132,7 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
   const views = [];
   let zoomNow = zoom, centerNow = { lat: 44, lng: 11 };
   const box = { getEast: () => bounds.e, getWest: () => bounds.w, getSouth: () => bounds.s, getNorth: () => bounds.n };
+  const setBounds = b => { bounds = { ...b }; };
   // panBy e stop come Leaflet 1.9.4: panBy([0, 0]) manda solo moveend; stop() (setZoom → setView → panBy([0, 0])) manda
   // sempre un moveend, anche a mappa ferma (page.map.stops conta le chiamate)
   const map = { views, pans: [], stops: 0,
@@ -208,7 +211,10 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
         if (r?.fail) { req.outcome = 'rete'; return reject(new TypeError('Failed to fetch')); }
         const status = r ? r.status || 200 : 404;
         req.outcome = status;
-        resolve({ ok: status < 400, status, json: async () => (r && status < 400 ? (typeof r.body === 'function' ? r.body(pageNow) : r.body) : null) });
+        // intestazioni della risposta (lotto C: X-Server-Time), nomi senza distinzione di maiuscole; valore o funzione(pageNow)
+        const hdrs = Object.fromEntries(Object.entries(r?.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+        const headers = { get: k => { const v = hdrs[String(k).toLowerCase()]; return v == null ? null : String(typeof v === 'function' ? v(pageNow) : v); } };
+        resolve({ ok: status < 400, status, headers, json: async () => (r && status < 400 ? (typeof r.body === 'function' ? r.body(pageNow) : r.body) : null) });
       }, r?.delay || 0);
     });
   };
@@ -302,7 +308,7 @@ function startPage({ routes, config = {}, session = {}, local = {}, timeScale = 
   const cssVar = name => el('html').style[name];
   return { ctx, el, get, requests, dispatch, stop, bodyClasses, cssVar, child: childOf, frame, rafPending: () => rafQueue.size + animTimers.size, rafOnly: () => rafQueue.size,
     animTimers: () => [...animTimers.values()].map(t => t.due - pageNow()), setMedia, moves: () => moves,
-    setNow: t => { manual = t; }, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; }, setCenter: c => { centerNow = c; },
+    setNow: t => { manual = t; }, setBounds, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; }, setCenter: c => { centerNow = c; },
     urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow, status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
     map, canvasOptions, mapOptions, zoomOptions, keydown, document,
     waitStatus: (re, what = String(re), ms) => until(() => re.test(status()), `${what} (stato: «${status()}»)`, ms) };

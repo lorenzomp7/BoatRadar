@@ -255,6 +255,14 @@ gli altri servizi del workspace. La VM Oracle include invece 10 TB al mese. Per 
 il server principale e Render la riserva**: Render va usato per brevi periodi, quando la VM non
 risponde, e senza metodo di pagamento il superamento lo spegne fino al mese successivo.
 
+**Dopo il lotto C (punti 21, 66, 56; misura del 29/11/2026, `tools/carico.js --formato 2`, `docs/prestazioni.md`,
+«Aggiornamenti incrementali").** La pagina chiede la vista nel formato compatto `fmt=2`: vista mondo **136,6 KB gzip**
+invece di 254,8 (32,8 MB all'ora per scheda in primo piano), vista porto 30,6 KB invece di 57,8 (7,3 MB all'ora); lo
+stato del server arriva con la vista (niente `/api/status` dopo il primo giro), gli spostamenti dentro la vista chiesta
+non fanno richieste e **una scheda nascosta non chiede nulla a nessun server**. Con Render come unico server la quota di
+5 GB vale quindi **circa 150 ore di una scheda in primo piano sulla vista mondo** (circa 680 ore sulla vista porto); le
+pagine vecchie (GeoJSON) restano a circa 90 ore.
+
 ### Creare il servizio su Render (una volta sola)
 
 1. Crea una **seconda chiave** su <https://aisstream.io>, diversa da quella della VM. aisstream accetta

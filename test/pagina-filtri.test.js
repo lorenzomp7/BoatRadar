@@ -39,7 +39,8 @@ const routes = (url, now) => {
   if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 3, features: world(now) }) };
 };
 
-const views = page => page.requests.filter(r => r.url.startsWith('/api/locations?bbox='));
+// lotto C: ogni vista finisce con &fmt=2 (test/pagina-traffico.test.js), tolto qui per confrontare i filtri
+const views = page => page.requests.filter(r => r.url.startsWith('/api/locations?bbox=')).map(r => ({ ...r, url: r.url.replace(/&fmt=2$/, '') }));
 const balticReqs = page => page.requests.filter(r => r.url.includes('digitraffic') && r.url.includes('/locations'));
 const has = (page, mmsi) => page.markers().has(mmsi);
 // clic su un pulsante della legenda (delegato su #legend) e cambio di un controllo del pannello
@@ -211,7 +212,7 @@ test('pagina: prova della VM da un server di riserva con la stessa vista filtrat
     } });
   await until(() => page.requests.some(r => r.url.startsWith(VM.url + '/locations?bbox=')), 'prova della VM');
   const probe = page.requests.find(r => r.url.startsWith(VM.url + '/locations?bbox='));
-  assert.match(probe.url, /&types=tanker$/, 'la prova chiede la vista con il filtro');
+  assert.match(probe.url, /&types=tanker&fmt=2$/, 'la prova chiede la vista con il filtro (lotto C: e fmt=2)');
 });
 
 test('pagina: nessun tipo acceso su un server di riserva → la prova della VM chiede solo /status, nessuna vista', async () => {
@@ -330,7 +331,10 @@ test('pagina: giri sovrapposti → un giro più vecchio dell\'ultimo avviato non
     return routes(url, now);
   } });
   await until(() => page.markers().size === 5, 'cinque navi');
-  const older = page.tick(), newer = page.tick();
+  // lotto C: il giro nuovo annulla la vista di quello vecchio (già partita: 5 ms dopo); senza l'attesa non partirebbe nemmeno
+  const older = page.tick();
+  await sleep(5);
+  const newer = page.tick();
   await newer;
   assert.equal(page.markers().size, 5);
   await older;

@@ -25,7 +25,8 @@ cartella temporanea e, dopo le viste, misura un salvataggio dei dati statici e i
 all'avvio (`restoreBuffer` e `mergeBatched` di `snapshot.js`): ms, blocco massimo del ciclo degli eventi
 (`monitorEventLoopDelay`, risoluzione 10 ms) e KB gzip; solo stampato e nel JSON (`snapshot`). Client e server
 condividono lo stesso processo: i tempi servono per confrontare due versioni sulla stessa macchina,
-non come tempi assoluti visti dal browser.
+non come tempi assoluti visti dal browser. `--formato 2` (lotto C, punto 21) chiede le viste nel formato compatto
+(`fmt=2`) invece del GeoJSON: stesse colonne della tabella, «KB gzip (raw)» sul corpo compatto.
 
 ## Profili con flameox
 
@@ -225,7 +226,22 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-27 | dopo correzioni revisione punto 22 (tetti del ripristino, fsync) | 30000 | 0.55 | 173.8 | 6000 | 254.6 (1550.5) | 0.8 / 1.2 | 1427 | 57.8 (366) | 0.5 / 0.9 | v22.23.5 |
 | 2026-11-27 | prima punto 46 (carico.js con tipi 71 e 84) | 30000 | 0.55 | 172.7 | 6000 | 255.1 (1550.5) | 1 / 1.6 | 1427 | 57.9 (366) | 0.7 / 0.9 | v22.23.5 |
 | 2026-11-27 | dopo punto 46 | 30000 | 0.55 | 172.9 | 6000 | 255.8 (1550.5) | 1.3 / 1.8 | 1427 | 58.1 (366) | 0.8 / 1 | v22.23.5 |
+| 2026-11-29 | prima punti 21, 66, 56 | 30000 | 0.55 | 173.1 | 6000 | 254.8 (1550.5) | 0.9 / 2.2 | 1427 | 57.8 (366) | 0.5 / 0.8 | v22.23.5 |
+| 2026-11-29 | dopo punti 21, 66, 56 (GeoJSON, fase C1) | 30000 | 0.55 | 173.8 | 6000 | 255.2 (1550.5) | 0.9 / 1.3 | 1427 | 57.9 (366) | 0.5 / 0.6 | v22.23.5 |
+| 2026-11-29 | dopo punti 21, 66 (fmt=2, fase C1) | 30000 | 0.55 | 174.2 | 6000 | 136.6 (415.4) | 1 / 1.9 | 1427 | 30.6 (95) | 0.6 / 0.9 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
+
+## Aggiornamenti incrementali
+
+Lotto C (punti 21, 66, 56). Soglie del piano, misurate con `tools/carico.js` (30000 navi, stessi dati della tabella sopra):
+
+- `fmt=2`: vista mondo gzip ≤ 70 % del GeoJSON;
+- delta (fase C2) della vista porto ≤ 15 % della risposta completa; delta p95 ≤ 10 ms con 30000 navi.
+
+| Data | Misura | Mondo GeoJSON → fmt=2, KB gzip | Porto GeoJSON → fmt=2, KB gzip | Esito |
+|---|---|---|---|---|
+| 2026-11-29 | fase C1, voce in cache (righe «prima punti 21, 66, 56» e «dopo … (fmt=2, fase C1)») | 254.8 → 136.6 (53,6 %) | 57.8 → 30.6 (52,9 %) | regge (≤ 70 %) |
+| 2026-11-29 | fase C1, cache spenta (`LOCATIONS_CACHE_SIZE=0`, 50 richieste): ms mediana / p95 | 51.9 / 63.9 → 35.1 / 43.3 | 13.2 / 20.4 → 7.5 / 9.7 | il formato compatto costa meno anche da calcolare (meno byte da comprimere) |
 
 ## Pagina
 

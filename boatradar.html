@@ -536,8 +536,11 @@ const syncStatusReset = () => { $('status-reset').hidden = !(filtersOn() && mark
 // true se la nave è nascosta dai filtri (mai quella selezionata); p: properties della posizione, tipo da meta
 const hiddenByFilter = (mmsi, p, now = clock.now()) => mmsi !== selected
   && (noTypes || noStatus || !passesFilter({ sog: p?.sog, navStat: p?.navStat, ts: p?.timestampExternal }, meta.get(mmsi), filter, now));
-// Parametri della vista per il server: bbox e, con un filtro attivo, la sua forma canonica (poche varianti in cache)
-const viewQuery = () => `bbox=${viewBox()}${filter ? '&' + filterKey(filter) : ''}`;
+// Parametri della vista per il server: bbox e, con un filtro attivo, la sua forma canonica (poche varianti in cache).
+// Lotto C (punti 21, 56): il riquadro è quello chiesto l'ultima volta finché serve (lastAsked, needsNewView), il filtro solo
+// se il server lo accetta (sentFilterKey), dim=1 da DIM_ZOOM (askedDim) e il formato compatto fmt=2
+const viewQuery = (a = lastAsked || askedBox()) => `bbox=${boxParam(a)}${sentFilterKey() ? '&' + sentFilterKey() : ''}`
+  + `${askedDim ? '&dim=1' : ''}&fmt=2`;
 
 const kn = n => String(n).replace('.', ',') + ' kn';
 $('legend-types').innerHTML = TYPES.map(t => `<button type="button" class="ltype" id="lt-${t.key}" data-type="${t.key}" aria-pressed="true">`
@@ -896,12 +899,13 @@ async function loadDetail(mmsi) {
   if (v) meta.set(mmsi, { ...meta.get(mmsi), ...v });
 }
 
-function viewBox() {
-  const b = map.getBounds().pad(0.2);
-  if (b.getEast() - b.getWest() >= 360) return '-180,-90,180,90';
+// bbox del server dal riquadro a = {w, s, e, n} (askedBox: vista allargata del 20 %, longitudini continue di Leaflet)
+function boxParam(a) {
+  if (a.e - a.w >= 360) return '-180,-90,180,90';
   const lon = x => ((x + 180) % 360 + 360) % 360 - 180;
-  return [lon(b.getWest()), Math.max(b.getSouth(), -90), lon(b.getEast()), Math.min(b.getNorth(), 90)].map(x => x.toFixed(3)).join(',');
+  return [lon(a.w), Math.max(a.s, -90), lon(a.e), Math.min(a.n, 90)].map(x => x.toFixed(3)).join(',');
 }
+function viewBox() { return boxParam(askedBox()); }
 
 async function loadBalticMeta() {
   const res = await fetch(`${BALTIC}/vessels`);
@@ -935,22 +939,21 @@ async function fetchFc(url, get = fetch) {
   if (!res.ok) throw Object.assign(new Error('locations ' + res.status), { status: res.status });
   return res.json();
 }
-// fc.total della vista = navi nella vista (worldTotal); key: filtro con cui è stata chiesta (activeFilterKey)
-function viewFeatures(fc, key = '') {
-  if (fc.total != null) { worldTotal = fc.total; worldShown = Array.isArray(fc.features) ? fc.features.length : 0; worldKey = key; }
-  return fc.features;
-}
-// totalKey: null per le richieste senza totale della vista, altrimenti il filtro della richiesta (viewFeatures)
-async function features(url, totalKey = null, get = fetch) {
-  const fc = await fetchFc(url, get);
-  return totalKey != null ? viewFeatures(fc, totalKey) : fc.features;
+// Navi di include= e del Baltico (la vista del server passa da fetchView e takeView, lotto C)
+async function features(url, get = fetch) {
+  return (await fetchFc(url, get)).features;
 }
 
+// Richiesta con l'ora del telefono all'inizio e all'arrivo della risposta: le uniche due letture dell'ora del telefono nella pagina,
+// per misurare lo scarto dell'orologio (punto 43) con serverTime di /api/status o X-Server-Time di /api/locations (lotto C)
+async function timedGet(get, url) {
+  const t0 = Date.now();
+  const res = await get(url);
+  return { res, t0, t1: Date.now() };
+}
 // Stato del server; misura anche lo scarto dell'orologio (inizio e fine della richiesta con l'ora del telefono)
 async function loadStatus(server) {
-  const t0 = Date.now();
-  const res = await fetchApi(`${server}/status`);
-  const t1 = Date.now();
+  const { res, t0, t1 } = await timedGet(fetchApi, `${server}/status`);
   const st = await res.json();
   clock.add(clockSample(t0, t1, st?.serverTime));
   return st;
@@ -978,7 +981,7 @@ function recheckPrimary(query, urgent, noView) {
     const url = API_LIST[0].url, viewUrl = `${url}/locations?${query}`;
     const ready = () => fetchApi(`${url}/status`).then(res => (res.ok ? res.json() : null)).then(st => !!(st?.hasKey && st?.connected));
     probeUrgent = urgent;
-    probe = (noView ? ready().then(ok => (ok ? { type: 'FeatureCollection', features: [] } : null)) : fetchFc(viewUrl, fetchApi)
+    probe = (noView ? ready().then(ok => (ok ? { type: 'FeatureCollection', features: [] } : null)) : fetchView(viewUrl, fetchApi, false)
       .then(async fc => {
         if (!Array.isArray(fc?.features)) return null;
         if (fc.features.length) return fc;
@@ -994,11 +997,11 @@ function recheckPrimary(query, urgent, noView) {
   return probe || Promise.resolve(null);
 }
 
-// Scheda di nuovo visibile su un server di riserva: subito un giro con la prova del primo (il telefono può essere stato
-// in tasca per ore mentre la VM tornava)
+// Scheda di nuovo visibile: subito un giro (lotto C: a scheda nascosta la pagina non chiede niente, decisione 10); su un
+// server di riserva con la prova del primo (il telefono può essere stato in tasca per ore mentre la VM tornava)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || backends.current() === API_LIST[0]) return;
-  visibleAgain = true;
+  if (document.hidden) return;
+  if (backends.current() !== API_LIST[0]) visibleAgain = true;
   tick();
 });
 
@@ -1009,30 +1012,98 @@ window.addEventListener('online', () => {
   tick();
 });
 
+// --- Lotto C (punti 21, 66, 56): formato compatto, stato nella risposta, richieste della vista -------------------------
+// La vista si chiede con fmt=2 (decodeLocations accetta anche il GeoJSON di un server vecchio). Lo stato del server arriva
+// con la vista (inlineStatus: /status solo al primo giro e con un server vecchio), l'orologio da X-Server-Time. Uno
+// spostamento della mappa fa un giro solo se esce dal riquadro chiesto (viewWanted, needsNewView); un giro periodico salta
+// se un altro è in corso (periodicTick); un giro nuovo annulla la vista di quello superato (abortView: non conta come
+// errore del server, punto 86). Un filtro che il server non applica (filter della risposta diverso da quello mandato, per
+// esempio chiavi nuove su un server vecchio) non si manda più a quel server (filterRejected): vale solo nella pagina.
+// Test in test/pagina-traffico.test.js.
+const { decodeLocations, needsNewView, DIM_ZOOM } = AisLogic;
+// skipped: spostamenti senza giro; busy: giri periodici saltati; aborted: viste annullate; statusSkipped: /status risparmiati
+const viewStats = { skipped: 0, busy: 0, aborted: 0, statusSkipped: 0 };
+let askedZoom = null, askedDim = false, askedSampled = false;   // zoom, dim=1 e campione della vista chiesta (lastAsked)
+const inlineStatus = new Set();   // server la cui ultima vista aveva lo stato
+let filterRejected = null;        // { server, key }: filtro che quel server non ha applicato
+let roundBusy = 0, viewCtl = null;
+function boundsNow() { const b = map.getBounds(); return { w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth() }; }
+function viewWanted() {
+  const zoom = map.getZoom();
+  return needsNewView({ asked: lastAsked, view: boundsNow(), zoom, askedZoom, sampled: askedSampled, dimWanted: zoom >= DIM_ZOOM, askedDim });
+}
+// filtro mandato al server attivo ('' senza filtro o se quel server non lo applica)
+function sentFilterKey() {
+  const key = filterKey(filter);
+  return key && !(filterRejected && filterRejected.server === api() && filterRejected.key === key) ? key : '';
+}
+function newViewCtl() {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  return { signal: ctl?.signal || null, aborted: false, abort() { this.aborted = true; ctl?.abort(); } };
+}
+function abortView() {
+  if (!viewCtl) return;
+  viewCtl.abort(); viewCtl = null; viewStats.aborted++;
+}
+// Vista di /api/locations (fmt=2 o GeoJSON) come decodeLocations; errore senza risposta: err.network (networkDown); risposta
+// non ok o non valida: err.status. sample: X-Server-Time entra nell'orologio (no per la prova di un altro server)
+async function fetchView(url, get, sample = true) {
+  const { res, t0, t1 } = await timedGet(get, url)
+    .catch(err => { throw Object.assign(err instanceof Error ? err : new Error(String(err)), { network: true }); });
+  if (!res.ok) throw Object.assign(new Error('locations ' + res.status), { status: res.status });
+  const d = decodeLocations(await res.json());
+  if (!d) throw Object.assign(new Error('locations: risposta non valida'), { status: res.status });
+  const serverTime = Number(res.headers?.get?.('X-Server-Time'));
+  if (sample && serverTime > 0) clock.add(clockSample(t0, t1, serverTime));
+  return d;
+}
+// Vista arrivata nel giro corrente: totale e campione (punto 71), stato nella risposta, filtro accettato
+function takeView(d, server, fkey, sentKey) {
+  if (!d) return [];
+  if (d.status) inlineStatus.add(server); else inlineStatus.delete(server);
+  if (sentKey && d.filter != null && d.filter !== sentKey) filterRejected = { server, key: sentKey };
+  askedSampled = d.sampled;
+  worldTotal = d.total; worldShown = d.features.length; worldKey = fkey;
+  return d.features;
+}
+
 // Richieste al server attivo di un giro: vista, include= e /status, tutte a lui. Dopo un errore, fino al tentativo
 // programmato (retryTimer), i giri chiedono solo il Baltico; così anche mentre una vista a Render in avvio aspetta
 // (wakeView). probed: risposta della prova urgente appena riuscita, usata come vista se è la stessa richiesta. Le attese
 // si contano con clock.now() (la regola di test/ais-logic.test.js vuole l'ora del telefono solo per misurare /api/status).
 // query: parametri della vista (viewQuery, con i filtri); noView: nessun tipo o nessuno stato acceso, nessuna vista.
 // wake: la vista è quella lunga a Render in avvio.
-function worldRequests(probed, query, noView, fkey = '') {
+function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   const server = api(), waking = backends.waking(), world = backends.canTry(clock.now()) && !(waking && wakeView);
   const viewUrl = `${server}/locations?${query}`;
   const skipped = () => { const p = Promise.reject(new Error('server non raggiungibile')); p.catch(() => {}); return p; };
   // vista: uguale per tutti gli utenti, servita dalla cache del server; la nave selezionata (scheda aperta) a parte con
   // include=, fuori dalla cache, così resta in mappa ed è aggiornata anche lontano dalla vista
   const ship = askSelected() && $('panel').style.display === 'block' ? includeParam([selected]) : '';
-  let view, wake = false;
-  if (noView) { worldTotal = worldShown = 0; worldKey = fkey; view = Promise.resolve([]); }
+  // vista del giro come decodeLocations (lotto C: GeoJSON o fmt=2), null senza vista per i filtri; vc: il suo annullamento
+  // da parte di un giro più nuovo (mai la vista lunga a Render in avvio)
+  let view, wake = false, vc = null;
+  if (noView) { worldTotal = worldShown = 0; worldKey = fkey; view = Promise.resolve(null); }
   else if (!world) view = skipped();
-  else if (probed?.url === viewUrl) view = Promise.resolve(probed.fc).then(fc => viewFeatures(fc, fkey));
+  else if (probed?.url === viewUrl) view = Promise.resolve(probed.fc);
   else if (waking) {   // Render in avvio: la vista ha WAKE_TIMEOUT_MS (Render la tiene finché non è pronto), una alla volta
     wakeView = wake = true;
-    view = features(viewUrl, fkey, u => fetchApi(u, WAKE_TIMEOUT_MS)).finally(() => { wakeView = false; });
-  } else view = features(viewUrl, fkey, fetchApi);
-  return { server, world, view, wake, asked: !!ship,
-    inc: !ship ? Promise.resolve([]) : world ? features(`${server}/locations?${ship}`, null, fetchApi) : skipped(),
-    status: world ? loadStatus(server) : Promise.resolve(null) };
+    view = fetchView(viewUrl, u => fetchApi(u, WAKE_TIMEOUT_MS)).finally(() => { wakeView = false; });
+  } else if (seq !== roundSeq) {   // giro già superato mentre aspettava la prova: la sua vista non parte
+    vc = { aborted: true };
+    view = Promise.reject(Object.assign(new Error('vista superata'), { name: 'AbortError' }));
+    view.catch(() => {});
+  } else {
+    abortView();
+    vc = viewCtl = newViewCtl();
+    view = fetchView(viewUrl, u => fetchApi(u, API_TIMEOUT_MS, vc.signal)).finally(() => { if (viewCtl === vc) viewCtl = null; });
+  }
+  // /status (lotto C): solo se il server non manda lo stato con la vista (server vecchio, primo giro, nessuna vista)
+  const needStatus = noView || !inlineStatus.has(server);
+  if (world && !needStatus) viewStats.statusSkipped++;
+  return { server, world, view, wake, vc, asked: !!ship,
+    inc: !ship ? Promise.resolve([]) : world ? features(`${server}/locations?${ship}`, fetchApi) : skipped(),
+    status: world && needStatus ? loadStatus(server) : Promise.resolve(null) };
 }
 
 // Numero dell'ultimo giro avviato (punto 9): i giri possono sovrapporsi (spostamento della mappa o cambio dei filtri
@@ -1042,32 +1113,41 @@ async function loadLocations() {
   const urgent = firstRound || visibleAgain;
   firstRound = visibleAgain = false;
   // filtri del giro (punto 9): la vista li porta al server; nessun tipo o nessuno stato acceso → niente vista né Baltico
-  const query = viewQuery(), fkey = activeFilterKey(), noneTypes = noTypes, noneStatus = noStatus, noView = noneTypes || noneStatus;
+  const fkey = activeFilterKey(), noneTypes = noTypes, noneStatus = noStatus, noView = noneTypes || noneStatus;
+  // punto 24: vista chiesta in questo giro (allargata come viewBox). Lotto C (punto 56): lo stesso riquadro finché la mappa
+  // ci resta dentro (needsNewView: anche i giri periodici chiedono la stessa voce della cache del server)
+  if (noView) lastAsked = null;
+  else if (viewWanted()) {
+    lastAsked = askedBox(); askedZoom = map.getZoom(); askedDim = askedZoom >= DIM_ZOOM; askedSampled = false;
+  }
+  const query = viewQuery(), sentKey = sentFilterKey();
   const probing = recheckPrimary(query, urgent, noView);
-  // scheda nascosta su un server di riserva (quota di Render): nessuna richiesta del giro, solo la prova del primo;
-  // la mappa resta com'era e alla riapertura (visibilitychange) riparte subito un giro
-  if (document.hidden && api() !== API_LIST[0].url) return;
+  // scheda nascosta (lotto C, decisione 10): nessuna richiesta del giro su nessun server, solo la prova del primo da un
+  // server di riserva (quota di Render); la mappa resta com'era e alla riapertura (visibilitychange) riparte subito un giro
+  if (document.hidden) return;
   const seq = ++roundSeq;
-  lastAsked = noView ? null : askedBox();   // punto 24: vista chiesta in questo giro (allargata come viewBox)
+  abortView();   // la vista di un giro superato non serve più (mai quella lunga a Render in avvio né la prova della VM)
   // la prova urgente si aspetta solo prima delle richieste al server (punto 86): Baltico e attesa dell'orologio partono
   // subito. Il Baltico aspetta l'orologio (al massimo CLOCK_WAIT_MS dal primo giro), perché from= va calcolato con l'ora
   // corretta (anche un tick() chiamato durante l'attesa del primo giro aspetta la stessa promessa)
-  const worldPart = (urgent || probeUrgent ? probing : Promise.resolve(null)).then(p => worldRequests(p, query, noView, fkey));
+  const worldPart = (urgent || probeUrgent ? probing : Promise.resolve(null)).then(p => worldRequests(p, query, noView, fkey, seq));
   const status = worldPart.then(w => w.status);
   status.catch(() => {});      // l'esito lo legge allSettled qui sotto
   if (!clockReady) clockReady = Promise.race([status.catch(() => {}), new Promise(r => setTimeout(r, CLOCK_WAIT_MS))]);
   const balticGet = u => fetchApi(u, BALTIC_TIMEOUT_MS);
   // con «ricevute negli ultimi» più breve della finestra il Baltico manda solo quelle (risposta più leggera)
   const balticReq = noView ? Promise.resolve([]) : clockReady.then(() => features(`${BALTIC}/locations?from=${
-    clock.now() - Math.min(WINDOW_MS, filter?.seen != null ? filter.seen * 60000 : Infinity)}`, null, balticGet));
+    clock.now() - Math.min(WINDOW_MS, filter?.seen != null ? filter.seen * 60000 : Infinity)}`, balticGet));
   balticReq.catch(() => {});   // idem; e se worldPart lancia, l'errore del Baltico non resta senza gestione
-  const { server, world, view, wake, asked, inc: incReq } = await worldPart;
+  const { server, world, view, wake, vc, asked, inc: incReq } = await worldPart;
   const [med, inc, baltic, statusResult] = await Promise.allSettled([view, incReq, balticReq, status]);
   // solo la richiesta della vista decide il passaggio a un altro server; dopo un errore un solo tentativo programmato.
   // Senza rete dalla parte dell'utente (offline, o anche il Baltico fallito con errore di rete) l'errore non conta.
-  // (senza vista per i filtri nessun esito: né riuscita né errore)
-  if (world && !noView && med.status === 'fulfilled') backends.ok(server, clock.now());
-  else if (world && !noView) {
+  // (senza vista per i filtri nessun esito: né riuscita né errore; lotto C: una vista annullata da un giro più nuovo
+  // nemmeno, il server non c'entra)
+  const counted = world && !noView && !vc?.aborted;
+  if (counted && med.status === 'fulfilled') backends.ok(server, clock.now());
+  else if (counted) {
     const down = networkDown({ onLine: navigator.onLine, viewNetwork: med.reason?.network === true,
       balticNetwork: baltic.status === 'rejected' && baltic.reason?.network === true, balticOkAt, t: clock.now() });
     backends.fail(server, clock.now(), { counts: !down });
@@ -1079,13 +1159,15 @@ async function loadLocations() {
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }
   if (med.status === 'rejected' && baltic.status === 'rejected') throw med.reason;
-  const st = statusResult.status === 'fulfilled' ? statusResult.value : null;
+  const viewList = med.status === 'fulfilled' ? takeView(med.value, server, fkey, sentKey) : undefined;
+  // stato del server: quello della vista (fmt=2) o di /status (server vecchio, primo giro)
+  const st = (med.status === 'fulfilled' && med.value?.status) || (statusResult.status === 'fulfilled' ? statusResult.value : null);
   if (st) serverLimits = normLimits(st.limits);
   // stessa nave in più fonti: tengo la posizione più recente (properties.source dice da dove viene); la nave
   // inclusa vince sulla vista (forse dalla cache) se è più recente
   const loadT0 = perfNow();
   perfMark('boatradar:load-start');
-  const merged = mergeFeatures([{ source: 'digitraffic', features: baltic.value }, { source: 'aisstream', features: med.value }, { source: 'aisstream', features: inc.value }]);
+  const merged = mergeFeatures([{ source: 'digitraffic', features: baltic.value }, { source: 'aisstream', features: viewList }, { source: 'aisstream', features: inc.value }]);
   // età con l'ora corretta (punto 8): una posizione oltre il suo limite (in moto 30 min, ferma 6 h, o i limiti del
   // server) non entra in mappa
   const now = clock.now(), T = anim.enabled ? playNow() : 0;   // ora di riproduzione una volta per giro
@@ -2248,8 +2330,15 @@ $('q').addEventListener('keydown', e => {
 $('results').addEventListener('click', e => openResult(Number(e.target.closest('[data-mmsi]')?.dataset.mmsi)));
 
 async function tick() {
+  roundBusy++;   // lotto C: giri in corso (periodicTick)
   try { await loadLocations(); }
   catch (err) { $('status').textContent = 'Errore dati AIS: ' + err.message; }
+  finally { roundBusy--; }
+}
+// Aggiornamento periodico (lotto C): saltato se un giro è ancora in corso (una richiesta della vista alla volta)
+function periodicTick() {
+  if (roundBusy) { viewStats.busy++; return; }
+  tick();
 }
 
 // Un giro poco dopo uno spostamento della mappa o un cambio dei filtri (più eventi ravvicinati = un solo giro)
@@ -2261,9 +2350,14 @@ function scheduleTick() { clearTimeout(moveTimer); moveTimer = setTimeout(tick, 
   // punto 25: la nave del link si apre prima del primo giro, che la chiede già con include= (niente giro in più di select)
   if (LINK.mmsi) { select(LINK.mmsi); clearTimeout(moveTimer); }
   await tick();   // la nave del link: linkRound alla fine di ogni giro, finché non arriva
-  setInterval(tick, REFRESH_MS);
-  // punto 24: dopo uno spostamento di «Segui» il giro solo se la mappa esce dalla vista chiesta l'ultima volta
-  map.on('moveend', () => { if (lastMoveFollow && viewCovered()) followStats.skipped++; else scheduleTick(); });
+  setInterval(periodicTick, REFRESH_MS);
+  // punto 24: dopo uno spostamento di «Segui» il giro solo se la mappa esce dalla vista chiesta l'ultima volta; lotto C
+  // (punto 56): lo stesso per ogni altro spostamento, con needsNewView (viewStats.skipped)
+  map.on('moveend', () => {
+    if (lastMoveFollow && viewCovered()) followStats.skipped++;
+    else if (lastAsked && !viewWanted()) viewStats.skipped++;
+    else scheduleTick();
+  });
   setInterval(() => loadBalticMeta().catch(() => {}), 10 * 60 * 1000);
 })();
 </script>

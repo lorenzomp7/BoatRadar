@@ -6,7 +6,8 @@ nave e li serve alla pagina. La pagina è su GitHub Pages, il server su una VM O
 Cloud Always Free con Docker e Caddy (`deploy/`, workflow in `.github/workflows/`) e, di riserva,
 su Render Free (`render.yaml`, si addormenta dopo 15 minuti senza visite). Ruoli, costi e come
 cambiare backend: `deploy/README.md`, sezione «Due backend».
-Render include solo 5 GB al mese di traffico in uscita (circa 90 ore di una scheda sulla vista mondo):
+Render include solo 5 GB al mese di traffico in uscita (circa 150 ore di una scheda in primo piano sulla vista mondo con
+`fmt=2`, 90 con il GeoJSON delle pagine vecchie; a scheda nascosta nessuna richiesta):
 la VM resta il server principale, Render solo la riserva.
 Lavora su `main_claude` salvo indicazione diversa.
 
@@ -219,6 +220,29 @@ Lavora su `main_claude` salvo indicazione diversa.
   zoom lo lascia acceso. Nel link come `segui=1`. Test in `test/link-logica.test.js` e `test/pagina-segui.test.js`
   (proiezione che segue `page.map.pans`; `stop()` e `panBy([0, 0])` della mappa finta mandano `moveend` come Leaflet).
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
+- Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
+  in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
+  `/api/locations` (`encodeLocations`: `{fmt, full, time, boot, filter, total, sampled, cols: LOC_COLS, rows, status}`, una
+  riga per nave nell'ordine di `LOC_COLS`, lon/lat a 5 decimali, `ago` = `time − timestampExternal` in ms, null finali
+  tolti; `time` = ora della voce in cache, `boot` = `BOOT` del processo, `status` = `statusBody()`: `hasKey`, `connected`,
+  `error`, `vessels`, `compression`, `limits`, mai `serverTime`); `dim=1` passa `{ dim }` a `shipFeature` (lotto A); nella
+  chiave della cache `&fmt=2` e `&dim=1` in coda solo se presenti (chiavi di prima invariate); `X-Server-Time` all'invio su
+  ogni risposta di `/api/locations` (anche `include=`), `Access-Control-Expose-Headers: X-Cache, X-Server-Time`;
+  `dataVersion++` anche agli eventi della connessione con aisstream (stato in cache al più 3 s vecchio). Il GeoJSON resta
+  il formato senza `fmt`. Pagina: la vista con `fmt=2` (`viewQuery`; `decodeLocations` accetta anche il GeoJSON di un server
+  vecchio, `fetchView`/`takeView`), orologio da `X-Server-Time` (`timedGet`, le uniche due letture di `Date.now`),
+  `/status` solo finché il server non manda lo stato con la vista (`inlineStatus`: primo giro, server vecchio, nessuna
+  vista per i filtri); `lastAsked` resta finché `needsNewView` è false (anche i giri periodici chiedono lo stesso
+  riquadro: chiave della cache stabile): uno spostamento dentro il riquadro chiesto (allargato del 20 %, anche un giro
+  prima o dopo dell'antimeridiano) non fa giri (`viewStats.skipped`), sì uscendone, avvicinandosi su una risposta con
+  campione o di due livelli, e cambiando `dim=1` (da `DIM_ZOOM` 13); «Segui» conta ancora i suoi in `followStats.skipped`
+  (`follow_requests_check` dello smoke). Una vista alla volta: `periodicTick` salta se un giro è in corso
+  (`roundBusy`, `viewStats.busy`), un giro nuovo annulla la vista di quello superato (`abortView`, `viewStats.aborted`; mai
+  la vista lunga a Render in avvio né la prova della VM; un giro superato prima di partire non la chiede) e una vista
+  annullata non entra in `backends.ok`/`fail`. Scheda nascosta: nessuna richiesta su nessun server (dopo
+  `recheckPrimary`), `visibilitychange` → un giro subito. Filtro non applicato dal server (`filter` della risposta diverso
+  da quello mandato, es. chiavi nuove su un server vecchio): `filterRejected`, a quel server non si manda più (vale solo
+  nella pagina). `tools/carico.js --formato 2`; misure e soglie in `docs/prestazioni.md`, «Aggiornamenti incrementali».
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`
   (`{url, name, sleeps}`, prima la VM poi Render) e il primo in `window.BOATRADAR_API`. Servito vuoto da

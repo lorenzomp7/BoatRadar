@@ -76,3 +76,14 @@ test('con --snapshot misura salvataggio e ripristino dei dati statici (punto 22)
     { timeout: 30000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
   assert.match(out, /Snapshot: 300 navi, [\d.]+ KB gzip · salvataggio [\d.]+ ms \(blocco massimo [\d.]+ ms\) · ripristino [\d.]+ ms \(blocco massimo [\d.]+ ms\)/);
 });
+
+test('con --formato 2 le viste si chiedono nel formato compatto (lotto C, punto 21)', async () => {
+  assert.equal(args([]).formato, 1);
+  assert.equal(args(['--formato', '2']).formato, 2);
+  assert.throws(() => args(['--formato', '3']), /--formato/);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '300', '--richieste', '2', '--formato', '2'],
+    { timeout: 30000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  assert.match(out, /formato compatto \(fmt=2\)/);
+  assert.match(out, /Vista mondo: 300 navi su 300/);
+});

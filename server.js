@@ -10,7 +10,8 @@ const zlib = require('zlib');
 const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
-const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO } = require('./public/ais-logic');
+const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
+  encodeLocations } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
@@ -61,6 +62,9 @@ const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di c
 const vessels = new Map();   // mmsi -> { mmsi, name, imo, callSign, shipType, destination, draught, aisClass, … }
 const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0 };
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
+// (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
+// Identità di questo avvio del processo (lotto C): un since= di un altro avvio non vale (punto 66). Ora + caso, in base 36.
+const BOOT = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 // compressione con aisstream: negotiated = permessage-deflate accettato all'apertura, confirmed = CompressionEnabled
 // della SubscriptionConfirmation (null finché non arriva). aisstream limita la banda delle connessioni non compresse.
 status.compression = null;
@@ -117,8 +121,9 @@ function vessel(mmsi) {
 }
 
 function handle(msg) {
-  if (msg.error) { status.error = msg.error; return; }
+  if (msg.error) { status.error = msg.error; dataVersion++; return; }
   if (msg.MessageType === 'SubscriptionConfirmation') {
+    dataVersion++;
     // non è un messaggio AIS: non lo conto
     if (status.compression) status.compression.confirmed = msg.Message?.CompressionEnabled === true;
     status.error = null;
@@ -200,6 +205,7 @@ function connect() {
     status.compression = { negotiated, confirmed: null };
     console.log(`aisstream.io: connesso (compressione: ${negotiated ? 'sì' : 'no'}), invio sottoscrizione`);
     status.connected = true;
+    dataVersion++;
     ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: BBOX, FilterMessageTypes: ['PositionReport',
       'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'ShipStaticData', 'StaticDataReport'] }));
   });
@@ -220,6 +226,7 @@ function connect() {
     } catch (err) { console.error('messaggio non valido:', err.message); }
   });
   ws.on('error', err => {
+    dataVersion++;
     console.error('aisstream.io errore:', err.message);
     status.error = 'aisstream.io: ' + err.message;
     if (/\b429\b/.test(err.message)) {
@@ -233,6 +240,7 @@ function connect() {
     console.log(`aisstream.io: connessione chiusa (codice ${code}${reason ? ', ' + reason : ''}), riprovo tra ${retry / 1000}s`);
     if (!received && !status.error) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
     status.connected = false;
+    dataVersion++;
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 5 * 60000);
   });
@@ -270,8 +278,8 @@ const acceptsGzip = req => (req.headers['accept-encoding'] || '').split(',').som
   return name === 'gzip' && !(q && Number(q.slice(2)) === 0);
 });
 
-function json(req, res, body) {
-  const headers = apiHeaders();
+function json(req, res, body, extra = {}) {
+  const headers = { ...apiHeaders(), ...extra };
   let data = Buffer.from(JSON.stringify(body));
   if (acceptsGzip(req)) { data = zlib.gzipSync(data); headers['Content-Encoding'] = 'gzip'; }
   res.writeHead(200, headers);
@@ -307,8 +315,11 @@ function locationsParams(query) {
   const one = name => { const all = query.getAll(name); return all.length === 1 ? all[0] : null; };
   const filter = parseFilter({ types: query.getAll('types').join(','), status: query.getAll('status').join(','),
     minSog: one('minSog'), maxSog: one('maxSog'), seen: one('seen'), moving: one('moving'), hazard: one('hazard') });
-  return { box, limit, include, filter,
-    key: `bbox=${box ? box.join(',') : ''}&limit=${limit}${filter ? '&' + filterKey(filter) : ''}` };
+  // lotto C: fmt=2 = corpo compatto (encodeLocations, punto 21), altrimenti GeoJSON; dim=1 = anche le dimensioni A-D
+  // (lotto A, da zoom 13). Nella chiave in coda e solo se presenti: le chiavi di prima non cambiano.
+  const fmt = one('fmt') === '2' ? 2 : 1, dim = one('dim') === '1';
+  return { box, limit, include, filter, fmt, dim,
+    key: `bbox=${box ? box.join(',') : ''}&limit=${limit}${filter ? '&' + filterKey(filter) : ''}${fmt === 2 ? '&fmt=2' : ''}${dim ? '&dim=1' : ''}` };
 }
 
 // bbox arrotondato verso l'esterno, così viste quasi uguali (piccoli spostamenti della mappa) condividono la
@@ -341,7 +352,7 @@ function shipFeature(mmsi, p) {
 // Restituisce la FeatureCollection (fc; total = navi nel bbox che passano) e expires: l'ora in cui la prima di queste
 // navi scade o, con seen, smette di essere recente, cioè fino a quando la risposta resta uguale a dati fermi (la usa
 // la cache, vedi sendLocations). Gli altri criteri dipendono solo dai dati: cambiano con dataVersion.
-function locations({ box, limit, filter }, now = Date.now()) {
+function locations({ box, limit, filter, dim = false }, now = Date.now()) {
   const hits = [];
   let expires = Infinity;
   const seenMs = filter?.seen != null ? filter.seen * 60000 : Infinity;
@@ -356,7 +367,7 @@ function locations({ box, limit, filter }, now = Date.now()) {
   // campione per importanza (punto 4, sample.js): oltre limit le navi più importanti, con un massimo per cella
   const shown = sampleByImportance(hits, limit, box, { staticOf: (m, p) => p.staticScore, now });
   // filter: il filtro applicato in forma canonica ('' senza filtro), così chi usa l'API vede cosa è stato accettato
-  return { fc: { type: 'FeatureCollection', filter: filterKey(filter), total: hits.length, features: shown.map(([mmsi, p]) => shipFeature(mmsi, p)) }, expires };
+  return { fc: { type: 'FeatureCollection', filter: filterKey(filter), total: hits.length, features: shown.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) }, expires };
 }
 
 // Navi chieste con include= (punto 3: la nave selezionata, più avanti le preferite): solo quelle che hanno una
@@ -425,10 +436,17 @@ setInterval(() => {
   for (const [key, entry] of locationsCache) if (entry.t <= limit) cacheRemove(key);
 }, LOCATIONS_CACHE_CLEANUP_MS).unref();
 
+// Ora del server all'invio e intestazioni leggibili da un'altra origine (GitHub Pages), per le risposte fuori dalla cache
+const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Control-Expose-Headers': 'X-Cache, X-Server-Time' });
+// Stato del server nelle risposte fmt=2 (lotto C): quello che la pagina legge di /api/status, senza serverTime (la risposta
+// può venire dalla cache: l'ora va nell'intestazione X-Server-Time) e senza i contatori interni
+const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, error: status.error, vessels: positions.size,
+  compression: status.compression, limits: LIMITS });
+
 function sendLocations(req, res, query) {
   const params = locationsParams(query);
   // include: risposta piccola e diversa per ogni utente, fuori dalla cache condivisa (non crea voci)
-  if (params.include) return json(req, res, included(params.include));
+  if (params.include) return json(req, res, included(params.include), timeHeaders());
   const key = params.key, now = Date.now(), gzip = acceptsGzip(req), filtered = !!params.filter;
   const cached = (filtered ? LOCATIONS_CACHE_FILTERED : LOCATIONS_CACHE_SIZE) > 0;
   let entry = cached ? locationsCache.get(key) : undefined;
@@ -443,7 +461,9 @@ function sendLocations(req, res, query) {
   else {
     cacheStats.misses++;
     const { fc, expires } = locations(params, now);
-    entry = { key, filtered, version: dataVersion, t: now, expires, raw: Buffer.from(JSON.stringify(fc)),
+    // fmt=2: la voce tiene già il corpo compatto, con time = ora della voce e lo stato del server di adesso
+    const out = params.fmt === 2 ? encodeLocations(fc, { time: now, boot: BOOT, status: statusBody() }) : fc;
+    entry = { key, filtered, version: dataVersion, t: now, expires, raw: Buffer.from(JSON.stringify(out)),
       keepRaw: !gzip, gz: null, gzBuf: null, bytes: 0 };
     if (cached) {
       cacheRemove(key);   // ricalcolata: torna in fondo all'ordine di inserimento
@@ -455,9 +475,10 @@ function sendLocations(req, res, query) {
   const headers = apiHeaders();
   headers.Vary = headers.Vary ? headers.Vary + ', Accept-Encoding' : 'Accept-Encoding';
   headers['X-Cache'] = hit ? 'hit' : 'miss';
-  headers['Access-Control-Expose-Headers'] = 'X-Cache';
+  headers['Access-Control-Expose-Headers'] = 'X-Cache, X-Server-Time';
+  // X-Server-Time all'invio (anche dalla cache): l'orologio della pagina (punto 43) senza chiedere /api/status
   const send = (data, extra = {}) => {
-    res.writeHead(200, { ...headers, ...extra, 'Content-Length': data.length });
+    res.writeHead(200, { ...headers, ...extra, 'X-Server-Time': String(Date.now()), 'Content-Length': data.length });
     res.end(data);
   };
   if (!gzip) {

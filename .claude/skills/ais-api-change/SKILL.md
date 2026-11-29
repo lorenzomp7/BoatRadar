@@ -56,6 +56,12 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   Ogni nave di `/api/search` ha `timestampExternal` (ora della posizione) per il pallino dell'età (punto 62) e
   `sog`/`navStat`, con cui la pagina decide come per `/api/locations` se è ferma o scaduta. `limits` di `/api/status`
   sono i limiti effettivi (`stillMs` ≥ `movingMs`) che la pagina usa per le navi del server (`normLimits`).
+- Formato compatto (lotto C, punto 21): con `fmt=2` la risposta è `encodeLocations(fc, …)` di `public/ais-logic.js`
+  (righe nell'ordine di `LOC_COLS`, prese dalle properties di `shipFeature`: un campo nuovo di `/api/locations` va anche in
+  coda a `LOC_COLS`, mai in mezzo, e nei test di `test/formato-logica.test.js`); la pagina la legge con `decodeLocations`,
+  che restituisce le stesse properties del GeoJSON. Senza `fmt` il GeoJSON resta com'era (pagine già pubblicate). Ogni
+  risposta di `/api/locations` ha `X-Server-Time` (ora all'invio); in `fmt=2` lo stato del server (`statusBody()`), mai
+  `serverTime` nel corpo (può venire dalla cache). `dim=1` = dimensioni A-D (lotto A), in coda alla chiave della cache.
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono
   (`undefined`), non si mandano come `null`: la pagina li legge con `== null`.
 - Le risposte JSON passano per la compressione gzip esistente.

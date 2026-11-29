@@ -110,7 +110,12 @@ test('spostamento di «Segui» coperto dalla vista chiesta: nessuna richiesta /l
   await sleep(60);   // 600 ms della pagina: oltre i 300 ms del giro dopo uno spostamento
   assert.equal(bboxRequests(page), before, 'vista ancora coperta: nessun giro');
   assert.equal(page.get('followStats.skipped'), 1);
-  // spostamento dell'utente (non di «Segui»): un giro
+  // spostamento dell'utente (non di «Segui») dentro la vista chiesta: lotto C (punto 56), nessun giro; fuori: un giro
+  page.map.fire('movestart'); page.map.fire('moveend');
+  await sleep(60);
+  assert.equal(bboxRequests(page), before, 'spostamento dell\'utente coperto: nessun giro (lotto C)');
+  assert.equal(page.get('viewStats.skipped'), 1);
+  bounds.s = 42.5; bounds.n = 44.5;
   page.map.fire('movestart'); page.map.fire('moveend');
   await until(() => bboxRequests(page) === before + 1, 'giro dopo lo spostamento dell\'utente');
   // «Segui» che porta la mappa fuori dalla vista chiesta (allargata del 20 %): un giro
@@ -122,12 +127,20 @@ test('spostamento di «Segui» coperto dalla vista chiesta: nessuna richiesta /l
   await until(() => bboxRequests(page) === n + 1, 'giro: vista non più coperta');
 });
 
-test('antimeridiano: dopo uno spostamento di «Segui» si fa sempre il giro', async () => {
+test('antimeridiano: dopo uno spostamento di «Segui» viewCovered non decide; needsNewView (lotto C) prova anche un giro in più', async () => {
   const state = { features: [fix(A, 44, 11, T0)] };
-  const page = await ready(state, { bounds: { w: 170, s: 43, e: 190, n: 45 } });
+  const bounds = { w: 170, s: 43, e: 190, n: 45 };
+  const page = await ready(state, { bounds });
   page.get(`select(${A})`);
   clickFollow(page);
   const before = bboxRequests(page);
+  endPan(page);
+  await sleep(60);
+  assert.equal(page.get('viewCovered()'), false, 'oltre 180: viewCovered sempre false');
+  assert.equal(bboxRequests(page), before, 'stessa vista: needsNewView dice che basta quella chiesta');
+  assert.equal(page.get('followStats.skipped'), 0);
+  assert.equal(page.get('viewStats.skipped'), 1);
+  Object.assign(bounds, { w: 175, e: 195 });   // oltre il bordo est della vista chiesta: un giro
   endPan(page);
   await until(() => bboxRequests(page) === before + 1, 'giro');
 });
@@ -326,8 +339,13 @@ test('scegliere un\'altra nave, chiudere la scheda o aprire i registri spegne «
   clickFollow(page);
   endPan(page);
   const n = page.map.pans.length;
-  page.document.hidden = true;
+  // la nave esce dalla zona centrale durante un trascinamento del pannello (lotto C: a scheda nascosta nessun giro)
+  page.get('sheet.drag = { id: 1 }');
   await moveA(page, state, 11.004);
+  assert.equal(page.map.pans.length, n, 'durante il trascinamento del pannello');
+  page.get('sheet.drag = null');
+  page.document.hidden = true;
+  page.get('followCheck()');
   assert.equal(page.map.pans.length, n, 'scheda del browser nascosta');
   page.document.hidden = false;
   page.get('sheet.drag = { id: 1 }');
