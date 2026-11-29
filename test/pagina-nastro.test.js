@@ -178,3 +178,42 @@ test('link: l\'indirizzo segue il filtro (tipi= e moto= dopo un clic, via quando
   await until(() => page.urls.length && !/tipi=|moto=/.test(page.urls.at(-1)), 'indirizzo senza filtro');
   assert.equal(page.location.search, '');
 });
+
+// Integrazione con il lotto B: pillola «★ Le mie navi» = setFavOnly (fav=1 solo della pagina: niente vista né Baltico,
+// solo include= delle preferite; mai nel link né al server)
+const FAVS = 'boatradar:preferite';
+const favRoutes = (url, now) => {
+  if (url.includes('include=')) {
+    const ids = url.split('include=')[1].split('&')[0].split(',').map(Number);
+    return { body: () => ({ type: 'FeatureCollection', total: ids.length, features: world(now).filter(f => ids.includes(f.mmsi)) }) };
+  }
+  return routes(url, now);
+};
+
+test('nastro: «★ Le mie navi» accende e spegne «Solo le mie navi», i tipi restano; mai nella vista né nel link', async () => {
+  const page = startPage({ routes: favRoutes, href: BASE, trackView: true,
+    local: { [FAVS]: JSON.stringify({ v: 1, ships: [{ mmsi: 247000004, alias: '', emoji: '', added: 1 }] }) } });
+  await until(() => page.markers().size === 4, 'quattro navi');
+  assert.match(page.el('ribbon').innerHTML, /id="rb-fav" data-rb="fav"[^>]*><span aria-hidden="true">★<\/span>Le mie navi</);
+  assert.equal(page.el('rb-fav').attributes['aria-pressed'], 'false');
+  click(page, 'still');
+  click(page, 'fav');
+  assert.equal(page.get('favOnly'), true);
+  assert.equal(page.el('rb-fav').attributes['aria-pressed'], 'true');
+  assert.equal(page.local.get(KEY), 'v=2&moving=0&fav=1');
+  assert.deepEqual(ids(page), [247000004], 'solo la preferita');
+  assert.equal(page.el('rb-panel').getAttribute('aria-label'), 'Filtri, 2 attivi');
+  const v = views(page).length;
+  await page.tick();
+  assert.equal(views(page).length, v, 'nessuna vista con «Solo le mie navi»');
+  assert.ok(page.requests.some(r => r.url.includes('include=247000004')), 'la preferita con include=');
+  await until(() => /moto=0/.test(page.urls.at(-1) || ''), 'indirizzo aggiornato');
+  assert.doesNotMatch(page.urls.at(-1), /fav/, 'le preferite mai nel link');
+  // un tipo dal nastro lascia «Solo le mie navi» com'è; di nuovo «★ Le mie navi» lo spegne
+  click(page, 'pleasure');
+  assert.equal(page.get('favOnly'), true);
+  click(page, 'fav');
+  assert.equal(page.get('favOnly'), false);
+  assert.equal(page.local.get(KEY), 'v=2&types=pleasure&moving=0');
+  assert.equal(page.el('rb-fav').attributes['aria-pressed'], 'false');
+});

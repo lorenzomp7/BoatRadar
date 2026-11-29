@@ -560,6 +560,8 @@
     </fieldset>
     <fieldset><legend>Stato di navigazione</legend><div id="fp-status"></div></fieldset>
     <fieldset><legend>Carico</legend><label><input type="checkbox" id="fp-hazard"> Solo carichi pericolosi o inquinanti</label></fieldset>
+    <!-- integrazione con il lotto B: «Solo le mie navi» (fav=1 solo della pagina: niente vista né Baltico, solo include=) -->
+    <fieldset><legend>Le mie navi</legend><label><input type="checkbox" id="fp-fav"> Solo le mie navi</label></fieldset>
   </div>
   <div class="fp-foot"><button type="button" id="fp-clear">Cancella tutto</button><button type="button" id="fp-apply">Mostra le navi</button></div>
   <div id="fpanel-live" class="sr-only" aria-live="polite"></div>
@@ -3269,10 +3271,12 @@ const { RIBBON, ribbonState, ribbonApply } = AisLogic;
 }
 $('ribbon').innerHTML = RIBBON.map(r => `<button type="button" class="rb" id="rb-${r.key}" data-rb="${r.key}" aria-pressed="false" tabindex="-1">`
   + (r.icon ? `<span aria-hidden="true">${r.icon}</span>` : '') + `${esc(r.label)}</button>`).join('')
+  // integrazione con il lotto B: «★ Le mie navi» = «Solo le mie navi» (setFavOnly; fav=1 solo della pagina)
+  + '<button type="button" class="rb" id="rb-fav" data-rb="fav" aria-pressed="false" tabindex="-1"><span aria-hidden="true">★</span>Le mie navi</button>'
   // punto 74: ultima pillola «Filtri · N» (N = criteri attivi, come nella legenda), apre il pannello
   + '<button type="button" class="rb rb-panel" id="rb-panel" data-rb="panel" aria-haspopup="dialog" aria-controls="fpanel" tabindex="-1">'
   + 'Filtri<span id="rb-panel-n"></span></button>';
-const ribbonKeys = [...RIBBON.map(r => r.key), 'panel'];
+const ribbonKeys = [...RIBBON.map(r => r.key), 'fav', 'panel'];
 let ribbonTab = 0;   // indice della pillola raggiungibile con Tab
 function setRibbonTab(i) {
   ribbonTab = i;
@@ -3280,8 +3284,9 @@ function setRibbonTab(i) {
 }
 function syncRibbon() {
   const on = ribbonState(filter, { noTypes });
-  for (const k of ribbonKeys) if (k !== 'panel') $('rb-' + k).setAttribute('aria-pressed', String(on.includes(k)));
-  const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0);
+  for (const k of ribbonKeys) if (k !== 'panel' && k !== 'fav') $('rb-' + k).setAttribute('aria-pressed', String(on.includes(k)));
+  $('rb-fav').setAttribute('aria-pressed', String(favOnly));
+  const n = filterCount(filter) + (noTypes ? 1 : 0) + (noStatus ? 1 : 0) + (favOnly ? 1 : 0);
   $('rb-panel-n').textContent = n ? ` · ${n}` : '';
   if (n) $('rb-panel').setAttribute('aria-label', `Filtri, ${n} ${n === 1 ? 'attivo' : 'attivi'}`);
   else $('rb-panel').removeAttribute('aria-label');
@@ -3307,6 +3312,7 @@ $('ribbon').addEventListener('click', e => {
   if (!key || !ribbonKeys.includes(key)) return;
   setRibbonTab(ribbonKeys.indexOf(key));
   if (key === 'panel') return fpOpen();
+  if (key === 'fav') return setFavOnly(!favOnly);   // lotto B: i tipi e gli altri criteri restano
   const r = ribbonApply(key, filter, { noTypes, noStatus });
   setFilter(parseFilter(r.q), r.none);
 });
@@ -3341,7 +3347,7 @@ $('ribbon').addEventListener('wheel', e => {
 const { filterQuery, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip } = AisLogic;
 let chipsHtml = null;
 const chipList = () => {
-  const list = activeChips(filter, { types: noTypes, status: noStatus });
+  const list = activeChips(filter, { types: noTypes, status: noStatus, fav: favOnly });
   return list.length >= 2 ? [...list, { key: 'all', label: 'Cancella tutto' }] : list;
 };
 function syncChips() {
@@ -3357,7 +3363,7 @@ $('chips').addEventListener('click', e => {
   if (!key) return;
   const i = chipList().findIndex(c => c.key === key);
   if (key === 'all') setFilter(null);
-  else { const r = withoutChip(filter, { types: noTypes, status: noStatus }, key); setFilter(parseFilter(r.q), r.none); }
+  else { const r = withoutChip(filter, { types: noTypes, status: noStatus, fav: favOnly }, key); setFilter(parseFilter(r.q), r.none); }
   const next = key === 'all' ? null : chipList()[i];
   (next ? $('chip-' + next.key) : $('rb-panel')).focus();
 });
@@ -3389,6 +3395,7 @@ function fpSync() {
   $('fp-max').value = f?.maxSog == null ? '' : String(f.maxSog);
   $('fp-seen').value = f?.seen == null ? '' : String(f.seen);
   $('fp-hazard').checked = !!f?.hazard;
+  $('fp-fav').checked = !!none.fav;
   for (const o of $('fp-max').options || []) o.disabled = o.value !== '' && f?.minSog != null && Number(o.value) < f.minSog;
   for (const o of $('fp-min').options || []) o.disabled = f?.maxSog != null && Number(o.value) > f.maxSog;
 }
@@ -3398,15 +3405,17 @@ function fpItems() {
   for (const [mmsi, m] of markers) {
     const ll = m.marker.getLatLng();
     if (!inViewBox(box, ll.lat, ll.lng)) continue;
-    out.push({ p: { sog: m.props.sog, navStat: m.props.navStat, ts: m.props.timestampExternal }, v: meta.get(mmsi), selected: mmsi === selected });
+    out.push({ p: { sog: m.props.sog, navStat: m.props.navStat, ts: m.props.timestampExternal }, v: meta.get(mmsi), selected: mmsi === selected,
+      fav: favs.has(mmsi) });
   }
   return out;
 }
 function fpCount() {
   const c = previewCount({ items: fpItems(), draft: fp.draft, draftNone: fp.none, applied: filter,
-    appliedNone: { types: noTypes, status: noStatus }, now: clock.now() });
-  // un campione del server: le navi in mappa non sono tutte (conta solo se la bozza mostra qualcosa)
-  const exact = c.exact && (fp.none.types || fp.none.status || !(worldTotal > worldShown));
+    appliedNone: { types: noTypes, status: noStatus, fav: favOnly }, favCount: favs.size, now: clock.now() });
+  // un campione del server: le navi in mappa non sono tutte (conta solo se la bozza mostra qualcosa e non solo le
+  // preferite, che arrivano tutte con include=)
+  const exact = c.exact && (fp.none.types || fp.none.status || fp.none.fav || !(worldTotal > worldShown));
   const label = showLabel(c.n, exact);
   $('fp-apply').textContent = label;
   // «Nessuna nave con questi filtri» non dice l'azione: nome accessibile con il verbo (e il testo visibile dentro)
@@ -3418,7 +3427,7 @@ function fpCount() {
 function fpOpen() {
   if (fp.open) return;
   if (pickPopup) map.closePopup();   // mai due finestre sopra la mappa
-  fp.draft = filter; fp.none = { types: noTypes, status: noStatus }; fp.live = '';
+  fp.draft = filter; fp.none = { types: noTypes, status: noStatus, fav: favOnly }; fp.live = '';
   $('fpanel-live').textContent = '';
   fpSync();
   fp.open = true;
@@ -3450,6 +3459,7 @@ $('fpanel').addEventListener('change', e => {
   else if (t.id === 'fp-max') q.maxSog = t.value;
   else if (t.id === 'fp-seen') q.seen = t.value;
   else if (t.id === 'fp-hazard') q.hazard = t.checked ? '1' : '';
+  else if (t.id === 'fp-fav') none.fav = !!t.checked;   // lotto B: solo della pagina, mai nella query
   else return;
   fp.draft = parseFilter(q); fp.none = none;
   fpSync();
@@ -3463,7 +3473,7 @@ $('fpanel').addEventListener('click', e => {
   const id = e.target?.closest?.('button')?.id;
   if (id === 'fp-apply') fpClose(true);
   else if (id === 'fp-close') fpClose(false);
-  else if (id === 'fp-clear') { fp.draft = null; fp.none = { types: false, status: false }; fpSync(); fpCount(); }
+  else if (id === 'fp-clear') { fp.draft = null; fp.none = { types: false, status: false, fav: false }; fpSync(); fpCount(); }
 });
 // Esc: prima di ogni altro Esc della pagina (capture) chiude il pannello senza applicare; anche la richiesta di chiusura
 // del browser (cancel, es. il tasto Indietro di Android) e una chiusura da fuori (close) tengono fp allineato

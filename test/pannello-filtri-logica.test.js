@@ -122,3 +122,48 @@ test('withoutChip: toglie solo quel criterio (velocità: da e a insieme); l\'ult
   assert.deepEqual(out(null, { types: true, status: true }, 'status'), ['', { types: true, status: false }]);
   assert.deepEqual(out(all, {}, 'pippo'), ['types=tanker&minSog=5&maxSog=20&moving=0', { types: false, status: false }]);
 });
+
+// Integrazione con il lotto B: «Solo le mie navi» (favOnly, fav=1 solo della pagina) nel conteggio e fra i filtri attivi.
+// Le preferite arrivano sempre con include= (anche fuori vista e con la vista spenta): con la bozza «Solo le mie navi» il
+// numero è esatto se la bozza è uguale o più stretta del filtro applicato; senza preferite è 0 (più la selezionata).
+const favItems = [
+  { p: { sog: 12, navStat: 0, ts: NOW - 60000 }, v: { shipType: 70 }, fav: true },
+  { p: { sog: 0, navStat: 5, ts: NOW - 60000 }, v: { shipType: 80 }, fav: false },
+  { p: { sog: 0, navStat: 5, ts: NOW - 60000 }, v: { shipType: 36 }, fav: true },
+];
+
+test('previewCount con «Solo le mie navi»: solo le preferite (e la selezionata); esatto se la bozza è dentro il filtro', () => {
+  assert.deepEqual(AL.previewCount({ items: favItems, draft: null, draftNone: { fav: true }, applied: null, now: NOW }), { n: 2, exact: true });
+  assert.deepEqual(AL.previewCount({ items: favItems, draft: f({ moving: '0' }), draftNone: { fav: true }, applied: null, now: NOW }),
+    { n: 1, exact: true });
+  assert.deepEqual(AL.previewCount({ items: [{ ...favItems[1], selected: true }], draft: null, draftNone: { fav: true }, applied: null, now: NOW }),
+    { n: 1, exact: true }, 'la selezionata conta sempre');
+  assert.deepEqual(AL.previewCount({ items: favItems, draft: null, draftNone: { fav: true }, applied: f({ types: 'cargo' }), now: NOW }),
+    { n: 2, exact: false }, 'bozza più larga del filtro applicato: almeno');
+});
+
+test('previewCount con «Solo le mie navi» e nessuna preferita → 0, esatto', () => {
+  const none = favItems.map(it => ({ ...it, fav: false }));
+  assert.deepEqual(AL.previewCount({ items: none, draft: null, draftNone: { fav: true }, applied: null, now: NOW }), { n: 0, exact: true });
+  assert.deepEqual(AL.previewCount({ items: none, draft: null, draftNone: { fav: true }, applied: f({ types: 'cargo' }), favCount: 0, now: NOW }),
+    { n: 0, exact: true }, 'nessuna preferita: 0 qualunque sia il filtro applicato');
+  assert.equal(AL.showLabel(0, true), 'Nessuna nave con questi filtri');
+});
+
+test('previewCount: «Solo le mie navi» applicato e tolto nella bozza → almeno (in mappa ci sono solo le preferite)', () => {
+  assert.deepEqual(AL.previewCount({ items: favItems.filter(it => it.fav), draft: null, applied: null, appliedNone: { fav: true }, now: NOW }),
+    { n: 2, exact: false });
+  assert.deepEqual(AL.previewCount({ items: favItems.filter(it => it.fav), draft: null, draftNone: { fav: true }, applied: null,
+    appliedNone: { fav: true }, now: NOW }), { n: 2, exact: true }, 'acceso in entrambi: esatto');
+});
+
+test('activeChips e withoutChip: «Solo le mie navi» per primo; toglierlo spegne solo lui', () => {
+  assert.deepEqual(AL.activeChips(f({ types: 'cargo' }), { fav: true }),
+    [{ key: 'fav', label: 'Solo le mie navi' }, { key: 'types', label: 'Cargo' }]);
+  assert.deepEqual(AL.activeChips(null, { fav: true }), [{ key: 'fav', label: 'Solo le mie navi' }]);
+  const r = AL.withoutChip(f({ types: 'cargo' }), { types: false, status: false, fav: true }, 'fav');
+  assert.equal(AL.filterKey(AL.parseFilter(r.q)), 'types=cargo');
+  assert.deepEqual(r.none, { types: false, status: false, fav: false });
+  const k = AL.withoutChip(f({ types: 'cargo', moving: '0' }), { types: false, status: false, fav: true }, 'moving');
+  assert.deepEqual(k.none, { types: false, status: false, fav: true }, 'gli altri chip lasciano «Solo le mie navi» com\'è');
+});
