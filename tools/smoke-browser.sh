@@ -47,6 +47,13 @@
 #   3a bis. (solo con il server locale, lotto A, punti 16, 14, 15 + 64) a Genova a zoom 6, 10 e 14 forma e grandezza dei
 #      simboli (_spec di ShipMarker: GEMELLA punto senza direzione, VELA BLU classe B freccia vuota), screenshot
 #      <dim>-simboli-z<zoom>.png.
+#   3a quater. (solo con il server locale, lotto C, media-4, punti 30, 60, 77, vedi labels_check) etichette accese di
+#      default: a Venezia zoom 14 LAGUNA PRIMA con il nome (screenshot <dim>-etichette-z14.png con l'animazione accesa:
+#      nessuna scia); a Genova zoom 14 le due GEMELLA a 10 m → una sola etichetta; 30 navi finte nello stesso punto →
+#      nessuna coppia di etichette disegnate sovrapposta (rettangoli in px da options.label, screenshot
+#      <dim>-etichette-affollate.png); clic vero sulla seconda GEMELLA nel popup → la sua etichetta c'è (sempre
+#      visibile); a zoom 12 nessuna facoltativa; clic vero sulla riga «Nomi delle navi» (≥ 44 px a 390) → nessuna
+#      etichetta e scelta salvata, un secondo clic le riaccende; alla fine localStorage pulito.
 #   3b bis. (punto 71, vedi sheet_phone e sheet_desktop) a 390×844 il pannello in basso parta chiuso (72 px) con il numero
 #      di navi e l'attribuzione visibile sopra, si trascini con il mouse vero chiuso → metà → aperto → chiuso (± 8 px,
 #      legenda nascosta da aperto, nessun long task > 50 ms), un lancio veloce lo porti una tappa più in là (chiuso → metà,
@@ -1090,6 +1097,105 @@ ribbon_check() {
   "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.size > 0" >/dev/null || fail "$name: dopo il nastro nessuna nave"
 }
 
+# --- etichette con i nomi (lotto C, media-4, punti 30, 60, 77) --------------------------------------------------------
+# Solo con il server locale (navi note), a 1280 e 390, dopo i simboli. Rettangoli delle etichette disegnate in px del
+# contenitore della mappa: punto del marker + options.label (x, y, w, h).
+LABEL_RECTS="[...markers].filter(([, m]) => m.marker.options.label).map(([mmsi, m]) => { const p = map.latLngToContainerPoint(m.marker.getLatLng()), l = m.marker.options.label;
+  return { mmsi, x: p.x + l.x, y: p.y + l.y, w: l.w, h: l.h, text: l.lines.join(' / ') }; })"
+labels_check() {
+  local name="$1" got
+  js "(localStorage.removeItem('boatradar:etichette'), true)" >/dev/null
+  [ "$(js "labels.on && document.getElementById('labels').checked")" = true ] || fail "$name: etichette non accese di default"
+  # Venezia a zoom 14: LAGUNA PRIMA con il suo nome; screenshot con l'animazione accesa (nessuna scia del testo)
+  js "map.setView(markers.get(247123450)?.marker.getLatLng() || [45.4312, 12.3355], 14, { animate: false }), true" >/dev/null
+  "${AB[@]}" wait --fn "markers.get(247123450)?.marker.options.label?.lines[0] === 'LAGUNA PRIMA'" >/dev/null \
+    || { "${AB[@]}" screenshot "$OUT/$name-etichette-errore.png" >/dev/null || true
+         fail "$name: etichette: LAGUNA PRIMA senza il nome a zoom 14 ($(js "JSON.stringify({ stats: labels.stats, label: markers.get(247123450)?.marker.options.label, zoom: map.getZoom() })"))"; }
+  "${AB[@]}" wait 2500 >/dev/null   # la nave scorre (animazione accesa) con il nome attaccato
+  "${AB[@]}" screenshot "$OUT/$name-etichette-z14.png" >/dev/null
+  ok "$name: etichette: LAGUNA PRIMA con il nome a zoom 14 ($(js "JSON.stringify(markers.get(247123450).marker.options.label)" | tr -d '\\')), animazione $(js "anim.enabled"): screenshot $name-etichette-z14.png"
+  # Genova a zoom 14: le due GEMELLA (10 m, stesso nome) → una sola etichetta
+  js "(closePanel(), map.setView([44.42005, 8.9], 14, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait --fn "markers.has(247555001) && markers.has(247555002) && !labels.timer && labels.stats.runs > 0
+    && [247555001, 247555002].some(m => markers.get(m).marker.options.label)" >/dev/null \
+    || fail "$name: etichette: le GEMELLA a Genova senza etichetta ($(js "JSON.stringify(labels.stats)"))"
+  got=$(js "[247555001, 247555002].filter(m => markers.get(m).marker.options.label).length")
+  [ "$got" = 1 ] || fail "$name: etichette: le due GEMELLA sovrapposte hanno $got etichette invece di 1"
+  ok "$name: etichette: le due GEMELLA a 10 m → una sola etichetta"
+  # 30 navi finte con un nome nello stesso punto (come il punto 10): nessuna coppia di etichette disegnate sovrapposta
+  js "(() => { const m = document.getElementById('map').getBoundingClientRect(), c = map.latLngToContainerPoint([44.42005, 8.9]);
+    for (let i = 0; i < 30; i++) {
+      const mmsi = 990000100 + i, ll = map.containerPointToLatLng([c.x + 120 + (i % 6) * 3, c.y + 60 + Math.floor(i / 6) * 3]);
+      meta.set(mmsi, { name: 'AFFOLLATA ' + i, shipType: 70 });
+      const marker = new ShipMarker(ll, { renderer, ...STYLE.normal, fillColor: '#888', fillOpacity: 0.9 }).setSymbol({ heading: null }).addTo(map);
+      markers.set(mmsi, { marker, props: { mmsi, sog: 1, cog: (i * 40) % 360 }, track: [] });
+    }
+    labels.stats.runs = 0; requestLabels(); return true; })()" >/dev/null
+  "${AB[@]}" wait --fn "labels.stats.runs > 0 && !labels.timer" >/dev/null || fail "$name: etichette: nessun calcolo con le navi affollate"
+  got=$(js "(() => { const r = $LABEL_RECTS, bad = [];
+    for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) { const a = r[i], b = r[j];
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) bad.push(a.text + ' × ' + b.text); }
+    const crowd = r.filter(x => x.mmsi >= 990000100 && x.mmsi < 990000130).length;
+    return bad.length ? '✗ ' + bad.join('; ') : 'ok ' + r.length + ' etichette, ' + crowd + ' delle 30 affollate'; })()" | tr -d '"')
+  "${AB[@]}" screenshot "$OUT/$name-etichette-affollate.png" >/dev/null
+  case "$got" in ok*) ;; *) fail "$name: etichette sovrapposte: ${got#✗ } (screenshot $name-etichette-affollate.png)" ;; esac
+  ok "$name: etichette: 30 navi nello stesso punto, nessuna coppia sovrapposta (${got#ok }; screenshot $name-etichette-affollate.png)"
+  js "(() => { for (let i = 0; i < 30; i++) { const m = markers.get(990000100 + i); if (m) { m.marker.remove(); markers.delete(990000100 + i); } } requestLabels(); return true; })()" >/dev/null
+  # clic vero sulle GEMELLA e sulla seconda riga del popup → la sua etichetta c'è (sempre visibile, in grassetto giallo)
+  local twin
+  twin=$(js "(() => { const r = document.getElementById('map').getBoundingClientRect(), p = map.latLngToContainerPoint(markers.get(247555001).marker.getLatLng());
+    return Math.round(r.left + p.x) + ' ' + Math.round(r.top + p.y); })()" | tr -d '"')
+  # shellcheck disable=SC2086
+  click_at $twin
+  "${AB[@]}" wait --fn "document.querySelectorAll('.leaflet-popup.pick .pickrow').length === 2" >/dev/null \
+    || fail "$name: etichette: il clic sulle GEMELLA ($twin) non apre il popup con 2 righe"
+  "${AB[@]}" wait 500 >/dev/null
+  local sx sy
+  read -r sx sy <<<"$(js "(() => { const b = document.querySelectorAll('.leaflet-popup.pick .pickrow')[1], r = b.getBoundingClientRect();
+    return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
+  click_at "$sx" "$sy"
+  "${AB[@]}" wait --fn "selected === 247555002 && !labels.timer && markers.get(247555002).marker.options.label?.lines[0] === 'GEMELLA'" >/dev/null \
+    || fail "$name: etichette: la GEMELLA scelta (247555002) senza etichetta ($(js "JSON.stringify({ selected, l: markers.get(247555002)?.marker.options.label })"))"
+  ok "$name: etichette: clic vero sulla seconda GEMELLA → scheda e la sua etichetta ($(js "[247555001, 247555002].filter(m => markers.get(m).marker.options.label).join(', ')" | tr -d '"'))"
+  "${AB[@]}" screenshot "$OUT/$name-etichette-scelta.png" >/dev/null
+  # zoom 12, scheda chiusa: nessuna facoltativa (le GEMELLA, 80 m, no)
+  js "(closePanel(), map.setView([44.42005, 8.9], 12, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait --fn "map.getZoom() === 12 && !labels.timer && labels.stats.runs > 0 && !markers.get(247555001)?.marker.options.label && !markers.get(247555002)?.marker.options.label" >/dev/null \
+    || fail "$name: etichette: a zoom 12 le GEMELLA hanno ancora l'etichetta"
+  got=$(js "[...markers].filter(([mmsi, m]) => m.marker.options.label && AisLogic.labelClass({ selected: mmsi === selected, fav: favs.has(mmsi),
+    length: meta.get(mmsi)?.length ?? m.props?.length, shipType: meta.get(mmsi)?.shipType, moving: m.props?.sog > 0.5 && m.props?.sog < 102.3 }) === 'optional').length")
+  [ "$got" = 0 ] || fail "$name: etichette: a zoom 12 $got etichette facoltative"
+  ok "$name: etichette: a zoom 12 nessuna facoltativa"
+  # clic vero sulla riga «Nomi delle navi» (≥ 44 px a 390) → nessuna etichetta, scelta salvata; un secondo clic le riaccende
+  js "map.setView(markers.get(247123450)?.marker.getLatLng() || [45.4312, 12.3355], 14, { animate: false }), true" >/dev/null
+  "${AB[@]}" wait --fn "markers.get(247123450)?.marker.options.label && !labels.timer" >/dev/null || fail "$name: etichette: LAGUNA PRIMA senza nome prima dell'interruttore"
+  if [ "$(js "document.getElementById('legend').open")" != true ]; then
+    local lx ly _lh
+    read -r lx ly _lh <<<"$(js "(() => { const b = document.querySelector('#legend > summary'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
+      return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
+    click_at "$lx" "$ly"
+    "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "$name: etichette: la legenda non si apre"
+  fi
+  "${AB[@]}" wait 300 >/dev/null
+  local bx by bh hit
+  read -r bx by bh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#labels)'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
+    return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
+  hit=$(js "document.elementFromPoint($bx, $by)?.closest('label')?.contains(document.getElementById('labels')) || false")
+  [ "$hit" = true ] || fail "$name: etichette: sopra la riga di #labels ($bx $by) c'è altro"
+  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
+    [ "$bh" -ge 44 ] || fail "$name: etichette: la riga «Nomi delle navi» è alta $bh px, meno di 44"
+  fi
+  click_at "$bx" "$by"
+  "${AB[@]}" wait --fn "!labels.on && !labels.timer && ![...markers.values()].some(m => m.marker.options.label)
+    && JSON.parse(localStorage.getItem('boatradar:etichette')).on === false" >/dev/null \
+    || fail "$name: etichette: il clic su «Nomi delle navi» non le spegne"
+  click_at "$bx" "$by"
+  "${AB[@]}" wait --fn "labels.on && !labels.timer && markers.get(247123450)?.marker.options.label" >/dev/null \
+    || fail "$name: etichette: il secondo clic su «Nomi delle navi» non le riaccende"
+  ok "$name: etichette: clic veri sulla riga «Nomi delle navi» (alta $bh px) → spente e salvate, poi riaccese"
+  js "(document.getElementById('legend').open = false, localStorage.removeItem('boatradar:etichette'), true)" >/dev/null
+}
+
 # --- controlli per ogni dimensione ----------------------------------------
 check() {
   local name="$1" w="$2" h="$3"
@@ -1490,6 +1596,7 @@ check() {
       || fail "$name: il secondo clic sulla riga di #vectors non spegne i vettori"
     ok "$name: clic veri sulla riga «Vettori di rotta» (alta $vh px) → vettori di tutte accesi, poi spenti"
     js "(document.getElementById('legend').open = false, true)" >/dev/null
+    labels_check "$name"   # lotto C (media-4, punti 30, 60, 77): etichette
     # di nuovo su Venezia, come dopo i filtri: il movimento fluido usa LAGUNA PRIMA
     js "map.setView([45.4312, 12.3355], 10, { animate: false }), true" >/dev/null
     "${AB[@]}" wait --fn "markers.has(247123450)" >/dev/null || fail "$name: LAGUNA PRIMA non torna in mappa dopo i simboli"
