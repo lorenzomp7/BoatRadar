@@ -12,6 +12,9 @@ SHAPE="VM.Standard.A1.Flex"
 NAME="vm-progetti"
 ATTEMPTS="${ATTEMPTS:-3}"
 PAUSE="${PAUSE:-30}"
+# Durata massima dei tentativi in secondi (0 = nessun limite, solo ATTEMPTS): oltre, il run finisce
+# senza errore e riprova il prossimo. Un tentativo già partito può durare fino a 18 minuti in più.
+MAX_SECONDS="${MAX_SECONDS:-0}"
 # Prima la VM grande (tutti i progetti), poi la piccola, che trova posto più facilmente.
 SIZES=("2 12" "1 6")
 
@@ -101,6 +104,10 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
       exit 1
     fi
   done
+  if [ "$MAX_SECONDS" -gt 0 ] && [ "$((SECONDS + PAUSE))" -ge "$MAX_SECONDS" ]; then
+    echo "Raggiunto il tempo massimo del run ($MAX_SECONDS s) dopo $attempt giri."
+    break
+  fi
   [ "$attempt" -lt "$ATTEMPTS" ] && sleep "$PAUSE"
 done
 echo "Ancora niente posto: riprovo al prossimo giro."

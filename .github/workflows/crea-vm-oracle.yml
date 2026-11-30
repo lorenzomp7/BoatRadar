@@ -1,5 +1,7 @@
-# Crea la VM Oracle Cloud Always Free riprovando ogni 10 minuti finché Oracle non ha posto
-# (a Milano le macchine ARM gratuite sono spesso esaurite). Appena la VM esiste:
+# Crea la VM Oracle Cloud Always Free riprovando finché Oracle non ha posto (a Milano le macchine
+# ARM gratuite sono spesso esaurite). Ogni run dura circa 5 ore e mezza e fa un tentativo al minuto;
+# parte ogni 6 ore, così i tentativi coprono quasi tutta la giornata. Con un cron fitto (ogni 10
+# minuti) GitHub faceva partire solo 4-5 run brevi al giorno. Appena la VM esiste:
 # apre una issue con l'IP pubblico, assegnata al proprietario del repo (così arrivano mail e
 # notifica di GitHub), e si disattiva da solo. Se lo script dà un errore vero apre una issue
 # di avviso, una sola finché resta aperta.
@@ -9,7 +11,7 @@ name: Crea VM Oracle
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,7 +26,9 @@ concurrency:
 jobs:
   crea:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Massimo di GitHub: 360. Lo script si ferma da solo dopo MAX_SECONDS (più al massimo 18 min
+    # per l'ultimo tentativo), quindi resta margine per preparazione e avvisi.
+    timeout-minutes: 355
     env:
       OCI_CLI_CONFIG_FILE: ${{ github.workspace }}/../oci/config
       OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
@@ -56,6 +60,11 @@ jobs:
       - name: Crea la VM
         id: vm
         run: bash .github/scripts/crea-vm-oracle.sh
+        env:
+          # Un giro (2 OCPU/12 GB, poi 1 OCPU/6 GB) al minuto per 5 h 25 min.
+          ATTEMPTS: "1000"
+          PAUSE: "60"
+          MAX_SECONDS: "19500"
       - name: Avvisa e fermati
         if: steps.vm.outputs.vm_ip != ''
         env:
@@ -92,4 +101,4 @@ jobs:
 
           Log: $RUN_URL
 
-          Continua a riprovare ogni 10 minuti; chiudi questa issue quando il problema è risolto."
+          Continua a riprovare (un run ogni 6 ore); chiudi questa issue quando il problema è risolto."
