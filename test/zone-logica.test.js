@@ -262,3 +262,46 @@ test('storico: id con :z… in coda e il nome della zona; due schede senza doppi
   assert.equal(AL.pushHistory([], { ...ev, id: `${MMSI}:departure:${T0}`, type: 'departure' }, { now: T0 }).length, 1, 'id senza zona');
   assert.equal(AL.pushHistory([], { ...ev, id: `${MMSI}:enter:${T0}:BAD` }, { now: T0 }).length, 0);
 });
+
+// --- Revisione del lotto B (media-4) --------------------------------------------------------------------------------------
+test('revisione 1: nave ormeggiata 4-7 m fuori da un angolo con il rumore del GPS, 12 report a 11 min → nessun «ha attraversato»', () => {
+  // angolo nord-est del quadrato (45.44, 12.34): punti a nord-est a 4-7 m, sparsi attorno all'angolo
+  const k = M / Math.cos(45.44 * Math.PI / 180);
+  // a est del lato est (sotto l'angolo) e a nord del lato nord (a sinistra dell'angolo): ogni tratto taglia l'angolo
+  const noise = [[5, -6], [-6, 5], [6, -4], [-4, 6], [7, -5], [-5, 7], [4, -6], [-6, 4], [5, -7], [-7, 5], [6, -5], [-5, 6]];
+  const reports = noise.map(([e, n], i) => ({ dt: i * 11 * MIN, lat: 45.44 + n * M, lon: 12.34 + e * k }));
+  for (const [e, n] of noise) assert.ok(AL.zoneDistance(45.44 + n * M, 12.34 + e * k, SQUARE) > 0, `${e},${n} fuori`);
+  assert.deepEqual(run(reports).types, []);
+});
+
+test('revisione 1: un tratto che sfiora la zona (entra meno di 25 m) non è un attraversamento; uno che la taglia sì', () => {
+  // segmentDepth: il punto più interno del tratto (m, negativo dentro): 10 m sotto il lato nord, poi 780 m dentro
+  const shallow = AL.segmentDepth({ lat: 45.44 + 100 * M, lon: 12.33 }, { lat: 45.44 - 10 * M, lon: 12.335 }, SQUARE);
+  assert.ok(shallow < 0 && shallow > -25, String(shallow));
+  const deep = AL.segmentDepth({ lat: 45.43, lon: 12.30 }, { lat: 45.43, lon: 12.36 }, SQUARE);
+  assert.ok(deep < -700, String(deep));
+  const circle = { id: 'zr', name: 'R', kind: 'circle', c: [12.33, 45.43], r: 1000 };
+  assert.ok(Math.abs(AL.segmentDepth({ lat: 45.43 + 500 * M, lon: 12.30 }, { lat: 45.43 + 500 * M, lon: 12.36 }, circle) + 500) < 2);
+});
+
+test('revisione 7: nessun attraversamento con una velocità implicita oltre 60 kn (salto di posizione)', () => {
+  // 1000 km in 1 h: 540 kn
+  const far = { id: 'zfar', name: 'Lontana', kind: 'poly', pts: [[10, 40], [11, 40], [11, 41], [10, 41]] };
+  assert.deepEqual(run([{ dt: 0, lat: 40.5, lon: 4 }, { dt: H, lat: 40.5, lon: 16 }], far).types, []);
+  // 20 kn: sì
+  assert.deepEqual(run([{ dt: 0, lat: 40.5, lon: 9.9 }, { dt: H, lat: 40.5, lon: 11.1 }], far).types, ['cross']);
+  assert.equal(AL.ZONE.crossMaxKn, 60);
+});
+
+test('revisione 4: la zona resta nella regola solo con lo scope «zona» o con un tipo di zona', () => {
+  const only = AL.parseAlerts(JSON.stringify({ v: 1, rules: [{ id: 'r1', scope: 'favs', types: ['arrival'], zone: 'zsq' }] }))[0];
+  assert.equal('zone' in only, false);
+  const mixed = AL.parseAlerts(JSON.stringify({ v: 1, rules: [{ id: 'r2', scope: 'favs', types: ['arrival', 'enter'], zone: 'zsq' }] }))[0];
+  assert.equal(mixed.zone, 'zsq');
+  const scope = AL.parseAlerts(JSON.stringify({ v: 1, rules: [{ id: 'r3', scope: 'zone', types: ['arrival'], zone: 'zsq', fkey: '' }] }))[0];
+  assert.equal(scope.zone, 'zsq');
+  // senza la zona: tipi di zona tolti, il resto resta (withoutZone, per l'eliminazione di una zona)
+  assert.deepEqual(AL.withoutZone(mixed), { ...mixed, types: ['arrival'], zone: undefined });
+  assert.equal(AL.withoutZone(scope), null, 'scope «zona»: la regola non ha senso senza la zona');
+  assert.equal(AL.withoutZone({ ...mixed, types: ['enter'] }), null, 'nessun tipo rimasto');
+});

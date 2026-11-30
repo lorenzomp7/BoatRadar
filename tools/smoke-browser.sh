@@ -65,7 +65,8 @@
 #      clic vero sulla mappa); nome «Laguna» con tasti veri e «Salva» → riga nell'elenco e poligono nel pane «zones» sotto le
 #      navi (screenshot $name-zone.png); ☆ e «🔔 Avvisi» → «entra» in «Laguna» con clic veri → entro 90 s «LAGUNA PRIMA è
 #      entrata in «Laguna»» e la voce «Oggi» nello storico; «Nuova zona» ed Esc → nessuna zona in più e focus su «Nuova zona»;
-#      «Elimina» → zona e regola tolte; alla fine localStorage pulito;
+#      a 1280 anche a 1024 px con l'elenco aperto un clic vero su «Salva» della barra (non coperto dall'elenco, screenshot
+#      $name-zone-1024.png); «Elimina» → zona e regola tolte; alla fine localStorage pulito;
 #   3c. (solo con il server locale, punti 13, 63, 42) a zoom 14 su LAGUNA PRIMA (247123450, che smoke-server fa avanzare
 #      coerente con velocità e rotta) 6 letture della posizione mostrata in 3 s: distanza dal primo fix mai in calo, nave
 #      in movimento, stima entro il suo limite; #smooth spento con un clic vero sulla sua riga (≥ 44 px a 390) e la nave
@@ -780,6 +781,23 @@ zones_check() {
   "${AB[@]}" wait --fn "!zoneDrawing() && zones.list.length === 1 && document.activeElement?.id === 'zone-new' && document.getElementById('zone-bar').hidden" >/dev/null \
     || fail "$name: zone: Esc (disegno $(js "zoneDrawing()"), zone $(js "zones.list.length"), focus $(js "document.activeElement?.id"))"
   ok "$name: «Nuova zona» ed Esc → nessuna zona in più, focus su «Nuova zona»"
+  if [ "$phone" != true ]; then
+    # revisione 5 (lotto B, media-4): a 1024 px con l'elenco aperto (340 px a destra, sopra la barra) la barra di disegno sta
+    # a sinistra dell'elenco: clic vero su «Salva» senza punti → l'errore «Servono almeno 3 punti.»
+    "${AB[@]}" set viewport 1024 768 >/dev/null
+    "${AB[@]}" wait 300 >/dev/null
+    click_el "$name" "#zone-new" 0 || fail "$name: zone: 1024 px: «Nuova zona»: $CLICK_WHY"
+    "${AB[@]}" wait --fn "zoneDrawing()" >/dev/null || fail "$name: zone: 1024 px: il disegno non parte"
+    click_el "$name" "#zone-save" 0 || fail "$name: zone: 1024 px con l'elenco aperto: «Salva»: $CLICK_WHY"
+    "${AB[@]}" wait --fn "/almeno 3 punti/.test(document.getElementById('zone-error').textContent)" >/dev/null \
+      || fail "$name: zone: 1024 px: il clic vero su «Salva» non arriva (errore «$(js "document.getElementById('zone-error').textContent")»)"
+    "${AB[@]}" screenshot "$OUT/$name-zone-1024.png" >/dev/null
+    "${AB[@]}" press Escape >/dev/null
+    "${AB[@]}" wait --fn "!zoneDrawing() && zones.list.length === 1" >/dev/null || fail "$name: zone: 1024 px: Esc non annulla il disegno"
+    "${AB[@]}" set viewport 1280 800 >/dev/null
+    "${AB[@]}" wait 300 >/dev/null
+    ok "$name: zone: a 1024 px con l'elenco aperto «Salva» della barra non è coperto (clic vero → «Servono almeno 3 punti.»)"
+  fi
   "${AB[@]}" wait 400 >/dev/null   # telefono: il pannello torna a metà (220 ms)
   click_el "$name" "#zone-list [data-zdel=\"$zid\"]" 44 || fail "$name: zone: «Elimina»: $CLICK_WHY"
   "${AB[@]}" wait --fn "zones.list.length === 0 && !alertRules.some(r => r.zone) && !localStorage.getItem('boatradar:zone')" >/dev/null \

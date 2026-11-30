@@ -352,6 +352,11 @@
     filter:drop-shadow(0 0 1px #0b1118) drop-shadow(0 0 1px #0b1118); }
   /* durante il disegno gli avvisi (#toast) stanno sopra la barra, non sul campo del nome */
   body.zone-drawing #toast { bottom:calc(var(--zone-bar-h, 0px) + 36px); }
+  /* computer con l'elenco aperto (#sheet 340 px a destra, z-index 990 sopra la barra): la barra sta al centro dell'area
+     libera a sinistra dell'elenco (12 + 340 px), altrimenti fra 641 e ~1150 px l'elenco ne copriva la destra e «Salva» */
+  @media (min-width: 641px) {
+    body.list-open:not(.vf) #zone-bar { left:calc((100% - 352px) / 2); width:min(440px, calc(100% - 352px - 24px)); }
+  }
   @media (max-width: 640px) {
     body.zone-drawing #toast { bottom:calc(var(--sheet-h) + var(--zone-bar-h, 0px) + 12px); }
     #zone-bar { left:0; right:0; bottom:var(--sheet-h); transform:none; width:auto; border-radius:12px 12px 0 0; padding:8px 10px; }
@@ -4204,7 +4209,7 @@ function alertRound(merged, background = false) {
       const rep = reportOf(mmsi, f), key = rule.id + ':' + mmsi, out = alertStep(alertState.get(key), rep, r, now);
       alertState.set(key, out.st);
       for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, ev);
-      if (rule.zone) zoneRound(rule, mmsi, rep, now, events);   // lotto B (media-4, punto 47): entrata, uscita, attraversamento
+      if (rule.zone) zoneRound(rule, mmsi, rep, now, events, w.from);   // lotto B (media-4, punto 47): entrata, uscita, attraversamento
     }
   }
   for (const [k, st] of alertState) if (!(now - (st?.ts ?? -Infinity) < STATE_MAX_MS)) alertState.delete(k);
@@ -4222,7 +4227,8 @@ function deliverAlerts(list) {
   list.forEach((ev, i) => {
     if (notifyTimes.length >= NOTIFY_MAX) { more++; return; }
     notifyTimes.push(now);
-    notify(texts[i], `boatradar:${ev.mmsi}:${ev.type}`, ev.mmsi);
+    // tag con l'id della zona: due zone dallo stesso report sono due notifiche (lotto B, media-4, revisione 11)
+    notify(texts[i], `boatradar:${ev.mmsi}:${ev.type}${ev.zoneId ? ':' + ev.zoneId : ''}`, ev.mmsi);
   });
   if (more) notify(`e altri ${more} avvisi`, 'boatradar:altri', null);
 }
@@ -4329,15 +4335,22 @@ function closeAlerts() {
   alertsOpener = null;
   if (typeof d.close === 'function') { try { d.close(); } catch { /* già chiuso */ } }
   d.hidden = true;
-  (focusable(back) ? back : $('panel').style.display === 'block' ? $('close') : $('q')).focus();
+  // aperto da «Avvisi…» di una zona: «Salva» o «Togli» riscrivono le righe, il focus va al pulsante della riga nuova
+  // (lotto B, media-4, revisione 6; gli id delle zone sono /^z[a-z0-9]+$/)
+  const zid = !focusable(back) && /^z[a-z0-9]{1,24}$/.test(back?.dataset?.zalerts || '') ? back.dataset.zalerts : null;
+  const again = zid ? $('zone-list').querySelector?.(`[data-zalerts="${zid}"]`) : null;
+  (focusable(back) ? back : focusable(again) ? again : $('panel').style.display === 'block' ? $('close') : $('q')).focus();
 }
 function alertsSave() {
   const scope = $('al-scope-ship').checked && alertsShip != null ? 'ship' : $('al-scope-area').checked ? 'area'
     : $('al-scope-zone').checked ? 'zone' : 'favs';
-  const zoneId = $('al-zone').value || null, zone = zoneById(zoneId);   // lotto B (media-4, punto 47)
+  const types = Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked);
+  // lotto B (media-4, punto 47): la zona entra nella regola solo con lo scope «zona» o con un tipo di zona (revisione 4)
+  const zoneId = $('al-zone').value && (scope === 'zone' || types.some(t => ZONE_ALERTS.includes(t))) ? $('al-zone').value : null;
+  const zone = zoneById(zoneId);
   const b = map.getBounds(), area = scope === 'area' ? { box: boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()), fkey: activeFilterKey() } : {};
   const rule = { id: 'r' + clock.now().toString(36) + (ruleSeq++).toString(36), scope, mmsi: scope === 'ship' ? alertsShip : null,
-    types: Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked), ports: $('al-ports').value.split(','), ...area, created: clock.now(),
+    types, ports: $('al-ports').value.split(','), ...area, created: clock.now(),
     ...(zoneId && { zone: zoneId }), ...(scope === 'zone' && { fkey: activeFilterKey() }) };
   rule.speedKn = rule.types.includes('speed') ? Number($('al-speed').value) : null;
   rule.silentH = rule.types.includes('reappear') ? Number($('al-silent').value) : null;
@@ -4446,8 +4459,9 @@ renderHistory();
 // zoneStep con lo stato in zoneState ('regola:zona:mmsi', potato come alertState); con lo scope 'zone' una nave senza stato
 // parte dal fix precedente di m.track se è più nuovo della regola (zoneSeed). Gli eventi vanno in deliverAlerts come gli
 // altri, con zone = il nome della zona (storico). Test in test/pagina-zone.test.js.
-const { ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, zoneBox, zoneLatLngs, zoneLatLngBounds, zoneStep, zoneSeed } = AisLogic;
+const { ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, zoneBox, zoneLatLngs, zoneLatLngBounds, zoneStep, zoneSeed, withoutZone } = AisLogic;
 const ZONES_KEY = 'boatradar:zone', ZONE_SHOW_KEY = 'boatradar:zone-mostra', ZONE_COLOR = '#7cc4ff', ZONE_NEAR_M = 2000;
+const ZONE_ALERTS = ['enter', 'exit', 'cross'];
 const CAN_ZONES = typeof L.polygon === 'function' && typeof L.circle === 'function' && typeof L.layerGroup === 'function'
   && typeof map.createPane === 'function';
 const readZoneKey = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -4460,9 +4474,27 @@ const zoneById = id => zones.list.find(z => z.id === id) || null;
 const zoneName = id => zoneById(id)?.name || 'zona eliminata';
 const wrapLon = x => (x >= -180 && x < 180 ? x : ((x + 180) % 360 + 360) % 360 - 180);
 const round7 = v => Math.round(v * 1e7) / 1e7;
-function saveZoneList() {
-  try { zones.list.length ? localStorage.setItem(ZONES_KEY, saveZones(zones.list)) : localStorage.removeItem(ZONES_KEY); }
+// Due schede (revisione 9): prima di ogni modifica si rilegge la lista salvata (quella che un'altra scheda può aver cambiato
+// nel frattempo) e si applica la modifica a lei, come lo storico degli avvisi; con localStorage che lancia vale la memoria
+function storedZones() {
+  try { return parseZones(localStorage.getItem(ZONES_KEY)); } catch { return zones.list; }
+}
+function writeZones(list) {
+  zones.list = list;
+  try { list.length ? localStorage.setItem(ZONES_KEY, saveZones(list)) : localStorage.removeItem(ZONES_KEY); }
   catch { /* valgono solo in memoria */ }
+}
+// Regola senza la sua zona (zona eliminata qui o in un'altra scheda): via i tipi di zona e la zona; via la regola se non
+// resta nessun tipo o se è sulle navi della zona (withoutZone). Restituisce le regole tolte del tutto.
+function dropZoneFromRules(gone) {
+  const touched = alertRules.filter(r => r.zone && gone(r.zone));
+  if (!touched.length) return [];
+  const kept = new Map(touched.map(r => [r.id, withoutZone(r)]));
+  const removed = touched.filter(r => !kept.get(r.id));
+  removeRules(r => removed.includes(r));
+  alertRules = parseAlerts(saveAlerts(alertRules.map(r => kept.get(r.id) || r)));
+  saveRules();
+  return removed;
 }
 function zonePaneOf(name, z) {
   if (map.getPane?.(name)) return;
@@ -4526,10 +4558,11 @@ function saveZoneShow() { try { localStorage.setItem(ZONE_SHOW_KEY, zones.show ?
 function deleteZone(id) {
   const index = zones.list.findIndex(z => z.id === id);
   if (index < 0) return;
-  deletedZone = { zone: zones.list[index], index, rules: alertRules.filter(r => r.zone === id) };
-  zones.list = zones.list.filter(z => z.id !== id);
-  saveZoneList();
-  removeRules(r => r.zone === id);
+  // revisione 4: una regola mista («arriva, entra») perde solo i tipi di zona; «Annulla» riporta le regole com'erano
+  const rules = alertRules.filter(r => r.zone === id), zone = zones.list[index];
+  writeZones(storedZones().filter(z => z.id !== id));
+  const removed = dropZoneFromRules(zid => zid === id);
+  deletedZone = { zone, index, rules, removed: new Set(removed.map(r => r.id)) };
   for (const k of [...zoneState.keys()]) if (k.split(':')[1] === id) zoneState.delete(k);
   if (zones.focus === id) zones.focus = null;
   drawZones();
@@ -4540,16 +4573,22 @@ function deleteZone(id) {
 }
 function undoDeleteZone() {
   if (!deletedZone) return;
-  const { zone, index, rules } = deletedZone;
+  const { zone, index, rules, removed } = deletedZone;
   deletedZone = null;
-  if (zones.list.length >= ZONE.max || zoneById(zone.id)) return;
-  zones.list.splice(Math.min(index, zones.list.length), 0, zone);
-  saveZoneList();
-  alertRules = parseAlerts(saveAlerts([...alertRules, ...rules.filter(r => !alertRules.some(x => x.id === r.id))]));
+  const base = storedZones();
+  if (base.length >= ZONE.max || base.some(z => z.id === zone.id)) return;
+  writeZones([...base.slice(0, index), zone, ...base.slice(index)]);
+  // le regole cambiate tornano com'erano (al loro posto), quelle tolte in coda, finché ce ne stanno (ALERT.maxRules)
+  const back = rules.filter(r => removed.has(r.id) && !alertRules.some(x => x.id === r.id));
+  const next = parseAlerts(saveAlerts([...alertRules.map(r => (removed.has(r.id) ? r : rules.find(x => x.id === r.id) || r)), ...back]));
+  const lost = back.filter(r => !next.some(x => x.id === r.id)).length;
+  alertRules = next;
   saveRules();
   drawZones();
   renderZones();
   zoneSay(`Zona «${zone.name}» ripristinata.`);
+  // revisione 11: le regole che non ci stanno più non tornano senza dirlo
+  if (lost) toast(`Zona «${esc(zone.name)}» ripristinata, ma ${lost === 1 ? '1 avviso non è tornato' : lost + ' avvisi non sono tornati'}: al massimo ${ALERT.maxRules} avvisi.`);
 }
 $('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="zone"]')) undoDeleteZone(); });
 $('zone-list').addEventListener('click', e => {
@@ -4616,7 +4655,16 @@ function drawDraft() {
   if (ll.length >= 2) zoneDraw.layers.addLayer(L.polyline(ll.length >= 3 ? [...ll, ll[0]] : ll, { ...o, dashArray: '6 6' }));
   ll.forEach((p, i) => zoneDraw.layers.addLayer(vertex(p, i === 0)));
 }
-function addZonePoint(ll) {
+// distanza in px sullo schermo fra il punto ll e un vertice [lon, lat] (Infinity se non si può proiettare)
+function zonePx(ll, v) {
+  const a = map.latLngToContainerPoint(ll), b = map.latLngToContainerPoint({ lat: v[1], lng: v[0] });
+  const d = Math.hypot((a?.x ?? NaN) - (b?.x ?? NaN), (a?.y ?? NaN) - (b?.y ?? NaN));
+  return Number.isFinite(d) ? d : Infinity;
+}
+// snap: raggio in px (quello della scelta delle navi: 8 col mouse, 20 col dito). Revisione 8: un punto sul primo vertice
+// con almeno 3 punti chiude e salva; un punto a meno di snap dall'ultimo (doppio clic, due «Aggiungi» senza spostare la
+// mappa) non si aggiunge
+function addZonePoint(ll, snap = pickRadius(TOUCH)) {
   if (!zoneDraw.active || !ll || !Number.isFinite(ll.lat) || !Number.isFinite(ll.lng)) return;
   const p = [round7(wrapLon(ll.lng)), round7(ll.lat)];
   $('zone-error').textContent = '';
@@ -4624,6 +4672,9 @@ function addZonePoint(ll) {
     zoneDraw.c = p;
     zoneSay('Centro del cerchio scelto. Puoi salvare.');
   } else {
+    const pts = zoneDraw.pts;
+    if (pts.length >= ZONE.minPts && zonePx(ll, pts[0]) <= snap) { saveDraw(); return; }
+    if (pts.length && zonePx(ll, pts[pts.length - 1]) <= snap) { zoneSay('Punto uguale all\'ultimo: non aggiunto.'); return; }
     if (zoneDraw.pts.length >= ZONE.maxPts) { $('zone-error').textContent = ZONE_REASONS['many-points']; return; }
     zoneDraw.pts.push(p);
     const n = zoneDraw.pts.length;
@@ -4676,13 +4727,13 @@ function saveDraw() {
   const draft = zoneDraw.kind === 'circle' ? { kind: 'circle', c: zoneDraw.c, r: Number($('zone-radius').value) } : { kind: 'poly', pts: zoneDraw.pts };
   const v = zoneCheck(draft);
   if (!v.ok) { $('zone-error').textContent = v.text; return; }
-  if (zones.list.length >= ZONE.max) { $('zone-error').textContent = `Al massimo ${ZONE.max} zone: eliminane una.`; return; }
-  const z = { id: 'z' + clock.now().toString(36) + (zoneSeq++).toString(36), name: $('zone-name').value.trim() || `Zona ${zones.list.length + 1}`,
+  const base = storedZones();   // revisione 9: con le zone salvate nel frattempo da un'altra scheda
+  if (base.length >= ZONE.max) { $('zone-error').textContent = `Al massimo ${ZONE.max} zone: eliminane una.`; return; }
+  const z = { id: 'z' + clock.now().toString(36) + (zoneSeq++).toString(36), name: $('zone-name').value.trim() || `Zona ${base.length + 1}`,
     ...draft, created: clock.now() };
-  const next = parseZones(saveZones([...zones.list, z]));
-  if (next.length !== zones.list.length + 1) { $('zone-error').textContent = 'Zona non valida: ridisegnala.'; return; }
-  zones.list = next;
-  saveZoneList();
+  const next = parseZones(saveZones([...base, z]));
+  if (next.length !== base.length + 1) { $('zone-error').textContent = 'Zona non valida: ridisegnala.'; return; }
+  writeZones(next);
   drawZones();
   renderZones();
   const saved = zones.list[zones.list.length - 1];
@@ -4705,7 +4756,7 @@ $('zone-undo').addEventListener('click', () => {
 $('zone-radius').addEventListener('change', () => { zoneDraw.radius = Number($('zone-radius').value) || 1000; drawDraft(); });
 $('zone-save').addEventListener('click', saveDraw);
 $('zone-cancel').addEventListener('click', cancelDraw);
-map.on('click', e => { if (zoneDraw.active) addZonePoint(e.latlng); });
+map.on('click', e => { if (zoneDraw.active) addZonePoint(e.latlng, pickRadius(pickTouch(e.originalEvent, TOUCH))); });
 map.on('moveend', () => { if (zoneDraw.active) syncZoneBar(); });
 window.addEventListener?.('resize', () => { if (zoneDraw.active) syncZoneBar(); });
 // Esc durante il disegno: dopo i dialog (registrati prima, in capture) e prima di popup, legenda, scheda e pannello
@@ -4723,10 +4774,14 @@ function zoneNearBox(z) {
   const dLon = dLat / Math.max(0.02, Math.cos(Math.min(89, Math.max(Math.abs(s), Math.abs(n))) * Math.PI / 180));
   return [wrapLon(w - dLon), Math.max(-90, s - dLat), wrapLon(e + dLon), Math.min(90, n + dLat)];
 }
-// navi in mappa (già filtrate) vicino alla zona, più quelle con uno stato di questa regola (es. appena uscite)
-function zoneShips(z, rule = null) {
-  const out = new Set(viewShips(zoneNearBox(z)));
-  if (rule) for (const k of zoneState.keys()) {
+// navi in mappa (già filtrate) nel riquadro vicino alla zona: il limite ALERT.maxShips conta solo queste (revisione 2)
+function zoneShips(z) { return viewShips(zoneNearBox(z)); }
+// navi osservate da una regola sulle navi della zona: quelle vicino alla zona più quelle in mappa con uno stato della regola
+// (es. appena uscite: zoneRound toglie lo stato quando sono fuori dalla zona e dal riquadro vicino)
+function zoneWatched(z, rule) {
+  const out = new Set(zoneShips(z));
+  if (out.size > ALERT.maxShips) return null;
+  for (const k of zoneState.keys()) {
     const [rid, zid, mmsi] = k.split(':');
     if (rid === rule.id && zid === z.id && markers.has(Number(mmsi))) out.add(Number(mmsi));
   }
@@ -4739,8 +4794,7 @@ function zoneRuleLoaded(rule) {
 function zoneTargets(rule) {
   const z = zoneById(rule.zone);
   if (!z || !zoneRuleLoaded(rule)) return [];
-  const list = zoneShips(z, rule);
-  return list.length <= ALERT.maxShips ? list : [];
+  return zoneWatched(z, rule) || [];   // oltre ALERT.maxShips navi vicino alla zona: sospesa («Avvisi attivi» lo dice)
 }
 // «Avvisi attivi»: regola sulle navi della zona sospesa o non caricata
 function zoneRuleState(r) {
@@ -4750,18 +4804,26 @@ function zoneRuleState(r) {
   const n = zoneShips(z).length;
   return n > ALERT.maxShips ? ` · sospesa: ${dotThousands(n)} navi > ${ALERT.maxShips}` : '';
 }
-function zoneRound(rule, mmsi, rep, now, events) {
+// watchFrom: inizio dell'osservazione continua della regola (watch di alertRound). Revisione 3: uno stato visto (at) prima
+// di quell'inizio (osservazione ripartita dopo un buco oltre OBSERVE_GAP_MS: PC in sospensione, scheda nascosta senza
+// alertTick, zona non caricata) non conta, e nemmeno un fix precedente di prima del buco: niente entrate e uscite
+// arretrate con l'ora di adesso
+function zoneRound(rule, mmsi, rep, now, events, watchFrom = -Infinity) {
   const z = zoneById(rule.zone);
   if (!z) return;
   const key = `${rule.id}:${z.id}:${mmsi}`;
   let st = zoneState.get(key) || null;
+  if (st && !(st.at >= watchFrom)) st = null;
   if (!st && rule.scope === 'zone') {   // nave appena vista vicino alla zona: si parte dal fix di prima, se più nuovo della regola
     const tr = markers.get(mmsi)?.track, prev = tr && tr.length >= 2 ? tr[tr.length - 2] : null;
-    if (prev && Number.isFinite(rule.created) && prev.ts > rule.created && prev.ts < toMs(rep.ts)) st = zoneSeed(prev, z);
+    if (prev && Number.isFinite(rule.created) && prev.ts > Math.max(rule.created, watchFrom - OBSERVE_GAP_MS) && prev.ts < toMs(rep.ts)) st = zoneSeed(prev, z);
   }
   const out = zoneStep(st, rep, z, rule, now);
-  if (out.st) zoneState.set(key, out.st);
-  for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, { ...ev, zone: ev.zoneName });   // storico: il nome
+  // revisione 2: sulle navi della zona, una nave fuori dalla zona e dal riquadro vicino non si osserva più (stato tolto)
+  if (out.st && rule.scope === 'zone' && !out.st.inside && !inViewBox(zoneNearBox(z), rep.lat, rep.lon)) zoneState.delete(key);
+  else if (out.st) zoneState.set(key, { ...out.st, at: now });
+  // storico: zone = il nome; zoneId per il tag della notifica (revisione 11)
+  for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, { ...ev, zoneId: ev.zone, zone: ev.zoneName });
 }
 function pruneZoneState(now) {
   const ids = new Set(alertRules.map(r => r.id));
@@ -4787,6 +4849,8 @@ function syncZoneCount() {
   $('al-zone-n').textContent = `${dotThousands(n)} ${n === 1 ? 'nave' : 'navi'}`;
 }
 $('al-zone').addEventListener('change', syncZoneTypes);
+// revisione 9: all'avvio le regole di una zona che non c'è più (eliminata in un'altra scheda) perdono la zona
+dropZoneFromRules(zid => !zoneById(zid));
 drawZones();
 renderZones();
 

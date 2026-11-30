@@ -295,6 +295,14 @@ Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisc
 `types=…,other` senza `service`), poi Pages. Il periodo misto dura al più fino al deploy dei due backend più il tempo in
 cui una scheda resta aperta senza ricaricare.
 
+Zone (punto 47, lotto B di media-4; solo pagina, nessun server coinvolto): due schede dello stesso browser con una pagina di
+prima del punto 47 e una nuova condividono `localStorage`. La pagina vecchia non conosce le zone: `parseAlerts` di prima
+scarta le regole con i tipi `enter`/`exit`/`cross` o lo scope `zone`, e `parseHistory` di prima scarta le voci di storico
+con l'id che finisce in `:z…` (`mmsi:tipo:ora:<id zona>`). Basta che quella scheda salvi qualcosa (una regola, un avviso
+nuovo nello storico, «Cancella lo storico») perché in `boatradar:avvisi` e `boatradar:storico-avvisi` restino solo le voci
+che lei capisce: le regole di zona **e le voci di storico delle zone** si perdono. Le zone (`boatradar:zone`) restano.
+Rimedio: ricaricare le schede aperte dopo la pubblicazione su Pages.
+
 ### Costi e quote di Render
 
 Fonti: <https://render.com/docs/free> e <https://render.com/docs/outbound-bandwidth>, verificate il 26/11/2026.

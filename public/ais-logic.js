@@ -1666,7 +1666,9 @@
   function normRule(x) {
     if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !RULE_ID.test(x.id) || !SCOPES.includes(x.scope)) return null;
     const speedKn = validSpeedKn(x.speedKn) ? x.speedKn : null, silentH = SILENT_HOURS.includes(x.silentH) ? x.silentH : null;
-    const zone = typeof x.zone === 'string' && ZONE_ID.test(x.zone) ? x.zone : null;
+    // la zona resta solo con lo scope 'zone' o con un tipo di zona (revisione 4: una zona scelta con solo «arriva» non conta)
+    const zone = typeof x.zone === 'string' && ZONE_ID.test(x.zone)
+      && (x.scope === 'zone' || (Array.isArray(x.types) && x.types.some(t => ZONE_TYPES.includes(t)))) ? x.zone : null;
     const types = Array.isArray(x.types) ? [...new Set(x.types.filter(t => ALERT_TYPES.includes(t)
       && !(t === 'speed' && speedKn == null) && !(t === 'reappear' && silentH == null) && !(ZONE_TYPES.includes(t) && !zone)))] : [];
     if (!types.length || (x.scope === 'ship' && !validMmsiNum(x.mmsi)) || (x.scope === 'area' && !validBox(x.box))
@@ -1784,7 +1786,7 @@
   // primo vertice: un poligono a cavallo dell'antimeridiano resta continuo; il punto da provare si sposta di ±360° verso il
   // centro della zona. Distanze in metri locali (offsetM dal punto). Cerchio: distanza sulla sfera dal centro.
   const ZONE = Object.freeze({ max: 20, nameMax: 32, minPts: 3, maxPts: 40, maxSpanDeg: 15, minR: 50, maxR: 200000, hystM: 25,
-    crossMaxMs: 2 * HOUR_MS, maxLat: 85,
+    crossMaxMs: 2 * HOUR_MS, crossMaxKn: 60, maxLat: 85,
     radii: Object.freeze([100, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000]) });
   const ZONE_ID = /^z[a-z0-9]{1,24}$/, ZONE_TYPES = ['enter', 'exit', 'cross'];
   const ZONE_REASONS = Object.freeze({ 'few-points': 'Servono almeno 3 punti.', 'many-points': 'Al massimo 40 punti.',
@@ -1955,7 +1957,7 @@
     if (!finite(t) || (st && finite(st.ts) && t <= st.ts)) return none;
     const d = zoneDistance(r.lat, r.lon, zone);
     if (!finite(d)) return none;
-    if (!st) return { st: { ts: t, lat: r.lat, lon: r.lon, inside: d < 0, last: {} }, events: [] };
+    if (!st) return { st: { ts: t, lat: r.lat, lon: r.lon, d, inside: d < 0, last: {} }, events: [] };
     const on = new Set(Array.isArray(rule?.types) ? rule.types : []), events = [], s = { ...st, last: { ...st.last } };
     const emit = type => {
       if (!on.has(type) || (finite(s.last[type]) && now - s.last[type] < ALERT.settleMs)) return;
@@ -1965,15 +1967,47 @@
     const inside = st.inside ? !(d > ZONE.hystM) : d < 0;
     if (!st.inside && inside) emit('enter');
     else if (st.inside && !inside) emit('exit');
-    else if (!inside && t - st.ts <= ZONE.crossMaxMs && segmentCrossesZone(st, r, zone)) emit('cross');
-    Object.assign(s, { ts: t, lat: r.lat, lon: r.lon, inside });
+    else if (!inside && crossed(st, r, d, t, zone)) emit('cross');
+    Object.assign(s, { ts: t, lat: r.lat, lon: r.lon, d, inside });
     return { st: s, events };
   }
   // Stato di partenza da un fix precedente ({ ts, lat, lon }), senza avvisi (scope 'zone': la nave appena vista nella zona
   // ha già un fix di prima in m.track); null con un fix non valido
   function zoneSeed(fix, zone) {
     const t = toMs(fix?.ts), d = fix ? zoneDistance(fix.lat, fix.lon, zone) : Infinity;
-    return finite(t) && finite(d) ? { ts: t, lat: fix.lat, lon: fix.lon, inside: d < 0, last: {} } : null;
+    return finite(t) && finite(d) ? { ts: t, lat: fix.lat, lon: fix.lon, d, inside: d < 0, last: {} } : null;
+  }
+  // Attraversamento fra due report fuori (revisione 1 e 7 del lotto B): entrambi oltre ZONE.hystM dal bordo (una nave
+  // ormeggiata a pochi metri da un angolo, col rumore del GPS, non attraversa niente), il tratto entra nella zona per più di
+  // hystM (segmentDepth), fra i due passano al più crossMaxMs e la velocità implicita non supera crossMaxKn (un salto di
+  // posizione non è una rotta)
+  function crossed(st, r, d, t, zone) {
+    if (!(finite(st.d) && Math.min(st.d, d) > ZONE.hystM) || !(t - st.ts <= ZONE.crossMaxMs)) return false;
+    if (havM(st.lat, st.lon, r.lat, r.lon) / Math.max(1, (t - st.ts) / 1000) > ZONE.crossMaxKn * KN) return false;
+    return segmentCrossesZone(st, r, zone) && segmentDepth(st, r, zone) < -ZONE.hystM;
+  }
+  // Punto più interno del tratto a → b (m, negativo dentro: come zoneDistance). Cerchio: esatto (distanza del centro dal
+  // tratto meno il raggio); poligono: il minimo di zoneDistance su punti del tratto ogni ~10 m (da 8 a 256 punti)
+  function segmentDepth(a, b, zone) {
+    if (!zone || !a || !b || ![a.lat, a.lon, b.lat, b.lon].every(finite)) return Infinity;
+    if (zone.kind === 'circle') {
+      const c = { lat: zone.c[1], lon: zone.c[0] };
+      return segDist(offsetM(c, a), offsetM(c, b)) - zone.r;
+    }
+    const n = Math.max(8, Math.min(256, Math.ceil(havM(a.lat, a.lon, b.lat, b.lon) / 10)));
+    const dLon = unwrapLon(b.lon, a.lon) - a.lon;
+    let best = Infinity;
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      best = Math.min(best, zoneDistance(a.lat + (b.lat - a.lat) * f, normLon(a.lon + dLon * f), zone));
+    }
+    return best;
+  }
+  // Regola senza la zona (eliminata): tipi di zona e zone tolti; null se non resta nessun tipo o se lo scope è 'zone'
+  function withoutZone(rule) {
+    if (!rule || rule.scope === 'zone') return null;
+    const types = (rule.types || []).filter(t => !ZONE_TYPES.includes(t));
+    return types.length ? { ...rule, types, zone: undefined } : null;
   }
   const zoneQuote = ev => (cleanText(ev?.zoneName) ? `«${cleanText(ev.zoneName)}»` : 'una zona');
 
@@ -2237,6 +2271,7 @@
     ALERT, ALERT_TYPES, placeLike, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule,
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
+    segmentDepth, withoutZone,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip };
