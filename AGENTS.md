@@ -114,8 +114,10 @@ Lavora su `main_claude` salvo indicazione diversa.
   (`maps` per tipo `aton`, `base`, `air`, `beacon`, ordine = ultimo messaggio con `delete` + `set`; `update(kind, mmsi, fields,
   now)` unisce i campi (il nome resta), oltre `max` per tipo escono i meno recenti (`evicted`), → `true` se l'oggetto è o era
   un allarme (radiofaro con stato diverso da 'test'); `text(mmsi, text, now)` (testo di sicurezza `cleanText` ≤ 162, lo
-  stesso dallo stesso MMSI entro 10 min dall'ultimo accettato ignorato, → gravità o null, al più `textMax` 2000 mittenti;
-  con un radiofaro noto ricalcola lo stato e conta `alarmsChanged`); stato dei radiofari con `beaconState` e l'ultimo testo;
+  stesso dallo stesso MMSI entro 10 min dall'ultimo accettato `ts` è un doppione → null, altrimenti la gravità; ogni
+  ricezione, anche un doppione, aggiorna `seen`, da cui contano l'età del testo per lo stato e la pulizia: revisione 1, un
+  «MOB TEST» ripetuto resta «in prova»; al più `textMax` 2000 mittenti; con un radiofaro noto ricalcola lo stato e conta
+  `alarmsChanged`); stato dei radiofari con `beaconState` e l'ultimo testo (`textTs` = `seen`);
   `select({ box, kinds, limit, now, inBox })` → `{ total, rows }` (i più recenti prima, poi MMSI, raccolti e ordinati come
   `ghostSelect`; scaduti esclusi anche prima della pulizia); `alarms(box, now, inBox)` (attivi o 'unknown', al più 20);
   `prune(now)` (`KEEP_MS`: AtoN 60 min, base 30, aerei 10, radiofari 30; testi 6 h); `stats()`; `OBJECT_BYTES` 280) e
@@ -124,9 +126,16 @@ Lavora su `main_claude` salvo indicazione diversa.
   slot → cella (-1 = libero), lista dei liberi; `add(lat, lon, now)` (oltre il tetto `dropped`), `advance` azzera la colonna
   `ora % 24` di ogni ora nuova (al più 24), `each(box, fn)` scorre la griglia del riquadro o gli slot (nessun controllo con il
   riquadro del mondo), `sum(box, now)` → `{ h, n }` (`h` = ultima ora completa, null finché non ce n'è una intera dopo il
-  primo dato), `cells(box, step, now, limit)` → `{ step, rows: [[lon, lat, n, h]] }` (celle allineate all'angolo −90, −180,
-  accumulatori tipizzati per 1° e 4°, oltre `limit` il passo più grosso, al passo 4 le più piene), `prune` (libera le celle
-  senza messaggi da 24 h), `stats()` → `{ cells, dropped, bytes }`).
+  primo dato), `cells(box, step, now, limit)` → `{ step, rows: [[lon, lat, n, h]] }` (celle allineate all'angolo −90, −180;
+  revisione 3: il passo si sceglie subito con `cellCount`, righe × colonne del riquadro allineato al passo e al più le celle
+  in memoria, così il mondo a 0,25° non crea 200.000 righe; a 0,25° `each`, a 1° e 4° `aggregate` = somme del mondo in
+  array tipizzati, ricalcolate al più ogni `aggMs` (60 s) o al cambio d'ora, filtrate per il riquadro allineato con
+  `alignBox` (revisione 5); al passo 4 oltre `limit` le più piene), `prune` (libera le celle senza messaggi da 24 h; scorre
+  la Map solo quando l'ora è cambiata, `pruneRuns`: revisione 6), `stats()` → `{ cells, dropped, bytes }` (`bytes` con
+  contatori, Map e array `ids`/`free`, revisione 10)); `alignBox(box, step)` (passo ≥ 1: riquadro verso l'esterno ai
+  multipli del passo dall'angolo −180, −90, anche attraverso l'antimeridiano) e `UptimeLog` (revisione 8: ms di
+  connessione con aisstream per ora, `up`/`down` da `server.js`, `msIn(h, now)`, `lastHourOk(now)` = l'ultima ora completa
+  collegata salvo al più 5 min).
   Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`,
   in `node --check` di `test.yml` e nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/objects.test.js`).
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
@@ -637,15 +646,28 @@ Lavora su `main_claude` salvo indicazione diversa.
   `#alarm-live` (`role="alert"`) una volta per MMSI nuovo (`alarmAnnounced`), avviso con `alarmSummary` (solo radiofari con
   un segnale degli ultimi 30 min, `ALARM_KEEP_MS`: con il server irraggiungibile l'avviso non resta per sempre; in
   `#notice-live` no: il testo cambia ogni minuto); [Mostra] → `showAlarm` (`setView` zoom almeno 12, senza animazione con
-  `prefers-reduced-motion`, e `openObject`). `pick`: `pickAlarm` prima delle navi, `pickObject` dopo (prima di
+  `prefers-reduced-motion`, e `openObject`); [Ho capito] (`dismiss-alarm`, revisione 9) → `dismissAlarms`: `alarmSeen`
+  (mmsi → stato, `sessionStorage['boatradar:radiofari-visti']`, «mmsi:stato» solo 970/972/974, al più 100) toglie quei
+  radiofari dall'avviso e dall'annuncio per la sessione della scheda, salvo il passaggio da «non dichiarato» ad attivo; X
+  rossa e popup restano. Revisione 2: un giro con vista e Baltico in errore chiama `syncAlarms(null)` prima del `throw`
+  (dopo 2 giri via i radiofari: «Sei offline» non resta coperto), e X rossa, tocco (`pickAlarm`) e [Mostra] usano solo
+  `liveAlarms` (segnale degli ultimi 30 min) anche senza giri nuovi. Revisione 7: `apiNetError` per `/api/objects`,
+  `/api/coverage` e `/api/ghosts`: due errori di rete (`TypeError`, non un tempo scaduto) di fila sullo stesso endpoint
+  dello stesso server, con `navigator.onLine` non falso e la vista del giro riuscita, = non disponibile come un 404 (un
+  server vecchio risponde 404 senza CORS); una risposta azzera `netErrors`. `pick`: `pickAlarm` prima delle navi, `pickObject` dopo (prima di
   `pickGhost`), raggio almeno 10 px. `openObject` = popup `className: 'pick obj'` con `pickPopup`/`pickOpener` di «N navi
   qui» (Esc, ×, focus che torna), titolo `h3` (nome AIS o tipo), tabella di `objectWords` con `esc()`, per un radiofaro
   attivo «Se sei in mare avvisa la Guardia costiera: VHF canale 16, numero 1530», «Centra»; sotto l'avviso se visibile.
   Punto 19: `COVERAGE_MAX_CELLS` (200.000; Render 60.000; `0` = spenta: niente `cov`, `/api/coverage` 404) e `coverage.add`
   per ogni posizione valida di nave (anche un salto poi scartato) o radiofaro, `coverage.prune` nella pulizia, `coverage` in
-  `/api/status`; `cov` = `coverage.sum(box)` nelle risposte `fmt=2` complete e delta; `/api/coverage?bbox=…&step=0.25|1|4&limit=…`
+  `/api/status`; `cov` = `covSum(box)` (`coverage.sum`, con `h` null se `uptime.lastHourOk` è falso: con aisstream staccato per parte
+  dell'ultima ora i messaggi sono pochi ovunque, revisione 8; `connectedLastHourMs` in `coverage` di `/api/status`) nelle
+  risposte `fmt=2` complete e delta; `/api/coverage?bbox=…&step=0.25|1|4&limit=…`
   (passo non valido 1, limit 1-8000 default 4000) → `{ time, step, hour, cols: ['lon','lat','n','h'], rows, stations }`
-  (`stations` = stazioni base del riquadro `[mmsi, lon, lat, ago]`, al più 2000) con `sendCached` (`COVERAGE_CACHE_MS` 60 s).
+  (`stations` = stazioni base del riquadro `[mmsi, lon, lat, ago]`, al più 2000) con `sendCached` (`COVERAGE_CACHE_MS` 60 s;
+  con passo 1 o 4 riquadro e chiave allineati con `alignBox`: viste quasi uguali di utenti diversi trovano la cache).
+  Un percorso `/api/…` sconosciuto risponde 404 in JSON con CORS (`{ error: 'non trovato' }`, revisione 7), così la pagina
+  su Pages legge il 404 di un server senza l'API invece di un errore di rete.
   Logica: `COV` (`step` 0,25, `hours` 24, `lowH` 20, `colors` a luminosità crescente, il più chiaro ≥ 3:1), `cellId`
   (90 nell'ultima riga, 180 = −180, non validi null), `cellOrigin`, `covStep` (≤ 4 → 4°, 5-7 → 1°, ≥ 8 → 0,25°),
   `covLevel` (< 10, 10-100, 100-1.000, oltre, riportati all'area di una cella da 0,25°), `decodeCoverage`, `lowSignal`

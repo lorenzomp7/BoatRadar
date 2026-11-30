@@ -15,7 +15,7 @@ const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm,
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 const { TrackStore, ghostSelect } = require('./track');
-const { ObjectStore, CoverageGrid } = require('./objects');
+const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -100,6 +100,14 @@ const objects = new ObjectStore({ max: { aton: envPositive('OBJECTS_MAX_ATON', 3
 // spenta: niente cov nella vista e /api/coverage 404. Non va nello snapshot: dopo un riavvio riparte da zero (24 h).
 const COVERAGE_MAX_CELLS = envNumber('COVERAGE_MAX_CELLS', 200000);
 const coverage = COVERAGE_MAX_CELLS > 0 ? new CoverageGrid({ maxCells: Math.floor(COVERAGE_MAX_CELLS) }) : null;
+// Revisione 8: ms di connessione con aisstream per ora. Con la connessione giù più di 5 min nell'ultima ora completa i
+// messaggi di quell'ora sono pochi ovunque: cov.h = null (niente «pochi segnali» dove la ricezione è buona).
+const uptime = new UptimeLog();
+function covSum(box, now) {
+  const c = coverage.sum(box, now);
+  if (c.h != null && !uptime.lastHourOk(now)) c.h = null;
+  return c;
+}
 // Messaggi per tipo (MessageType) in /api/status: dice quanto pesa ogni tipo del flusso (decisione 1, misura della banda).
 // Solo i 25 nomi della documentazione di aisstream; gli altri in other (mai chiavi arbitrarie).
 const AIS_TYPES = new Set(['PositionReport', 'UnknownMessage', 'AddressedSafetyMessage', 'AddressedBinaryMessage',
@@ -348,6 +356,7 @@ function connect() {
     status.compression = { negotiated, confirmed: null };
     console.log(`aisstream.io: connesso (compressione: ${negotiated ? 'sì' : 'no'}), invio sottoscrizione`);
     status.connected = true;
+    uptime.up(Date.now());   // revisione 8
     dataVersion++;
     // punto 17: i tipi in più viaggiano sulla stessa connessione (una sola per chiave)
     ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: BBOX, FilterMessageTypes: SUBSCRIBED_TYPES }));
@@ -383,6 +392,7 @@ function connect() {
     console.log(`aisstream.io: connessione chiusa (codice ${code}${reason ? ', ' + reason : ''}), riprovo tra ${retry / 1000}s`);
     if (!received && !status.error) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
     status.connected = false;
+    uptime.down(Date.now());   // revisione 8
     dataVersion++;
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 5 * 60000);
@@ -416,7 +426,7 @@ setInterval(() => {
   pruneOlder(candidates, now - LIMITS.movingMs);
   tracks.prune(now);   // punto 20: navi senza fix nelle ultime 12 h
   objects.prune(now);  // punto 17: oggetti scaduti per tipo, testi dopo 6 h
-  coverage?.prune(now);   // punto 19: colonne dell'ora, celle a zero da 24 h liberate
+  coverage?.prune(now);   // punto 19: colonne dell'ora; celle a zero da 24 h liberate (scansione solo a ora cambiata)
   // i dati statici arrivano solo ogni 6 minuti: li conservo 48 ore, così una nave che riappare li ha subito
   const staticLimit = Date.now() - 48 * 3600 * 1000;
   for (const [mmsi, v] of vessels) if (!positions.has(mmsi) && !(v.staticTs > staticLimit)) { vessels.delete(mmsi); searchNames.delete(mmsi); }
@@ -633,7 +643,7 @@ function deltaLocations({ box, limit, filter, dim, since }, now) {
   if (sel.sampled) return null;
   const fc = { filter: filterKey(filter), total: sel.total, features: sel.rows.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) };
   const body = encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), full: false, since,
-    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))), alarms: alarmRows(box, now), cov: coverage?.sum(box, now) });
+    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))), alarms: alarmRows(box, now), cov: coverage ? covSum(box, now) : undefined });
   deltaStats.rows += body.rows.length; deltaStats.removed += body.removed.length;
   return body;
 }
@@ -669,7 +679,7 @@ function sendLocations(req, res, query) {
     // punto 17: con i radiofari di emergenza attivi nel riquadro (alarms), mai nel GeoJSON
     // punto 19: con i messaggi ricevuti nel riquadro (cov, per l'avviso «pochi segnali»)
     const out = params.fmt === 2 ? encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), alarms: alarmRows(params.box, now),
-      cov: coverage?.sum(params.box, now) }) : fc;
+      cov: coverage ? covSum(params.box, now) : undefined }) : fc;
     entry = { key, filtered, version: dataVersion, t: now, expires, raw: Buffer.from(JSON.stringify(out)),
       keepRaw: !gzip, gz: null, gzBuf: null, bytes: 0 };
     if (cached) {
@@ -818,16 +828,18 @@ function sendObjects(req, res, query) {
 // Copertura (punto 19): /api/coverage?bbox=…&step=0.25|1|4&limit=… (step non valido = 1; limit 1-8000, default 4000; oltre
 // limit il passo più grosso, step della risposta = quello vero) → { time, step, hour, cols: ['lon','lat','n','h'], rows,
 // stations } con rows = celle (angolo sud-ovest, messaggi in 24 h, nell'ultima ora completa) e stations = stazioni base del
-// riquadro [mmsi, lon, lat, ago] (punto 17, al più 2000). Cache di COVERAGE_CACHE_MS (60 s) per riquadro, passo e limit.
-// Copertura spenta (COVERAGE_MAX_CELLS=0) = 404.
+// riquadro [mmsi, lon, lat, ago] (punto 17, al più 2000). Cache di COVERAGE_CACHE_MS (60 s) per riquadro, passo e limit; con
+// il passo 1 o 4 il riquadro (chiave e calcolo) è allineato ai multipli del passo (alignBox, revisione 5): viste quasi uguali
+// di utenti diversi trovano la stessa voce. Copertura spenta (COVERAGE_MAX_CELLS=0) = 404.
 const COV_COLS = Object.freeze(['lon', 'lat', 'n', 'h']);
 const COVERAGE_CACHE_MS = envNumber('COVERAGE_CACHE_MS', 60000);
 const coverageCache = new Map();
 function sendCoverage(req, res, query) {
   if (!coverage) return json(req, res, { error: 'copertura spenta' }, timeHeaders(), 404);
-  const box = roundBox(query.get('bbox')?.split(',').map(Number)), asked = Number(query.get('limit'));
+  let box = roundBox(query.get('bbox')?.split(',').map(Number)), asked = Number(query.get('limit'));
   const limit = Number.isInteger(asked) && asked >= 1 && asked <= 8000 ? asked : 4000;
   const step = [0.25, 1, 4].includes(Number(query.get('step'))) ? Number(query.get('step')) : 1;
+  box = alignBox(box, step);
   sendCached(req, res, coverageCache, { key: `${box ? box.join(',') : ''}&${step}&${limit}`, ttl: COVERAGE_CACHE_MS,
     build: now => {
       const c = coverage.cells(box, step, now, limit);
@@ -954,7 +966,8 @@ http.createServer((req, res) => {
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
-    coverage: coverage ? coverage.stats() : null,
+    // revisione 8: ms di connessione con aisstream nell'ultima ora completa (sotto 55 min cov.h è null)
+    coverage: coverage ? { ...coverage.stats(), connectedLastHourMs: uptime.msIn(Math.floor(Date.now() / 3600e3) - 1, Date.now()) } : null,
     serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server
@@ -963,6 +976,9 @@ http.createServer((req, res) => {
   }
   // pagine, script e Leaflet: solo l'elenco fisso ASSETS (Object.hasOwn: niente chiavi ereditate come /constructor)
   if (Object.hasOwn(ASSETS, url)) return sendFile(res, ...ASSETS[url]);
+  // revisione 7: un'API che questo server non ha (pagina più nuova del server) risponde in JSON con CORS: da GitHub Pages
+  // un 404 senza Access-Control-Allow-Origin arriva alla pagina come errore di rete e lei riproverebbe all'infinito
+  if (url.startsWith('/api/')) return json(req, res, { error: 'non trovato' }, {}, 404);
   res.writeHead(404); res.end('Not found');
 }).listen(PORT, () => {
   console.log(`BoatRadar in ascolto sulla porta ${PORT}`);

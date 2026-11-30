@@ -167,13 +167,19 @@ prima la mappa mostrava come navi ora sono oggetti a parte. Dopo un riavvio si r
 | Copertura (punto 19) | 200.000 celle (~18 MB: Map ~40 byte e contatori 52 byte per cella) | 60.000 celle (~5,5 MB) |
 | In tutto | ~27 MB con i tetti pieni (misure in `docs/prestazioni.md`, «Oltre le navi») | ~10 MB |
 
-Conservazione: boe e fari 60 min, stazioni base 30 min, aerei 10 min, radiofari 30 min, testi 6 h. Contatori in
-`/api/status`: `objects` (`aton`, `base`, `air`, `beacon`, `texts`, `evicted`), `msgTypes` (messaggi ricevuti per tipo,
-solo i 25 nomi di aisstream più `other`) e `coverage` (`cells`, `dropped`, `bytes`; `null` con la copertura spenta).
+Conservazione: boe e fari 60 min, stazioni base 30 min, aerei 10 min, radiofari 30 min, testi 6 h dall'ultima
+ricezione (anche ripetuta). Contatori in `/api/status`: `objects` (`aton`, `base`, `air`, `beacon`, `texts`, `evicted`),
+`msgTypes` (messaggi ricevuti per tipo, solo i 25 nomi di aisstream più `other`) e `coverage` (`cells`, `dropped`, `bytes`
+compresi gli array degli slot, `connectedLastHourMs` = ms di connessione con aisstream nell'ultima ora completa; `null`
+con la copertura spenta). Controllo dopo il deploy: `curl -s https://<API_HOST>/api/status | jq '.coverage, .objects'`.
 
 Copertura (punto 19): aisstream non dice quale stazione riceve, quindi si contano i messaggi di posizione di navi e
 radiofari (anche quelli poi scartati come salto) per cella da 0,25°, ora per ora nelle ultime 24 h. Dopo un riavvio
-riparte da zero: l'avviso «pochi segnali» della pagina aspetta la prima ora completa (`h` null fino ad allora). Se il
+riparte da zero: l'avviso «pochi segnali» della pagina aspetta la prima ora completa (`h` null fino ad allora), e
+un'ora con aisstream staccato più di 5 min (`connectedLastHourMs` sotto 3.300.000) non lo fa comparire (`h` null: i
+messaggi sono pochi ovunque, non solo dove la ricezione è scarsa). `/api/coverage` a 1° e 4° allinea il riquadro ai
+multipli del passo (viste quasi uguali di utenti diversi usano la stessa voce della cache) e somma da un aggregato del
+mondo ricalcolato al più una volta al minuto; il mondo chiesto a 0,25° passa subito al passo più grosso. Se il
 tetto si riempie con i dati veri (`coverage.dropped` che cresce) si passa a celle da 0,5° prima di cambiare struttura.
 
 **Banda (da misurare dal PC con la propria chiave).** Stima del piano: 50-150 messaggi/s in più (soprattutto le
@@ -349,7 +355,7 @@ qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = c
 | vecchia (sette categorie, GeoJSON) | nuovo | **Formato:** senza `fmt` il server risponde con il GeoJSON di prima, in più `length` e `cls` (la pagina vecchia li ignora). **Tipi:** la pagina vecchia manda `service`: il server nuovo lo legge come `tug` + `authority` e, con `service` nella richiesta, `other` comprende anche le unità veloci come prima (`legacyTypes`). Senza `service` (es. `types=cargo,other`) il server nuovo non sa che la pagina è vecchia e le unità veloci (20-29, 40-49) mancano: la pagina vecchia non ha `acceptedFilterKey` (e `filter` torna uguale a quello mandato), quindi mancano finché non si ricarica. |
 | nuova (storico, lotto A media-3) | senza `/api/track` e `/api/ghosts` | 404: niente scia (riga «Scia»: «non disponibile su questo server») e nessun nuovo tentativo fino alla prossima nave scelta; navi sparite: nota «Navi sparite non disponibili su questo server.» nella legenda e nessun'altra richiesta a quel server; nessun errore in console. Senza i dati di viaggio in `include=` (`destination`, `draught`, `eta`, `aisClass`) la pagina li prende come sempre da `/api/vessel`. |
 | vecchia | con lo storico | proprietà in più in `include=` ignorate; `/api/track` e `/api/ghosts` mai chiesti |
-| nuova (oltre le navi, lotto A media-4) | senza `/api/objects` e `/api/coverage` | nessun `alarms` né `cov` nella vista (nessun radiofaro attivo, nessun avviso «pochi segnali»); strati accesi → 404: nota «Strati non disponibili su questo server.» nella legenda e nessun'altra richiesta a quel server |
+| nuova (oltre le navi, lotto A media-4) | senza `/api/objects` e `/api/coverage` | nessun `alarms` né `cov` nella vista (nessun radiofaro attivo, nessun avviso «pochi segnali»); strati accesi → 404: nota «Strati non disponibili su questo server.» nella legenda e nessun'altra richiesta a quel server. Da GitHub Pages il 404 di un server di prima della revisione del lotto A non ha CORS e arriva come errore di rete: dopo 2 errori di rete di fila sullo stesso endpoint (con la rete dell'utente presente e la vista riuscita) la pagina fa lo stesso (anche per `/api/ghosts`); i server nuovi rispondono a ogni `/api/…` sconosciuto con un 404 JSON con CORS |
 | vecchia | con gli oggetti | `alarms` e `cov` della vista ignorati, `/api/objects` e `/api/coverage` mai chiesti; i radiofari di emergenza (MMSI 970/972/974), che prima comparivano come navi, spariscono dalla mappa della pagina vecchia finché non si ricarica |
 | nuova | nuovo | nessun problema: `filter` torna sempre uguale a quello mandato (la pagina scrive solo chiavi nuove, mai `service`; test in `test/filtri-logica.test.js`). Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
 

@@ -199,3 +199,119 @@ test('punto 19: cells con bbox attraverso l\'antimeridiano (179,9 e −179,9 con
   assert.equal(h.cells(null, 0.25, H0, 3, inBox).step, 0.25);
   assert.equal(h.cells(null, 0.25, H0, 2, inBox).rows.length, 1);
 });
+
+// --- Revisione del lotto A (media-4) ----------------------------------------------------------------------------------------
+const { UptimeLog, alignBox } = require('../objects');
+
+test('revisione 1: un testo ripetuto (doppione) tiene vivo lo stato: MOB TEST ogni 3 min resta «test», nessun falso allarme', () => {
+  const s = new ObjectStore();
+  const MOB = 972247001;
+  assert.equal(s.update('beacon', MOB, { lat: 44, lon: 9, sub: 'mob', navStat: 0 }, T), true, 'senza testo: stato non dichiarato');
+  for (let m = 0; m <= 12; m += 3) s.text(MOB, 'MOB TEST', T + m * MIN);
+  assert.equal(s.text(MOB, 'MOB TEST', T + 3 * MIN), null, 'il doppione resta ignorato nel valore restituito');
+  // posizione al minuto 11: ultimo «MOB TEST» ricevuto al minuto 9 → in prova, nessun cambio di allarme
+  const s2 = new ObjectStore();
+  s2.update('beacon', MOB, { lat: 44, lon: 9, sub: 'mob', navStat: 0 }, T);
+  for (const m of [0, 3, 6, 9]) s2.text(MOB, 'MOB TEST', T + m * MIN);
+  assert.equal(s2.update('beacon', MOB, { lat: 44.001, lon: 9 }, T + 11 * MIN), false, 'in prova: niente allarme (era: true)');
+  assert.equal(s2.update('beacon', MOB, { lat: 44.002, lon: 9 }, T + 11.5 * MIN), false);
+  const o = s2.select({ kinds: ['beacon'], now: T + 11.5 * MIN, inBox }).rows[0];
+  assert.equal(o.state, 'test');
+  assert.equal(o.textTs, T + 9 * MIN, 'ora dell\'ultima ricezione del testo');
+  assert.deepEqual(s2.alarms(null, T + 11.5 * MIN, inBox), []);
+  // «SART ACTIVE» ripetuto resta attivo (non diventa «stato non dichiarato» dopo 10 min dal primo)
+  const s3 = new ObjectStore(), SART = 970247009;
+  s3.update('beacon', SART, { lat: 44, lon: 9, sub: 'sart', navStat: 0 }, T);
+  for (const m of [0, 4, 8, 12]) s3.text(SART, 'SART ACTIVE', T + m * MIN);
+  s3.update('beacon', SART, { lat: 44, lon: 9 }, T + 13 * MIN);
+  assert.equal(s3.alarms(null, T + 13 * MIN, inBox)[0].state, 'active');
+  // la pulizia conta dall'ultima ricezione: un testo ripetuto non scade 6 h dopo il primo
+  s3.prune(T + 6 * 60 * MIN + 5 * MIN);
+  assert.equal(s3.stats().texts, 1);
+});
+
+test('revisione 3 e 5: passo scelto subito dal numero di celle (niente 200.000 righe a 0,25°); bbox allineato al passo', () => {
+  const g = new CoverageGrid();
+  for (let i = 0; i < 50; i++) g.add(-60 + i * 2.1, -170 + i * 6.7, H0);
+  let calls = 0;
+  const each = g.each.bind(g);
+  g.each = (box, fn) => each(box, (...a) => { calls++; fn(...a); });
+  const c = g.cells(null, 0.25, H0, 10, inBox);
+  assert.equal(calls, 0, 'nessuna cella scorsa al passo 0,25');
+  assert.equal(c.step, 4);
+  assert.ok(c.rows.length <= 10);
+  assert.equal(g.cells(null, 0.25, H0, 50, inBox).step, 0.25, '50 celle in tutto: il passo chiesto basta');
+  // riquadro di 40° × 40° a 0,25° (25.600 celle possibili) ma solo 50 celle in memoria: il passo chiesto
+  assert.equal(g.cells([0, 0, 40, 40], 0.25, H0, 4000, inBox).step, 0.25, 'le celle in memoria (50) sono meno di limit');
+  // allineamento: [lon, lat] dall'angolo -180, -90; passo 4 → multipli di 4 per la longitudine, 2 + 4k per la latitudine
+  assert.deepEqual(alignBox([8, 44, 13, 46], 4), [8, 42, 16, 46]);
+  assert.deepEqual(alignBox([8.3, 44.2, 12.9, 45.7], 1), [8, 44, 13, 46]);
+  assert.deepEqual(alignBox([179, 0, -179, 20], 4), [176, -2, -176, 22]);
+  assert.deepEqual(alignBox([-181, -95, 190, 99], 4), [-180, -90, 180, 90]);
+  assert.equal(alignBox(null, 4), null);
+  assert.deepEqual(alignBox([8.3, 44.2, 12.9, 45.7], 0.25), [8.3, 44.2, 12.9, 45.7], 'a 0,25 il riquadro resta');
+  // con il riquadro allineato la cella da 4° conta tutta: la cella a 177 dentro quella di 176-180
+  const h = new CoverageGrid();
+  h.add(10.1, 177, H0); h.add(10.1, 179.9, H0);
+  assert.deepEqual(h.cells([179, 0, -179, 20], 4, H0, 100, inBox).rows.map(r => r.slice(0, 3)), [[176, 10, 2]]);
+});
+
+test('revisione 5: aggregato a 1° e 4° ricalcolato al più ogni aggMs (60 s), poi filtrato per riquadro', () => {
+  const g = new CoverageGrid({ aggMs: 60000 });
+  g.add(45.43, 12.33, H0);
+  assert.deepEqual(g.cells(null, 1, H0, 100, inBox).rows, [[12, 45, 1, 0]]);
+  g.add(45.43, 12.33, H0 + 1000);
+  assert.deepEqual(g.cells(null, 1, H0 + 2000, 100, inBox).rows, [[12, 45, 1, 0]], 'entro un minuto: lo stesso aggregato');
+  assert.deepEqual(g.cells(null, 1, H0 + 61000, 100, inBox).rows, [[12, 45, 2, 0]], 'dopo un minuto: ricalcolato');
+  assert.deepEqual(g.cells([0, 0, 10, 10], 1, H0 + 61000, 100, inBox).rows, [], 'filtrato per riquadro');
+  assert.deepEqual(g.cells([12, 45, 13, 46], 4, H0 + 61000, 100, inBox).rows, [[12, 42, 2, 0]]);
+  // ora nuova: l'aggregato dell'ora che non c'è più si rifà subito (h dell'ultima ora completa)
+  g.add(45.43, 12.33, H0 + H + 10);
+  g.add(45.43, 12.33, H0 + 2 * H + 10);
+  assert.deepEqual(g.cells(null, 1, H0 + 2 * H + 20, 100, inBox).rows, [[12, 45, 4, 1]]);
+});
+
+test('revisione 6: la pulizia scorre le celle solo quando l\'ora è cambiata', () => {
+  const g = new CoverageGrid();
+  g.add(45.43, 12.33, H0);
+  g.prune(H0 + 1000);
+  const runs = g.pruneRuns;
+  for (let i = 2; i < 60; i++) g.prune(H0 + i * MIN);
+  assert.equal(g.pruneRuns, runs, 'stessa ora: nessuna scansione');
+  g.prune(H0 + H + 1);
+  assert.equal(g.pruneRuns, runs + 1);
+  g.prune(H0 + 24 * H + 1);
+  assert.equal(g.stats().cells, 0, 'la cella a zero da 24 h si libera ancora');
+  assert.equal(g.pruneRuns, runs + 2);
+});
+
+test('revisione 10: bytes conta anche gli array ids e free (8 byte per voce)', () => {
+  const g = new CoverageGrid();
+  for (let i = 0; i < 100; i++) g.add(-60 + i * 0.25, 10, H0);
+  const before = g.stats().bytes;
+  assert.equal(before, g.counts.length * 2 + g.tot.length * 4 + 100 * 40 + 100 * 8);
+  g.prune(H0 + 24 * H + 1);
+  assert.equal(g.stats().bytes, g.counts.length * 2 + g.tot.length * 4 + 100 * 8 + 100 * 8, 'slot liberi: ids resta, free cresce');
+});
+
+test('revisione 8: UptimeLog dice se aisstream era collegato per tutta l\'ultima ora completa (al più 5 min di buco)', () => {
+  const u = new UptimeLog();
+  assert.equal(u.lastHourOk(H0 + 30 * MIN), false, 'mai collegato');
+  u.up(H0 - 2 * H);
+  assert.equal(u.lastHourOk(H0 + 30 * MIN), true, 'collegato da due ore');
+  u.down(H0 + 10 * MIN); u.up(H0 + 20 * MIN);   // 10 min staccato nell'ora H0
+  assert.equal(u.msIn(Math.floor(H0 / H), H0 + H + 1), H - 10 * MIN);
+  assert.equal(u.lastHourOk(H0 + H + 1), false, '10 min di buco nell\'ultima ora completa');
+  assert.equal(u.lastHourOk(H0 + 2 * H + 1), true, 'l\'ora dopo è intera');
+  u.down(H0 + 2 * H + 10 * MIN); u.up(H0 + 2 * H + 14 * MIN);   // 4 min: tollerati
+  assert.equal(u.lastHourOk(H0 + 3 * H + 1), true);
+  u.down(H0 + 3 * H + 30 * MIN);   // staccato da mezz'ora, l'ora in corso non conta ancora
+  assert.equal(u.lastHourOk(H0 + 3 * H + 50 * MIN), true);
+  assert.equal(u.lastHourOk(H0 + 4 * H + 1), false);
+  u.down(H0 + 5 * H);   // già staccato: niente
+  // span di più giorni: le ore oltre le 26 si dimenticano
+  const v = new UptimeLog();
+  v.up(H0); v.down(H0 + 72 * H);
+  assert.ok(v.hours.size <= 27);
+  assert.equal(v.lastHourOk(H0 + 72 * H), true);
+});

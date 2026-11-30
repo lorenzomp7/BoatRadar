@@ -20,7 +20,9 @@
 // richiesta ripetuta) e senza (limit diverso a ogni richiesta: ogni chiave è nuova), /api/coverage del porto a 0,25°,
 // dell'Europa a 1° e del mondo a 4° senza cache (ms mediana / p95, KB gzip).
 // --copertura C (punto 19): dopo le viste C posizioni di un radiofaro in prova in C celle da 0,25° diverse (per il tetto
-// della copertura, 200.000 sulla VM): heap in più, coverage di /api/status e la vista mondo fmt=2 (con cov) dopo.
+// della copertura, 200.000 sulla VM): heap in più, coverage di /api/status e la vista mondo fmt=2 (con cov) dopo;
+// /api/coverage del mondo a 4° e chiesto a 0,25° senza cache (limit diverso a ogni richiesta) e del quasi mondo con un bbox
+// diverso a ogni richiesta (utenti diversi: revisione 5, con il passo 4 la cache si trova).
 //
 // --delta (lotto C, punti 21 e 66): dopo le viste prende la risposta completa fmt=2 di porto, regione (Europa, senza
 // campione) e mondo, sposta il 5 % delle navi (un nuovo PositionReport ciascuna) e misura N richieste since= della stessa
@@ -362,7 +364,14 @@ async function coperturaTimes(port, ws, o) {
     arrayBuffersMb: round((after.arrayBuffers - before.arrayBuffers) / 1048576, 1),
     mondo: await view(port, WORLD_BBOX, o.richieste, 2),
     covMondo: await timesOf(port, `/api/coverage?bbox=${WORLD_BBOX}&step=4&limit=4000`, o.richieste,
-      i => `/api/coverage?bbox=${WORLD_BBOX}&step=4&limit=${8000 - i}`) };
+      i => `/api/coverage?bbox=${WORLD_BBOX}&step=4&limit=${8000 - i}`),
+    // revisione 3: il mondo chiesto a 0,25° (la pagina non lo fa, ma chiunque può): il passo scelto subito, niente 200.000 righe
+    covMondo025: await timesOf(port, `/api/coverage?bbox=${WORLD_BBOX}&step=0.25&limit=8000`, o.richieste,
+      i => `/api/coverage?bbox=${WORLD_BBOX}&step=0.25&limit=${8000 - i}`),
+    // revisione 5: vista quasi mondo di utenti diversi (bbox che cambia di 0,3° a ogni richiesta, limit fisso): con il passo 4
+    // allineato ai suoi multipli la chiave della cache è la stessa
+    covMondoUtenti: await timesOf(port, `/api/coverage?bbox=-170,-80,170,80&step=4&limit=4000`, o.richieste,
+      i => `/api/coverage?bbox=${-170 + (i % 10) * 0.3},-80,${170 - (i % 7) * 0.3},80&step=4&limit=4000`) };
 }
 
 function appendRow(label, res) {
@@ -496,7 +505,8 @@ async function main(argv) {
     + `  /api/coverage senza cache: porto ${t(ol.covPorto)} · Europa ${t(ol.covEuropa)} · mondo ${t(ol.covMondo)}`);
   const cp = res.copertura;
   if (cp) console.log(`Copertura con ${cp.celle} celle in più: ${JSON.stringify(cp.coverage)} · heap +${cp.heapMb} MB, arrayBuffers +${cp.arrayBuffersMb} MB · `
-    + `vista mondo fmt=2 ${cp.mondo.kbGzip} KB gzip, ${cp.mondo.msMediana} / ${cp.mondo.msP95} ms · /api/coverage mondo senza cache ${t(cp.covMondo)}`);
+    + `vista mondo fmt=2 ${cp.mondo.kbGzip} KB gzip, ${cp.mondo.msMediana} / ${cp.mondo.msP95} ms · /api/coverage mondo senza cache ${t(cp.covMondo)}`
+    + ` · mondo chiesto a 0,25° senza cache ${t(cp.covMondo025)} · quasi mondo di utenti diversi ${t(cp.covMondoUtenti)}`);
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);

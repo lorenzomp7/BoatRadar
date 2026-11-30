@@ -1829,7 +1829,9 @@ async function loadLocations() {
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }
   roundDone(seq, noView, med.status === 'rejected', baltic.status === 'rejected', fkey);   // punto 75: esito per l'avviso
-  if (med.status === 'rejected' && baltic.status === 'rejected') throw med.reason;
+  // lotto A (media-4, revisione 2): anche un giro tutto in errore conta come giro senza vista per i radiofari attivi, che
+  // dopo 2 giri così si tolgono (senza rete l'avviso del radiofaro non copre «Sei offline» per 30 min)
+  if (med.status === 'rejected' && baltic.status === 'rejected') { syncAlarms(null); throw med.reason; }
   const viewList = med.status === 'fulfilled' ? takeView(med.value, server, fkey, sentKey, query) : undefined;
   // stato del server: quello della vista (fmt=2) o di /status (server vecchio, primo giro)
   const st = (med.status === 'fulfilled' && med.value?.status) || (statusResult.status === 'fulfilled' ? statusResult.value : null);
@@ -3147,9 +3149,10 @@ function fetchGhosts(server, key) {
   const seq = ++ghost.seq;
   Object.assign(ghost, { busy: true, key, server, fetchedAt: clock.now() });
   fetchApi(`${server}/ghosts?bbox=${key}&limit=${GHOST_LIMIT}`, API_TIMEOUT_MS).then(async r => {
+    ghost.netErrors = 0;   // lotto A (media-4, revisione 7): una risposta azzera il conto degli errori di rete
     if (r.status === 404) { ghost.unavailable = server; return null; }
     return r.ok ? r.json() : null;
-  }).catch(() => null).then(b => {
+  }).catch(err => { apiNetError(ghost, server, err); return null; }).then(b => {
     if (seq !== ghost.seq) return;
     ghost.busy = false;
     if (ghost.unavailable === server) ghostNote('Navi sparite non disponibili su questo server.');
@@ -3254,8 +3257,35 @@ const objects = { on: (() => { try { return new Set((localStorage.getItem(LAYERS
   version: 0, drawnKey: '', layer: null, renderer: null, shown: [], stats: { requests: 0, draws: 0 } };
 // radiofari attivi della vista (mmsi → { mmsi, lon, lat, ts, sub, state, name }); alarmMisses: giri senza vista
 const alarms = new Map(), alarmAnnounced = new Set();
+// Revisione 9: radiofari dell'avviso chiuso con [Ho capito] (mmsi → stato), per la sessione della scheda in
+// sessionStorage['boatradar:radiofari-visti'] («mmsi:stato» separati da virgola, solo MMSI 970/972/974, al più 100). Un
+// radiofaro visto non riapre l'avviso né si annuncia di nuovo, salvo passare da «stato non dichiarato» ad attivo; la X rossa
+// e il popup restano.
+const ALARM_SEEN_KEY = 'boatradar:radiofari-visti';
+const alarmSeen = (() => {
+  try {
+    return new Map(String(sessionStorage.getItem(ALARM_SEEN_KEY) || '').split(',').map(x => /^(97[024]\d{6}):(active|unknown)$/.exec(x))
+      .filter(Boolean).slice(-100).map(m => [Number(m[1]), m[2]]));
+  } catch { return new Map(); }
+})();
+const alarmDismissed = a => alarmSeen.get(a.mmsi) === a.state || alarmSeen.get(a.mmsi) === 'active';
+function dismissAlarms() {
+  for (const a of liveAlarms(clock.now())) if (!alarmDismissed(a)) { alarmSeen.delete(a.mmsi); alarmSeen.set(a.mmsi, a.state); }
+  while (alarmSeen.size > 100) alarmSeen.delete(alarmSeen.keys().next().value);
+  try { sessionStorage.setItem(ALARM_SEEN_KEY, [...alarmSeen].map(([m, st]) => `${m}:${st}`).join(',')); } catch { /* vale solo in memoria */ }
+  syncNotice();
+}
 let alarmMisses = 0, alarmLayer = null, alarmRenderer = null, alarmDrawnKey = '';
 function layersNote(text) { $('layers-note').textContent = text; $('layers-note').hidden = !text; }
+// Revisione 7: un server vecchio risponde 404 senza CORS a un'API che non ha (prima della revisione anche server.js), e da
+// GitHub Pages il browser lo fa arrivare come errore di rete (TypeError), non come 404. Due errori di rete di fila sullo
+// stesso endpoint dello stesso server, con la rete dell'utente presente e la vista del giro riuscita, = non disponibile
+// come con un 404 leggibile; una risposta qualunque azzera il conto (st.netErrors). Un tempo scaduto non conta.
+function apiNetError(st, server, err) {
+  if (err?.name !== 'TypeError' || navigator.onLine === false || lastRound.worldFailed) return;
+  if (st.netServer !== server) { st.netServer = server; st.netErrors = 0; }
+  if (++st.netErrors >= 2) st.unavailable = server;
+}
 function saveLayers() { try { localStorage.setItem(LAYERS_KEY, [...objects.on].sort().join(',')); } catch { /* vale solo in memoria */ } }
 // tipi da chiedere adesso: accesi e dal loro zoom
 const objKinds = () => [...objects.on].filter(k => Object.hasOwn(LAYER_ZOOM, k) && map.getZoom() >= LAYER_ZOOM[k]).sort();
@@ -3329,9 +3359,10 @@ function fetchObjects(server, key, kinds) {
   Object.assign(objects, { busy: true, key, server, fetchedAt: clock.now() });
   objects.stats.requests++;
   fetchApi(`${server}/objects?bbox=${key.split('|')[0]}&kinds=${kinds.join(',')}&limit=${OBJ_LIMIT}`, API_TIMEOUT_MS).then(async r => {
+    objects.netErrors = 0;
     if (r.status === 404) { objects.unavailable = server; return null; }
     return r.ok ? r.json() : null;
-  }).catch(() => null).then(b => {
+  }).catch(err => { apiNetError(objects, server, err); return null; }).then(b => {
     if (seq !== objects.seq) return;
     objects.busy = false;
     if (objects.unavailable === server) layersNote('Strati non disponibili su questo server.');
@@ -3375,7 +3406,7 @@ function syncAlarms(d) {
     for (const a of d.alarms) alarms.set(a.mmsi, a);
     alarmMisses = 0;
   } else if (++alarmMisses >= 2) alarms.clear();
-  const fresh = [...alarms.values()].filter(a => !alarmAnnounced.has(a.mmsi));
+  const fresh = [...alarms.values()].filter(a => !alarmAnnounced.has(a.mmsi) && !alarmDismissed(a));
   for (const a of fresh) alarmAnnounced.add(a.mmsi);
   if (fresh.length) $('alarm-live').textContent = alarmText(alarmSummary(clock.now(), fresh));
   drawAlarms();
@@ -3384,6 +3415,8 @@ function syncAlarms(d) {
 // { n, ago, sub, state } del più recente, per noticeState e alarmText; null senza radiofari. Solo quelli con un segnale degli
 // ultimi 30 min (come la conservazione del server): con il server irraggiungibile l'avviso non resta per sempre
 const ALARM_KEEP_MS = 30 * 60 * 1000;
+// radiofari con un segnale degli ultimi 30 min: avviso, X rossa e tocco (revisione 2: anche senza giri nuovi)
+const liveAlarms = t => [...alarms.values()].filter(a => t - a.ts <= ALARM_KEEP_MS);
 function alarmSummary(t, list = [...alarms.values()]) {
   list = list.filter(a => t - a.ts <= ALARM_KEEP_MS);
   if (!list.length) return null;
@@ -3391,18 +3424,20 @@ function alarmSummary(t, list = [...alarms.values()]) {
   return { n: list.length, ago: Math.max(0, t - last.ts), sub: last.sub, state: last.state };
 }
 function drawAlarms() {
-  if (!CAN_OBJECTS || (!alarmLayer && !alarms.size)) return;
+  const list = liveAlarms(clock.now());
+  if (!CAN_OBJECTS || (!alarmLayer && !list.length)) return;
   if (!alarmLayer) ({ layer: alarmLayer, renderer: alarmRenderer } = objectPane('alarm', 610));
-  const key = [...alarms.values()].map(a => `${a.mmsi}:${a.lat},${a.lon}`).join('|');
+  const key = list.map(a => `${a.mmsi}:${a.lat},${a.lon}`).join('|');
   if (key === alarmDrawnKey) return;
   alarmDrawnKey = key;
   alarmLayer.clearLayers();
-  for (const a of alarms.values()) alarmLayer.addLayer(objectMarker({ kind: 'beacon', ...a }, 'alarm', alarmRenderer, 'alarm'));
+  for (const a of list) alarmLayer.addLayer(objectMarker({ kind: 'beacon', ...a }, 'alarm', alarmRenderer, 'alarm'));
 }
 // [Mostra] dell'avviso: vista sul radiofaro più recente (zoom almeno 12) e il suo popup
 function showAlarm() {
-  if (!alarms.size) return;
-  const a = [...alarms.values()].reduce((x, y) => (y.ts > x.ts ? y : x));
+  const list = liveAlarms(clock.now()).filter(a => !alarmDismissed(a));
+  if (!list.length) return;
+  const a = list.reduce((x, y) => (y.ts > x.ts ? y : x));
   map.setView([a.lat, a.lon], Math.max(ALARM_ZOOM, map.getZoom()), { animate: !reducedMotion() });
   openObject({ kind: 'beacon', ...a });
 }
@@ -3413,7 +3448,7 @@ function nearestObject(point, list, r) {
   return near.length ? list[near[0].mmsi] : null;
 }
 function pickAlarm(point, r) {
-  const o = alarms.size ? nearestObject(point, [...alarms.values()], r) : null;
+  const list = liveAlarms(clock.now()), o = list.length ? nearestObject(point, list, r) : null;
   if (o) openObject({ kind: 'beacon', ...o });
   return !!o;
 }
@@ -3477,9 +3512,10 @@ function fetchCoverage(server, key, step) {
   Object.assign(coverage, { busy: true, key, server, fetchedAt: clock.now() });
   coverage.stats.requests++;
   fetchApi(`${server}/coverage?bbox=${key.split('|')[0]}&step=${step}&limit=${COV_LIMIT}`, API_TIMEOUT_MS).then(async r => {
+    coverage.netErrors = 0;
     if (r.status === 404) { coverage.unavailable = server; return null; }
     return r.ok ? r.json() : null;
-  }).catch(() => null).then(b => {
+  }).catch(err => { apiNetError(coverage, server, err); return null; }).then(b => {
     if (seq !== coverage.seq) return;
     coverage.busy = false;
     if (coverage.unavailable === server) layersNote('Strati non disponibili su questo server.');
@@ -3588,7 +3624,8 @@ function syncNotice() {
   const n = document.body.classList.contains('vf') ? null : noticeState({ online: navigator.onLine,
     worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, retrying, waking: backends.waking(),
     canTry: backends.canTry(t), primary: backends.current() === API_LIST[0], backupName: backupName(),
-    inView, filtersOn: filtersOn(), nothingOn, zoom: map.getZoom(), lastDataAt, now: t, alarms: alarmSummary(t), loaded,
+    inView, filtersOn: filtersOn(), nothingOn, zoom: map.getZoom(), lastDataAt, now: t, loaded,
+    alarms: alarmSummary(t, [...alarms.values()].filter(a => !alarmDismissed(a))),   // revisione 9: senza quelli visti
     // lotto A (media-4, punto 19): pochi messaggi ricevuti nel riquadro chiesto, finché [Ho capito] non lo spegne
     lowSignal: !signalDismissed && lowSignal({ cov: viewCov, zoom: map.getZoom(), inView, loaded }) });
   const html = !n ? '' : `<p class="ntext">${esc(n.text)}</p>` + (n.actions.length ? `<span class="nact">${n.actions.map(a =>
@@ -3614,6 +3651,7 @@ $('notice').addEventListener('click', e => {
   } else if (key === 'clear-filters') setFilter(null);
   else if (key === 'zoom-out') map.setView(map.getCenter(), Math.max(1, map.getZoom() - 2));
   else if (key === 'show-alarm') showAlarm();   // lotto A (media-4, punto 17)
+  else if (key === 'dismiss-alarm') dismissAlarms();   // revisione 9
   else if (key === 'coverage') setLayer('cov', true);   // punto 19
   else if (key === 'dismiss-signal') { signalDismissed = true; syncNotice(); }
 });

@@ -254,6 +254,9 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-30 | dopo punti 17, 19 (fmt=2), --expose-gc | 30000 | 0.86 | 192.3 | 6000 | 139.1 (438.7) | 1 / 2.9 | 1427 | 31.3 (100.6) | 0.7 / 0.8 | v22.23.5 |
 | 2026-11-30 | oltre (--oltre: 10.000 AtoN, 2.000 stazioni, 50 aerei, 20 radiofari; fmt=2), --expose-gc | 30000 | 0.87 | 192.5 | 6000 | 139.1 (439) | 0.6 / 4.1 | 1427 | 31.2 (100.6) | 0.4 / 0.9 | v22.23.5 |
 | 2026-11-30 | copertura piena (--copertura 200000; fmt=2), --expose-gc | 30000 | 0.86 | 191.9 | 6000 | 139.1 (438.8) | 1 / 2 | 1427 | 31.3 (100.6) | 0.5 / 1.7 | v22.23.5 |
+| 2026-11-30 | prima revisione punti 17, 19 (--copertura 200000, GeoJSON), --expose-gc | 30000 | 0.87 | 192.7 | 6000 | 255.4 (1626.6) | 1.3 / 7.9 | 1427 | 58.1 (384.1) | 0.8 / 2.1 | v22.23.5 |
+| 2026-11-30 | dopo revisione punti 17, 19 (--copertura 200000, GeoJSON), --expose-gc | 30000 | 0.87 | 192.4 | 6000 | 254.8 (1626.6) | 1 / 3.1 | 1427 | 58 (384.1) | 0.7 / 1.2 | v22.23.5 |
+| 2026-11-30 | oltre, dopo revisione (--oltre; fmt=2), --expose-gc | 30000 | 0.86 | 192.3 | 6000 | 138.9 (438.7) | 0.9 / 1.9 | 1427 | 31.2 (100.6) | 0.5 / 0.8 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -370,7 +373,26 @@ Soglie del piano e risultati:
 | Memoria di oggetti e copertura con i tetti della VM | ≤ 35 MB | 10.000 AtoN, 2.000 stazioni, 50 aerei e 20 radiofari: heap +2,7 MB (~225 byte l'uno). Copertura piena (200.000 celle): heap +8 MB (la Map cella → slot, ~40 byte per cella) più 10,4 MB di contatori (`Uint16Array` delle 24 ore e `Uint32Array` dei totali, 52 byte per cella; l'aumento di `arrayBuffers` misurato, 19,8 MB, comprende i buffer dei 200.000 messaggi non ancora raccolti), cioè ~18 MB (`coverage.bytes` ora la stima con 40 byte per voce della Map). Con 30.000 AtoN e 10.000 stazioni (tetti della VM, ~9 MB) in tutto ~27 MB: sotto i 1.024 MB del container (RSS ~195 MB oggi) |
 | `/api/objects` con la cache | p95 ≤ 5 ms | porto 0,47 / 2,09 ms, mondo 0,34 / 0,88 ms (1.000 righe, 12-14 KB gzip) |
 | `/api/objects` senza cache | p95 ≤ 15 ms | porto 4,64 / 6,67 ms, mondo 5,74 / 8,51 ms (12.070 oggetti, ordinati per età) |
-| `/api/coverage` senza cache | p95 ≤ 10 ms | porto a 0,25° 1,44 / 2,34 ms, Europa a 1° 2,98 / 6,74 ms; **mondo a 4° 8,06 / 14,59 ms** (2.965 celle, 32,6 KB gzip) e con 200.000 celle 7,31 / 13,2 ms: oltre la soglia solo la vista mondo senza cache. Con la cache di 60 s (`COVERAGE_CACHE_MS`) la pagina a zoom ≤ 4 la ricalcola al più una volta al minuto per riquadro; metà del tempo è JSON e gzip. La prima versione (oggetti per cella e una Map di accumulo) faceva 21,6 / 45,4 ms e 54 / 157 ms: ora la scansione usa gli array degli slot, accumulatori tipizzati per i passi 1° e 4° e nessun controllo per cella con il riquadro del mondo |
+| `/api/coverage` senza cache | p95 ≤ 10 ms | dopo la revisione (paragrafo sotto) mondo a 4° 3,3 / 5,52 ms con 200.000 celle, 7,3-8,4 / 12-21 ms con 2.000 stazioni base (gzip); prima: porto a 0,25° 1,44 / 2,34 ms, Europa a 1° 2,98 / 6,74 ms; **mondo a 4° 8,06 / 14,59 ms** (2.965 celle, 32,6 KB gzip) e con 200.000 celle 7,31 / 13,2 ms: oltre la soglia solo la vista mondo senza cache. Con la cache di 60 s (`COVERAGE_CACHE_MS`) la pagina a zoom ≤ 4 la ricalcola al più una volta al minuto per riquadro; metà del tempo è JSON e gzip. La prima versione (oggetti per cella e una Map di accumulo) faceva 21,6 / 45,4 ms e 54 / 157 ms: ora la scansione usa gli array degli slot, accumulatori tipizzati per i passi 1° e 4° e nessun controllo per cella con il riquadro del mondo |
+
+**Revisione del lotto A** (30/11/2026, righe «prima revisione punti 17, 19», «dopo revisione punti 17, 19» e «oltre, dopo
+revisione»; `--copertura 200000` ora misura anche il mondo chiesto a 0,25° e il quasi mondo con un bbox diverso a ogni
+richiesta, cioè utenti diversi). `/api/coverage`, mediana / p95 senza cache, 200.000 celle:
+
+| Richiesta | Prima | Dopo | Perché |
+|---|---|---|---|
+| mondo a 4° | 8,92 / 14,4 ms | 3,3 / 5,52 ms | aggregato del mondo a 1° e 4° ricalcolato al più ogni 60 s (o al cambio d'ora) e filtrato per riquadro |
+| mondo chiesto a 0,25° | 45,48 / 106,28 ms | 3,12 / 5,7 ms | passo scelto subito dal numero di celle (prima 200.000 righe a 0,25° e poi il passaggio al passo più grosso) |
+| quasi mondo, bbox diverso a ogni richiesta | 14,56 / 25,58 ms | 0,45 / 1,43 ms | riquadro allineato ai multipli del passo: la chiave della cache è la stessa |
+
+Con `--oltre` (anche 2.000 stazioni base nella risposta, ~110 KB non compressi) il mondo a 4° senza cache resta 7,3-8,4 /
+12-21 ms in tre prove: il calcolo delle celle è sotto 1 ms (0,38 ms di mediana misurato da solo), il resto è JSON (1,2 ms)
+e gzip (4,3 / 5,5 ms) delle righe e delle stazioni. Con l'allineamento la pagina a zoom ≤ 4 trova quasi sempre la voce
+in cache (una richiesta senza cache al minuto per riquadro allineato), quindi la soglia di 10 ms vale per il caso
+normale; ridurre le stazioni nella vista mondo sarebbe un cambio di comportamento, non fatto. Pulizia della copertura
+(revisione 6), 200.000 celle: nella stessa ora 0,000 / 0,002 ms (prima 3,3 / 7,7 ms ogni minuto), all'ora nuova la
+scansione 2,7 / 8,6 ms una volta all'ora. `coverage.bytes` con 200.000 celle da 18,4 a 20,0 MB (ora con gli array `ids` e
+`free`, revisione 10).
 
 Heap per 1000 navi da 0,82 a 0,87 MB: le celle della copertura delle navi stesse (una cella ogni ~1,5 navi sparse). La
 banda vera dei tipi nuovi (decisione 1) si misura dal PC con la propria chiave (`deploy/README.md`, «Oltre le navi:

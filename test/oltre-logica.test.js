@@ -168,7 +168,8 @@ test('punto 17: noticeState con alarms: tipo alarm per primo, anche prima di off
   const n = AL.noticeState({ ...base, alarms });
   assert.equal(n.kind, 'alarm');
   assert.equal(n.text, AL.alarmText(alarms));
-  assert.deepEqual(n.actions, [{ key: 'show-alarm', label: 'Mostra' }]);
+  // revisione 9: [Ho capito] toglie l'avviso (per MMSI, per la sessione); la X rossa resta sulla mappa
+  assert.deepEqual(n.actions, [{ key: 'show-alarm', label: 'Mostra' }, { key: 'dismiss-alarm', label: 'Ho capito' }]);
   assert.equal(AL.noticeState({ ...base, online: false, worldFailed: true, alarms }).kind, 'alarm');
   assert.equal(AL.noticeState(base), null);
   assert.equal(AL.noticeState({ ...base, alarms: null }), null);

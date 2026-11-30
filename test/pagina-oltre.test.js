@@ -263,3 +263,114 @@ test('oltre: un radiofaro senza segnale da più di 30 min non tiene l\'avviso (s
   page.get('syncNotice()');
   assert.notEqual(page.el('notice').dataset.kind, 'alarm');
 });
+
+// --- Revisione del lotto A (media-4) ----------------------------------------------------------------------------------------
+test('revisione 2: due giri con vista e Baltico in errore tolgono i radiofari; dopo 30 min senza segnale né X né popup', async () => {
+  let down = false;
+  const base = routes({ alarms: n => [alarmRow(n)] });
+  const page = startPage({ routes: (url, now) => (down && (url.startsWith('/api/locations?') || url.includes('digitraffic')) ? { fail: true } : base(url, now)),
+    manualTime: T0, raf: false, zoom: 8 });
+  await until(() => page.get('alarms.size') === 1, 'allarme');
+  down = true;
+  page.ctx.navigator.onLine = false;
+  await page.tick();
+  assert.equal(page.get('alarms.size'), 1, 'un giro in errore: restano');
+  await page.tick();
+  assert.equal(page.get('alarms.size'), 0, 'due giri in errore: via');
+  page.get('syncNotice()');
+  assert.equal(page.el('notice').dataset.kind, 'offline', '«Sei offline» non è più coperto dall\'avviso del radiofaro');
+  assert.equal(J(page, '[...alarmLayer.getLayers()].length'), 0, 'X tolta');
+});
+
+test('revisione 2: un radiofaro senza segnale da più di 30 min non si disegna né si tocca, anche senza giri nuovi', async () => {
+  const page = startPage({ routes: routes({ alarms: n => [alarmRow(n)] }), manualTime: T0, raf: false, zoom: 10 });
+  await until(() => page.get('alarms.size') === 1, 'allarme');
+  assert.equal(page.get('pickAlarm({ x: 602, y: 301 }, 8)'), true);
+  page.map.closePopup();
+  page.advance(28 * MIN);   // ultimo segnale 3 min prima di T0: ora 31 min fa
+  page.get('drawAlarms()');
+  assert.equal(J(page, '[...alarmLayer.getLayers()].length'), 0, 'nessuna X oltre ALARM_KEEP_MS');
+  assert.equal(page.get('pickAlarm({ x: 602, y: 301 }, 8)'), false, 'nessun popup «ATTIVO»');
+  assert.equal(page.map._popup, null);
+});
+
+test('revisione 7: due errori di rete di fila su /api/objects (404 senza CORS di un server vecchio) → non disponibile', async () => {
+  let objFail = () => true;
+  const base = routes();
+  const page = startPage({ routes: (url, now) => (url.startsWith('/api/objects?') && objFail() ? { fail: true } : base(url, now)),
+    manualTime: T0, raf: false, zoom: 10, local: { 'boatradar:strati': 'aton' } });
+  await until(() => objReqs(page).length === 1 && page.requests.find(r => r.url.startsWith('/api/objects?')).outcome === 'rete', 'primo errore');
+  assert.equal(page.get('objects.unavailable'), null, 'un errore solo: riprova al prossimo turno');
+  page.advance(3 * MIN + 1000);
+  await page.tick();
+  await until(() => page.get('objects.unavailable') !== null, 'secondo errore');
+  assert.equal(page.el('layers-note').textContent, 'Strati non disponibili su questo server.');
+  page.advance(10 * MIN);
+  await page.tick();
+  page.setZoom(12); page.map.fire('moveend');
+  await page.tick();
+  assert.equal(objReqs(page).length, 2, 'nessun\'altra richiesta a quel server');
+  // una risposta buona fra due errori azzera il conto
+  let n = 0;
+  objFail = () => n++ !== 1;   // errore, risposta, errore
+  const p2 = startPage({ routes: (url, now) => (url.startsWith('/api/objects?') && objFail() ? { fail: true } : base(url, now)),
+    manualTime: T0, raf: false, zoom: 10, local: { 'boatradar:strati': 'aton' } });
+  for (let i = 0; i < 3; i++) {
+    await until(() => objReqs(p2).length === i + 1 && objReqs(p2)[i].outcome !== 'in corso', 'richiesta ' + (i + 1));
+    p2.advance(3 * MIN + 1000);
+    await p2.tick();
+  }
+  assert.equal(p2.get('objects.unavailable'), null, 'errore, risposta, errore: ancora disponibile');
+});
+
+test('revisione 7: errori di rete con la rete dell\'utente assente non contano; /api/coverage e /api/ghosts con la stessa regola', async () => {
+  const base = routes();
+  const page = startPage({ routes: (url, now) => (/^\/api\/(objects|coverage|ghosts)\?/.test(url) ? { fail: true } : base(url, now)),
+    manualTime: T0, raf: false, zoom: 10, local: { 'boatradar:strati': 'aton,cov', 'boatradar:fantasmi': '1' } });
+  const reqs = re => page.requests.filter(r => re.test(r.url));
+  await until(() => reqs(/^\/api\/(objects|coverage|ghosts)\?/).length === 3 && reqs(/^\/api\/(objects|coverage|ghosts)\?/).every(r => r.outcome === 'rete'), 'primi errori');
+  page.ctx.navigator.onLine = false;
+  page.advance(11 * MIN);
+  await page.tick();
+  await until(() => reqs(/^\/api\/coverage\?/).length === 2 && reqs(/^\/api\/coverage\?/)[1].outcome === 'rete', 'secondo errore della copertura');
+  await until(() => reqs(/^\/api\/ghosts\?/).length === 2 && reqs(/^\/api\/ghosts\?/)[1].outcome === 'rete', 'secondo errore dei fantasmi');
+  assert.deepEqual([page.get('objects.unavailable'), page.get('coverage.unavailable'), page.get('ghost.unavailable')], [null, null, null], 'offline: non contano');
+  page.ctx.navigator.onLine = true;
+  page.advance(11 * MIN);
+  await page.tick();
+  await until(() => page.get('coverage.unavailable') !== null && page.get('ghost.unavailable') !== null && page.get('objects.unavailable') !== null, 'non disponibili');
+  assert.equal(page.el('ghosts-note').textContent, 'Navi sparite non disponibili su questo server.');
+});
+
+test('revisione 9: [Ho capito] toglie l\'avviso del radiofaro per la sessione (per MMSI); la X resta; un altro radiofaro lo riporta', async () => {
+  let rows = n => [alarmRow(n)];
+  const page = startPage({ routes: routes({ alarms: n => rows(n) }), manualTime: T0, raf: false, zoom: 8 });
+  await until(() => page.get('alarms.size') === 1, 'allarme');
+  page.get('syncNotice()');
+  assert.match(page.el('notice').innerHTML, /data-notice="dismiss-alarm">Ho capito</);
+  page.fireEl('notice', 'click', { target: { closest: () => ({ dataset: { notice: 'dismiss-alarm' } }) } });
+  assert.notEqual(page.el('notice').dataset.kind, 'alarm');
+  assert.equal(page.storage.get('boatradar:radiofari-visti'), `${SART}:active`);
+  assert.deepEqual(J(page, '[...alarmLayer.getLayers()].map(m => m.options.obj.mmsi)'), [SART], 'la X resta sulla mappa');
+  await page.tick();
+  page.get('syncNotice()');
+  assert.notEqual(page.el('notice').dataset.kind, 'alarm', 'resta tolto ai giri dopo');
+  // un altro radiofaro: l'avviso torna, solo per lui
+  rows = n => [alarmRow(n), [974000001, 11.002, 44.002, MIN, 'epirb', 'unknown', null]];
+  await page.tick();
+  page.get('syncNotice()');
+  assert.equal(page.el('notice').dataset.kind, 'alarm');
+  assert.match(page.el('notice').innerHTML, /EPIRB/);
+  page.stop();
+  // stessa sessione della scheda: ricaricando resta tolto; uno «stato non dichiarato» tolto torna se diventa attivo
+  const p2 = startPage({ routes: routes({ alarms: n => [alarmRow(n)] }), manualTime: T0, raf: false, zoom: 8,
+    session: { 'boatradar:radiofari-visti': `${SART}:active,974000001:unknown,boh,123:active` } });
+  await until(() => p2.get('alarms.size') === 1, 'allarme');
+  p2.get('syncNotice()');
+  assert.notEqual(p2.el('notice').dataset.kind, 'alarm');
+  const p3 = startPage({ routes: routes({ alarms: n => [[974000001, 11.002, 44.002, MIN, 'epirb', 'active', null]] }), manualTime: T0,
+    raf: false, zoom: 8, session: { 'boatradar:radiofari-visti': '974000001:unknown' } });
+  await until(() => p3.get('alarms.size') === 1, 'allarme');
+  p3.get('syncNotice()');
+  assert.equal(p3.el('notice').dataset.kind, 'alarm', 'da «non dichiarato» ad attivo: di nuovo');
+});

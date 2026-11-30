@@ -192,3 +192,83 @@ test('punto 19: COVERAGE_MAX_CELLS=0 → /api/coverage 404 e niente cov', async 
     assert.equal((await s.getJson('/api/status')).coverage, null);
   } finally { await s.stop(); }
 });
+
+// --- Revisione del lotto A (media-4) ----------------------------------------------------------------------------------------
+const msg = (type, mmsi, body, name = '') => ({ MessageType: type, MetaData: { MMSI: mmsi, ShipName: name }, Message: { [type]: body } });
+const aton = (mmsi, lat, lon, extra = {}) => msg('AidsToNavigationReport', mmsi, { Latitude: lat, Longitude: lon, Name: 'BOA ' + mmsi,
+  NameExtension: '', Type: 24, VirtualAtoN: false, OffPosition: false, Timestamp: 10, ...extra });
+
+test('revisione 4: handleObject via HTTP — coordinate 91/181 scartate, valori AIS n.d., off solo per galleggianti col secondo ≤ 59, ShipStaticData di un radiofaro', async () => {
+  const s = await startServer({ OBJECTS_CACHE_MS: '0', LOCATIONS_CACHE_MS: '0' });
+  try {
+    await sendAll(s, [
+      aton(992000091, 91, 12), aton(992000181, 45, 181),
+      msg('BaseStationReport', 2470091, { Latitude: 91, Longitude: 181 }),
+      msg('StandardSearchAndRescueAircraftReport', 111000091, { Latitude: 91, Longitude: 9, Altitude: 100, Sog: 100, Cog: 10 }),
+      msg('PositionReport', 970000091, { Latitude: 45, Longitude: 181, Sog: 0, Cog: 0, NavigationalStatus: 14 }),
+      // aereo con quota 4095, velocità 1023 e rotta 360: non disponibili
+      msg('StandardSearchAndRescueAircraftReport', 111000001, { Latitude: 44, Longitude: 9, Altitude: 4095, Sog: 1023, Cog: 360 }),
+      // fuori posizione: fisso (5) mai; galleggiante (24) con il secondo 61 (n.d.) no, con 30 sì
+      aton(992000005, 45, 12.1, { Type: 5, OffPosition: true, Timestamp: 30 }),
+      aton(992000061, 45, 12.2, { OffPosition: true, Timestamp: 61 }),
+      aton(992000030, 45, 12.3, { OffPosition: true, Timestamp: 30 }),
+      // dati statici da un MMSI di radiofaro: mai in vessels
+      msg('ShipStaticData', 970000001, { Name: 'SART STATICO', CallSign: 'X', Type: 0, Dimension: { A: 1, B: 1, C: 1, D: 1 } }, 'SART STATICO'),
+    ]);
+    const all = await (async () => AL.decodeObjects((await getBody(s, '/api/objects?kinds=aton,base,air,beacon')).b).objects)();
+    const ids = all.map(o => o.mmsi).sort();
+    assert.deepEqual(ids, [111000001, 992000005, 992000030, 992000061], 'scartati gli oggetti a 91/181');
+    const by = m => all.find(o => o.mmsi === m);
+    assert.deepEqual([by(111000001).alt, by(111000001).sog, by(111000001).cog], [undefined, undefined, undefined], 'n.d. → assenti (null)');
+    assert.deepEqual([by(992000005).off, by(992000061).off, by(992000030).off], [false, false, true]);
+    assert.equal(await s.getJson('/api/vessel?mmsi=970000001'), null, 'ShipStaticData di un radiofaro: mai in /api/vessel');
+    assert.deepEqual(await s.getJson('/api/search?q=SART'), []);
+    assert.equal((await s.getJson('/api/status')).vessels, 0);
+  } finally { await s.stop(); }
+});
+
+test('revisione 4: /api/objects e /api/coverage attraverso l\'antimeridiano (inBox e roundBox di server.js)', async () => {
+  const s = await startServer({ OBJECTS_CACHE_MS: '0', COVERAGE_CACHE_MS: '0' });
+  try {
+    await sendAll(s, [aton(992000001, 10, 179.9), aton(992000002, 10, -179.9), aton(992000003, 10, 0),
+      msg('PositionReport', 247000001, { Latitude: 10.1, Longitude: 179.9, Sog: 5, Cog: 90, NavigationalStatus: 0 }),
+      msg('PositionReport', 247000002, { Latitude: 10.1, Longitude: -179.9, Sog: 5, Cog: 90, NavigationalStatus: 0 }),
+      msg('PositionReport', 247000003, { Latitude: 10.1, Longitude: 0.1, Sog: 5, Cog: 90, NavigationalStatus: 0 })]);
+    const o = AL.decodeObjects((await getBody(s, '/api/objects?bbox=179,0,-179,20&kinds=aton')).b).objects.map(x => x.mmsi).sort();
+    assert.deepEqual(o, [992000001, 992000002]);
+    const c = AL.decodeCoverage((await getBody(s, '/api/coverage?bbox=179,0,-179,20&step=0.25')).b);
+    assert.deepEqual(c.cells.map(x => [x.lon, x.lat, x.n]).sort((a, b) => a[0] - b[0]), [[-180, 10, 1], [179.75, 10, 1]]);
+    const c1 = AL.decodeCoverage((await getBody(s, '/api/coverage?bbox=179,0,-179,20&step=1')).b);
+    assert.deepEqual(c1.cells.map(x => [x.lon, x.lat, x.n]).sort((a, b) => a[0] - b[0]), [[-180, 10, 1], [179, 10, 1]]);
+  } finally { await s.stop(); }
+});
+
+test('revisione 5: /api/coverage a passo ≥ 1 con il bbox allineato al passo: utenti con viste quasi uguali trovano la cache', async () => {
+  const s = await startServer({});
+  try {
+    await sendAll(s, FIX);
+    const xc = async url => (await s.get(url, GZ)).headers['x-cache'];
+    assert.equal(await xc('/api/coverage?bbox=-170,-80,170,80&step=4'), 'miss');
+    assert.equal(await xc('/api/coverage?bbox=-169.4,-79.7,169.6,79.8&step=4'), 'hit', 'stessa vista allineata a 4°');
+    assert.equal(await xc('/api/coverage?bbox=8.3,44.2,12.9,45.7&step=1'), 'miss');
+    assert.equal(await xc('/api/coverage?bbox=8.1,44.4,12.6,45.9&step=1'), 'hit', 'stessa vista allineata a 1°');
+    const b = AL.decodeCoverage((await getBody(s, '/api/coverage?bbox=8.1,44.4,12.6,45.9&step=1')).b);
+    assert.deepEqual(b.cells.map(x => [x.lon, x.lat]).sort((p, q) => p[0] - q[0]), [[8, 44], [12, 45]]);
+  } finally { await s.stop(); }
+});
+
+test('revisione 7: un percorso /api/ sconosciuto risponde 404 in JSON con CORS (la pagina su Pages lo legge)', async () => {
+  const res = await srv.get('/api/inesistente');
+  assert.equal(res.status, 404);
+  assert.equal(res.headers['access-control-allow-origin'], '*');
+  assert.match(res.headers['content-type'], /application\/json/);
+  assert.deepEqual(JSON.parse(res.body.toString('utf8')), { error: 'non trovato' });
+  const page = await srv.get('/nessuna-pagina');
+  assert.equal(page.status, 404, 'fuori da /api/ come prima');
+});
+
+test('revisione 8: /api/status dice i ms di connessione con aisstream nell\'ultima ora completa (coverage.connectedLastHourMs)', async () => {
+  const st = await srv.getJson('/api/status');
+  assert.equal(typeof st.coverage.connectedLastHourMs, 'number');
+  assert.ok(st.coverage.connectedLastHourMs >= 0 && st.coverage.connectedLastHourMs <= 3600e3);
+});

@@ -1572,10 +1572,11 @@
   // i filtri, vuota (mai sotto zoom 4). Testi senza secondi: non cambiano a ogni giro (si annunciano solo quando cambiano).
   // → { kind, text, actions: [{ key, label }] } o null; mai eccezioni.
   // Lotto A (media-4, punto 17): s.alarms = { n, ago, sub, state } dei radiofari di emergenza attivi nella vista → tipo
-  // 'alarm' per primo, anche prima di offline (alarmText), con [Mostra].
+  // 'alarm' per primo, anche prima di offline (alarmText), con [Mostra] e [Ho capito] (revisione 9: la pagina toglie dai suoi
+  // alarms i radiofari visti, per MMSI e per la sessione; la X rossa resta sulla mappa).
   // Punto 19: s.lowSignal (lowSignal) → tipo 'low-signal' ultimo, dopo le mappe vuote, con [Mostra la copertura] [Ho capito].
   const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista', 'show-alarm': 'Mostra',
-    coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito' };
+    'dismiss-alarm': 'Ho capito', coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito' };
   // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
   function clockText(t) {
     const d = new Date(t);
@@ -1588,7 +1589,7 @@
       const out = (kind, text, keys = []) => ({ kind, text, actions: keys.map(key => ({ key, label: NOTICE_ACTIONS[key] })) });
       const failed = !!(s.worldFailed || s.balticFailed), primary = s.primary !== false;
       const alarm = alarmText(s.alarms);
-      if (alarm) return out('alarm', alarm, ['show-alarm']);
+      if (alarm) return out('alarm', alarm, ['show-alarm', 'dismiss-alarm']);
       if (s.online === false) {
         if (!failed) return null;   // la rete è appena andata via: si aspetta l'esito del giro
         const at = clockText(s.lastDataAt);
