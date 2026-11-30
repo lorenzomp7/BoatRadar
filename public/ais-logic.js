@@ -770,6 +770,52 @@
   // radiofari attivi e il segno «fuori posizione». ≥ 3:1 sul fondo e sulla mappa invertita (test/oltre-logica.test.js).
   const OBJ_COLORS = Object.freeze({ aton: '#e6edf3', base: '#c9d4e0', air: '#e6edf3', beacon: '#c9d4e0', alarm: '#ff5a5a',
     off: '#ff5a5a', outline: '#0b1118' });
+  // Punto 19: copertura. aisstream non dice quale stazione riceve: si contano i messaggi di posizione di navi e radiofari
+  // per cella di 0,25° (circa 28 × 20 km alle nostre latitudini), in 24 contatori orari sul server (CoverageGrid di
+  // objects.js). cellId = riga × 1440 + colonna dall'angolo sud-ovest (-90, -180); 90 nell'ultima riga, 180 = -180.
+  // colors: quattro gradini di messaggi in 24 h per cella da 0,25° (< 10, 10-100, 100-1.000, > 1.000) a luminosità crescente.
+  const COV = Object.freeze({ step: 0.25, hours: 24, lowH: 20, colors: Object.freeze(['#3b5b8c', '#3f8fb0', '#58c0a0', '#c8f08f']),
+    limits: Object.freeze([10, 100, 1000]) });
+  const COV_COLS = 1440, COV_ROWS = 720;
+  function cellId(lat, lon) {
+    if (!finite(lat) || !finite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    const row = Math.min(COV_ROWS - 1, Math.floor((lat + 90) / COV.step)), col = Math.floor((lon + 180) / COV.step) % COV_COLS;
+    return row * COV_COLS + col;
+  }
+  const cellOrigin = id => ({ lat: Math.floor(id / COV_COLS) * COV.step - 90, lon: (id % COV_COLS) * COV.step - 180 });
+  // passo delle celle per lo zoom della pagina: ≤ 4 → 4°, 5-7 → 1°, ≥ 8 → 0,25°
+  const covStep = zoom => zoom <= 4 ? 4 : zoom <= 7 ? 1 : 0.25;
+  // gradino 0-3 dei messaggi in 24 h di una cella di passo step, riportati all'area di una cella da 0,25°
+  function covLevel(n24, step) {
+    const k = finite(step) && step > 0 ? (step / COV.step) ** 2 : 1, n = finite(n24) ? n24 / k : 0;
+    return n < COV.limits[0] ? 0 : n < COV.limits[1] ? 1 : n <= COV.limits[2] ? 2 : 3;
+  }
+  const COV_STEPS = Object.freeze([0.25, 1, 4]);
+  // corpo di /api/coverage → { time, step, hour, cells: [{ lon, lat, n, h }], stations: [{ kind: 'base', mmsi, lon, lat, ts }] }
+  // (angolo sud-ovest della cella, n in 24 h, h nell'ultima ora completa); righe non valide scartate; corpo non valido = null
+  function decodeCoverage(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !finite(body.time) || !COV_STEPS.includes(body.step)
+      || !Array.isArray(body.rows)) return null;
+    const cells = [], stations = [];
+    for (const r of body.rows) {
+      if (!Array.isArray(r) || !finite(r[0]) || !finite(r[1]) || !finite(r[2])) continue;
+      cells.push({ lon: r[0], lat: r[1], n: r[2], h: finite(r[3]) ? r[3] : 0 });
+    }
+    for (const r of Array.isArray(body.stations) ? body.stations : []) {
+      if (!Array.isArray(r) || !validMmsi(r[0]) || !finite(r[1]) || !finite(r[2])) continue;
+      stations.push({ kind: 'base', mmsi: r[0], lon: r[1], lat: r[2], ts: finite(r[3]) ? body.time - r[3] : body.time });
+    }
+    return { time: body.time, step: body.step, hour: finite(body.hour) ? body.hour : null, cells, stations };
+  }
+  // cov della vista fmt=2: { h (ultima ora completa, null se non nota), n (24 h) } o null
+  const covOf = c => c && typeof c === 'object' && finite(c.n) && (c.h === null || finite(c.h)) ? { h: c.h, n: c.n } : null;
+  // avviso «pochi segnali»: meno di COV.lowH messaggi nell'ultima ora nel riquadro chiesto, da zoom 7, meno di 10 navi
+  // nella vista, a giro finito
+  function lowSignal(s) {
+    if (!s || typeof s !== 'object' || !s.loaded) return false;
+    const c = covOf(s.cov);
+    return !!c && finite(c.h) && c.h < COV.lowH && finite(s.zoom) && s.zoom >= 7 && finite(s.inView) && s.inView < 10;
+  }
   // Righe dei radiofari attivi nella vista fmt=2 ([mmsi, lon, lat, ago, sub, state, name]) → oggetti { mmsi, lon, lat, ts,
   // sub, state, name } (ts nell'ora del server); solo stato 'active' o 'unknown', righe non valide scartate
   const ALARMS_MAX = 20;
@@ -1278,8 +1324,8 @@
   // (hasKey, connected, error, vessels, compression, limits; mai serverTime, che viaggia nell'intestazione X-Server-Time);
   // full false = delta (punto 66) con removed (MMSI tolti, mai uno delle righe) e since (l'ora chiesta).
   // Lotto A (media-4): alarms = righe dei radiofari attivi nel riquadro ([mmsi, lon, lat, ago, sub, state, name], al più 20;
-  // campo assente se non ce ne sono).
-  function encodeLocations(fc, { time, boot = null, status, full = true, removed, since, alarms } = {}) {
+  // campo assente se non ce ne sono); cov = { h, n } messaggi di posizione nel riquadro (punto 19; assente senza copertura).
+  function encodeLocations(fc, { time, boot = null, status, full = true, removed, since, alarms, cov } = {}) {
     const features = Array.isArray(fc?.features) ? fc.features : [];
     const rows = [], ids = new Set();
     for (const f of features) {
@@ -1299,6 +1345,7 @@
     if (since != null) body.since = since;
     if (status) body.status = status;
     if (Array.isArray(alarms) && alarms.length) body.alarms = alarms.slice(0, ALARMS_MAX);
+    if (cov && typeof cov === 'object') body.cov = cov;
     return body;
   }
 
@@ -1312,7 +1359,7 @@
     if (body.fmt == null && Array.isArray(body.features)) {
       const total = Number.isFinite(body.total) ? body.total : body.features.length;
       return { format: 1, full: true, time: null, boot: null, filter: filterOf(body), total, sampled: total > body.features.length,
-        features: body.features, removed: [], status: null, alarms: [] };
+        features: body.features, removed: [], status: null, alarms: [], cov: null };
     }
     if (body.fmt !== 2 || !Array.isArray(body.rows) || !Number.isFinite(body.time)) return null;
     const cols = Array.isArray(body.cols) && body.cols.every(k => typeof k === 'string') ? body.cols : LOC_COLS;
@@ -1332,7 +1379,7 @@
     return { format: 2, full: body.full !== false, time: body.time, boot: typeof body.boot === 'string' ? body.boot : null,
       filter: filterOf(body), total: Number.isFinite(body.total) ? body.total : features.length, sampled: body.sampled === true,
       features, removed, status: body.status && typeof body.status === 'object' ? body.status : null,
-      alarms: decodeAlarms(body.alarms, body.time) };
+      alarms: decodeAlarms(body.alarms, body.time), cov: covOf(body.cov) };
   }
 
   // Fase C2 (punti 21, 66): aggiornamenti incrementali della vista nella pagina. world = { server, query, format, boot, time,
@@ -1526,7 +1573,9 @@
   // → { kind, text, actions: [{ key, label }] } o null; mai eccezioni.
   // Lotto A (media-4, punto 17): s.alarms = { n, ago, sub, state } dei radiofari di emergenza attivi nella vista → tipo
   // 'alarm' per primo, anche prima di offline (alarmText), con [Mostra].
-  const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista', 'show-alarm': 'Mostra' };
+  // Punto 19: s.lowSignal (lowSignal) → tipo 'low-signal' ultimo, dopo le mappe vuote, con [Mostra la copertura] [Ho capito].
+  const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista', 'show-alarm': 'Mostra',
+    coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito' };
   // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
   function clockText(t) {
     const d = new Date(t);
@@ -1554,10 +1603,13 @@
         return out('switching', `Provo il ${primary ? 'server principale' : name}…`);
       }
       if (s.worldFailed) return out('world-down', 'Il server dei dati mondiali non risponde: vedi solo il Baltico.');
-      if (!s.loaded || s.inView !== 0 || !finite(s.zoom)) return null;
-      const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
-      if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
-      return wider.length ? out('empty', 'Nessuna nave in quest\'area.', wider) : null;
+      if (s.loaded && s.inView === 0 && finite(s.zoom)) {
+        const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
+        if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
+        if (wider.length) return out('empty', 'Nessuna nave in quest\'area.', wider);
+      }
+      if (s.lowSignal) return out('low-signal', 'Qui BoatRadar riceve pochi segnali: navi assenti o posizioni vecchie.', ['coverage', 'dismiss-signal']);
+      return null;
     } catch { return null; }
   }
   // Parte della riga di stato dopo «N in mappa · agg. HH:MM:SS» (stessi testi di prima del punto 75). viewFailed: vista
@@ -2155,6 +2207,7 @@
     SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords,
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
+    COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

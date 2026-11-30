@@ -58,6 +58,7 @@ async function until(fn, what, ms = 5000) {
 // res.headers.get); page.setBounds({w, s, e, n}) cambia l'area visibile della mappa finta (getBounds e pad()).
 // Lotto A (media-3, punti 20, 65, 45): L.polyline, L.circleMarker e L.layerGroup finti (page.layers, ognuno con kind,
 // latlngs, options e inMap = in mappa) e map.createPane/getPane (page.map.panes, con lo zIndex scritto in style).
+// Lotto A (media-4, punto 19): L.rectangle finto (kind 'rectangle', latlngs = i due angoli).
 // Lotto B (media-3, punti 28, 48): notification = { permission, log } mette Notification nel contesto (senza: assente, come in
 // un browser che non la ha): permission è quella di Notification.permission (il test la può cambiare), requestPermission()
 // scrive 'request' in log e risponde con permission, ogni new Notification(title, options) scrive { title, ...options }.
@@ -232,6 +233,8 @@ function startPage({ notification = null, routes, config = {}, session = {}, loc
     // lotto A (media-3, punti 20, 65, 45): linee della scia, pallini delle navi sparite e loro gruppo (page.layers: tutti
     // quelli creati; inMap = sulla mappa o in un gruppo sulla mappa)
     polyline: (latlngs, o) => newLayer('polyline', latlngs, o),
+    // lotto A (media-4, punto 19): celle della copertura ([[s, w], [n, e]])
+    rectangle: (bounds, o) => newLayer('rectangle', bounds, o),
     circleMarker: (ll, o) => newLayer('circle', ll, o),
     layerGroup: () => newGroup(),
     CircleMarker: { extend(proto) { class M extends FakeMarker {} Object.assign(M.prototype, proto); return M; } } };

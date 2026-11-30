@@ -127,3 +127,21 @@ test('lotto A (media-3): --scia R e --fantasmi', async () => {
   assert.match(out, /1200 fix/, 'prima posizione e 5 giri: 6 fix per nave');
   assert.match(out, /\/api\/track 6 righe/);
 });
+
+test('--oltre e --copertura (lotto A, media-4): opzioni, oggetti sintetici ripetibili, piccola misura reale', async () => {
+  const { oltreObjects, OLTRE_COUNTS } = require('../tools/carico');
+  assert.equal(args(['--oltre']).oltre, true);
+  assert.equal(args(['--copertura', '500']).copertura, 500);
+  assert.throws(() => args(['--copertura', '-1']), /--copertura/);
+  const a = [...oltreObjects()];
+  assert.deepEqual(a, [...oltreObjects()]);
+  assert.equal(a.length, OLTRE_COUNTS.aton + OLTRE_COUNTS.base + OLTRE_COUNTS.air + OLTRE_COUNTS.beacon);
+  assert.doesNotMatch(JSON.stringify(a.slice(0, 50)), /APIKey/i);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '200', '--richieste', '2', '--oltre', '--copertura', '3000'],
+    { timeout: 60000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  assert.match(out, /Oltre le navi: \{"aton":10000,"base":2000,"air":50,"beacon":20,/);
+  assert.match(out, /\/api\/objects porto \d+ righe/);
+  assert.match(out, /\/api\/coverage senza cache: porto/);
+  assert.match(out, /Copertura con 3000 celle in più: \{"cells":\d+/);
+});

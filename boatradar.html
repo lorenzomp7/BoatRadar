@@ -130,8 +130,9 @@
   }
   /* Lotto A (media-4, punti 17, 19): strati «Oltre le navi» nella legenda, simboli nel riquadro «Simboli», popup di un
      oggetto (tabella dei dati, consiglio per i radiofari attivi, «Centra») */
-  #layers { border:0; border-top:1px solid var(--line); margin:6px 0 0; padding:6px 0 0; min-width:0; }
-  #layers legend { color:var(--muted); padding:0; }
+  /* riquadro apribile come «Simboli» e «Filtri»: chiuso la legenda resta corta (aperto da solo con uno strato acceso) */
+  #layers-box { border-top:1px solid var(--line); margin-top:6px; }
+  #layers { border:0; margin:0; padding:2px 0 0; min-width:0; }
   #legend #layers .smooth { margin-top:0; padding-top:0; border-top:0; }
   #layers-note { margin:0 0 4px 24px; }
   #legend svg .aton { fill:#e6edf3; } #legend svg .air { fill:#e6edf3; }
@@ -143,8 +144,15 @@
   .pick.obj .obj-help { margin:4px 4px 8px; padding:6px 8px; border-left:3px solid #ff5a5a; background:#2a1416; line-height:1.35; }
   .pick.obj h3.pick-title { color:var(--text); font-size:14px; }
   #notice[data-kind="alarm"] { border-color:#ff5a5a; }
+  /* la legenda (più alta con «Oltre le navi») resta sotto l'header anche quando cresce con il nastro e i filtri attivi
+     (--header-b, scritto da un ResizeObserver; su telefono vale la regola del blocco telefono) */
+  #legend { max-height:calc(100% - var(--header-b, 86px) - 32px); }
+  #cov-legend[hidden], #cov-note[hidden] { display:none; }
+  /* punto 19: gradini della copertura (colori di COV.colors, opacità come sulla mappa) */
+  #cov-legend { display:grid; grid-template-columns:auto 1fr; gap:2px 6px; align-items:center; margin:0 0 4px 24px; font-size:12px; }
+  .covsw { display:inline-block; width:12px; height:12px; border:1px solid var(--line); }
   @media (max-width: 640px) {
-    #layers-note { margin-left:0; }
+    #layers-note, #cov-legend { margin-left:0; }
   }
   /* scheda aperta (desktop): l'header (z-index 1100) non si allarga sopra la scheda (destra 12 px + 340 px) e va
      a capo; prima con una riga di stato lunga copriva la × e il clic arrivava al pulsante VesselFinder */
@@ -533,6 +541,9 @@
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-6L1,-2L5,1V2L1,1L1,4L2.5,5.5V6.5L0,6L-2.5,6.5V5.5L-1,4L-1,1L-5,2V1L-1,-2Z" class="air"/></svg>aereo = aereo o elicottero di soccorso (SAR)</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="5" class="alarm"/><path d="M-2.5,-2.5L2.5,2.5M2.5,-2.5L-2.5,2.5" class="alarmx"/></svg>cerchio rosso con la X = radiofaro di emergenza attivo (sempre visibile)</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4.5" class="beacon"/><path d="M-2.5,-2.5L2.5,2.5M2.5,-2.5L-2.5,2.5" class="beacon"/></svg>cerchio vuoto con la X = radiofaro di emergenza in prova</div>
+    <!-- punto 19: con «Copertura» -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><rect x="-4" y="-4" width="8" height="8" class="beacon"/></svg>quadrato vuoto = stazione base AIS a terra (con «Copertura»)</div>
+    <div class="sym"><span class="covsw" style="background:#58c0a0" aria-hidden="true"></span>riquadri colorati = copertura, più chiari dove arrivano più segnali</div>
   </details>
   <!-- punti 13, 42: navi che scorrono fra due segnali (in differita di 15 s) e posizione stimata da velocità e rotta
        dopo l'ultimo; salvato in localStorage['boatradar:movimento'], acceso salvo prefers-reduced-motion -->
@@ -545,13 +556,25 @@
   <p class="tnote" id="ghosts-note" hidden></p>
   <!-- lotto A (media-4, punti 17, 19): strati spenti di default, localStorage['boatradar:strati'] (chiavi separate da
        virgola). I radiofari di emergenza attivi arrivano con la vista e si vedono sempre. La nota dice se il server non li ha -->
-  <fieldset id="layers"><legend>Oltre le navi</legend>
+  <details id="layers-box">
+  <summary id="layers-sum">Oltre le navi<span id="layers-count"></span></summary>
+  <fieldset id="layers"><legend class="sr-only">Oltre le navi</legend>
     <label class="smooth"><input type="checkbox" id="lay-aton" aria-describedby="layers-note"> Boe e fari (AtoN, zoom ≥ 9)</label>
     <label class="smooth"><input type="checkbox" id="lay-air" aria-describedby="layers-note"> Aerei di soccorso (zoom ≥ 5)</label>
     <label class="smooth"><input type="checkbox" id="lay-beacon" aria-describedby="layers-note"> Radiofari di emergenza in prova (zoom ≥ 5)</label>
+    <!-- punto 19: messaggi di posizione ricevuti per cella, quattro gradini (COV.colors), stazioni base come quadrati -->
+    <label class="smooth"><input type="checkbox" id="lay-cov" aria-describedby="cov-note layers-note"> Copertura: dove BoatRadar riceve segnali</label>
+    <div id="cov-legend" aria-label="Gradini della copertura, messaggi in 24 h per cella di circa 28 × 20 km" role="group">
+      <span class="covsw" style="background:#3b5b8c" aria-hidden="true"></span><span>meno di 10 messaggi in 24 h per cella di circa 28 × 20 km</span>
+      <span class="covsw" style="background:#3f8fb0" aria-hidden="true"></span><span>da 10 a 100</span>
+      <span class="covsw" style="background:#58c0a0" aria-hidden="true"></span><span>da 100 a 1.000</span>
+      <span class="covsw" style="background:#c8f08f" aria-hidden="true"></span><span>oltre 1.000</span>
+    </div>
+    <p class="tnote" id="cov-note">aisstream non dice quale stazione riceve: sono i messaggi di posizione arrivati, quindi anche dove ci sono navi. Nessuna cella = nessun segnale.</p>
     <p class="tnote">I radiofari di emergenza attivi si vedono sempre, in rosso.</p>
     <p class="tnote" id="layers-note" hidden></p>
   </fieldset>
+  </details>
   <!-- punto 9: filtri, salvati in localStorage['boatradar:filtri']; le opzioni delle tendine le scrive lo script -->
   <details id="filters">
     <summary id="filters-sum">Filtri</summary>
@@ -1898,7 +1921,7 @@ async function loadLocations() {
   linkRound(world && !noView && asked && med.status === 'fulfilled' && inc.status === 'fulfilled');
   followCheck();   // punto 24: con l'animazione spenta «Segui» lavora solo qui, a ogni giro
   trailRound(); syncGhosts();   // lotto A (punti 20, 65, 45): scia (aggiornamento, Baltico) e navi sparite
-  syncObjects();   // lotto A (media-4, punto 17): strati «Oltre le navi»
+  syncObjects(); syncCoverage();   // lotto A (media-4, punti 17, 19): strati «Oltre le navi» e copertura
 }
 
 // Nessuna nave scelta: tolgo il bordo giallo; senza selected la pagina non chiede più la nave con include=
@@ -3226,7 +3249,7 @@ const OBJ_REFRESH_MS = 3 * 60 * 1000, OBJ_AIR_REFRESH_MS = 60 * 1000, OBJ_LIMIT 
 const CAN_OBJECTS = typeof L.layerGroup === 'function' && typeof map.createPane === 'function' && typeof L.CircleMarker?.extend === 'function';
 // on: strati accesi; rows: oggetti dell'ultima risposta (decodeObjects); key/server/fetchedAt: ultima richiesta; unavailable:
 // server che ha risposto 404; shown: simboli disegnati con l'oggetto (pickObject)
-const objects = { on: (() => { try { return new Set((localStorage.getItem(LAYERS_KEY) || '').split(',').filter(k => Object.hasOwn(LAYER_ZOOM, k))); }
+const objects = { on: (() => { try { return new Set((localStorage.getItem(LAYERS_KEY) || '').split(',').filter(k => Object.hasOwn(LAYER_ZOOM, k) || k === 'cov')); }
   catch { return new Set(); } })(), rows: [], key: null, server: null, fetchedAt: -Infinity, unavailable: null, busy: false, seq: 0,
   version: 0, drawnKey: '', layer: null, renderer: null, shown: [], stats: { requests: 0, draws: 0 } };
 // radiofari attivi della vista (mmsi → { mmsi, lon, lat, ts, sub, state, name }); alarmMisses: giri senza vista
@@ -3297,6 +3320,7 @@ function objectPane(name, zIndex) {
   pane.style.pointerEvents = 'none';
   return { renderer: L.canvas({ pane: name, padding: 0.5 }), layer: L.layerGroup().addTo(map) };
 }
+function objectsPane() { if (!objects.layer) Object.assign(objects, objectPane('objects', 370)); }
 const objectMarker = (o, shape, renderer, pane) => new ObjectMarker([o.lat, o.lon], { renderer, pane, interactive: false,
   radius: OBJ_SIZE[shape], stroke: false, fill: false, shape, obj: o });
 
@@ -3331,7 +3355,7 @@ function syncObjects() {
 // Ricreati solo quando cambia la firma (tipi, risposta), come drawGhosts.
 function drawObjects() {
   if (!CAN_OBJECTS || (!objects.layer && !objectsWanted())) return;
-  if (!objects.layer) Object.assign(objects, objectPane('objects', 370));
+  objectsPane();
   const kinds = objectsWanted() ? objKinds() : [];
   const list = objects.rows.filter(o => kinds.includes(o.kind) && (o.kind !== 'beacon' || (o.state === 'test' && !alarms.has(o.mmsi))));
   const key = objects.version + '|' + kinds.join(',') + '|' + list.map(o => o.kind + o.mmsi).join(',');
@@ -3345,6 +3369,7 @@ function drawObjects() {
 // radiofari attivi dalla vista del giro (decodeLocations: alarms, [] da un server vecchio). Senza vista (filtri senza tipi,
 // vista fallita) restano quelli di prima, per al più 2 giri. Annuncio in #alarm-live per ogni MMSI nuovo.
 function syncAlarms(d) {
+  if (d) viewCov = d.cov || null;   // punto 19: messaggi ricevuti nel riquadro chiesto (avviso «pochi segnali»)
   if (d && Array.isArray(d.alarms)) {
     alarms.clear();
     for (const a of d.alarms) alarms.set(a.mmsi, a);
@@ -3356,8 +3381,11 @@ function syncAlarms(d) {
   drawAlarms();
   drawObjects();   // un radiofaro in prova diventato attivo passa da un pane all'altro
 }
-// { n, ago, sub, state } del più recente, per noticeState e alarmText; null senza radiofari
+// { n, ago, sub, state } del più recente, per noticeState e alarmText; null senza radiofari. Solo quelli con un segnale degli
+// ultimi 30 min (come la conservazione del server): con il server irraggiungibile l'avviso non resta per sempre
+const ALARM_KEEP_MS = 30 * 60 * 1000;
 function alarmSummary(t, list = [...alarms.values()]) {
+  list = list.filter(a => t - a.ts <= ALARM_KEEP_MS);
   if (!list.length) return null;
   const last = list.reduce((a, b) => (b.ts > a.ts ? b : a));
   return { n: list.length, ago: Math.max(0, t - last.ts), sub: last.sub, state: last.state };
@@ -3390,7 +3418,9 @@ function pickAlarm(point, r) {
   return !!o;
 }
 function pickObject(point, r) {
-  const o = objectsWanted() && objects.shown.length ? nearestObject(point, objects.shown, r) : null;
+  // punto 19: anche le stazioni base dello strato «Copertura»
+  const list = [...(objectsWanted() ? objects.shown : []), ...(coverageWanted() ? coverage.stations : [])];
+  const o = list.length ? nearestObject(point, list, r) : null;
   if (o) openObject(o);
   return !!o;
 }
@@ -3428,17 +3458,88 @@ map.on('popupopen', e => {
   });
   el.querySelector?.('.obj-center')?.focus();
 });
-for (const k of Object.keys(LAYER_ZOOM)) {
-  const box = $('lay-' + k);
-  box.checked = objects.on.has(k);
-  box.addEventListener('change', () => {
-    if (box.checked) objects.on.add(k); else objects.on.delete(k);
-    saveLayers();
-    syncObjects();
+
+// Punto 19: copertura (#lay-cov, chiave 'cov' di boatradar:strati), spenta di default. /api/coverage con il riquadro chiesto
+// e il passo dello zoom (covStep: ≤ 4 → 4°, 5-7 → 1°, ≥ 8 → 0,25°) quando questi o il server cambiano o dopo 10 min; mai a
+// scheda nascosta; 404 = nota e nessun'altra richiesta a quel server. Celle con L.rectangle senza bordo nel pane coverage
+// (zIndex 300, sopra le tile e sotto tutto il resto), colore dal gradino (covLevel), opacità 0,35; stazioni base come
+// quadrati vuoti nel pane objects, toccabili (pickObject). viewCov: cov della vista (messaggi del riquadro chiesto) per
+// l'avviso «pochi segnali» (lowSignal), che [Ho capito] spegne per la sessione della pagina (signalDismissed).
+const { COV, covStep, covLevel, decodeCoverage, lowSignal } = AisLogic;
+const COV_REFRESH_MS = 10 * 60 * 1000, COV_LIMIT = 4000, COV_OPACITY = 0.35;
+const coverage = { get on() { return objects.on.has('cov'); }, rows: [], stations: [], step: null, key: null, server: null,
+  fetchedAt: -Infinity, unavailable: null, busy: false, seq: 0, version: 0, drawnKey: '', layer: null, renderer: null,
+  stationLayer: null, stats: { requests: 0, draws: 0 } };
+let viewCov = null, signalDismissed = false;
+const coverageWanted = () => CAN_OBJECTS && typeof L.rectangle === 'function' && coverage.on && !document.hidden;
+function fetchCoverage(server, key, step) {
+  const seq = ++coverage.seq;
+  Object.assign(coverage, { busy: true, key, server, fetchedAt: clock.now() });
+  coverage.stats.requests++;
+  fetchApi(`${server}/coverage?bbox=${key.split('|')[0]}&step=${step}&limit=${COV_LIMIT}`, API_TIMEOUT_MS).then(async r => {
+    if (r.status === 404) { coverage.unavailable = server; return null; }
+    return r.ok ? r.json() : null;
+  }).catch(() => null).then(b => {
+    if (seq !== coverage.seq) return;
+    coverage.busy = false;
+    if (coverage.unavailable === server) layersNote('Strati non disponibili su questo server.');
+    const d = decodeCoverage(b);
+    if (d) Object.assign(coverage, { rows: d.cells, stations: d.stations, step: d.step, version: coverage.version + 1 });
+    drawCoverage();
   });
 }
-map.on('moveend', () => syncObjects());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) syncObjects(); });
+function syncCoverage() {
+  if (coverageWanted()) {
+    const server = api(), step = covStep(map.getZoom()), key = boxParam(lastAsked || askedBox()) + '|' + step;
+    if (coverage.unavailable !== server && !coverage.busy
+      && (coverage.key !== key || coverage.server !== server || clock.now() - coverage.fetchedAt >= COV_REFRESH_MS)) fetchCoverage(server, key, step);
+    if (coverage.unavailable !== server && objects.unavailable !== server) layersNote('');
+  }
+  drawCoverage();
+}
+function drawCoverage() {
+  if (!CAN_OBJECTS || typeof L.rectangle !== 'function' || (!coverage.layer && !coverageWanted())) return;
+  if (!coverage.layer) {
+    ({ layer: coverage.layer, renderer: coverage.renderer } = objectPane('coverage', 300));
+    objectsPane();
+    coverage.stationLayer = L.layerGroup().addTo(map);
+  }
+  const on = coverageWanted(), key = on ? coverage.version + '|' + coverage.step : 'off';
+  if (key === coverage.drawnKey) return;
+  coverage.drawnKey = key;
+  coverage.layer.clearLayers();
+  coverage.stationLayer.clearLayers();
+  if (!on) return;
+  const st = coverage.step;
+  for (const c of coverage.rows) {
+    coverage.layer.addLayer(L.rectangle([[c.lat, c.lon], [c.lat + st, c.lon + st]], { renderer: coverage.renderer, pane: 'coverage',
+      stroke: false, fillColor: COV.colors[covLevel(c.n, st)], fillOpacity: COV_OPACITY, interactive: false }));
+  }
+  for (const o of coverage.stations) coverage.stationLayer.addLayer(objectMarker(o, 'base', objects.renderer, 'objects'));
+  coverage.stats.draws++;
+}
+// gradini e nota della copertura solo con lo strato acceso (la legenda resta più corta); quanti strati sono accesi nel
+// titolo del riquadro «Oltre le navi»
+function syncCovLegend() {
+  $('cov-legend').hidden = $('cov-note').hidden = !objects.on.has('cov');
+  $('layers-count').textContent = objects.on.size ? ` · ${objects.on.size} ${objects.on.size === 1 ? 'acceso' : 'accesi'}` : '';
+}
+function setLayer(k, on) {
+  if (on) objects.on.add(k); else objects.on.delete(k);
+  $('lay-' + k).checked = on;
+  syncCovLegend();
+  saveLayers();
+  if (k === 'cov') syncCoverage(); else syncObjects();
+}
+syncCovLegend();
+if (objects.on.size) $('layers-box').open = true;   // dopo una ricarica con strati accesi il riquadro parte aperto
+for (const k of [...Object.keys(LAYER_ZOOM), 'cov']) {
+  const box = $('lay-' + k);
+  box.checked = objects.on.has(k);
+  box.addEventListener('change', () => setLayer(k, !!box.checked));
+}
+map.on('moveend', () => { syncObjects(); syncCoverage(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncObjects(); syncCoverage(); } });
 
 // --- Avviso sotto l'header (punto 75)-------------------------------------------------------------------------------
 // #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora
@@ -3479,15 +3580,17 @@ function syncNotice() {
   let inView = 0;
   for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) inView++; }
   const retrying = retryFrom != null, nothingOn = noTypes || noStatus || favOnly;   // lotto B: «Solo le mie navi», niente «Allarga»
+  // giro finito che copre la vista, senza campione del server (worldShown < worldTotal: le navi mandate non dicono che
+  // qui non ce ne sono, anche se il campione era per un altro filtro); senza vista (nessun tipo o stato acceso nei
+  // filtri) basta il giro finito
+  const loaded = !retrying && loadedSeq === roundSeq && roundKey === activeFilterKey() && !(worldTotal > worldShown)
+    && (lastAsked ? viewCovered(lastAsked) : nothingOn);
   const n = document.body.classList.contains('vf') ? null : noticeState({ online: navigator.onLine,
     worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, retrying, waking: backends.waking(),
     canTry: backends.canTry(t), primary: backends.current() === API_LIST[0], backupName: backupName(),
-    inView, filtersOn: filtersOn(), nothingOn, zoom: map.getZoom(), lastDataAt, now: t, alarms: alarmSummary(t),
-    // giro finito che copre la vista, senza campione del server (worldShown < worldTotal: le navi mandate non dicono che
-    // qui non ce ne sono, anche se il campione era per un altro filtro); senza vista (nessun tipo o stato acceso nei
-    // filtri) basta il giro finito
-    loaded: !retrying && loadedSeq === roundSeq && roundKey === activeFilterKey() && !(worldTotal > worldShown)
-      && (lastAsked ? viewCovered(lastAsked) : nothingOn) });
+    inView, filtersOn: filtersOn(), nothingOn, zoom: map.getZoom(), lastDataAt, now: t, alarms: alarmSummary(t), loaded,
+    // lotto A (media-4, punto 19): pochi messaggi ricevuti nel riquadro chiesto, finché [Ho capito] non lo spegne
+    lowSignal: !signalDismissed && lowSignal({ cov: viewCov, zoom: map.getZoom(), inView, loaded }) });
   const html = !n ? '' : `<p class="ntext">${esc(n.text)}</p>` + (n.actions.length ? `<span class="nact">${n.actions.map(a =>
     `<button type="button" class="nbtn" id="notice-${a.key}" data-notice="${a.key}">${esc(a.label)}</button>`).join('')}</span>` : '');
   // stesso testo e stesse azioni: il DOM resta com'è (il pulsante col focus non si ricrea); solo il tipo può cambiare
@@ -3511,6 +3614,8 @@ $('notice').addEventListener('click', e => {
   } else if (key === 'clear-filters') setFilter(null);
   else if (key === 'zoom-out') map.setView(map.getCenter(), Math.max(1, map.getZoom() - 2));
   else if (key === 'show-alarm') showAlarm();   // lotto A (media-4, punto 17)
+  else if (key === 'coverage') setLayer('cov', true);   // punto 19
+  else if (key === 'dismiss-signal') { signalDismissed = true; syncNotice(); }
 });
 map.on('moveend', syncNotice);
 window.addEventListener('offline', syncNotice);

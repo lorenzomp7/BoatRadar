@@ -152,3 +152,43 @@ test('punto 17: objects e msgTypes in /api/status, solo numeri; i tipi sconosciu
   for (const v of Object.values(st.msgTypes)) assert.equal(typeof v, 'number');
   assert.ok(Object.keys(st.msgTypes).length <= 26, 'mai chiavi arbitrarie');
 });
+
+// --- Punto 19: copertura -----------------------------------------------------------------------------------------------
+test('punto 19: /api/coverage con i messaggi di posizione per cella (navi e radiofari, non AtoN né stazioni) e la stazione base', async () => {
+  const { res, b } = await getBody(srv, '/api/coverage?bbox=8,44,13,46&step=0.25');
+  assert.equal(res.status, 200);
+  assert.ok(Number.isFinite(Number(res.headers['x-server-time'])));
+  assert.match(res.headers['x-cache'], /^(hit|miss)$/);
+  const d = AL.decodeCoverage(b);
+  assert.equal(d.step, 0.25);
+  assert.deepEqual(b.cols, ['lon', 'lat', 'n', 'h']);
+  const at = (lon, lat) => d.cells.find(c => c.lon === lon && c.lat === lat);
+  assert.equal(at(12.25, 45.25).n, 2, 'Venezia: LAGUNA PRIMA e il SART attivo');
+  assert.equal(at(8.75, 44.25).n, 1, 'Genova: il SART in prova (la stazione base non conta)');
+  assert.equal(d.cells.length, 2);
+  assert.deepEqual(d.stations.map(s => [s.mmsi, s.lon, s.lat]), [[2470001, 8.92, 44.41]]);
+  const big = AL.decodeCoverage((await getBody(srv, '/api/coverage?bbox=8,44,13,46&step=4')).b);
+  assert.equal(big.step, 4);
+  assert.deepEqual(big.cells.map(c => [c.lon, c.lat, c.n]).sort((x, y) => x[0] - y[0]), [[8, 42, 1], [12, 42, 2]]);
+  const lim = AL.decodeCoverage((await getBody(srv, '/api/coverage?bbox=8,44,13,46&step=0.25&limit=1')).b);
+  assert.notEqual(lim.step, 0.25, 'oltre limit il passo più grosso');
+  assert.equal((await srv.getJson('/api/status')).coverage.cells, 2);
+});
+
+test('punto 19: cov nella vista fmt=2 (messaggi nel riquadro chiesto), mai nel GeoJSON', async () => {
+  const b = (await getBody(srv, '/api/locations?bbox=12,45,13,46&fmt=2')).b;
+  assert.deepEqual(AL.decodeLocations(b).cov, { h: null, n: 2 }, 'prima ora dopo l\'avvio: h non noto');
+  assert.equal('cov' in (await srv.getJson('/api/locations?bbox=12,45,13,46')), false);
+  const delta = (await getBody(srv, `/api/locations?bbox=12,45,13,46&fmt=2&since=${b.time}&boot=${b.boot}`)).b;
+  assert.deepEqual(delta.cov, { h: null, n: 2 });
+});
+
+test('punto 19: COVERAGE_MAX_CELLS=0 → /api/coverage 404 e niente cov', async () => {
+  const s = await startServer({ COVERAGE_MAX_CELLS: '0', LOCATIONS_CACHE_MS: '0' });
+  try {
+    await sendAll(s, FIX);
+    assert.equal((await s.get('/api/coverage?bbox=8,44,13,46')).status, 404);
+    assert.equal('cov' in (await getBody(s, '/api/locations?bbox=12,45,13,46&fmt=2')).b, false);
+    assert.equal((await s.getJson('/api/status')).coverage, null);
+  } finally { await s.stop(); }
+});

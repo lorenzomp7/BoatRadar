@@ -118,7 +118,15 @@ Lavora su `main_claude` salvo indicazione diversa.
   con un radiofaro noto ricalcola lo stato e conta `alarmsChanged`); stato dei radiofari con `beaconState` e l'ultimo testo;
   `select({ box, kinds, limit, now, inBox })` → `{ total, rows }` (i più recenti prima, poi MMSI, raccolti e ordinati come
   `ghostSelect`; scaduti esclusi anche prima della pulizia); `alarms(box, now, inBox)` (attivi o 'unknown', al più 20);
-  `prune(now)` (`KEEP_MS`: AtoN 60 min, base 30, aerei 10, radiofari 30; testi 6 h); `stats()`; `OBJECT_BYTES` 280).
+  `prune(now)` (`KEEP_MS`: AtoN 60 min, base 30, aerei 10, radiofari 30; testi 6 h); `stats()`; `OBJECT_BYTES` 280) e
+  `CoverageGrid` (punto 19: `cellId` di `public/ais-logic.js`, 24 contatori orari `Uint16` saturanti per cella in un solo
+  `Uint16Array` più il totale delle 24 h in un `Uint32Array`, cresciuti a blocchi fino a `maxCells`, Map cella → slot, `ids`
+  slot → cella (-1 = libero), lista dei liberi; `add(lat, lon, now)` (oltre il tetto `dropped`), `advance` azzera la colonna
+  `ora % 24` di ogni ora nuova (al più 24), `each(box, fn)` scorre la griglia del riquadro o gli slot (nessun controllo con il
+  riquadro del mondo), `sum(box, now)` → `{ h, n }` (`h` = ultima ora completa, null finché non ce n'è una intera dopo il
+  primo dato), `cells(box, step, now, limit)` → `{ step, rows: [[lon, lat, n, h]] }` (celle allineate all'angolo −90, −180,
+  accumulatori tipizzati per 1° e 4°, oltre `limit` il passo più grosso, al passo 4 le più piene), `prune` (libera le celle
+  senza messaggi da 24 h), `stats()` → `{ cells, dropped, bytes }`).
   Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`,
   in `node --check` di `test.yml` e nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/objects.test.js`).
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
@@ -613,7 +621,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   'unknown'), `safetySeverity`, `decodeObjects`, `objectWords` (righe del popup), `alarmText` (senza secondi),
   `OBJ_COLORS` (≥ 3:1 sul fondo e sulla mappa invertita); `noticeState` con `s.alarms` (`{ n, ago, sub, state }`): tipo
   'alarm' per primo, anche prima di offline, con [Mostra] (`show-alarm`). Pagina (sezione dopo le navi sparite):
-  fieldset `#layers` «Oltre le navi» in legenda con `#lay-aton` (zoom ≥ 9), `#lay-air` e `#lay-beacon` (radiofari in prova,
+  riquadro apribile `#layers-box` «Oltre le navi» in legenda (chiuso: la legenda resta corta e non copre l'avviso; il
+  titolo dice quanti strati sono accesi, `#layers-count`, e dopo una ricarica con strati accesi parte aperto) con il
+  fieldset `#layers` e `#lay-aton` (zoom ≥ 9), `#lay-air` e `#lay-beacon` (radiofari in prova,
   zoom ≥ 5), spenti di default, `localStorage['boatradar:strati']` (chiavi separate da virgola), nota `#layers-note` con un
   404 (nessun'altra richiesta a quel server); `objects` (`{ on, rows, key, server, fetchedAt, unavailable, busy, seq,
   version, drawnKey, layer, renderer, shown, stats }`), `syncObjects` da `moveend`, `visibilitychange` e dalla fine di
@@ -624,12 +634,33 @@ Lavora su `main_claude` salvo indicazione diversa.
   la X; contorno `#0b1118`; pane `objects` zIndex 370, canvas suo, non interattivo); `alarms` (Map mmsi → radiofaro attivo)
   da `syncAlarms(med.value)` in `loadLocations` (una vista la sostituisce; senza vista restano per al più 2 giri),
   `alarmLayer` nel pane `alarm` (zIndex 610, sopra navi ed etichette: cerchio rosso con la X bianca), annuncio in
-  `#alarm-live` (`role="alert"`) una volta per MMSI nuovo (`alarmAnnounced`), avviso con `alarmSummary` (in `#notice-live`
-  no: il testo cambia ogni minuto); [Mostra] → `showAlarm` (`setView` zoom almeno 12, senza animazione con
+  `#alarm-live` (`role="alert"`) una volta per MMSI nuovo (`alarmAnnounced`), avviso con `alarmSummary` (solo radiofari con
+  un segnale degli ultimi 30 min, `ALARM_KEEP_MS`: con il server irraggiungibile l'avviso non resta per sempre; in
+  `#notice-live` no: il testo cambia ogni minuto); [Mostra] → `showAlarm` (`setView` zoom almeno 12, senza animazione con
   `prefers-reduced-motion`, e `openObject`). `pick`: `pickAlarm` prima delle navi, `pickObject` dopo (prima di
   `pickGhost`), raggio almeno 10 px. `openObject` = popup `className: 'pick obj'` con `pickPopup`/`pickOpener` di «N navi
   qui» (Esc, ×, focus che torna), titolo `h3` (nome AIS o tipo), tabella di `objectWords` con `esc()`, per un radiofaro
   attivo «Se sei in mare avvisa la Guardia costiera: VHF canale 16, numero 1530», «Centra»; sotto l'avviso se visibile.
+  Punto 19: `COVERAGE_MAX_CELLS` (200.000; Render 60.000; `0` = spenta: niente `cov`, `/api/coverage` 404) e `coverage.add`
+  per ogni posizione valida di nave (anche un salto poi scartato) o radiofaro, `coverage.prune` nella pulizia, `coverage` in
+  `/api/status`; `cov` = `coverage.sum(box)` nelle risposte `fmt=2` complete e delta; `/api/coverage?bbox=…&step=0.25|1|4&limit=…`
+  (passo non valido 1, limit 1-8000 default 4000) → `{ time, step, hour, cols: ['lon','lat','n','h'], rows, stations }`
+  (`stations` = stazioni base del riquadro `[mmsi, lon, lat, ago]`, al più 2000) con `sendCached` (`COVERAGE_CACHE_MS` 60 s).
+  Logica: `COV` (`step` 0,25, `hours` 24, `lowH` 20, `colors` a luminosità crescente, il più chiaro ≥ 3:1), `cellId`
+  (90 nell'ultima riga, 180 = −180, non validi null), `cellOrigin`, `covStep` (≤ 4 → 4°, 5-7 → 1°, ≥ 8 → 0,25°),
+  `covLevel` (< 10, 10-100, 100-1.000, oltre, riportati all'area di una cella da 0,25°), `decodeCoverage`, `lowSignal`
+  (`cov.h` < 20, zoom ≥ 7, meno di 10 navi nella vista, giro finito); `encodeLocations`/`decodeLocations` con `cov`
+  (`covOf`, null se assente); `noticeState` con `s.lowSignal`: 'low-signal' ultimo, dopo le mappe vuote, «Qui BoatRadar
+  riceve pochi segnali: navi assenti o posizioni vecchie.» [Mostra la copertura] (`coverage`) [Ho capito]
+  (`dismiss-signal`). Pagina: `#lay-cov` (chiave `cov` di `boatradar:strati`), legenda `#cov-legend` con i quattro gradini e
+  la nota `#cov-note` (visibili solo a strato acceso, `syncCovLegend`; la legenda su computer è alta al più fino a
+  `--header-b`, così non finisce sotto l'header con nastro e filtri attivi); `coverage` (`{ on, rows, stations, step, key, server, fetchedAt, unavailable, busy, seq, version,
+  drawnKey, layer, renderer, stationLayer, stats }`), `syncCoverage` (passo dallo zoom, richiesta quando cambiano riquadro
+  chiesto, passo o server, o dopo 10 min; mai a scheda nascosta; 404 = nota), `drawCoverage` (`L.rectangle` senza bordo,
+  `interactive: false`, opacità 0,35 nel pane `coverage` zIndex 300; stazioni base come quadrati vuoti nel pane `objects`,
+  toccabili con `pickObject`); `viewCov` dalla vista (`syncAlarms`), `loaded` calcolato una volta in `syncNotice`,
+  `signalDismissed` per la sessione della pagina; `setLayer(k, on)`. `test/pagina-helpers.js` ha `L.rectangle` finto.
+  Misure: `tools/carico.js --oltre` e `--copertura C` (`docs/prestazioni.md`, «Oltre le navi»).
   Memoria, banda da misurare e come togliere un tipo in `deploy/README.md`, «Oltre le navi: memoria e traffico».
   Smoke: sezione «oltre» di `tools/smoke-browser.sh` con `tools/smoke-server.js --oltre`.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
@@ -771,7 +802,9 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   [Mostra] (≥ 44 px a 390, non coperto), clic vero → zoom ≥ 12 e popup con «ATTIVO» e «1530», pane `alarm` sopra
   l'overlayPane, Esc lo chiude e il focus torna (screenshot `<dim>-oltre-allarme.png`); clic vero su «Boe e fari» (riga
   ≥ 44 px a 390) a zoom 13 → una `/api/objects` e BOA PROVA disegnata, clic vero sul rombo → popup «BOA PROVA» con «Boa
-  laterale di sinistra» (screenshot `<dim>-oltre.png`); nessun errore JavaScript; `localStorage` pulito.
+  laterale di sinistra» (screenshot `<dim>-oltre.png`); clic vero su «Copertura» (riga ≥ 44 px a 390) a Genova → una
+  `/api/coverage`, celle nel pane `coverage` sopra le tile e il quadrato della stazione base (screenshot
+  `<dim>-copertura.png`); nessun errore JavaScript; `localStorage` pulito.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48): `favs_check` (solo server locale, 1280 e 390) dopo il
   pannello: clic vero su «☆ Tra le mie navi» nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; «Prova» con tasti veri

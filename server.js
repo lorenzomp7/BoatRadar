@@ -15,7 +15,7 @@ const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm,
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 const { TrackStore, ghostSelect } = require('./track');
-const { ObjectStore } = require('./objects');
+const { ObjectStore, CoverageGrid } = require('./objects');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -95,6 +95,11 @@ const SUBSCRIBED_TYPES = Object.freeze(['PositionReport', 'StandardClassBPositio
   'ShipStaticData', 'StaticDataReport', ...EXTRA_TYPES.filter(t => !extraWanted || extraWanted.has(t))]);
 const objects = new ObjectStore({ max: { aton: envPositive('OBJECTS_MAX_ATON', 30000), base: envPositive('OBJECTS_MAX_BASE', 10000),
   air: envPositive('OBJECTS_MAX_AIR', 1000), beacon: envPositive('OBJECTS_MAX_BEACON', 2000) } });
+// Copertura (punto 19, decisione 4; CoverageGrid di objects.js): messaggi di posizione di navi e radiofari per cella da
+// 0,25° in 24 contatori orari. COVERAGE_MAX_CELLS celle al massimo (200.000, ~18 MB; Render 60.000, ~5,5 MB, render.yaml); 0 =
+// spenta: niente cov nella vista e /api/coverage 404. Non va nello snapshot: dopo un riavvio riparte da zero (24 h).
+const COVERAGE_MAX_CELLS = envNumber('COVERAGE_MAX_CELLS', 200000);
+const coverage = COVERAGE_MAX_CELLS > 0 ? new CoverageGrid({ maxCells: Math.floor(COVERAGE_MAX_CELLS) }) : null;
 // Messaggi per tipo (MessageType) in /api/status: dice quanto pesa ogni tipo del flusso (decisione 1, misura della banda).
 // Solo i 25 nomi della documentazione di aisstream; gli altri in other (mai chiavi arbitrarie).
 const AIS_TYPES = new Set(['PositionReport', 'UnknownMessage', 'AddressedSafetyMessage', 'AddressedBinaryMessage',
@@ -232,6 +237,7 @@ function handle(msg) {
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
     if (!isValidFix(pos)) status.rejected++;
     else {
+      coverage?.add(pos.Latitude, pos.Longitude, fix.ts);   // punto 19: ricevuta, anche se poi è un salto scartato
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
       if (r.accept) {
         const next = r.moving ? { ...fix, moving: true } : fix, old = positions.get(mmsi);
@@ -316,6 +322,7 @@ function handleObject(m, mmsi, md) {
   if (!sub) return false;
   const pos = m.PositionReport || m.StandardClassBPositionReport || m.ExtendedClassBPositionReport;
   if (!pos || !isValidFix(pos)) return true;
+  coverage?.add(pos.Latitude, pos.Longitude, now);   // punto 19: anche i radiofari sono posizioni ricevute
   return changed(objects.update('beacon', mmsi, { lat: pos.Latitude, lon: pos.Longitude, sub, navStat: pos.NavigationalStatus,
     sog: numOr(pos.Sog, 0, 102.3), cog: numOr(pos.Cog, 0, 360), name: clean(md.ShipName) || undefined }, now));
 }
@@ -409,6 +416,7 @@ setInterval(() => {
   pruneOlder(candidates, now - LIMITS.movingMs);
   tracks.prune(now);   // punto 20: navi senza fix nelle ultime 12 h
   objects.prune(now);  // punto 17: oggetti scaduti per tipo, testi dopo 6 h
+  coverage?.prune(now);   // punto 19: colonne dell'ora, celle a zero da 24 h liberate
   // i dati statici arrivano solo ogni 6 minuti: li conservo 48 ore, così una nave che riappare li ha subito
   const staticLimit = Date.now() - 48 * 3600 * 1000;
   for (const [mmsi, v] of vessels) if (!positions.has(mmsi) && !(v.staticTs > staticLimit)) { vessels.delete(mmsi); searchNames.delete(mmsi); }
@@ -625,7 +633,7 @@ function deltaLocations({ box, limit, filter, dim, since }, now) {
   if (sel.sampled) return null;
   const fc = { filter: filterKey(filter), total: sel.total, features: sel.rows.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) };
   const body = encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), full: false, since,
-    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))), alarms: alarmRows(box, now) });
+    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))), alarms: alarmRows(box, now), cov: coverage?.sum(box, now) });
   deltaStats.rows += body.rows.length; deltaStats.removed += body.removed.length;
   return body;
 }
@@ -659,7 +667,9 @@ function sendLocations(req, res, query) {
     const { fc, expires } = locations(params, now);
     // fmt=2: la voce tiene già il corpo compatto, con time = ora della voce e lo stato del server di adesso
     // punto 17: con i radiofari di emergenza attivi nel riquadro (alarms), mai nel GeoJSON
-    const out = params.fmt === 2 ? encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), alarms: alarmRows(params.box, now) }) : fc;
+    // punto 19: con i messaggi ricevuti nel riquadro (cov, per l'avviso «pochi segnali»)
+    const out = params.fmt === 2 ? encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), alarms: alarmRows(params.box, now),
+      cov: coverage?.sum(params.box, now) }) : fc;
     entry = { key, filtered, version: dataVersion, t: now, expires, raw: Buffer.from(JSON.stringify(out)),
       keepRaw: !gzip, gz: null, gzBuf: null, bytes: 0 };
     if (cached) {
@@ -805,6 +815,27 @@ function sendObjects(req, res, query) {
     build: now => { const { total, rows } = objects.select({ box, kinds, limit, now, inBox }); return encodeObjects(rows, { time: now, total }); } });
 }
 
+// Copertura (punto 19): /api/coverage?bbox=…&step=0.25|1|4&limit=… (step non valido = 1; limit 1-8000, default 4000; oltre
+// limit il passo più grosso, step della risposta = quello vero) → { time, step, hour, cols: ['lon','lat','n','h'], rows,
+// stations } con rows = celle (angolo sud-ovest, messaggi in 24 h, nell'ultima ora completa) e stations = stazioni base del
+// riquadro [mmsi, lon, lat, ago] (punto 17, al più 2000). Cache di COVERAGE_CACHE_MS (60 s) per riquadro, passo e limit.
+// Copertura spenta (COVERAGE_MAX_CELLS=0) = 404.
+const COV_COLS = Object.freeze(['lon', 'lat', 'n', 'h']);
+const COVERAGE_CACHE_MS = envNumber('COVERAGE_CACHE_MS', 60000);
+const coverageCache = new Map();
+function sendCoverage(req, res, query) {
+  if (!coverage) return json(req, res, { error: 'copertura spenta' }, timeHeaders(), 404);
+  const box = roundBox(query.get('bbox')?.split(',').map(Number)), asked = Number(query.get('limit'));
+  const limit = Number.isInteger(asked) && asked >= 1 && asked <= 8000 ? asked : 4000;
+  const step = [0.25, 1, 4].includes(Number(query.get('step'))) ? Number(query.get('step')) : 1;
+  sendCached(req, res, coverageCache, { key: `${box ? box.join(',') : ''}&${step}&${limit}`, ttl: COVERAGE_CACHE_MS,
+    build: now => {
+      const c = coverage.cells(box, step, now, limit);
+      const stations = objects.select({ box, kinds: ['base'], limit: 2000, now, inBox }).rows.map(o => [o.mmsi, r5(o.lon), r5(o.lat), now - o.ts]);
+      return { time: now, step: c.step, hour: Math.floor(now / 3600e3), cols: COV_COLS, rows: c.rows, stations };
+    } });
+}
+
 // File statico della repo: le intestazioni partono solo quando il file è aperto. Se non si può
 // leggere (mancante, permessi) risponde 500 e scrive il motivo nel log, senza far cadere il processo.
 // cache: 'no-store' per pagina e moduli che cambiano a ogni commit; Leaflet (vendor/, versione fissa) un giorno.
@@ -917,11 +948,13 @@ http.createServer((req, res) => {
   if (url === '/api/track') return sendTrack(req, res, query);   // lotto A, punto 20
   if (url === '/api/ghosts') return sendGhosts(req, res, query); // lotto A, punto 45
   if (url === '/api/objects') return sendObjects(req, res, query); // lotto A media-4, punto 17
+  if (url === '/api/coverage') return sendCoverage(req, res, query); // lotto A media-4, punto 19
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
+    coverage: coverage ? coverage.stats() : null,
     serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server

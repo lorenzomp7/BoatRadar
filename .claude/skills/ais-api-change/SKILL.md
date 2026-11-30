@@ -92,6 +92,10 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   (`encodeObjects`/`decodeObjects`, cache `OBJECTS_CACHE_MS`); i radiofari attivi viaggiano nella vista `fmt=2` (`alarms`,
   completa e delta, mai nel GeoJSON né in `include=`). Test con `test/fixtures/aisstream-oltre.json` (scritta a mano, senza
   chiave). La banda reale dei tipi nuovi si misura dal PC con la propria chiave (`deploy/README.md`, «Oltre le navi»).
+- Copertura (punto 19, `CoverageGrid` di `objects.js`): ogni posizione valida ricevuta di nave o radiofaro va in
+  `coverage.add` (anche un salto poi scartato: è stata ricevuta), mai AtoN o stazioni base; `cov` nelle viste `fmt=2`
+  (completa e delta); `/api/coverage` con `roundBox`, passo 0,25/1/4 e cache `COVERAGE_CACHE_MS`; `COVERAGE_MAX_CELLS=0`
+  la spegne (404). Test di celle e bbox all'antimeridiano in `test/objects.test.js`.
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono
   (`undefined`), non si mandano come `null`: la pagina li legge con `== null`.
 - Le risposte JSON passano per la compressione gzip esistente.

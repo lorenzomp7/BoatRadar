@@ -250,6 +250,10 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-29 | fantasmi (--fantasmi: viste prima che scadano), --expose-gc | 30000 | 0.82 | 185.5 | 6000 | 253.7 (1626.6) | 0.8 / 2.3 | 1427 | 57.6 (384.1) | 0.5 / 1.1 | v22.23.5 |
 | 2026-11-29 | prima punti 17, 19, --expose-gc | 30000 | 0.82 | 186.5 | 6000 | 253.7 (1626.6) | 0.8 / 1.4 | 1427 | 57.6 (384.1) | 0.5 / 0.7 | v22.23.5 |
 | 2026-11-29 | prima punti 17, 19 (fmt=2), --expose-gc | 30000 | 0.82 | 187.1 | 6000 | 138.7 (438.8) | 0.7 / 1.4 | 1427 | 31.1 (100.6) | 0.4 / 1 | v22.23.5 |
+| 2026-11-30 | dopo punti 17, 19, --expose-gc | 30000 | 0.87 | 192.8 | 6000 | 254.5 (1626.6) | 0.9 / 4.9 | 1427 | 57.9 (384.1) | 0.8 / 1.5 | v22.23.5 |
+| 2026-11-30 | dopo punti 17, 19 (fmt=2), --expose-gc | 30000 | 0.86 | 192.3 | 6000 | 139.1 (438.7) | 1 / 2.9 | 1427 | 31.3 (100.6) | 0.7 / 0.8 | v22.23.5 |
+| 2026-11-30 | oltre (--oltre: 10.000 AtoN, 2.000 stazioni, 50 aerei, 20 radiofari; fmt=2), --expose-gc | 30000 | 0.87 | 192.5 | 6000 | 139.1 (439) | 0.6 / 4.1 | 1427 | 31.2 (100.6) | 0.4 / 0.9 | v22.23.5 |
+| 2026-11-30 | copertura piena (--copertura 200000; fmt=2), --expose-gc | 30000 | 0.86 | 191.9 | 6000 | 139.1 (438.8) | 1 / 2 | 1427 | 31.3 (100.6) | 0.5 / 1.7 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -351,6 +355,26 @@ Genova a zoom 9 con 1.500 navi sparite finte, richieste `/api/ghosts` bloccate; 
 tabella «Pagina»): ridisegno dati p95 5 ms accesa e 4,9 spenta (Rotterdam z9 4,8 / 3,6), 60 fps, nessun long task; 40
 ridisegni completi del canvas dei fantasmi con 1.500 pallini: mediana 0,8 ms, p95 3,2 ms, max 5,5 ms. Soglia ≤ 8 ms:
 regge.
+
+## Oltre le navi
+
+Lotto A (media-4, punti 17 e 19): oggetti che non sono navi (`objects.js`, `ObjectStore`) e copertura (`CoverageGrid`).
+Misure del 30/11/2026 con `tools/carico.js` (30.000 navi, Node 22.23.5, `--expose-gc`), righe nella tabella dei risultati:
+«prima punti 17, 19», «dopo punti 17, 19» (GeoJSON e `fmt=2`), «oltre» e «copertura piena».
+
+Soglie del piano e risultati:
+
+| Misura | Soglia | Risultato |
+|---|---|---|
+| Viste di `/api/locations` (con `cov` e `alarms` in `fmt=2`) | entro il 10 % della riga «prima» | uguali in peso (139,1 contro 138,7 KB gzip la vista mondo `fmt=2`, 31,3 contro 31,1 il porto; `cov` e `alarms` sono qualche decina di byte); tempi di una vista in cache 0,6-1 ms di mediana come prima, p95 fra 1,4 e 4,9 ms a seconda della prova (rumore: tre prove di fila della stessa versione danno 2,4, 4,9 e 6,8 ms). Senza cache (`LOCATIONS_CACHE_SIZE=0`, `fmt=2`) vista mondo 51,8 / 93,9 ms contro 44,4 / 92,7 del punto 17 da solo: la somma di `cov` è sotto 1 ms con le celle di 30.000 navi |
+| Memoria di oggetti e copertura con i tetti della VM | ≤ 35 MB | 10.000 AtoN, 2.000 stazioni, 50 aerei e 20 radiofari: heap +2,7 MB (~225 byte l'uno). Copertura piena (200.000 celle): heap +8 MB (la Map cella → slot, ~40 byte per cella) più 10,4 MB di contatori (`Uint16Array` delle 24 ore e `Uint32Array` dei totali, 52 byte per cella; l'aumento di `arrayBuffers` misurato, 19,8 MB, comprende i buffer dei 200.000 messaggi non ancora raccolti), cioè ~18 MB (`coverage.bytes` ora la stima con 40 byte per voce della Map). Con 30.000 AtoN e 10.000 stazioni (tetti della VM, ~9 MB) in tutto ~27 MB: sotto i 1.024 MB del container (RSS ~195 MB oggi) |
+| `/api/objects` con la cache | p95 ≤ 5 ms | porto 0,47 / 2,09 ms, mondo 0,34 / 0,88 ms (1.000 righe, 12-14 KB gzip) |
+| `/api/objects` senza cache | p95 ≤ 15 ms | porto 4,64 / 6,67 ms, mondo 5,74 / 8,51 ms (12.070 oggetti, ordinati per età) |
+| `/api/coverage` senza cache | p95 ≤ 10 ms | porto a 0,25° 1,44 / 2,34 ms, Europa a 1° 2,98 / 6,74 ms; **mondo a 4° 8,06 / 14,59 ms** (2.965 celle, 32,6 KB gzip) e con 200.000 celle 7,31 / 13,2 ms: oltre la soglia solo la vista mondo senza cache. Con la cache di 60 s (`COVERAGE_CACHE_MS`) la pagina a zoom ≤ 4 la ricalcola al più una volta al minuto per riquadro; metà del tempo è JSON e gzip. La prima versione (oggetti per cella e una Map di accumulo) faceva 21,6 / 45,4 ms e 54 / 157 ms: ora la scansione usa gli array degli slot, accumulatori tipizzati per i passi 1° e 4° e nessun controllo per cella con il riquadro del mondo |
+
+Heap per 1000 navi da 0,82 a 0,87 MB: le celle della copertura delle navi stesse (una cella ogni ~1,5 navi sparse). La
+banda vera dei tipi nuovi (decisione 1) si misura dal PC con la propria chiave (`deploy/README.md`, «Oltre le navi:
+memoria e traffico»): da annotare qui (messaggi/s e KB/s per tipo, `msgTypes` di `/api/status`) quando c'è.
 
 ## Pagina
 

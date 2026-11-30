@@ -32,6 +32,9 @@ services:
         value: "10000"
       - key: OBJECTS_MAX_BASE
         value: "3000"
+      # copertura (punto 19): 60.000 celle da 0,25° (circa 5,5 MB)
+      - key: COVERAGE_MAX_CELLS
+        value: "60000"
       # chiave aisstream diversa da quella della VM: con la stessa chiave le due connessioni si ostacolano.
       # Render la chiede alla creazione del Blueprint; non va mai scritta qui.
       - key: AISSTREAM_KEY

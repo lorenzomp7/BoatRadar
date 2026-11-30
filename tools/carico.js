@@ -6,7 +6,7 @@
 //
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
-//                        [--scia R] [--fantasmi]
+//                        [--scia R] [--fantasmi] [--oltre] [--copertura C]
 //
 // --scia R (lotto A, media-3, punto 20): dopo la prima ricezione R giri di posizioni per nave (tutte in moto, rotte che
 // cambiano a ogni giro) con TRACK_MIN_GAP_MS=0 e TRACK_MOVING_MS=0, così ogni report è un fix: con R = 61 scia piena (60
@@ -15,6 +15,12 @@
 // ms mediana / p95 su navi a caso. RSS comprende anche il generatore (1,8 M messaggi nello stesso processo).
 // --fantasmi (punto 45): STALE_MOVING_MS e STALE_STILL_MS di 20 s, pulizia ogni secondo: dopo le viste tutte le navi
 // diventano navi sparite; heap con i fantasmi, /api/ghosts del porto e del mondo (ms mediana / p95, KB gzip).
+// --oltre (lotto A, media-4, punti 17 e 19): dopo le viste 10.000 boe e fari, 2.000 stazioni base, 50 aerei SAR e 20
+// radiofari (metà attivi) dal finto aisstream; heap e RSS in più, /api/objects del porto e del mondo con la cache (la stessa
+// richiesta ripetuta) e senza (limit diverso a ogni richiesta: ogni chiave è nuova), /api/coverage del porto a 0,25°,
+// dell'Europa a 1° e del mondo a 4° senza cache (ms mediana / p95, KB gzip).
+// --copertura C (punto 19): dopo le viste C posizioni di un radiofaro in prova in C celle da 0,25° diverse (per il tetto
+// della copertura, 200.000 sulla VM): heap in più, coverage di /api/status e la vista mondo fmt=2 (con cov) dopo.
 //
 // --delta (lotto C, punti 21 e 66): dopo le viste prende la risposta completa fmt=2 di porto, regione (Europa, senza
 // campione) e mondo, sposta il 5 % delle navi (un nuovo PositionReport ciascuna) e misura N richieste since= della stessa
@@ -59,12 +65,12 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
-    scia: 0, fantasmi: false };
+    scia: 0, fantasmi: false, oltre: false, copertura: 0 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
-    if (k === 'snapshot' || k === 'delta' || k === 'dim' || k === 'fantasmi') { o[k] = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia'].includes(k) ? Number(argv[++i]) : argv[++i];
+    if (k === 'snapshot' || k === 'delta' || k === 'dim' || k === 'fantasmi' || k === 'oltre') { o[k] = true; continue; }   // senza valore
+    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -73,6 +79,7 @@ function args(argv) {
   if (o.filtro !== null && !o.filtro) throw new Error('--filtro vuole i parametri, es. --filtro "types=tanker"');
   if (o.cerca !== null && !o.cerca) throw new Error('--cerca vuole il testo da cercare, es. --cerca "NAVE 1"');
   if (!(Number.isInteger(o.scia) && o.scia >= 0 && o.scia <= 200)) throw new Error('--scia vuole il numero di giri, da 1 a 200');
+  if (!(Number.isInteger(o.copertura) && o.copertura >= 0 && o.copertura <= 1000000)) throw new Error('--copertura vuole il numero di celle, da 1 a 1.000.000');
   return o;
 }
 
@@ -275,6 +282,89 @@ async function ghostTimes(port, o) {
     porto: await one(PORT_BBOX), mondo: await one(WORLD_BBOX) };
 }
 
+// Lotto A (media-4), --oltre: oggetti sintetici (seme fisso), metà vicino ai porti e metà sparsi
+const OLTRE_COUNTS = Object.freeze({ aton: 10000, base: 2000, air: 50, beacon: 20 });
+function* oltreObjects() {
+  const r = rng(20261130);
+  const where = () => {
+    if (r() < 0.5) { const p = PORTS[Math.floor(r() * PORTS.length)]; return [p.lat + (r() - 0.5) * 0.4, p.lon + (r() - 0.5) * 0.8]; }
+    return [-60 + r() * 130, -180 + r() * 360];
+  };
+  for (let i = 0; i < OLTRE_COUNTS.aton; i++) {
+    const [lat, lon] = where(), mmsi = 992000000 + i;
+    yield { MessageType: 'AidsToNavigationReport', MetaData: { MMSI: mmsi, ShipName: `BOA ${i}` }, Message: { AidsToNavigationReport: {
+      UserID: mmsi, Type: 1 + (i % 31), Name: `BOA ${i}`, Latitude: lat, Longitude: lon, VirtualAtoN: i % 10 === 0, OffPosition: false, Valid: true } } };
+  }
+  for (let i = 0; i < OLTRE_COUNTS.base; i++) {
+    const [lat, lon] = where(), mmsi = 2000000 + i;
+    yield { MessageType: 'BaseStationReport', MetaData: { MMSI: mmsi }, Message: { BaseStationReport: { UserID: mmsi, Latitude: lat, Longitude: lon, Valid: true } } };
+  }
+  for (let i = 0; i < OLTRE_COUNTS.air; i++) {
+    const [lat, lon] = where(), mmsi = 111000000 + i;
+    yield { MessageType: 'StandardSearchAndRescueAircraftReport', MetaData: { MMSI: mmsi }, Message: { StandardSearchAndRescueAircraftReport: {
+      UserID: mmsi, Latitude: lat, Longitude: lon, Altitude: 300 + i * 10, Sog: 120, Cog: (i * 37) % 360, Valid: true } } };
+  }
+  for (let i = 0; i < OLTRE_COUNTS.beacon; i++) {
+    const [lat, lon] = where(), mmsi = 970000000 + i;
+    yield { MessageType: 'PositionReport', MetaData: { MMSI: mmsi, ShipName: i % 2 ? 'SART ACTIVE' : 'SART TEST' }, Message: { PositionReport: {
+      UserID: mmsi, Latitude: lat, Longitude: lon, Sog: 0, Cog: 360, NavigationalStatus: i % 2 ? 14 : 15, Valid: true } } };
+  }
+}
+const statusOf = async port => JSON.parse((await request(port, '/api/status', false)).body);
+// ms mediana / p95 e KB gzip di n richieste; vary(i) cambia la richiesta i (senza cache) o null (la stessa: con la cache)
+async function timesOf(port, url, n, vary = null) {
+  const times = [];
+  let gz = 0;
+  for (let i = 0; i < n; i++) { const r = await request(port, vary ? vary(i) : url, true); times.push(r.ms); gz = r.body.length; }
+  const body = JSON.parse((await request(port, url, false)).body.toString('utf8'));
+  return { righe: body.rows.length, totale: body.total ?? body.rows.length, passo: body.step, kbGzip: round(gz / 1024, 2),
+    msMediana: round(percentile(times, 0.5), 2), msP95: round(percentile(times, 0.95), 2) };
+}
+async function oltreTimes(port, ws, o) {
+  global.gc?.();
+  const before = process.memoryUsage(), start = (await statusOf(port)).messages;
+  let sent = 0;
+  for (const m of oltreObjects()) { ws.send(JSON.stringify(m)); sent++; }
+  for (const t0 = Date.now(); (await statusOf(port)).messages < start + sent;) {
+    if (Date.now() - t0 > 60000) throw new Error('--oltre: messaggi non elaborati in 60 s');
+    await new Promise(r => setTimeout(r, 50));
+  }
+  global.gc?.();
+  const after = process.memoryUsage(), st = await statusOf(port), n = o.richieste;
+  const objUrl = bbox => `/api/objects?bbox=${bbox}&kinds=aton,base,air,beacon&limit=1000`;
+  const covUrl = (bbox, step) => `/api/coverage?bbox=${bbox}&step=${step}&limit=4000`;
+  return { oggetti: st.objects, heapMb: round((after.heapUsed - before.heapUsed) / 1048576, 2),
+    rssMb: round((after.rss - before.rss) / 1048576, 1),
+    objPorto: await timesOf(port, objUrl(PORT_BBOX), n),
+    objPortoSenzaCache: await timesOf(port, objUrl(PORT_BBOX), n, i => objUrl(PORT_BBOX).replace('limit=1000', `limit=${2000 - i}`)),
+    objMondo: await timesOf(port, objUrl(WORLD_BBOX), n),
+    objMondoSenzaCache: await timesOf(port, objUrl(WORLD_BBOX), n, i => objUrl(WORLD_BBOX).replace('limit=1000', `limit=${2000 - i}`)),
+    covPorto: await timesOf(port, covUrl(PORT_BBOX, 0.25), n, i => covUrl(PORT_BBOX, 0.25).replace('limit=4000', `limit=${8000 - i}`)),
+    covEuropa: await timesOf(port, covUrl(REGION_BBOX, 1), n, i => covUrl(REGION_BBOX, 1).replace('limit=4000', `limit=${8000 - i}`)),
+    covMondo: await timesOf(port, covUrl(WORLD_BBOX, 4), n, i => covUrl(WORLD_BBOX, 4).replace('limit=4000', `limit=${8000 - i}`)) };
+}
+// --copertura C: C posizioni di un radiofaro in prova (MMSI 970999999) in C celle diverse, riga per riga da -60° di latitudine
+async function coperturaTimes(port, ws, o) {
+  global.gc?.();
+  const before = process.memoryUsage(), start = (await statusOf(port)).messages;
+  for (let i = 0; i < o.copertura; i++) {
+    const lat = -60 + Math.floor(i / 1440) * 0.25 + 0.1, lon = -180 + (i % 1440) * 0.25 + 0.1;
+    ws.send(JSON.stringify({ MessageType: 'PositionReport', MetaData: { MMSI: 970999999 }, Message: { PositionReport: {
+      Latitude: lat, Longitude: lon, Sog: 0, Cog: 360, NavigationalStatus: 15, Valid: true } } }));
+  }
+  for (const t0 = Date.now(); (await statusOf(port)).messages < start + o.copertura;) {
+    if (Date.now() - t0 > 120000) throw new Error('--copertura: messaggi non elaborati in 120 s');
+    await new Promise(r => setTimeout(r, 100));
+  }
+  global.gc?.();
+  const after = process.memoryUsage(), st = await statusOf(port);
+  return { celle: o.copertura, coverage: st.coverage, heapMb: round((after.heapUsed - before.heapUsed) / 1048576, 1),
+    arrayBuffersMb: round((after.arrayBuffers - before.arrayBuffers) / 1048576, 1),
+    mondo: await view(port, WORLD_BBOX, o.richieste, 2),
+    covMondo: await timesOf(port, `/api/coverage?bbox=${WORLD_BBOX}&step=4&limit=4000`, o.richieste,
+      i => `/api/coverage?bbox=${WORLD_BBOX}&step=4&limit=${8000 - i}`) };
+}
+
 function appendRow(label, res) {
   const file = path.join(ROOT, 'docs', 'prestazioni.md');
   const text = fs.readFileSync(file, 'utf8');
@@ -363,6 +453,8 @@ async function main(argv) {
     res.delta = { spostate: moved.length, percento: o.spostate, ...await deltaTimes(port, before, o.richieste) };
   }
   if (o.fantasmi) res.fantasmi = await ghostTimes(port, o);
+  if (o.oltre) res.oltre = await oltreTimes(port, ws, o);
+  if (o.copertura) res.copertura = await coperturaTimes(port, ws, o);
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
   }
@@ -397,6 +489,14 @@ async function main(argv) {
   if (fa) console.log(`Navi sparite: ${fa.size} (uscite ${fa.evicted}) · heap ${fa.heapMb} MB, RSS ${fa.rssMb} MB · `
     + `/api/ghosts porto ${fa.porto.righe} di ${fa.porto.totale}, ${fa.porto.kbGzip} KB gzip, ${fa.porto.msMediana} / ${fa.porto.msP95} ms · `
     + `mondo ${fa.mondo.righe} di ${fa.mondo.totale}, ${fa.mondo.kbGzip} KB gzip, ${fa.mondo.msMediana} / ${fa.mondo.msP95} ms`);
+  const ol = res.oltre, t = x => `${x.righe} righe di ${x.totale}${x.passo ? ` (passo ${x.passo})` : ''}, ${x.kbGzip} KB gzip, ${x.msMediana} / ${x.msP95} ms`;
+  if (ol) console.log(`Oltre le navi: ${JSON.stringify(ol.oggetti)} · heap +${ol.heapMb} MB, RSS +${ol.rssMb} MB\n`
+    + `  /api/objects porto ${t(ol.objPorto)} · senza cache ${t(ol.objPortoSenzaCache)}\n`
+    + `  /api/objects mondo ${t(ol.objMondo)} · senza cache ${t(ol.objMondoSenzaCache)}\n`
+    + `  /api/coverage senza cache: porto ${t(ol.covPorto)} · Europa ${t(ol.covEuropa)} · mondo ${t(ol.covMondo)}`);
+  const cp = res.copertura;
+  if (cp) console.log(`Copertura con ${cp.celle} celle in più: ${JSON.stringify(cp.coverage)} · heap +${cp.heapMb} MB, arrayBuffers +${cp.arrayBuffersMb} MB · `
+    + `vista mondo fmt=2 ${cp.mondo.kbGzip} KB gzip, ${cp.mondo.msMediana} / ${cp.mondo.msP95} ms · /api/coverage mondo senza cache ${t(cp.covMondo)}`);
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);
@@ -408,4 +508,4 @@ async function main(argv) {
 if (require.main === module) {
   main(process.argv.slice(2)).then(() => process.exit(0), err => { console.error(err.message); process.exit(1); });
 }
-module.exports = { ships, args, percentile, movedIndexes };
+module.exports = { ships, args, percentile, movedIndexes, oltreObjects, OLTRE_COUNTS };

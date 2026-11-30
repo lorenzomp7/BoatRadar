@@ -98,7 +98,8 @@
 #      'alarm' sotto l'header con [Mostra] (≥ 44 px a 390), clic vero → vista sul SART e popup con «ATTIVO» e «1530», pane
 #      alarm sopra l'overlayPane (zIndex), Esc chiude il popup e il focus torna; clic vero su «Boe e fari» (riga ≥ 44 px a
 #      390) a zoom 13 → una /api/objects e BOA PROVA disegnata, clic vero sul rombo → popup «BOA PROVA» (screenshot
-#      <dim>-oltre.png); nessun errore JavaScript; localStorage pulito.
+#      <dim>-oltre.png); clic vero su «Copertura» a Genova → una /api/coverage, celle disegnate e il quadrato della stazione
+#      base (screenshot <dim>-copertura.png); nessun errore JavaScript; localStorage pulito.
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -1938,6 +1939,8 @@ JS
       click_at "$lx" "$ly"
       "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "$1: la legenda non si apre"
     fi
+    # il riquadro «Oltre le navi» (details) si apre da script: qui conta il clic vero sull'interruttore
+    js "(document.getElementById('layers-box').open = true, true)" >/dev/null
     local try rx ry rh
     for try in 1 2 3 4 5 6; do
       read -r rx ry rh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#$2)'); b.scrollIntoView({ block: 'nearest' });
@@ -2003,6 +2006,22 @@ JS
     "${AB[@]}" screenshot "$OUT/$1-oltre.png" >/dev/null
     ok "oltre $1: clic veri su «Boe e fari» (riga alta $rh px) e sul rombo → popup «BOA PROVA» con «Boa laterale di sinistra»"
     "${AB[@]}" press Escape >/dev/null
+    # punto 19: «Copertura» con un clic vero a Genova (zoom 9): una /api/coverage, celle disegnate e la stazione base
+    js "(map.setView([44.41, 8.92], 9, { animate: false }), window.__oltreFetch.length = 0, true)" >/dev/null
+    read -r rx ry rh <<<"$(legend_row "oltre $1" lay-cov)"
+    if [ "$1" = telefono ]; then [ "$rh" -ge 44 ] || fail "oltre $1: la riga «Copertura» è alta $rh px, meno di 44"; fi
+    click_at "$rx" "$ry"
+    "${AB[@]}" wait --fn "coverage.on && coverage.layer?.getLayers().length > 0
+      && coverage.stationLayer?.getLayers().some(l => l.options.obj.mmsi === 2470001)" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-oltre-errore.png" >/dev/null || true; fail "oltre $1: «Copertura» non disegna le celle e la stazione base di Genova"; }
+    n=$(js "window.__oltreFetch.filter(u => u.includes('/api/coverage?')).length")
+    [ "$n" = 1 ] || fail "oltre $1: «Copertura» ha fatto $n richieste a /api/coverage (attesa una)"
+    read -r zc zg ncell <<<"$(js "(() => { const z = p => Number(getComputedStyle(map.getPane(p)).zIndex); return z('coverage') + ' ' + z('tilePane') + ' ' + coverage.layer.getLayers().length; })()" | tr -d '"')"
+    [ "$zc" -gt "$zg" ] || fail "oltre $1: il pane coverage ($zc) non sta sopra le tile ($zg)"
+    js "(document.getElementById('legend').open = false, true)" >/dev/null
+    "${AB[@]}" wait 300 >/dev/null
+    "${AB[@]}" screenshot "$OUT/$1-copertura.png" >/dev/null
+    ok "oltre $1: clic vero su «Copertura» (riga alta $rh px) → una /api/coverage, $ncell celle (pane $zc sopra le tile) e la stazione base di Genova"
     problems=$(page_problems)
     [ -z "$problems" ] || fail "oltre $1: $problems"
     js "(localStorage.clear(), true)" >/dev/null

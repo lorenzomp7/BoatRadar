@@ -21,8 +21,14 @@ const OBJ = [
   { kind: 'air', mmsi: 111247001, lon: 11.01, lat: 44.01, ts: T0 - 5000, alt: 1200, sog: 120, cog: 45 },
   { kind: 'beacon', mmsi: 970247002, lon: 11.02, lat: 44.02, ts: T0 - MIN, sub: 'sart', state: 'test', name: 'SART TEST' },
 ];
-function routes({ objects = true, alarms = [] } = {}) {
+function routes({ objects = true, alarms = [], cov = null, coverage = true } = {}) {
   return (url, now) => {
+    if (url.startsWith('/api/coverage?')) {
+      if (!coverage) return undefined;
+      const step = Number(new URL(url, 'http://x').searchParams.get('step'));
+      return { body: () => ({ time: now(), step, hour: 1, cols: ['lon', 'lat', 'n', 'h'],
+        rows: [[11, 44, 5, 0], [11 + step, 44, 50000, 900]], stations: [[2470001, 11.003, 44.003, 4000]] }) };
+    }
     if (url.includes('digitraffic')) return { body: url.endsWith('/vessels') ? [] : { type: 'FeatureCollection', features: [] } };
     if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 1, serverTime: now() }) };
     if (url.startsWith('/api/vessel?') || url.startsWith('/api/track?') || url.startsWith('/api/ghosts?')) return undefined;
@@ -34,7 +40,7 @@ function routes({ objects = true, alarms = [] } = {}) {
     if (url.startsWith('/api/locations?')) {
       return { body: () => AL.encodeLocations({ filter: '', total: 1, features: [feature(SHIP, 11.0003, 44.0003)] },
         { time: now(), boot: 'b1', status: { hasKey: true, connected: true, vessels: 1 },
-          alarms: typeof alarms === 'function' ? alarms(now) : alarms }) };
+          alarms: typeof alarms === 'function' ? alarms(now) : alarms, cov: typeof cov === 'function' ? cov() : cov }) };
     }
   };
 }
@@ -165,6 +171,95 @@ test('oltre: una vista senza alarms toglie i radiofari attivi e l\'avviso', asyn
   on = false;
   await page.tick();
   assert.equal(page.get('alarms.size'), 0, 'una vista senza alarms: nessun radiofaro');
+  page.get('syncNotice()');
+  assert.notEqual(page.el('notice').dataset.kind, 'alarm');
+});
+
+// --- Punto 19: copertura -----------------------------------------------------------------------------------------------
+const covReqs = page => page.requests.filter(r => r.url.startsWith('/api/coverage?'));
+const rects = page => page.layers.filter(l => l.kind === 'rectangle' && l.inMap);
+
+test('copertura: spenta nessuna /coverage; accesa una, stesso riquadro nessuna, dopo 10 min una; passo dallo zoom; celle e stazione', async () => {
+  const page = startPage({ routes: routes(), manualTime: T0, raf: false, zoom: 6 });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  await page.tick();
+  assert.equal(covReqs(page).length, 0, 'spenta');
+  turnOn(page, 'lay-cov');
+  assert.equal(page.local.get('boatradar:strati'), 'cov');
+  await until(() => rects(page).length === 2, 'celle');
+  assert.equal(covReqs(page).length, 1);
+  assert.match(covReqs(page)[0].url, /^\/api\/coverage\?bbox=[-\d.,]+&step=1&limit=4000$/, 'zoom 6 → passo 1');
+  assert.equal(page.map.panes.get('coverage').style.zIndex, '300');
+  const [a, b] = rects(page);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.latlngs)), [[44, 11], [45, 12]]);
+  assert.equal(a.options.fillColor, AL.COV.colors[0]);
+  assert.equal(b.options.fillColor, AL.COV.colors[3]);
+  assert.equal(a.options.fillOpacity, 0.35);
+  assert.equal(a.options.stroke, false);
+  assert.equal(a.options.interactive, false);
+  assert.deepEqual(J(page, '[...coverage.stationLayer.getLayers()].map(m => [m.options.obj.mmsi, m.options.shape])'), [[2470001, 'base']]);
+  await page.tick();
+  page.map.fire('moveend');
+  assert.equal(covReqs(page).length, 1, 'stesso riquadro: nessuna');
+  page.advance(10 * MIN + 1000);
+  await page.tick();
+  assert.equal(covReqs(page).length, 2, 'dopo 10 min');
+  page.setZoom(9); page.map.fire('moveend');
+  await page.tick();
+  assert.match(covReqs(page).at(-1).url, /step=0\.25&/, 'zoom 9 → passo 0,25');
+  // tocco sulla stazione base (11.003, 44.003 → 800, 100)
+  page.get('pick({ x: 800, y: 100 }, false)');
+  assert.match(page.map._popup.content, /Stazione base AIS a terra/);
+  page.map.closePopup();
+  page.el('lay-cov').checked = false; page.fireEl('lay-cov', 'change');
+  assert.equal(rects(page).length, 0);
+  assert.equal(J(page, 'coverage.stationLayer.getLayers().length'), 0);
+});
+
+test('copertura: 404 → nota e nessun\'altra richiesta', async () => {
+  const page = startPage({ routes: routes({ coverage: false }), manualTime: T0, raf: false, zoom: 8, local: { 'boatradar:strati': 'cov' } });
+  await until(() => page.el('layers-note').textContent !== '', 'nota');
+  page.advance(11 * MIN);
+  await page.tick();
+  assert.equal(covReqs(page).length, 1);
+});
+
+test('copertura: cov.h 3 a zoom 8 senza navi vicine → «pochi segnali»; [Mostra la copertura] accende lo strato, [Ho capito] lo toglie per la sessione', async () => {
+  const page = startPage({ routes: routes({ cov: { h: 3, n: 40 } }), manualTime: T0, raf: false, zoom: 8 });
+  await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+  page.get('syncNotice()');
+  assert.equal(page.el('notice').dataset.kind, 'low-signal');
+  assert.match(page.el('notice').innerHTML, /Qui BoatRadar riceve pochi segnali: navi assenti o posizioni vecchie\./);
+  assert.match(page.el('notice').innerHTML, /data-notice="coverage">Mostra la copertura</);
+  assert.match(page.el('notice').innerHTML, /data-notice="dismiss-signal">Ho capito</);
+  const click = key => page.fireEl('notice', 'click', { target: { closest: () => ({ dataset: { notice: key } }) } });
+  click('coverage');
+  assert.equal(page.el('lay-cov').checked, true);
+  assert.equal(page.local.get('boatradar:strati'), 'cov');
+  await until(() => covReqs(page).length === 1, 'richiesta della copertura');
+  click('dismiss-signal');
+  assert.notEqual(page.el('notice').dataset.kind, 'low-signal');
+  await page.tick();
+  page.get('syncNotice()');
+  assert.notEqual(page.el('notice').dataset.kind, 'low-signal', 'resta tolto per la sessione');
+});
+
+test('copertura: niente «pochi segnali» con cov.h ≥ 20, a zoom 6 o senza cov (server vecchio)', async () => {
+  for (const [cov, zoom] of [[{ h: 20, n: 400 }, 8], [{ h: 3, n: 40 }, 6], [null, 8], [{ h: null, n: 3 }, 8]]) {
+    const page = startPage({ routes: routes({ cov }), manualTime: T0, raf: false, zoom });
+    await until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+    page.get('syncNotice()');
+    assert.notEqual(page.el('notice').dataset.kind, 'low-signal', JSON.stringify([cov, zoom]));
+    page.stop();
+  }
+});
+
+test('oltre: un radiofaro senza segnale da più di 30 min non tiene l\'avviso (server irraggiungibile)', async () => {
+  const page = startPage({ routes: routes({ alarms: n => [alarmRow(n)] }), manualTime: T0, raf: false, zoom: 8 });
+  await until(() => page.get('alarms.size') === 1, 'allarme');
+  page.get('syncNotice()');
+  assert.equal(page.el('notice').dataset.kind, 'alarm');
+  page.advance(28 * MIN);   // ultimo segnale 3 min prima di T0: dopo 28 min ne sono passati 31
   page.get('syncNotice()');
   assert.notEqual(page.el('notice').dataset.kind, 'alarm');
 });

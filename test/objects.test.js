@@ -135,3 +135,67 @@ test('objects.js è nell\'immagine Docker, nei paths dei workflow, nel buildFilt
   assert.match(read('.github/workflows/test.yml'), /node --check objects\.js/);
   assert.match(read('test/api-pagina.test.js'), /'objects\.js'/);
 });
+
+// --- Punto 19: CoverageGrid ------------------------------------------------------------------------------------------------
+const { CoverageGrid } = require('../objects');
+const H = 3600e3;
+const H0 = Math.floor(T / H) * H;   // inizio di un'ora
+
+test('punto 19: tre messaggi nella stessa cella → n 3; h = ultima ora completa, null nella prima ora dopo l\'avvio', () => {
+  const g = new CoverageGrid();
+  g.add(45.43, 12.33, H0 + 1000); g.add(45.44, 12.34, H0 + 2000); g.add(45.45, 12.30, H0 + 3000);
+  g.add(44.4, 8.9, H0 + 4000);
+  assert.deepEqual(g.sum([12, 45, 13, 46], H0 + 5000, inBox), { h: null, n: 3 });
+  assert.equal(g.stats().cells, 2);
+  // ora dopo: h = quella appena finita, ma la prima ora era incompleta (avvio a metà): h ancora null
+  assert.deepEqual(g.sum([12, 45, 13, 46], H0 + H + 1, inBox), { h: null, n: 3 });
+  g.add(45.43, 12.33, H0 + H + 10);
+  // due ore dopo l'avvio l'ora H0 + 1 è completa
+  assert.deepEqual(g.sum([12, 45, 13, 46], H0 + 2 * H + 1, inBox), { h: 1, n: 4 });
+  const c = g.cells([12, 45, 13, 46], 0.25, H0 + 2 * H + 1, 100, inBox);
+  assert.equal(c.step, 0.25);
+  assert.deepEqual(c.rows, [[12.25, 45.25, 4, 1]]);
+});
+
+test('punto 19: dopo 24 h senza messaggi la cella torna a zero e lo slot si libera', () => {
+  const g = new CoverageGrid();
+  g.add(45.43, 12.33, H0);
+  g.prune(H0 + 23 * H);
+  assert.equal(g.stats().cells, 1);
+  assert.equal(g.sum(null, H0 + 23 * H, inBox).n, 1);
+  g.prune(H0 + 24 * H);
+  assert.equal(g.stats().cells, 0);
+  assert.equal(g.sum(null, H0 + 24 * H, inBox).n, 0);
+  g.add(44.4, 8.9, H0 + 24 * H);
+  assert.equal(g.stats().cells, 1, 'slot riusato');
+});
+
+test('punto 19: contatori saturanti a 65.535; tetto di celle → dropped', () => {
+  const g = new CoverageGrid({ maxCells: 2 });
+  for (let i = 0; i < 70000; i++) g.add(45.43, 12.33, H0);
+  assert.equal(g.sum(null, H0, inBox).n, 65535);
+  g.add(44.4, 8.9, H0);
+  g.add(40, 10, H0);
+  assert.equal(g.stats().cells, 2);
+  assert.equal(g.stats().dropped, 1);
+  assert.ok(g.stats().bytes > 0);
+  for (const bad of [[NaN, 1], [100, 1]]) g.add(...bad, H0);
+  assert.equal(g.stats().dropped, 1, 'coordinate non valide ignorate');
+});
+
+test('punto 19: cells con bbox attraverso l\'antimeridiano (179,9 e −179,9 contate, 0 fuori), passi 1 e 4, passo più grosso oltre limit', () => {
+  const g = new CoverageGrid();
+  g.add(10.1, 179.9, H0); g.add(10.1, -179.9, H0); g.add(10.1, -179.9, H0); g.add(10.1, 0, H0);
+  const box = [179, 0, -179, 20];
+  const c = g.cells(box, 0.25, H0, 100, inBox);
+  assert.deepEqual(c.rows.map(r => r.slice(0, 3)).sort((a, b) => a[0] - b[0]), [[-180, 10, 2], [179.75, 10, 1]]);
+  assert.deepEqual(g.sum(box, H0, inBox), { h: null, n: 3 });
+  assert.deepEqual(g.cells(box, 1, H0, 100, inBox).rows.map(r => r.slice(0, 3)).sort((a, b) => a[0] - b[0]), [[-180, 10, 2], [179, 10, 1]]);
+  assert.deepEqual(g.cells(null, 4, H0, 100, inBox).rows.map(r => r.slice(0, 3)).sort((a, b) => a[0] - b[0]), [[-180, 10, 2], [0, 10, 1], [176, 10, 1]], 'passo 4 dall\'angolo -90, -180: righe 6-10, 10-14…');
+  // tre celle da 0,25° in tre celle da 1° diverse ma nella stessa da 4°: con limit 2 il passo diventa 4
+  const h = new CoverageGrid();
+  h.add(44.1, 12.1, H0); h.add(45.1, 13.1, H0); h.add(45.9, 14.1, H0);
+  assert.equal(h.cells(null, 0.25, H0, 2, inBox).step, 4);
+  assert.equal(h.cells(null, 0.25, H0, 3, inBox).step, 0.25);
+  assert.equal(h.cells(null, 0.25, H0, 2, inBox).rows.length, 1);
+});
