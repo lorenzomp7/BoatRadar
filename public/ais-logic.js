@@ -1744,7 +1744,8 @@
   const ALERT = Object.freeze({ stillKn: 0.5, stillDeclaredKn: 1.5, arriveMs: MIN_MS, driftM: 200, anchorDriftM: 600, settleMs: 10 * MIN_MS,
     maxRules: 20, draughtM: 0.2, etaMs: 30 * MIN_MS, positionMs: 30 * MIN_MS, speedHystKn: 1, maxShips: 200,
     historyMax: 500, historyMs: 30 * 24 * HOUR_MS });
-  const ALERT_TYPES = Object.freeze(['departure', 'arrival', 'destination', 'draught', 'status', 'eta', 'position', 'reappear', 'speed']);
+  const ALERT_TYPES = Object.freeze(['departure', 'arrival', 'destination', 'draught', 'status', 'eta', 'position', 'reappear', 'speed',
+    'enter', 'exit', 'cross']);   // lotto B (media-4, punto 47): tipi di zona, solo con rule.zone (zoneStep)
   const SILENT_HOURS = Object.freeze([1, 3, 6, 12, 24]);
   const validSpeedKn = x => finite(x) && x > 0 && x <= 100;
   // destinazione dichiarata dentro uno dei porti (testo «ITGOA, GENOVA» o elenco), con norm e anche senza spazi (LOCODE);
@@ -1847,6 +1848,9 @@
       case 'position': return `${n} · Posizione ricevuta`;
       case 'reappear': return `${n} è ricomparsa dopo ${ev.hours} h senza segnale`;
       case 'speed': return `${n} va oltre ${ev.limit} kn (${knots(ev.sog)})`;
+      case 'enter': return `${n} è entrata in ${zoneQuote(ev)}`;
+      case 'exit': return `${n} è uscita da ${zoneQuote(ev)}`;
+      case 'cross': return `${n} ha attraversato ${zoneQuote(ev)} fra due segnali`;
       default: return n;
     }
   }
@@ -1856,18 +1860,26 @@
   // 'area' (navi in quel riquadro box [w, s, e, n] con i filtri di quando è nata, fkey = activeFilterKey della pagina).
   // parseAlerts(raw) → regole valide senza doppioni di id (mai eccezioni; velocità e ricomparsa senza la loro soglia
   // tolte, porti ripuliti, al più 10 di 2–32 caratteri); saveAlerts(rules) → il testo da salvare.
-  const RULE_ID = /^[a-z0-9]{1,24}$/i, SCOPES = ['ship', 'favs', 'area'];
+  // Lotto B (media-4, punto 47): scope 'zone' (navi nella zona con i filtri di quando è nata, fkey come l'area) e rule.zone
+  // (id di una zona di parseZones) per i tipi enter, exit e cross, che senza una zona valida si tolgono.
+  const RULE_ID = /^[a-z0-9]{1,24}$/i, SCOPES = ['ship', 'favs', 'area', 'zone'];
   const validBox = b => Array.isArray(b) && b.length === 4 && b.every(finite) && b[1] < b[3] && b[1] >= -90 && b[3] <= 90
     && b[0] >= -180 && b[0] <= 180 && b[2] >= -180 && b[2] <= 180;
   function normRule(x) {
     if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !RULE_ID.test(x.id) || !SCOPES.includes(x.scope)) return null;
     const speedKn = validSpeedKn(x.speedKn) ? x.speedKn : null, silentH = SILENT_HOURS.includes(x.silentH) ? x.silentH : null;
+    // la zona resta solo con lo scope 'zone' o con un tipo di zona (revisione 4: una zona scelta con solo «arriva» non conta)
+    const zone = typeof x.zone === 'string' && ZONE_ID.test(x.zone)
+      && (x.scope === 'zone' || (Array.isArray(x.types) && x.types.some(t => ZONE_TYPES.includes(t)))) ? x.zone : null;
     const types = Array.isArray(x.types) ? [...new Set(x.types.filter(t => ALERT_TYPES.includes(t)
-      && !(t === 'speed' && speedKn == null) && !(t === 'reappear' && silentH == null)))] : [];
-    if (!types.length || (x.scope === 'ship' && !validMmsiNum(x.mmsi)) || (x.scope === 'area' && !validBox(x.box))) return null;
+      && !(t === 'speed' && speedKn == null) && !(t === 'reappear' && silentH == null) && !(ZONE_TYPES.includes(t) && !zone)))] : [];
+    if (!types.length || (x.scope === 'ship' && !validMmsiNum(x.mmsi)) || (x.scope === 'area' && !validBox(x.box))
+      || (x.scope === 'zone' && !zone)) return null;
     const ports = (Array.isArray(x.ports) ? x.ports : []).map(p => cleanText(p)).filter(p => p.length >= 2 && p.length <= 32).slice(0, 10);
     return { id: x.id, scope: x.scope, mmsi: x.scope === 'ship' ? x.mmsi : null, types, speedKn, silentH, ports,
-      ...(x.scope === 'area' && { box: [...x.box], fkey: typeof x.fkey === 'string' && x.fkey.length <= 300 ? x.fkey : '' }),
+      ...(x.scope === 'area' && { box: [...x.box] }),
+      ...((x.scope === 'area' || x.scope === 'zone') && { fkey: typeof x.fkey === 'string' && x.fkey.length <= 300 ? x.fkey : '' }),
+      ...(zone && { zone }),
       created: finite(x.created) ? x.created : null };
   }
   function parseAlerts(raw) {
@@ -1888,31 +1900,37 @@
   // → { ok, reason, text } (text: il motivo per l'utente; troppo ampia con il numero delle navi, punto delle migliaia)
   const ALERT_REASONS = Object.freeze({ 'no-types': 'Scegli almeno un tipo di avviso.',
     'no-target': 'Scegli per quali navi vale l\'avviso.', 'bad-speed': 'Scegli la velocità oltre la quale avvisare.',
-    'bad-silent': 'Scegli dopo quante ore di silenzio avvisare.',
+    'bad-silent': 'Scegli dopo quante ore di silenzio avvisare.', 'no-zone': 'Scegli la zona.',
     'too-broad': 'Regola troppo ampia: N navi. Avvicina la mappa o usa i filtri.' });
   // numero con il punto delle migliaia («1.240»), anche per la pagina (nome del lotto B: niente conflitti con il lotto C)
   const dotThousands = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   function validateRule(rule, { count = 0 } = {}) {
     const no = reason => ({ ok: false, reason, text: reason === 'too-broad' ? ALERT_REASONS[reason].replace('N', dotThousands(count)) : ALERT_REASONS[reason] });
     if (!rule || !SCOPES.includes(rule.scope) || (rule.scope === 'ship' && !validMmsiNum(rule.mmsi)) || (rule.scope === 'area' && !validBox(rule.box))) return no('no-target');
+    const zoneOk = typeof rule.zone === 'string' && ZONE_ID.test(rule.zone);
+    if (rule.scope === 'zone' && !zoneOk) return no('no-zone');
     const types = Array.isArray(rule.types) ? rule.types.filter(t => ALERT_TYPES.includes(t)) : [];
     if (!types.length) return no('no-types');
+    if (types.some(t => ZONE_TYPES.includes(t)) && !zoneOk) return no('no-zone');
     if (types.includes('speed') && !validSpeedKn(rule.speedKn)) return no('bad-speed');
     if (types.includes('reappear') && !SILENT_HOURS.includes(rule.silentH)) return no('bad-silent');
-    if (rule.scope === 'area' && !(count <= ALERT.maxShips)) return no('too-broad');
+    if ((rule.scope === 'area' || rule.scope === 'zone') && !(count <= ALERT.maxShips)) return no('too-broad');
     return { ok: true, reason: null, text: null };
   }
   // Storico in localStorage['boatradar:storico-avvisi'] = { v: 1, events: [{ id, mmsi, type, ts, name, text, from, to, dest
   // }] }: dal più recente, al più historyMax e historyMs, senza doppioni di id (due schede aperte scrivono lo stesso
   // avviso una volta: si rilegge prima di salvare). parseHistory(raw) mai eccezioni; pushHistory(list, ev, { max, maxAgeMs,
   // now }) → elenco nuovo.
-  const HIST_ID = /^\d{1,9}:[a-z]+:-?\d+$/;
+  // id con il pezzo :z… della zona in coda per gli avvisi di zona (lotto B media-4: due zone dallo stesso report)
+  const HIST_ID = /^\d{1,9}:[a-z]+:-?\d+(:z[a-z0-9]{1,24})?$/;
   const histText = (x, max) => (x == null ? undefined : typeof x === 'number' && finite(x) ? x : cleanText(String(x)).slice(0, max) || undefined);
   function histItem(x) {
     if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !HIST_ID.test(x.id) || !validMmsiNum(x.mmsi)
       || !ALERT_TYPES.includes(x.type) || !finite(x.ts)) return null;
     const out = { id: x.id, mmsi: x.mmsi, type: x.type, ts: x.ts, name: histText(x.name, 64) ?? null, text: histText(x.text, 200) ?? '' };
     for (const k of ['from', 'to', 'dest']) { const v = histText(x[k], 64); if (v !== undefined) out[k] = v; }
+    const zone = typeof x.zone === 'string' ? histText(x.zone, ZONE.nameMax) : undefined;   // nome della zona (punto 47)
+    if (zone !== undefined) out.zone = zone;
     return out;
   }
   function pushHistory(list, ev, { max = ALERT.historyMax, maxAgeMs = ALERT.historyMs, now = Date.now() } = {}) {
@@ -1959,6 +1977,241 @@
       return { ...s, summary: places.length ? places.join(' → ') : null };
     }) }));
   }
+
+  // Lotto B (media-4, punto 47): zone disegnate dall'utente (poligono o cerchio) e avvisi di entrata, uscita e
+  // attraversamento, solo nella pagina (test in test/zone-logica.test.js; la pagina in test/pagina-zone.test.js).
+  // Zone in localStorage['boatradar:zone'] = { v: 1, zones: [{ id, name, kind: 'poly', pts: [[lon, lat], …] | kind:
+  // 'circle', c: [lon, lat], r (m), created }] } (GeoJSON [lon, lat]): al più ZONE.max, nome cleanText ≤ nameMax (vuoto =
+  // «Zona»), poligono minPts–maxPts vertici, semplice (lati che non si incrociano) e non più largo né alto di maxSpanDeg,
+  // cerchio minR–maxR; latitudini entro ±85, longitudini riportate in [-180, 180), coordinate a 7 decimali (~1 cm).
+  // Geometria nel piano di Mercatore (lo stesso delle linee che Leaflet disegna) con le longitudini «srotolate» rispetto al
+  // primo vertice: un poligono a cavallo dell'antimeridiano resta continuo; il punto da provare si sposta di ±360° verso il
+  // centro della zona. Distanze in metri locali (offsetM dal punto). Cerchio: distanza sulla sfera dal centro.
+  const ZONE = Object.freeze({ max: 20, nameMax: 32, minPts: 3, maxPts: 40, maxSpanDeg: 15, minR: 50, maxR: 200000, hystM: 25,
+    crossMaxMs: 2 * HOUR_MS, crossMaxKn: 60, maxLat: 85,
+    radii: Object.freeze([100, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000]) });
+  const ZONE_ID = /^z[a-z0-9]{1,24}$/, ZONE_TYPES = ['enter', 'exit', 'cross'];
+  const ZONE_REASONS = Object.freeze({ 'few-points': 'Servono almeno 3 punti.', 'many-points': 'Al massimo 40 punti.',
+    'bad-point': 'Punto non valido: la zona sta fra 85° nord e 85° sud.', 'too-big': 'Zona troppo grande: al massimo 15° per lato.',
+    'self-cross': 'I lati della zona si incrociano.', 'no-center': 'Scegli il centro del cerchio.', 'bad-radius': 'Raggio fra 50 m e 200 km.' });
+  const r7 = v => Math.round(v * 1e7) / 1e7;
+  // longitudine lon portata a meno di 180° da ref (ref ± 180)
+  const unwrapLon = (lon, ref) => ref + ((((lon - ref) % 360) + 540) % 360) - 180;
+  const mercY = lat => Math.log(Math.tan(Math.PI / 4 + lat * RAD / 2));
+  const validLL = p => Array.isArray(p) && p.length === 2 && finite(p[0]) && finite(p[1]) && Math.abs(p[1]) <= ZONE.maxLat;
+  // longitudini srotolate dei vertici (rispetto al primo) e centro in longitudine
+  function polyLons(pts) {
+    const lons = pts.map(p => unwrapLon(p[0], pts[0][0]));
+    const w = Math.min(...lons), e = Math.max(...lons);
+    return { lons, w, e, c: (w + e) / 2 };
+  }
+  const planeOf = (pts, lons) => pts.map((p, i) => ({ x: lons[i] * RAD, y: mercY(p[1]) }));
+  function insidePlane(q, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[j], b = poly[i];
+      if ((b.y > q.y) !== (a.y > q.y) && q.x < (a.x - b.x) * (q.y - b.y) / (a.y - b.y) + b.x) inside = !inside;
+    }
+    return inside;
+  }
+  const orient = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  const onSeg = (a, b, c) => Math.min(a.x, b.x) <= c.x && c.x <= Math.max(a.x, b.x) && Math.min(a.y, b.y) <= c.y && c.y <= Math.max(a.y, b.y);
+  // i segmenti ab e cd si toccano o si incrociano
+  function segsMeet(a, b, c, d) {
+    const o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
+    if (o1 !== o2 && o3 !== o4) return true;
+    return (o1 === 0 && onSeg(a, b, c)) || (o2 === 0 && onSeg(a, b, d)) || (o3 === 0 && onSeg(c, d, a)) || (o4 === 0 && onSeg(c, d, b));
+  }
+  // distanza di o (0, 0) dal segmento ab (punti in metri)
+  function segDist(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / len2)) : 0;
+    return Math.hypot(a.x + t * dx, a.y + t * dy);
+  }
+  // Poligono semplice: almeno 3 vertici validi, area non nulla, nessun lato di lunghezza zero e nessun incrocio fra lati non
+  // vicini (piano di Mercatore srotolato)
+  function simplePolygon(pts) {
+    if (!Array.isArray(pts) || pts.length < 3 || !pts.every(p => Array.isArray(p) && finite(p[0]) && finite(p[1]) && Math.abs(p[1]) < 90)) return false;
+    const poly = planeOf(pts, polyLons(pts).lons), n = poly.length;
+    let area = 0;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      area += poly[j].x * poly[i].y - poly[i].x * poly[j].y;
+      if (poly[j].x === poly[i].x && poly[j].y === poly[i].y) return false;
+    }
+    if (!(Math.abs(area) > 1e-14)) return false;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue;   // lati vicini: si toccano nel vertice comune
+      if (segsMeet(poly[i], poly[(i + 1) % n], poly[j], poly[(j + 1) % n])) return false;
+    }
+    return true;
+  }
+  // Zona da salvare (draft: { kind, pts } o { kind: 'circle', c, r }) → { ok, reason, text } (text: il motivo per l'utente)
+  function zoneCheck(d) {
+    const no = reason => ({ ok: false, reason, text: ZONE_REASONS[reason] });
+    if (!d || typeof d !== 'object') return no('few-points');
+    if (d.kind === 'circle') {
+      if (!validLL(d.c)) return no('no-center');
+      if (!(finite(d.r) && d.r >= ZONE.minR && d.r <= ZONE.maxR)) return no('bad-radius');
+      return { ok: true, reason: null, text: null };
+    }
+    const pts = Array.isArray(d.pts) ? d.pts : [];
+    if (pts.length < ZONE.minPts) return no('few-points');
+    if (pts.length > ZONE.maxPts) return no('many-points');
+    if (!pts.every(validLL)) return no('bad-point');
+    const { w, e } = polyLons(pts), lats = pts.map(p => p[1]);
+    if (e - w > ZONE.maxSpanDeg || Math.max(...lats) - Math.min(...lats) > ZONE.maxSpanDeg) return no('too-big');
+    if (!simplePolygon(pts)) return no('self-cross');
+    return { ok: true, reason: null, text: null };
+  }
+  function normZone(x) {
+    if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !ZONE_ID.test(x.id)) return null;
+    const name = [...cleanText(x.name)].slice(0, ZONE.nameMax).join('').trim() || 'Zona';
+    const ll = p => (Array.isArray(p) && p.length === 2 && finite(p[0]) && finite(p[1]) ? [r7(normLon(p[0])), r7(p[1])] : null);
+    const base = { id: x.id, name };
+    let z;
+    if (x.kind === 'circle') z = { ...base, kind: 'circle', c: ll(x.c), r: finite(x.r) ? Math.round(x.r) : null };
+    else if (x.kind === 'poly' && Array.isArray(x.pts) && x.pts.length <= ZONE.maxPts) {
+      const pts = x.pts.map(ll);
+      if (pts.some(p => !p)) return null;
+      z = { ...base, kind: 'poly', pts };
+    } else return null;
+    z.created = finite(x.created) ? x.created : null;
+    return zoneCheck(z).ok ? z : null;
+  }
+  // parseZones(raw) → zone valide senza doppioni di id, al più ZONE.max (mai eccezioni); saveZones(list) → il testo da salvare
+  function parseZones(raw) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.zones)) return [];
+      const out = [], ids = new Set();
+      for (const x of d.zones) {
+        const z = normZone(x);
+        if (!z || ids.has(z.id) || out.length >= ZONE.max) continue;
+        ids.add(z.id); out.push(z);
+      }
+      return out;
+    } catch { return []; }
+  }
+  const saveZones = list => JSON.stringify({ v: 1, zones: (Array.isArray(list) ? list : []).map(normZone).filter(Boolean).slice(0, ZONE.max) });
+  const havM = (lat1, lon1, lat2, lon2) => {
+    const a = Math.sin((lat2 - lat1) * RAD / 2) ** 2 + Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin((lon2 - lon1) * RAD / 2) ** 2;
+    return 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(a)));
+  };
+  // Riquadro della zona, lati srotolati (e può superare 180) e [w, s, e, n] con le longitudini in [-180, 180) (w > e attraverso
+  // l'antimeridiano, come il bbox)
+  function zoneExtent(z) {
+    if (z.kind === 'circle') {
+      const dLat = z.r / R_EARTH / RAD, cos = Math.cos(z.c[1] * RAD), dLon = cos > 1e-6 ? Math.min(180, dLat / cos) : 180;
+      return { w: z.c[0] - dLon, e: z.c[0] + dLon, s: Math.max(-90, z.c[1] - dLat), n: Math.min(90, z.c[1] + dLat) };
+    }
+    const { w, e } = polyLons(z.pts), lats = z.pts.map(p => p[1]);
+    return { w, e, s: Math.min(...lats), n: Math.max(...lats) };
+  }
+  function zoneBox(z) {
+    const x = zoneExtent(z);
+    return x.e - x.w >= 360 ? [-180, x.s, 180, x.n] : [r7(normLon(x.w)), r7(x.s), r7(normLon(x.e)), r7(x.n)];
+  }
+  // per Leaflet: vertici [lat, lon] srotolati (un poligono continuo anche attraverso l'antimeridiano) e [[s, w], [n, e]]
+  const zoneLatLngs = z => (z.kind === 'circle' ? [z.c[1], z.c[0]] : (lons => z.pts.map((p, i) => [p[1], lons[i]]))(polyLons(z.pts).lons));
+  const zoneLatLngBounds = z => { const x = zoneExtent(z); return [[x.s, x.w], [x.n, x.e]]; };
+  function pointInZone(lat, lon, z) {
+    if (!z || !finite(lat) || !finite(lon)) return false;
+    if (z.kind === 'circle') return havM(lat, lon, z.c[1], z.c[0]) <= z.r;
+    const { lons, c } = polyLons(z.pts);
+    return insidePlane({ x: unwrapLon(lon, c) * RAD, y: mercY(lat) }, planeOf(z.pts, lons));
+  }
+  // Distanza in metri dal bordo: negativa dentro, positiva fuori (poligono: dal lato più vicino in metri locali attorno al
+  // punto; cerchio: dal centro meno il raggio). Infinity con un punto o una zona non validi.
+  function zoneDistance(lat, lon, z) {
+    if (!z || !finite(lat) || !finite(lon)) return Infinity;
+    if (z.kind === 'circle') return havM(lat, lon, z.c[1], z.c[0]) - z.r;
+    const at = { lat, lon }, off = z.pts.map(p => offsetM(at, { lat: p[1], lon: p[0] }));
+    let best = Infinity;
+    for (let i = 0, j = off.length - 1; i < off.length; j = i++) best = Math.min(best, segDist(off[j], off[i]));
+    return pointInZone(lat, lon, z) ? -best : best;
+  }
+  // Il tratto fra due report a e b ({ lat, lon }) tocca la zona: poligono, un estremo dentro o un lato tagliato (piano di
+  // Mercatore srotolato); cerchio, il centro a non più di r dal tratto (metri locali attorno al centro)
+  function segmentCrossesZone(a, b, z) {
+    if (!z || !a || !b || ![a.lat, a.lon, b.lat, b.lon].every(finite)) return false;
+    if (z.kind === 'circle') {
+      const c = { lat: z.c[1], lon: z.c[0] };
+      return segDist(offsetM(c, a), offsetM(c, b)) <= z.r;
+    }
+    const { lons, c } = polyLons(z.pts), poly = planeOf(z.pts, lons);
+    const pa = { x: unwrapLon(a.lon, c) * RAD, y: mercY(a.lat) }, pb = { x: unwrapLon(b.lon, c) * RAD, y: mercY(b.lat) };
+    if (insidePlane(pa, poly) || insidePlane(pb, poly)) return true;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (segsMeet(pa, pb, poly[j], poly[i])) return true;
+    return false;
+  }
+  // Macchina a stati per regola, zona e nave (stato nuovo a ogni chiamata, come alertStep): st = { ts, lat, lon, inside,
+  // last } (null = nessun report prima), r = { mmsi, ts, lat, lon }, rule = { types } → { st, events }. Dentro con la
+  // distanza dal bordo < 0, fuori solo oltre ZONE.hystM (il rumore del GPS sul bordo non dà avvisi); fuori → dentro =
+  // enter, dentro → fuori = exit, fuori → fuori con il tratto fra i due report che tocca la zona = cross, solo se fra i due
+  // passano al più crossMaxMs (oltre la linea dritta non è la rotta). Primo report mai un avviso; report non più nuovi
+  // ignorati; dopo un avviso ALERT.settleMs di silenzio per tipo (i soppressi aggiornano lo stato). Evento { id:
+  // 'mmsi:tipo:<ora del report>:<id zona>', mmsi, type, ts: now, zone, zoneName }: due schede danno lo stesso id, due zone
+  // toccate dallo stesso report due eventi.
+  function zoneStep(st, r, zone, rule, now) {
+    const none = { st: st || null, events: [] };
+    if (!r || !validMmsiNum(r.mmsi) || !zone || !finite(r.lat) || !finite(r.lon)) return none;
+    const t = toMs(r.ts);
+    if (!finite(t) || (st && finite(st.ts) && t <= st.ts)) return none;
+    const d = zoneDistance(r.lat, r.lon, zone);
+    if (!finite(d)) return none;
+    if (!st) return { st: { ts: t, lat: r.lat, lon: r.lon, d, inside: d < 0, last: {} }, events: [] };
+    const on = new Set(Array.isArray(rule?.types) ? rule.types : []), events = [], s = { ...st, last: { ...st.last } };
+    const emit = type => {
+      if (!on.has(type) || (finite(s.last[type]) && now - s.last[type] < ALERT.settleMs)) return;
+      s.last[type] = now;
+      events.push({ id: `${r.mmsi}:${type}:${t}:${zone.id}`, mmsi: r.mmsi, type, ts: now, zone: zone.id, zoneName: zone.name });
+    };
+    const inside = st.inside ? !(d > ZONE.hystM) : d < 0;
+    if (!st.inside && inside) emit('enter');
+    else if (st.inside && !inside) emit('exit');
+    else if (!inside && crossed(st, r, d, t, zone)) emit('cross');
+    Object.assign(s, { ts: t, lat: r.lat, lon: r.lon, d, inside });
+    return { st: s, events };
+  }
+  // Stato di partenza da un fix precedente ({ ts, lat, lon }), senza avvisi (scope 'zone': la nave appena vista nella zona
+  // ha già un fix di prima in m.track); null con un fix non valido
+  function zoneSeed(fix, zone) {
+    const t = toMs(fix?.ts), d = fix ? zoneDistance(fix.lat, fix.lon, zone) : Infinity;
+    return finite(t) && finite(d) ? { ts: t, lat: fix.lat, lon: fix.lon, d, inside: d < 0, last: {} } : null;
+  }
+  // Attraversamento fra due report fuori (revisione 1 e 7 del lotto B): entrambi oltre ZONE.hystM dal bordo (una nave
+  // ormeggiata a pochi metri da un angolo, col rumore del GPS, non attraversa niente), il tratto entra nella zona per più di
+  // hystM (segmentDepth), fra i due passano al più crossMaxMs e la velocità implicita non supera crossMaxKn (un salto di
+  // posizione non è una rotta)
+  function crossed(st, r, d, t, zone) {
+    if (!(finite(st.d) && Math.min(st.d, d) > ZONE.hystM) || !(t - st.ts <= ZONE.crossMaxMs)) return false;
+    if (havM(st.lat, st.lon, r.lat, r.lon) / Math.max(1, (t - st.ts) / 1000) > ZONE.crossMaxKn * KN) return false;
+    return segmentCrossesZone(st, r, zone) && segmentDepth(st, r, zone) < -ZONE.hystM;
+  }
+  // Punto più interno del tratto a → b (m, negativo dentro: come zoneDistance). Cerchio: esatto (distanza del centro dal
+  // tratto meno il raggio); poligono: il minimo di zoneDistance su punti del tratto ogni ~10 m (da 8 a 256 punti)
+  function segmentDepth(a, b, zone) {
+    if (!zone || !a || !b || ![a.lat, a.lon, b.lat, b.lon].every(finite)) return Infinity;
+    if (zone.kind === 'circle') {
+      const c = { lat: zone.c[1], lon: zone.c[0] };
+      return segDist(offsetM(c, a), offsetM(c, b)) - zone.r;
+    }
+    const n = Math.max(8, Math.min(256, Math.ceil(havM(a.lat, a.lon, b.lat, b.lon) / 10)));
+    const dLon = unwrapLon(b.lon, a.lon) - a.lon;
+    let best = Infinity;
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      best = Math.min(best, zoneDistance(a.lat + (b.lat - a.lat) * f, normLon(a.lon + dLon * f), zone));
+    }
+    return best;
+  }
+  // Regola senza la zona (eliminata): tipi di zona e zone tolti; null se non resta nessun tipo o se lo scope è 'zone'
+  function withoutZone(rule) {
+    if (!rule || rule.scope === 'zone') return null;
+    const types = (rule.types || []).filter(t => !ZONE_TYPES.includes(t));
+    return types.length ? { ...rule, types, zone: undefined } : null;
+  }
+  const zoneQuote = ev => (cleanText(ev?.zoneName) ? `«${cleanText(ev.zoneName)}»` : 'una zona');
 
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
@@ -2221,6 +2474,8 @@
     FAV_MAX, FAV_ALIAS_MAX, FAV_EMOJI, FAV_EMOJI_NAMES, parseFavs, setFav, removeFav, favLabel, favLine,
     ALERT, ALERT_TYPES, placeLike, alertStep, alertText, parseAlerts, saveAlerts, ALERT_REASONS, validateRule,
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
+    ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
+    segmentDepth, withoutZone,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip };

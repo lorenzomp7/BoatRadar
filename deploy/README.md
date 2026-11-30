@@ -336,7 +336,9 @@ scheda nascosta i giri non chiedono niente a nessun server; solo con una regola 
 sistema permesse (punto 28) `alertTick` chiede ogni 60 s `include=` delle mie navi e **solo alla VM** (mai a Render, mai la
 vista): circa 0,2 MB all'ora per scheda nascosta con 49 navi, dai 10 TB della VM. «Solo le mie navi» (filtro della sola
 pagina) toglie vista e Baltico: resta solo `include=`. Preferite, regole e storico degli avvisi stanno nel browser
-(`localStorage`): il server non sa niente di chi segue quali navi.
+(`localStorage`): il server non sa niente di chi segue quali navi. Anche le zone del punto 47 (lotto B, media-4) e i loro
+avvisi stanno solo nel browser e non aggiungono traffico: le navi di una zona sono quelle della vista già chiesta (scope
+«navi nella zona», solo con la zona nella vista) o le mie navi di `include=` (anche a scheda nascosta con `alertTick`).
 
 ### Compatibilità fra pagina e server (tipi di nave del lotto A, formato del lotto C)
 
@@ -362,6 +364,14 @@ qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = c
 Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisce anche la pagina vecchia, tranne il caso
 `types=…,other` senza `service`), poi Pages. Il periodo misto dura al più fino al deploy dei due backend più il tempo in
 cui una scheda resta aperta senza ricaricare.
+
+Zone (punto 47, lotto B di media-4; solo pagina, nessun server coinvolto): due schede dello stesso browser con una pagina di
+prima del punto 47 e una nuova condividono `localStorage`. La pagina vecchia non conosce le zone: `parseAlerts` di prima
+scarta le regole con i tipi `enter`/`exit`/`cross` o lo scope `zone`, e `parseHistory` di prima scarta le voci di storico
+con l'id che finisce in `:z…` (`mmsi:tipo:ora:<id zona>`). Basta che quella scheda salvi qualcosa (una regola, un avviso
+nuovo nello storico, «Cancella lo storico») perché in `boatradar:avvisi` e `boatradar:storico-avvisi` restino solo le voci
+che lei capisce: le regole di zona **e le voci di storico delle zone** si perdono. Le zone (`boatradar:zone`) restano.
+Rimedio: ricaricare le schede aperte dopo la pubblicazione su Pages.
 
 ### Costi e quote di Render
 

@@ -442,6 +442,71 @@ Lavora su `main_claude` salvo indicazione diversa.
   nave (`<details>` con il riassunto «GENOVA → LIVORNO»; ridisegnato quando cambia e al cambio di giorno), «Cancella lo storico» → avviso con «Annulla» (`data-undo="history"`,
   focus sul pulsante). Traffico in `deploy/README.md`, «Le mie navi: traffico di include=». Smoke: `favs_check` di
   `tools/smoke-browser.sh`.
+- Zone (punto 47; lotto B di media-4, solo pagina; funzioni pure nella sezione «Lotto B (media-4, punto 47)» dopo
+  `historyGroups` in `public/ais-logic.js`, sezione della pagina fra lo storico degli avvisi e `tick()`; test in
+  `test/zone-logica.test.js` e `test/pagina-zone.test.js`). `localStorage['boatradar:zone']` = `{v:1, zones:[{id, name,
+  kind: 'poly', pts: [[lon, lat], …] | kind: 'circle', c: [lon, lat], r, created}]}` (GeoJSON `[lon, lat]`; `parseZones`/
+  `saveZones` mai eccezioni: id `/^z[a-z0-9]{1,24}$/`, al più `ZONE.max` 20, nome `cleanText` ≤ 32 (vuoto «Zona»), lat entro
+  ±85, lon riportata in ±180, 7 decimali; poligono 3-40 vertici, `simplePolygon` (area non nulla, lati non vicini che non si
+  toccano) e al più 15° per lato, cerchio 50 m - 200 km; `zoneCheck(draft)` → `{ ok, reason, text }` con i testi di
+  `ZONE_REASONS`). Geometria nel piano di Mercatore con le longitudini srotolate rispetto al primo vertice (`unwrapLon`; il
+  punto da provare va verso il centro della zona: un poligono a cavallo dell'antimeridiano funziona): `pointInZone`,
+  `zoneDistance` (m, negativa dentro: dal lato più vicino in metri locali con `offsetM`, cerchio con la distanza sulla
+  sfera), `segmentCrossesZone` (estremo dentro o lato tagliato; cerchio: centro entro r dal tratto), `zoneBox` (`[w, s, e,
+  n]`, w > e attraverso l'antimeridiano), `zoneLatLngs`/`zoneLatLngBounds` (per Leaflet, longitudini srotolate). Avvisi:
+  `ALERT_TYPES` con `enter`, `exit`, `cross` in coda, validi solo con `rule.zone` (`normRule` li toglie senza; scope nuovo
+  `zone` con `zone` e `fkey`; `validateRule` «Scegli la zona.» (`no-zone`) e lo scope `zone` contato come l'area);
+  `zoneStep(st, r, zone, rule, now)` (stato per regola, zona e nave: dentro con distanza < 0, fuori solo oltre `ZONE.hystM`
+  25 m; fuori → dentro `enter`, dentro → fuori `exit`, fuori → fuori `cross` solo con entrambi i report oltre `hystM` dal
+  bordo (`st.d` nello stato), il tratto che entra nella zona per più di `hystM` (`segmentDepth`: punto più interno del
+  tratto, cerchio esatto, poligono ogni ~10 m), entro `ZONE.crossMaxMs` 2 h e a una velocità implicita fino a
+  `ZONE.crossMaxKn` 60 kn (revisione 1 e 7: niente attraversamenti col rumore del GPS attorno a un angolo né con un salto
+  di posizione); primo report mai un avviso; report non più nuovi ignorati; `ALERT.settleMs` di silenzio per tipo;
+  id `mmsi:tipo:<ora del report>:<id zona>`, `HIST_ID` con `:z…` facoltativo) e `zoneSeed(fix, zone)`; `alertText` «… è
+  entrata in «Laguna»», «… è uscita da «…»», «… ha attraversato «…» fra due segnali»; `histItem` tiene `zone` (il nome,
+  ≤ 32). Pagina: `zones` (`{ list, layer, renderer, show, focus }`: `L.polygon`/`L.circle` nel pane `zones` zIndex 320 con
+  `pointer-events: none` e canvas suo, bordo `#7cc4ff` 2 px, 3 px la zona appena vista, riempimento 0,08, non interattivi;
+  `#zone-show` «Mostra le zone sulla mappa», `localStorage['boatradar:zone-mostra']`), scheda «Zone (N)» di `#sheet`
+  (`#tab-zones`, `#sheet-zones`; `setSheetTab` con `SHEET_TABS` e frecce a giro sulle tre schede, `renderZones` solo con
+  lei): «Nuova zona» (`#zone-new`), righe con nome (`esc()`), forma e «N avvisi», «Vedi» (`fitBounds` sull'area libera),
+  «Avvisi…» (`openAlerts('zone', id)`), «Elimina» (`deleteZone`: toglie anche le sue regole; avviso «Zona eliminata.» con
+  «Annulla», `undoDeleteZone`). Eliminando una zona (`dropZoneFromRules` con `withoutZone` di `public/ais-logic.js`) le
+  regole perdono solo i tipi di zona e `zone`; si cancellano solo quelle sulle navi della zona o senza altri tipi; «Annulla»
+  riporta le regole com'erano, e se oltre `ALERT.maxRules` lo dice («1 avviso non è tornato: al massimo 20 avvisi.»). La
+  regola salva `zone` solo con lo scope `zone` o con un tipo di zona (`normRule` fa lo stesso rileggendo). Due schede:
+  ogni modifica rilegge le zone salvate e cambia quelle (`storedZones`/`writeZones`, come lo storico), e all'avvio le
+  regole di una zona che non c'è più perdono la zona. Disegno `zoneDraw` (`{ active, kind, pts, c, radius, layers }`, `zoneDrawing()`):
+  `#zone-bar` (sezione fissa, z-index 985: in basso al centro su computer, sopra il pannello chiuso su telefono con
+  `--zone-bar-h` per l'attribuzione e la legenda nascosta) con «Poligono»/«Cerchio» (`aria-pressed`), «Aggiungi punto al
+  centro» (il punto sotto il mirino `#zone-cross`, `zoneCrossPoint`: centro dell'area libera di `freeArea()`, su telefono
+  sopra la barra; per tastiera e dita imprecise), «Togli l'ultimo punto», raggio (`ZONE.radii`), nome, «Annulla», «Salva»
+  (errori in `#zone-error`, `role="alert"`), annunci in `#zone-live`; un tocco o clic sulla mappa è un punto (`pick` torna
+  subito), doppio clic senza zoom; un punto entro `pickRadius` (8 px, 20 col dito) dall'ultimo non si aggiunge (doppio clic,
+  due «Aggiungi» senza spostare la mappa) e sul primo vertice, con almeno 3 punti, chiude e salva (`addZonePoint`,
+  `zonePx`); su computer con l'elenco aperto la barra sta al centro dell'area a sinistra dell'elenco (`body.list-open`: a
+  1024 px l'elenco copriva «Salva»); vertici e linee tratteggiate nel pane `zoneEdit` (630); su telefono il pannello va a
+  chiuso e torna com'era; Esc in capture (dopo i dialog) annulla con il focus su «Nuova zona». Dialog degli avvisi: scope
+  «Navi nella zona con i filtri di adesso» (`#al-scope-zone`, solo con zone), fieldset «Zona» con `#al-zone` e le caselle
+  `#al-t-enter`, `#al-t-exit`, `#al-t-cross` (attive solo con una zona scelta), «Disegna una zona…» senza zone, conteggio
+  dal vivo `#al-zone-n`; aperto da «Avvisi…» di una zona, alla chiusura (dopo «Salva» o «Togli», che riscrivono le righe)
+  il focus torna al pulsante «Avvisi…» della riga ridisegnata. `alertRound`: dopo `alertStep`, per le regole con
+  `rule.zone`, `zoneRound(rule, mmsi, rep, now, events, watchFrom)` (`zoneState` 'regola:zona:mmsi' con `at` = ora del
+  giro, potato come `alertState` e alla sparizione della regola; uno stato con `at` prima di `watchFrom`, cioè di prima di
+  un buco dell'osservazione oltre `OBSERVE_GAP_MS`, riparte da null: niente entrate e uscite arretrate dopo una notte di
+  PC in sospensione; scope `zone`: una nave senza stato parte dal fix precedente di `m.track` se è più nuovo della regola e
+  di `watchFrom − OBSERVE_GAP_MS`, `zoneSeed`); gli eventi vanno a `deliverAlerts` con `zone` = nome e `zoneId` (tag della
+  notifica `boatradar:<mmsi>:<tipo>:<id zona>`). Scope `zone` come la regola d'area (`zoneRuleLoaded` = `areaLoaded` sul
+  `zoneBox`; `zoneShips` = navi in mappa nel riquadro allargato di 2 km, l'unico che conta per `ALERT.maxShips`: oltre,
+  `zoneWatched` → null, regola sospesa e «sospesa: N navi > 200» in «Avvisi attivi»; altrimenti più quelle in mappa con uno
+  stato della regola, il cui stato si toglie appena sono fuori dalla zona e dal riquadro; mai a scheda nascosta:
+  `alertTick` solo con regole né d'area né di zona); per una o tutte le mie navi anche da `alertTick`. Limite noto del
+  disegno: Leaflet disegna un poligono a cavallo dell'antimeridiano con le longitudini srotolate dal primo vertice (es.
+  179 → 181), cioè in una sola copia del mondo; con la vista dall'altra parte di ±180 (`worldCopyJump`) il bordo può non
+  vedersi o vedersi a metà finché non si usa «Vedi». Avvisi, conteggi e `zoneDistance` sono giusti (test all'antimeridiano
+  in `test/zone-logica.test.js`). Compatibilità: una pagina di
+  prima aperta in un'altra scheda scarta le regole con i tipi o lo scope di zona (`parseAlerts` di prima) e le voci di
+  storico con `:z…` (`parseHistory` di prima), e un suo salvataggio cancellerebbe le une e le altre finché non si ricarica
+  (`deploy/README.md`, «Compatibilità fra pagina e server»). Smoke: `zones_check` di `tools/smoke-browser.sh`.
 - «Segui» (punto 24): `#follow` (`aria-pressed`, acceso = pieno giallo con «✓») in `#panel-actions`; `setFollow(on, why)`,
   `followCheck(force)`: con la nave selezionata fuori dalla zona centrale (25 % per lato) dell'area libera (`freeArea()`,
   estratta da `keepVisible`: sotto l'header, sopra la scheda su telefono, a sinistra della scheda su computer)
@@ -836,6 +901,15 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   «Salva» con clic veri (dialog modale: la × della scheda non si raggiunge) → al giro dopo «⛵ Prova va oltre 5 kn (11,2
   kn)» e «Oggi» nello storico; Esc chiude il dialog e non la scheda; alla fine `localStorage` pulito (screenshot
   `<dim>-preferite.png`, `<dim>-avvisi.png`).
+- Zone (lotto B di media-4, punto 47): `zones_check` (solo server locale, 1280 e 390) dopo `favs_check`: scheda «Zone»
+  e «Nuova zona» con clic veri (barra con pulsanti ≥ 44 px a 390, mirino visibile, focus su «Poligono»); punti fra 200 e
+  600 m davanti a LAGUNA PRIMA (in moto verso est) messi sotto il mirino spostando la mappa da script e con clic veri su
+  «Aggiungi punto al centro» (a meno di 5 m dal punto voluto), a 1280 il quarto con un clic vero sulla mappa (nessuna scheda
+  aperta); nome «Laguna» con tasti veri e «Salva» → riga e poligono nel pane `zones` (320, sotto le navi; screenshot
+  `<dim>-zone.png`); ☆ e «🔔 Avvisi» → «entra» in «Laguna» con clic veri (la nave ancora fuori) → entro 90 s «LAGUNA PRIMA è
+  entrata in «Laguna»» e «Oggi» nello storico; «Nuova zona» ed Esc → nessuna zona in più e focus su «Nuova zona»; «Elimina»
+  → zona e regola tolte; a 1280 anche a 1024 px con l'elenco aperto: clic vero su «Salva» della barra (non coperto
+  dall'elenco, screenshot `desktop-zone-1024.png`); alla fine `localStorage` pulito.
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
   (`agent-browser network route … --abort`, `block_unpkg`) e la verifica controlla `L.version === '1.9.4'`, il CSS
   applicato (`.leaflet-pane` con `position: absolute`) e nessuna richiesta a unpkg.com: la pagina usa solo
