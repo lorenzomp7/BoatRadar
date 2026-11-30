@@ -95,3 +95,33 @@ test('punto 30: un giro con le stesse navi → nessun setLabel', async () => {
   assert.equal(page.get('labels.stats.sets'), sets, 'nessuna etichetta riscritta');
   assert.equal(labelled(page).length, 3);
 });
+
+test('punto 60: «Velocità» accesa → due righe e rettangolo più alto; scelta riletta ricaricando', async () => {
+  const page = startPage({ routes, zoom: 14 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  await zoomTo(page, 14);
+  const h1 = label(page, 247100001).h;
+  assert.equal(page.get('$("lf-name").checked && $("lf-name").disabled'), true, 'il nome sempre');
+  page.el('lf-speed').checked = true;
+  page.dispatch('label-fields', 'change', { target: page.el('lf-speed') });
+  await settled(page);
+  const l = label(page, 247100001);
+  assert.deepEqual([...l.lines], ['ALFA', '12,0 kn']);
+  assert.ok(l.h > h1, `${l.h} > ${h1}`);
+  assert.deepEqual([...label(page, 247100002).lines], ['BRAVO', '0,0 kn']);
+  assert.deepEqual(JSON.parse(page.local.get(KEY)).fields, ['name', 'speed']);
+  const again = startPage({ routes, zoom: 14, local: { [KEY]: page.local.get(KEY) } });
+  await until(() => again.markers().size === 3, 'tre navi');
+  await zoomTo(again, 14);
+  assert.equal(again.get('$("lf-speed").checked'), true);
+  assert.deepEqual([...label(again, 247100001).lines], ['ALFA', '12,0 kn']);
+});
+
+test('punto 60: rotta verso est (90°) → etichetta in alto a sinistra; rotta 200° → in alto a destra', async () => {
+  const page = startPage({ routes, zoom: 14 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  await zoomTo(page, 14);
+  const a = label(page, 247100001), c = label(page, 247100003);
+  assert.ok(a.x + a.w < 0 && a.y + a.h < 0, `ALFA in alto a sinistra: ${JSON.stringify(a)}`);
+  assert.ok(c.x > 0 && c.y + c.h < 0, `CHARLIE in alto a destra: ${JSON.stringify(c)}`);
+});

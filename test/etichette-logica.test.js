@@ -125,3 +125,76 @@ test('punto 30: colori del testo ≥ 4,5:1 sull\'alone, sul fondo e sulla mappa 
   for (const c of [LABEL.text, LABEL.selText])
     for (const [k, v] of Object.entries(bg)) assert.ok(ratio(rgb(c), v) >= 4.5, `${c} su ${k}: ${ratio(rgb(c), v).toFixed(2)}`);
 });
+
+// --- punto 60: quattro posizioni e righe a scelta ---------------------------------------------------------------------
+const { LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs } = AL;
+
+test('punto 60: posizioni dalla parte opposta alla rotta, poi le altre a giro bl → tl → tr → br', () => {
+  assert.deepEqual(LABEL_POS, ['bl', 'tl', 'tr', 'br']);
+  assert.deepEqual(labelCandidates(45), ['bl', 'tl', 'tr', 'br'], 'rotta 45° → in basso a sinistra');
+  assert.deepEqual(labelCandidates(135), ['tl', 'tr', 'br', 'bl']);
+  assert.deepEqual(labelCandidates(225), ['tr', 'br', 'bl', 'tl']);
+  assert.deepEqual(labelCandidates(315), ['br', 'bl', 'tl', 'tr']);
+  // confini: 0 e 90 aprono il quadrante
+  assert.equal(labelCandidates(0)[0], 'bl');
+  assert.equal(labelCandidates(90)[0], 'tl');
+  assert.equal(labelCandidates(180)[0], 'tr');
+  assert.equal(labelCandidates(270)[0], 'br');
+  assert.equal(labelCandidates(359.9)[0], 'br');
+  // rotta non disponibile (360) o assente: la prua; senza nemmeno la prua da in alto a destra
+  assert.deepEqual(labelCandidates(360, 100), ['tl', 'tr', 'br', 'bl']);
+  assert.deepEqual(labelCandidates(null, 511), ['tr', 'br', 'bl', 'tl']);
+  assert.deepEqual(labelCandidates(undefined, undefined), ['tr', 'br', 'bl', 'tl']);
+  assert.deepEqual(labelCandidates(-5, 'x'), ['tr', 'br', 'bl', 'tl']);
+});
+
+test('punto 60: rotta 45° → in basso a sinistra; con il primo posto occupato si usa il secondo (in alto a sinistra)', () => {
+  const size = estimateLabelSize(['NAVE']), it = { mmsi: 1, x: 300, y: 300, r: 6, size, score: 1, candidates: labelCandidates(45) };
+  assert.equal(declutter([it]).get(1).pos, 'bl');
+  const bl = labelRect('bl', it, size);
+  const other = { mmsi: 2, x: 290, y: 600, r: 6, size, score: 9, candidates: ['tr'] };
+  // un'etichetta più importante proprio dove andrebbe quella di 1
+  const blocker = { ...other, x: bl.x - LABEL.gap - 6 * Math.SQRT1_2 - 1, y: bl.y + bl.h + LABEL.gap + 6 * Math.SQRT1_2 + 1 };
+  const res = declutter([it, blocker]);
+  assert.equal(res.get(2).pos, 'tr');
+  assert.ok(rectsOverlap(res.get(2).rect, bl), 'il posto in basso a sinistra è occupato');
+  assert.equal(res.get(1).pos, 'tl');
+  // tutte e quattro occupate da simboli: nascosta
+  const obstacles = LABEL_POS.map(p => ({ ...labelRect(p, it, size), mmsi: 9 }));
+  assert.equal(declutter([it], { obstacles }).size, 0);
+});
+
+test('punto 60: labelLines, una riga per campo acceso; campo senza dato saltato', () => {
+  const now = 1_800_000_000_000;
+  const s = { mmsi: 247123450, name: 'LAGUNA PRIMA', sog: 12.34, destination: ' genova@@ ', ts: now - 5 * 60000, imo: 9074729,
+    length: 150, width: 22 };
+  assert.deepEqual(labelLines(s, ['name'], now), ['LAGUNA PRIMA']);
+  assert.deepEqual(labelLines(s, ['name', 'speed', 'dest', 'age', 'mmsi', 'imo', 'dims'], now),
+    ['LAGUNA PRIMA', '12,3 kn', '→ genova', '5 min fa', 'MMSI 247123450', 'IMO 9074729', '150 × 22 m']);
+  // ordine di LABEL_FIELDS, non quello chiesto
+  assert.deepEqual(labelLines(s, ['dims', 'speed', 'name'], now), ['LAGUNA PRIMA', '12,3 kn', '150 × 22 m']);
+  // dati mancanti o non validi: righe saltate
+  const bare = { mmsi: 247000001, name: 'NUDA', sog: 102.3, destination: '  ', ts: null, imo: 123, length: null };
+  assert.deepEqual(labelLines(bare, LABEL_FIELDS.map(f => f.key), now), ['NUDA', 'MMSI 247000001']);
+  assert.deepEqual(labelLines({ ...bare, length: 90 }, ['dims'], now), ['NUDA', '90 m']);
+  // nome della mia nave (favLabel) prima del nome AIS
+  assert.deepEqual(labelLines({ ...s, fav: '⛵ Prova' }, ['name'], now), ['⛵ Prova']);
+  // senza nome: nessuna etichetta, salvo le «sempre visibili» (MMSI)
+  assert.deepEqual(labelLines({ mmsi: 247000002, sog: 3 }, ['name', 'speed'], now), []);
+  assert.deepEqual(labelLines({ mmsi: 247000002, sog: 3, always: true }, ['name', 'speed', 'mmsi'], now), ['MMSI 247000002', '3,0 kn']);
+  // riga lunga tagliata a 24 caratteri
+  assert.equal(labelLines({ mmsi: 1, name: 'X'.repeat(40) }, ['name'], now)[0], 'X'.repeat(23) + '…');
+  assert.deepEqual(labelLines(null, ['name'], now), []);
+});
+
+test('punto 60: parseLabelPrefs, il nome sempre, campi sconosciuti scartati, mai eccezioni', () => {
+  const def = { v: 1, on: true, fields: ['name'] };
+  assert.deepEqual(parseLabelPrefs(null), def);
+  assert.deepEqual(parseLabelPrefs('non json'), def);
+  assert.deepEqual(parseLabelPrefs('[1,2]'), def);
+  assert.deepEqual(parseLabelPrefs(JSON.stringify({ v: 1, on: false })), { v: 1, on: false, fields: ['name'] });
+  assert.deepEqual(parseLabelPrefs(JSON.stringify({ v: 1, on: true, fields: ['speed', 'boh', 'imo', 'speed', 7, '__proto__'] })),
+    { v: 1, on: true, fields: ['name', 'speed', 'imo'] });
+  assert.deepEqual(parseLabelPrefs(JSON.stringify({ v: 2, on: false, fields: ['speed'] })), def, 'versione sconosciuta');
+  assert.deepEqual(LABEL_FIELDS.map(f => f.key), ['name', 'speed', 'dest', 'age', 'mmsi', 'imo', 'dims']);
+});

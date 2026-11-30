@@ -417,6 +417,15 @@
   /* lotto C (media-4, punti 30, 60): riga «nome accanto alla nave» nei simboli (come _drawLabel: testo chiaro con
      l'alone scuro) */
   #legend .labelsym { flex:none; width:12px; font-size:10px; line-height:1; color:#e6edf3; text-shadow:0 0 2px #0b1118, 0 0 2px #0b1118; }
+  /* «Righe dei nomi» sotto l'interruttore, come «Filtri»: una casella per riga, 44 px su telefono */
+  #label-fields summary { cursor:pointer; color:var(--muted); min-height:24px; display:flex; align-items:center; }
+  #label-fields fieldset { border:0; margin:2px 0 4px; padding:0 0 0 18px; }
+  #label-fields label { display:flex; align-items:center; gap:6px; min-height:24px; cursor:pointer; }
+  #label-fields label:has(input:disabled) { cursor:default; }
+  #label-fields summary:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  @media (max-width: 640px) {
+    #label-fields summary, #label-fields label { min-height:44px; }
+  }
   /* lotto C (media-3, punti 73, 74): nastro dei filtri rapidi nell'header, su una riga sua sotto la riga di stato (order
      dopo #status e «Mostra tutte», che su telefono hanno 5 e 6). Scorre in orizzontale (col dito; la rotella verticale la
      gira lo script) e non allarga l'header: contain:inline-size toglie le pillole dalla larghezza intrinseca, e il
@@ -614,6 +623,19 @@
   <!-- lotto C (media-4, punti 30, 60, 77): nomi accanto alle navi senza sovrapposizioni (da zoom 13; selezionata e mie
        navi da zoom 8, le navi grandi da 12), disegnati da ShipMarker; localStorage['boatradar:etichette'] -->
   <label class="smooth"><input type="checkbox" id="labels"> Nomi delle navi (zoom ≥ 13)</label>
+  <!-- punto 60: righe in più sotto il nome, salvate con l'interruttore (fields); il nome c'è sempre -->
+  <details id="label-fields">
+    <summary>Righe dei nomi</summary>
+    <fieldset><legend class="sr-only">Righe dei nomi</legend>
+      <label><input type="checkbox" id="lf-name" checked disabled> Nome (sempre)</label>
+      <label><input type="checkbox" id="lf-speed"> Velocità</label>
+      <label><input type="checkbox" id="lf-dest"> Destinazione</label>
+      <label><input type="checkbox" id="lf-age"> Età del segnale</label>
+      <label><input type="checkbox" id="lf-mmsi"> MMSI</label>
+      <label><input type="checkbox" id="lf-imo"> IMO</label>
+      <label><input type="checkbox" id="lf-dims"> Dimensioni</label>
+    </fieldset>
+  </details>
   <!-- lotto A (media-3, punto 45): navi sparite (posizioni scadute delle ultime 48 h), spento di default, da zoom 7;
        localStorage['boatradar:fantasmi']. La nota dice se il server non le ha (pagina nuova con un server vecchio) -->
   <label class="smooth"><input type="checkbox" id="ghosts" aria-describedby="ghosts-note"> Navi sparite (ultime 48 h, zoom ≥ 7)</label>
@@ -4017,15 +4039,17 @@ syncRibbon();
 // ostacoli, poi setLabel solo dove il risultato cambia (labels.sig). Coda con la sola ultima richiesta (requestLabels):
 // un calcolo dopo LABEL_QUIET_MS di quiete, mai con la mappa in movimento (fra movestart e moveend) né a scheda nascosta.
 // Interruttore #labels, salvato in localStorage['boatradar:etichette'] = { v: 1, on, fields }.
-const { LABEL, estimateLabelSize, declutter } = AisLogic;
+const { LABEL, estimateLabelSize, declutter, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs } = AisLogic;
 const LABELS_KEY = 'boatradar:etichette', LABEL_QUIET_MS = 50, LABEL_STUCK_MS = 5000, LABEL_TIMES = 200;
 const LABEL_FONT = `${LABEL.font}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
 const labels = { on: true, fields: ['name'], timer: 0, moving: false, movingAt: 0, sig: new Map(),
   stats: { runs: 0, skipped: 0, requests: 0, sets: 0, items: 0, shown: 0, ms: 0, maxMs: 0, times: [] } };
-try {
-  const saved = JSON.parse(localStorage.getItem(LABELS_KEY));
-  if (saved && saved.on === false) labels.on = false;
-} catch { /* niente di salvato o localStorage che lancia: accese */ }
+{   // punto 60: { v: 1, on, fields } (parseLabelPrefs: mai eccezioni); localStorage che lancia: accese con il solo nome
+  let raw = null;
+  try { raw = localStorage.getItem(LABELS_KEY); } catch { /* vale solo in memoria */ }
+  const p = parseLabelPrefs(raw);
+  labels.on = p.on; labels.fields = p.fields;
+}
 function saveLabels() {
   try { localStorage.setItem(LABELS_KEY, JSON.stringify({ v: 1, on: labels.on, fields: labels.fields })); } catch { /* vale solo in memoria */ }
 }
@@ -4093,11 +4117,13 @@ function computeLabels() {
         const d = badgeAt(sp);
         obstacles.push({ x: c.x + d.x - BADGE_HALF, y: c.y + d.y - BADGE_HALF, w: 2 * BADGE_HALF, h: 2 * BADGE_HALF });
       }
-      const name = meta.get(mmsi)?.name;
-      if (!name) continue;
-      const lines = [AisLogic.labelLine(name)];
+      // punto 60: righe accese (labelLines) e posizioni dalla parte opposta alla rotta (labelCandidates)
+      const v = meta.get(mmsi), p = m.props || {}, fix = m.track?.length ? lastFix(m) : {};
+      const lines = labelLines({ mmsi, name: v?.name, sog: p.sog, destination: v?.destination, ts: fix.ts, imo: v?.imo,
+        length: v?.length ?? p.length, width: v?.width }, labels.fields, now);
+      if (!lines.length) continue;
       items.push({ mmsi, lines, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: estimateLabelSize(lines),
-        score: animPriority(m.track?.length ? lastFix(m) : {}, meta.get(mmsi), mmsi === selected, now) });
+        candidates: labelCandidates(p.cog, p.heading), score: animPriority(fix, v, mmsi === selected, now) });
     }
     const res = declutter(items, { obstacles });
     for (const it of items) {
@@ -4130,6 +4156,18 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) requ
 $('labels').checked = labels.on;
 $('labels').addEventListener('change', () => {
   labels.on = !!$('labels').checked;
+  saveLabels();
+  requestLabels();
+});
+// punto 60: una casella per riga (lf-<campo>), il nome sempre acceso e disattivato
+for (const { key } of LABEL_FIELDS) $('lf-' + key).checked = labels.fields.includes(key);
+$('lf-name').disabled = true;
+$('label-fields').addEventListener('change', e => {
+  const key = /^lf-(\w+)$/.exec(e.target?.id || '')?.[1];
+  if (!key || key === 'name') return;
+  const on = new Set(labels.fields);
+  if (e.target.checked) on.add(key); else on.delete(key);
+  labels.fields = LABEL_FIELDS.map(f => f.key).filter(k => k === 'name' || on.has(k));
   saveLabels();
   requestLabels();
 });

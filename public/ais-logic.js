@@ -2528,6 +2528,51 @@
     }
     return out;
   }
+  // Punto 60 (come ShipXplorer): l'etichetta dalla parte opposta alla rotta, rotta 0-90° in basso a sinistra, 90-180° in
+  // alto a sinistra, 180-270° in alto a destra, 270-360° in basso a destra; poi le altre tre a giro nell'ordine
+  // bl → tl → tr → br. Rotta non valida (360 = n.d.): la prua (validHeading); senza nemmeno quella da 'tr'.
+  const LABEL_POS = ['bl', 'tl', 'tr', 'br'];
+  function labelCandidates(cog, heading) {
+    const dir = typeof cog === 'number' && cog >= 0 && cog < 360 ? cog : validHeading(heading);
+    const first = dir == null ? 2 : Math.floor(dir / 90);
+    return LABEL_POS.map((_, i) => LABEL_POS[(first + i) % 4]);
+  }
+  // Righe a scelta (punto 60), sempre in quest'ordine; il nome c'è sempre
+  const LABEL_FIELDS = [{ key: 'name', label: 'Nome' }, { key: 'speed', label: 'Velocità' }, { key: 'dest', label: 'Destinazione' },
+    { key: 'age', label: 'Età del segnale' }, { key: 'mmsi', label: 'MMSI' }, { key: 'imo', label: 'IMO' }, { key: 'dims', label: 'Dimensioni' }];
+  // Righe dell'etichetta di una nave s = { mmsi, name, fav (favLabel delle mie navi), sog, destination, ts (ms), imo,
+  // length, width, always } con i campi fields accesi: nome («⛵ Prova» per le mie navi), «12,3 kn», «→ GENOVA», «5 min
+  // fa», «MMSI 247123450», «IMO 9074729», «150 × 22 m»; un campo senza dato è saltato. Senza nome nessuna etichetta ([]),
+  // salvo le «sempre visibili» (always): «MMSI …». Ogni riga al più LABEL.maxChars caratteri.
+  function labelLines(s, fields, now) {
+    if (!s || typeof s !== 'object') return [];
+    const on = new Set(Array.isArray(fields) ? fields : []), name = cleanText(s.fav) || cleanText(s.name);
+    const first = name || (s.always && validMmsiNum(s.mmsi) ? `MMSI ${s.mmsi}` : null);
+    if (!first) return [];
+    const out = [first], dest = cleanText(s.destination), age = finite(s.ts) && finite(now) ? formatAge(Math.max(0, now - s.ts)) : null;
+    const len = finite(s.length) && s.length > 0 ? Math.round(s.length) : null, wid = finite(s.width) && s.width > 0 ? Math.round(s.width) : null;
+    for (const { key } of LABEL_FIELDS) {
+      if (key === 'name' || !on.has(key)) continue;
+      const line = key === 'speed' ? (validSog(s.sog) ? knots(s.sog) : null)
+        : key === 'dest' ? (dest ? '→ ' + dest : null)
+        : key === 'age' ? age
+        : key === 'mmsi' ? (validMmsiNum(s.mmsi) && first !== `MMSI ${s.mmsi}` ? `MMSI ${s.mmsi}` : null)
+        : key === 'imo' ? (isIMO(s.imo) ? `IMO ${s.imo}` : null)
+        : key === 'dims' ? (len ? (wid ? `${len} × ${wid} m` : `${len} m`) : null) : null;
+      if (line) out.push(line);
+    }
+    return out.map(labelLine);
+  }
+  // localStorage['boatradar:etichette'] → { v: 1, on, fields } (il nome sempre e per primo, campi di LABEL_FIELDS senza
+  // doppioni, nel loro ordine); niente di valido → accese con il solo nome. Mai eccezioni.
+  function parseLabelPrefs(raw) {
+    const def = { v: 1, on: true, fields: ['name'] };
+    let v;
+    try { v = JSON.parse(raw); } catch { return def; }
+    if (!v || typeof v !== 'object' || Array.isArray(v) || v.v !== 1) return def;
+    const want = new Set(Array.isArray(v.fields) ? v.fields.filter(k => typeof k === 'string') : []);
+    return { v: 1, on: v.on !== false, fields: LABEL_FIELDS.map(f => f.key).filter(k => k === 'name' || want.has(k)) };
+  }
 
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
@@ -2553,5 +2598,5 @@
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
-    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter };
+    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs };
 });

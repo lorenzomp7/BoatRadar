@@ -196,9 +196,11 @@ test('lotto B, punto 26: il distintivo delle mie navi sta dentro _pxBounds (ogni
 });
 
 // Lotto C (media-4, punto 30): il nome accanto alla nave (options.label, testo con l'alone) sta dentro _pxBounds, per
-// ogni simbolo, a zoom 13-17, selezionata (grassetto) o no
+// ogni simbolo, a zoom 13-17, selezionata (grassetto) o no, con più righe (punto 60) e il distintivo delle mie navi
 test('lotto C (media-4), punto 30: il rettangolo dell\'etichetta sta dentro _pxBounds', async () => {
-  const page = startPage({ routes, zoom: 14, bounds: { w: 8, s: 44, e: 10, n: 45 } });
+  const favs = JSON.stringify({ v: 1, ships: [{ mmsi: S.ARROW, emoji: '⛵', alias: 'Prova' }, { mmsi: S.HULL }] });
+  const page = startPage({ routes, zoom: 14, bounds: { w: 8, s: 44, e: 10, n: 45 },
+    local: { 'boatradar:preferite': favs, 'boatradar:etichette': JSON.stringify({ v: 1, on: true, fields: ['name', 'speed', 'dims'] }) } });
   await until(() => page.markers().size === ALL.length, 'otto navi');
   for (const z of [13, 14, 16, 17]) {
     page.setZoom(z);
