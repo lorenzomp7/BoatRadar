@@ -29,6 +29,8 @@ function recorder() {
     moveTo(x, y) { ctx.path.push(at(x, y)); }, lineTo(x, y) { ctx.path.push(at(x, y)); },
     arc(x, y, r) { const c = at(x, y); for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) ctx.path.push({ x: c.x + dx, y: c.y + dy }); },
     fill() {}, setLineDash() {},
+    // lotto C (media-4): etichetta già pronta come immagine, il riquadro dove va
+    drawImage(_img, x, y, w, h) { for (const [dx, dy] of [[0, 0], [w, 0], [0, h], [w, h]]) { const c = at(x + dx, y + dy); points.push({ ...c, w: 0, img: true }); } },
     // lotto B (punto 26): testo del distintivo, un riquadro di 1,3 em per lato attorno al punto (emoji larghe comprese)
     // lotto C (media-4, punto 30): testo delle etichette (textBaseline 'top', maxWidth): il riquadro da (x, y) largo
     // maxWidth e alto quanto il carattere; con strokeText (l'alone) più metà dello spessore
@@ -215,4 +217,28 @@ test('lotto C (media-4), punto 30: il rettangolo dell\'etichetta sta dentro _pxB
   page.map.fire('moveend');
   await until(() => !page.get('labels.timer'), 'calcolo');
   assertInside(page, S.TURN, 'etichetta della selezionata');
+});
+
+// Nel browser il testo delle etichette si disegna una volta in un'immagine (labelSprite) e il marker fa drawImage a
+// coordinate intere: anche quel riquadro, con l'alone, sta dentro _pxBounds
+test('lotto C (media-4), punto 30: l\'etichetta come immagine (drawImage) sta dentro _pxBounds', async () => {
+  const page = startPage({ routes, zoom: 14, bounds: { w: 8, s: 44, e: 10, n: 45 },
+    local: { 'boatradar:etichette': JSON.stringify({ v: 1, on: true, fields: ['name', 'speed', 'dest'] }) } });
+  const made = [];
+  page.document.createElement = tag => {
+    const g = { scale() {}, setLineDash() {}, strokeText() {}, fillText() {} }, c = { tag, width: 0, height: 0, getContext: () => g };
+    made.push(c);
+    return c;
+  };
+  await until(() => page.markers().size === ALL.length, 'otto navi');
+  for (const z of [13, 15, 17]) {
+    page.setZoom(z);
+    page.map.fire('moveend');
+    await until(() => !page.get('labels.timer') && ALL.every(mmsi => page.get(`!!markers.get(${mmsi}).marker.options.label`)), `etichette a zoom ${z}`);
+    for (const mmsi of ALL) {
+      const { ctx } = assertInside(page, mmsi, `immagine dell'etichetta di ${mmsi} a zoom ${z}`);
+      assert.ok(ctx.points.some(p => p.img), 'drawImage');
+    }
+  }
+  assert.ok(made.length >= ALL.length && made.every(c => c.tag === 'canvas' && c.width > 0 && c.height > 0));
 });

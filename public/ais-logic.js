@@ -2482,52 +2482,88 @@
   // due rettangoli si sovrappongono (o stanno a meno di margin px): bordo contro bordo no
   const rectsOverlap = (a, b, margin = 0) =>
     a.x < b.x + b.w + margin && b.x < a.x + a.w + margin && a.y < b.y + b.h + margin && b.y < a.y + a.h + margin;
-  // Declutter: items = [{ mmsi, x, y, r, size: { w, h }, score, candidates }] (centro e raggio del simbolo, dimensione
-  // dell'etichetta, posizioni da provare in ordine; senza, 'tr'); obstacles = [{ x, y, w, h, mmsi }] (simboli: quello
-  // della stessa nave non conta per la sua etichetta). In ordine di score decrescente poi MMSI crescente, ogni etichetta va
-  // nella prima posizione che non tocca (margin) etichette già messe né simboli di altre navi; se nessuna è libera resta
-  // nascosta. strategy 'pairs' (ogni rettangolo contro tutti), 'grid' (indice a celle di LABEL.cell) o 'auto' (a coppie
-  // fino a pairwiseMax fra etichette e ostacoli): stesso risultato. Al più maxItems etichette candidate.
-  // → Map mmsi → { pos, rect, z } (z = ordine di disegno). Mai eccezioni.
-  function declutter(items, { obstacles = [], strategy = 'auto' } = {}) {
+  // Declutter: items = [{ mmsi, x, y, r, size: { w, h }, score, cls, candidates }] (centro e raggio del simbolo,
+  // dimensione dell'etichetta, classe del punto 77, posizioni da provare in ordine; senza, 'tr'); obstacles = [{ x, y, w,
+  // h, mmsi }] (simboli: quello della stessa nave non conta per la sua etichetta). Punto 77: prima le «sempre visibili»
+  // ('always'), poi le obbligatorie ('required'), poi le facoltative ('optional', anche senza cls); dentro la classe per
+  // score decrescente poi MMSI crescente; con zoom solo le classi che a quello zoom si mostrano (LABEL.zoomAlways,
+  // zoomRequired, zoomOptional). Ogni etichetta va nella prima posizione che non tocca (margin) etichette già messe né
+  // simboli di altre navi; se nessuna è libera resta nascosta, salvo le «sempre visibili» che vanno comunque al primo
+  // candidato (e possono sovrapporsi fra loro). Navi una sopra l'altra (il simbolo tocca quello di una nave che ha già
+  // il nome): nessun nome, salvo le «sempre visibili» (due nomi uguali attorno allo stesso punto non dicono di chi sono).
+  // strategy 'pairs' (ogni rettangolo contro tutti), 'grid' (indice a celle di
+  // LABEL.cell) o 'auto' (a coppie fino a pairwiseMax fra etichette e ostacoli): stesso risultato. Al più maxItems
+  // etichette candidate. → Map mmsi → { pos, rect, z } (z = ordine di disegno: le «sempre visibili» per ultime, sopra).
+  // Mai eccezioni.
+  const LABEL_RANK = { always: 0, required: 1, optional: 2 };
+  const rankOf = it => LABEL_RANK[it.cls] ?? 2;
+  const zoomOf = r => [LABEL.zoomAlways, LABEL.zoomRequired, LABEL.zoomOptional][r];
+  function declutter(items, { obstacles = [], strategy = 'auto', zoom } = {}) {
     const out = new Map();
-    const ok = it => it && Number.isFinite(it.x) && Number.isFinite(it.y) && it.size?.w > 0 && it.size?.h > 0;
+    const ok = it => it && Number.isFinite(it.x) && Number.isFinite(it.y) && it.size?.w > 0 && it.size?.h > 0
+      && (!Number.isFinite(zoom) || zoom >= zoomOf(rankOf(it)));
     const list = (Array.isArray(items) ? items.filter(ok) : [])
-      .sort((a, b) => (b.score || 0) - (a.score || 0) || a.mmsi - b.mmsi).slice(0, LABEL.maxItems);
+      .sort((a, b) => rankOf(a) - rankOf(b) || (b.score || 0) - (a.score || 0) || a.mmsi - b.mmsi).slice(0, LABEL.maxItems);
     const obs = (Array.isArray(obstacles) ? obstacles : []).filter(o => o && [o.x, o.y, o.w, o.h].every(Number.isFinite));
     const m = LABEL.margin, grid = strategy === 'grid' || (strategy === 'auto' && list.length + obs.length > LABEL.pairwiseMax);
-    const all = [];   // rettangoli occupati: { x, y, w, h, mmsi? (solo i simboli) }
-    const cells = new Map(), CW = LABEL.cell.w, CH = LABEL.cell.h;
+    // indice di rettangoli: un elenco (a coppie) o celle di LABEL.cell (griglia); hits(r, bad) = qualcuno vicino a r per
+    // cui bad è vero (la griglia guarda solo le celle che r, allargato del margine, tocca: stesso risultato)
+    const CW = LABEL.cell.w, CH = LABEL.cell.h;
     const span = r => [Math.floor((r.x - m) / CW), Math.floor((r.y - m) / CH), Math.floor((r.x + r.w + m) / CW), Math.floor((r.y + r.h + m) / CH)];
-    const add = r => {
-      if (!grid) return void all.push(r);
-      const [x0, y0, x1, y1] = span(r);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-        const k = cx * 65536 + cy;   // celle in un numero (schermi ben sotto 65.536 × 80 px)
-        const c = cells.get(k);
-        if (c) c.push(r); else cells.set(k, [r]);
-      }
-    };
-    const hits = (r, mmsi) => {
-      const bad = o => o.mmsi !== mmsi && rectsOverlap(r, o, o.sym ? 0 : m);
-      if (!grid) return all.some(bad);
-      const [x0, y0, x1, y1] = span(r);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) if (cells.get(cx * 65536 + cy)?.some(bad)) return true;
-      return false;
-    };
-    for (const o of obs) add({ x: o.x, y: o.y, w: o.w, h: o.h, mmsi: o.mmsi, sym: true });
+    function index() {
+      const all = [], cells = new Map();
+      return {
+        add(r) {
+          if (!grid) return void all.push(r);
+          const [x0, y0, x1, y1] = span(r);
+          for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+            const k = cx * 65536 + cy;   // celle in un numero (schermi ben sotto 65.536 × 80 px)
+            const c = cells.get(k);
+            if (c) c.push(r); else cells.set(k, [r]);
+          }
+        },
+        hits(r, bad) {
+          if (!grid) return all.some(bad);
+          const [x0, y0, x1, y1] = span(r);
+          for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) if (cells.get(cx * 65536 + cy)?.some(bad)) return true;
+          return false;
+        },
+      };
+    }
+    const taken = index();   // simboli (con mmsi) ed etichette già messe (senza)
+    const named = index();   // simboli delle navi che hanno già il nome
+    const symOf = new Map();
+    for (const o of obs) {
+      const r = { x: o.x, y: o.y, w: o.w, h: o.h, mmsi: o.mmsi, sym: true };
+      taken.add(r);
+      if (o.mmsi != null && !symOf.has(o.mmsi)) symOf.set(o.mmsi, r);
+    }
+    const always = list.filter(it => rankOf(it) === 0).length;
+    let z = always;   // le altre da always in su, le «sempre visibili» dopo (sopra)
     for (const it of list) {
-      const cand = Array.isArray(it.candidates) && it.candidates.length ? it.candidates : ['tr'];
-      for (const pos of cand) {
-        const rect = labelRect(pos, it, it.size);
-        if (hits(rect, it.mmsi)) continue;
-        add(rect);   // un'etichetta occupa il posto per tutte le navi (mmsi assente)
-        out.set(it.mmsi, { pos, rect, z: out.size });
-        break;
-      }
+      const cand = Array.isArray(it.candidates) && it.candidates.length ? it.candidates : ['tr'], keep = rankOf(it) === 0;
+      const sym = symOf.get(it.mmsi);
+      // navi una sopra l'altra (simboli che si toccano): un solo nome, di quella che viene prima; le «sempre» comunque
+      if (!keep && sym && named.hits(sym, o => rectsOverlap(sym, o))) continue;
+      let pos = cand.find(p => { const r = labelRect(p, it, it.size); return !taken.hits(r, o => o.mmsi !== it.mmsi && rectsOverlap(r, o, o.sym ? 0 : m)); });
+      if (pos == null && keep) pos = cand[0];   // sempre visibile: al primo candidato anche se occupato
+      if (pos == null) continue;
+      const rect = labelRect(pos, it, it.size);
+      taken.add(rect);   // un'etichetta occupa il posto per tutte le navi (mmsi assente)
+      if (sym) named.add(sym);
+      out.set(it.mmsi, { pos, rect, z: keep ? list.length + out.size : z++ });
     }
     return out;
   }
+  // Punto 77: classe dell'etichetta. Sempre visibile = selezionata e mie navi (da zoom 8); obbligatoria = navi importanti
+  // per il punto 4 (lunghezza ≥ 120 m, o passeggeri 60-69 in moto) da zoom 12; facoltativa = le altre da zoom 13
+  function labelClass(s) {
+    if (s?.selected || s?.fav) return 'always';
+    if ((finite(s?.length) && s.length >= 120) || (s?.shipType >= 60 && s?.shipType <= 69 && s?.moving)) return 'required';
+    return 'optional';
+  }
+  // Punteggio dentro la classe: come animPriority (tipo, lunghezza, età; selezionata + 1000) più 1 se in moto
+  const labelScore = (p, v, now, selected = false) => animPriority(p || {}, v, selected, now) + (moving(p || {}) ? 1 : 0);
   // Punto 60 (come ShipXplorer): l'etichetta dalla parte opposta alla rotta, rotta 0-90° in basso a sinistra, 90-180° in
   // alto a sinistra, 180-270° in alto a destra, 270-360° in basso a destra; poi le altre tre a giro nell'ordine
   // bl → tl → tr → br. Rotta non valida (360 = n.d.): la prua (validHeading); senza nemmeno quella da 'tr'.
@@ -2598,5 +2634,5 @@
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
-    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs };
+    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore };
 });

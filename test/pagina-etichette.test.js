@@ -125,3 +125,60 @@ test('punto 60: rotta verso est (90°) → etichetta in alto a sinistra; rotta 2
   assert.ok(a.x + a.w < 0 && a.y + a.h < 0, `ALFA in alto a sinistra: ${JSON.stringify(a)}`);
   assert.ok(c.x > 0 && c.y + c.h < 0, `CHARLIE in alto a destra: ${JSON.stringify(c)}`);
 });
+
+// --- punto 77 -----------------------------------------------------------------------------------------------------------
+test('punto 77: mia nave con nome e simbolo → «⛵ Prova» anche a zoom 10; le altre no', async () => {
+  const favs = JSON.stringify({ v: 1, ships: [{ mmsi: 247100002, alias: 'Prova', emoji: '⛵' }] });
+  const page = startPage({ routes, zoom: 10, local: { 'boatradar:preferite': favs } });
+  await until(() => page.markers().size === 3, 'tre navi');
+  await zoomTo(page, 10);
+  assert.deepEqual(labelled(page), [247100002]);
+  assert.deepEqual([...label(page, 247100002).lines], ['⛵ Prova']);
+  await zoomTo(page, 7);
+  assert.deepEqual(labelled(page), [], 'sotto zoom 8 nessuna');
+});
+
+test('punto 77: la selezionata ha l\'etichetta anche nello stesso punto di un\'altra; scelta e chiusura la aggiornano', async () => {
+  const twin = now => [...world(now),
+    ship(247100009, 44.000, 11.000, { name: 'GEMELLA', shipType: 70, sog: 12, cog: 90, navStat: 0, length: 300, timestampExternal: now() - 1000 })];
+  const r = (url, now) => (url.startsWith('/api/locations?') ? { body: () => ({ type: 'FeatureCollection', total: 4, features: twin(now) }) } : routes(url, now));
+  const page = startPage({ routes: r, zoom: 14 });
+  await until(() => page.markers().size === 4, 'quattro navi');
+  await zoomTo(page, 14);
+  // GEMELLA (300 m, obbligatoria) prende il posto; ALFA nello stesso punto resta senza
+  assert.ok(label(page, 247100009));
+  assert.equal(label(page, 247100001), null);
+  page.get('select(247100001)');
+  await settled(page);
+  assert.deepEqual([...label(page, 247100001).lines], ['ALFA'], 'la selezionata c\'è');
+  page.get('closePanel()');
+  await settled(page);
+  assert.equal(label(page, 247100001), null, 'chiusa la scheda torna senza');
+});
+
+test('punto 77: spostando la mappa velocemente con 3000 navi nessun calcolo durante il movimento, uno dopo 50 ms di quiete', async () => {
+  const many = now => Array.from({ length: 3000 }, (_, i) => ship(247200000 + i, 44 + ((i * 37) % 300) / 1e5, 11 + ((i * 53) % 400) / 1e5,
+    { name: 'N' + i, shipType: 70, sog: i % 15, cog: (i * 7) % 360, navStat: 0, timestampExternal: now() - 1000 }));
+  const r = (url, now) => (url.startsWith('/api/locations?') ? { body: () => ({ type: 'FeatureCollection', total: 3000, features: many(now) }) } : routes(url, now));
+  const page = startPage({ routes: r, zoom: 15 });
+  await until(() => page.markers().size === 3000, '3000 navi', 20000);
+  await zoomTo(page, 15);
+  const r0 = runs(page);
+  for (let i = 0; i < 100; i++) {
+    page.map.fire('movestart');
+    if (i % 10 === 0) await sleep(10);   // 100 ms dell'ora della pagina con la mappa che si muove
+    page.map.fire('moveend');
+  }
+  await settled(page);
+  assert.equal(runs(page) - r0, 1, `un solo calcolo, dopo l'ultimo moveend`);
+  // durante il movimento: nessuno
+  const r1 = runs(page);
+  page.map.fire('movestart');
+  for (let i = 0; i < 5; i++) { page.get('requestLabels()'); await sleep(10); }
+  assert.equal(runs(page), r1);
+  page.map.fire('moveend');
+  await settled(page);
+  assert.equal(runs(page), r1 + 1);
+  const st = page.get('labels.stats');
+  assert.ok(st.shown > 0 && st.shown < 3000, `${st.shown} etichette su ${st.items}`);
+});

@@ -2061,6 +2061,7 @@ function deselect() {
   selected = null;
   selectedProps = null;
   trailClear();   // lotto A (punto 20)
+  requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
 }
 
 // Scheda aperta e chiusa. La classe panel-open tiene l'header fuori dalla scheda su desktop (CSS). Alla chiusura il
@@ -2122,6 +2123,7 @@ function select(mmsi, props) {
   linkDead = null;   // punto 25: scelta dall'utente, anche la nave di un link chiuso si chiede di nuovo
   rememberShip(mmsi);   // punto 72: navi aperte di recente
   trailOpen(mmsi);      // lotto A (punto 20): scia della nave, una richiesta
+  requestLabels();      // lotto C (media-4, punto 77): etichetta sempre visibile della nave scelta
   detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
   syncFavButton(true);   // lotto B (punto 26): ☆/★, nome personale e simbolo della nave scelta
@@ -4039,7 +4041,7 @@ syncRibbon();
 // ostacoli, poi setLabel solo dove il risultato cambia (labels.sig). Coda con la sola ultima richiesta (requestLabels):
 // un calcolo dopo LABEL_QUIET_MS di quiete, mai con la mappa in movimento (fra movestart e moveend) né a scheda nascosta.
 // Interruttore #labels, salvato in localStorage['boatradar:etichette'] = { v: 1, on, fields }.
-const { LABEL, estimateLabelSize, declutter, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs } = AisLogic;
+const { LABEL, estimateLabelSize, declutter, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore } = AisLogic;
 const LABELS_KEY = 'boatradar:etichette', LABEL_QUIET_MS = 50, LABEL_STUCK_MS = 5000, LABEL_TIMES = 200;
 const LABEL_FONT = `${LABEL.font}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
 const labels = { on: true, fields: ['name'], timer: 0, moving: false, movingAt: 0, sig: new Map(),
@@ -4053,17 +4055,18 @@ const labels = { on: true, fields: ['name'], timer: 0, moving: false, movingAt: 
 function saveLabels() {
   try { localStorage.setItem(LABELS_KEY, JSON.stringify({ v: 1, on: labels.on, fields: labels.fields })); } catch { /* vale solo in memoria */ }
 }
-// rettangolo dell'etichetta (px dal punto del marker) più l'alone e un px: quello che _drawLabel può toccare
+// Margine attorno al rettangolo dell'etichetta: metà dell'alone più un px (SPRITE_PAD, l'immagine pronta) e un px in
+// più per l'arrotondamento della sua posizione; labelBox = quello che _drawLabel può toccare (px dal punto del marker)
+const SPRITE_PAD = LABEL.haloW / 2 + 1;
 function labelBox(l) {
-  const h = LABEL.haloW / 2 + 1;
+  const h = SPRITE_PAD + 1;
   return { x0: l.x - h, y0: l.y - h, x1: l.x + l.w + h, y1: l.y + l.h + h };
 }
 ShipMarker.prototype.setLabel = function (l) { this.options.label = l || null; return this.redraw(); };
 // testo con l'alone (strokeText, poi fillText) dentro il rettangolo: maxWidth stringe il testo se la stima (charW) è
-// corta, così niente esce dal rettangolo calcolato. Selezionata: giallo e grassetto
-ShipMarker.prototype._drawLabel = function (ctx, p) {
-  const l = this.options.label, sel = !!this.options.selected, x = p.x + l.x + LABEL.pad, maxW = Math.max(1, l.w - 2 * LABEL.pad);
-  ctx.save();
+// corta, così niente esce dal rettangolo calcolato. Selezionata: giallo e grassetto. (x, y) = angolo del rettangolo
+function paintLabelText(ctx, l, sel, x, y) {
+  const maxW = Math.max(1, l.w - 2 * LABEL.pad);
   if (ctx.setLineDash) ctx.setLineDash([]);
   ctx.globalAlpha = 1;
   ctx.font = (sel ? 'bold ' : '') + LABEL_FONT;
@@ -4074,10 +4077,40 @@ ShipMarker.prototype._drawLabel = function (ctx, p) {
   ctx.strokeStyle = LABEL.halo;
   ctx.fillStyle = sel ? LABEL.selText : LABEL.text;
   l.lines.forEach((t, i) => {
-    const y = p.y + l.y + 2 + i * LABEL.lineH;
-    ctx.strokeText(t, x, y, maxW);
-    ctx.fillText(t, x, y, maxW);
+    const ty = y + 2 + i * LABEL.lineH;
+    ctx.strokeText(t, x + LABEL.pad, ty, maxW);
+    ctx.fillText(t, x + LABEL.pad, ty, maxW);
   });
+}
+// Misura (docs/prestazioni.md, «Etichette»): strokeText e fillText a ogni ridisegno del canvas costavano troppo (ridisegno
+// dei dati p95 da 1,2 a 7 ms a Rotterdam z13 con un centinaio di nomi). Il testo si disegna una volta in un'immagine
+// (canvas fuori dallo schermo, alla densità dello schermo, tenuta nell'oggetto dell'etichetta: una nuova a ogni setLabel,
+// una per stato selezionata/no) e ogni ridisegno fa solo drawImage, a coordinate intere (niente sfocatura). Senza
+// document.createElement (test vm) o se il canvas non si crea: il testo direttamente.
+function labelSprite(l, sel) {
+  const key = sel ? '_spriteSel' : '_sprite';
+  if (l[key] !== undefined) return l[key];
+  let c = null;
+  try {
+    if (typeof document.createElement === 'function') {
+      const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1)), w = l.w + 2 * SPRITE_PAD, h = l.h + 2 * SPRITE_PAD;
+      c = document.createElement('canvas');
+      c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr);
+      const g = c.getContext('2d');
+      if (!g) c = null;
+      else { g.scale(dpr, dpr); paintLabelText(g, l, sel, SPRITE_PAD, SPRITE_PAD); c.cssW = w; c.cssH = h; }
+    }
+  } catch { c = null; }
+  Object.defineProperty(l, key, { value: c, enumerable: false, configurable: true });   // fuori da JSON e da labelKey
+  return c;
+}
+ShipMarker.prototype._drawLabel = function (ctx, p) {
+  const l = this.options.label, sel = !!this.options.selected, img = labelSprite(l, sel);
+  ctx.save();
+  if (img) {
+    ctx.globalAlpha = 1;
+    ctx.drawImage(img, Math.round(p.x + l.x - SPRITE_PAD), Math.round(p.y + l.y - SPRITE_PAD), img.cssW, img.cssH);
+  } else paintLabelText(ctx, l, sel, p.x + l.x, p.y + l.y);
   ctx.restore();
 };
 // Ostacolo e ancora di un simbolo in px dal punto del marker (l'antenna): freccia 2 r, punto r, sagoma il riquadro del
@@ -4103,8 +4136,10 @@ function computeLabels() {
   labels.timer = 0;
   const st = labels.stats;
   if (labelsMoving() || document.hidden) { st.skipped++; return; }   // moveend e visibilitychange chiedono di nuovo
-  const t0 = perfNow(), zoom = map.getZoom(), want = new Map();
-  if (labels.on && zoom >= LABEL.zoomOptional) {
+  const t0 = perfNow(), zoom = map.getZoom(), want = new Map(), always = [];
+  // punto 77: da zoom 8 solo le «sempre visibili» (selezionata e mie navi), da 12 anche le obbligatorie, da 13 tutte;
+  // sotto zoom 12 senza selezionata né mie navi niente da fare
+  if (labels.on && zoom >= LABEL.zoomAlways && (zoom >= LABEL.zoomRequired || selected != null || favs.size)) {
     const b = map.getBounds().pad(0.05), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
     const now = clock.now(), items = [], obstacles = [], at = new Map();
     for (const [mmsi, m] of markers) {
@@ -4117,27 +4152,35 @@ function computeLabels() {
         const d = badgeAt(sp);
         obstacles.push({ x: c.x + d.x - BADGE_HALF, y: c.y + d.y - BADGE_HALF, w: 2 * BADGE_HALF, h: 2 * BADGE_HALF });
       }
-      // punto 60: righe accese (labelLines) e posizioni dalla parte opposta alla rotta (labelCandidates)
-      const v = meta.get(mmsi), p = m.props || {}, fix = m.track?.length ? lastFix(m) : {};
-      const lines = labelLines({ mmsi, name: v?.name, sog: p.sog, destination: v?.destination, ts: fix.ts, imo: v?.imo,
-        length: v?.length ?? p.length, width: v?.width }, labels.fields, now);
+      // punto 60: righe accese (labelLines) e posizioni dalla parte opposta alla rotta (labelCandidates); punto 77: classe
+      // (selezionata e mie navi sempre, con il nome delle mie navi, favLabel), punteggio dentro la classe
+      const v = meta.get(mmsi), p = m.props || {}, fix = m.track?.length ? lastFix(m) : {}, sel = mmsi === selected, fav = favs.get(mmsi);
+      const length = v?.length ?? p.length;
+      const cls = labelClass({ selected: sel, fav: !!fav, length, shipType: v?.shipType, moving: validSog(p.sog) && p.sog > 0.5 });
+      if (cls !== 'always' && zoom < LABEL.zoomRequired) continue;
+      const lines = labelLines({ mmsi, name: v?.name, fav: fav && favLabel(fav, v?.name), sog: p.sog, destination: v?.destination,
+        ts: fix.ts, imo: v?.imo, length, width: v?.width, always: cls === 'always' }, labels.fields, now);
       if (!lines.length) continue;
-      items.push({ mmsi, lines, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: estimateLabelSize(lines),
-        candidates: labelCandidates(p.cog, p.heading), score: animPriority(fix, v, mmsi === selected, now) });
+      items.push({ mmsi, lines, cls, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: estimateLabelSize(lines),
+        candidates: labelCandidates(p.cog, p.heading), score: labelScore(fix, v, now, sel) });
     }
-    const res = declutter(items, { obstacles });
+    const res = declutter(items, { obstacles, zoom });
     for (const it of items) {
       const r = res.get(it.mmsi), c = at.get(it.mmsi);
-      if (r) want.set(it.mmsi, { lines: it.lines, x: Math.round(r.rect.x - c.x), y: Math.round(r.rect.y - c.y), w: r.rect.w, h: r.rect.h });
+      if (!r) continue;
+      want.set(it.mmsi, { lines: it.lines, x: Math.round(r.rect.x - c.x), y: Math.round(r.rect.y - c.y), w: r.rect.w, h: r.rect.h });
+      if (it.cls === 'always') always.push({ mmsi: it.mmsi, z: r.z });
     }
     st.items = items.length;
   }
+  let raise = false;
   for (const [mmsi, l] of want) {
     const mk = markers.get(mmsi).marker, k = labelKey(l);
     if (labels.sig.get(mmsi) === k && mk.options.label) continue;
     labels.sig.set(mmsi, k);
     mk.setLabel(l);
     st.sets++;
+    raise = true;
   }
   for (const mmsi of [...labels.sig.keys()]) {
     if (want.has(mmsi)) continue;
@@ -4145,6 +4188,9 @@ function computeLabels() {
     const mk = markers.get(mmsi)?.marker;
     if (mk?.options.label) { mk.setLabel(null); st.sets++; }
   }
+  // punto 77: le «sempre visibili» disegnate per ultime (sopra simboli ed etichette), nell'ordine z: la selezionata, che
+  // ha il punteggio più alto, in cima; solo quando qualcosa è cambiato (bringToFront ridisegna)
+  if (raise) for (const a of always.sort((x, y) => x.z - y.z)) markers.get(a.mmsi).marker.bringToFront();
   const ms = perfNow() - t0;
   st.runs++; st.shown = want.size; st.ms = ms; st.maxMs = Math.max(st.maxMs, ms);
   st.times.push(ms);
@@ -4548,6 +4594,7 @@ function favsChanged(mmsi) {
   syncFavButton();
   if (selected === mmsi) render(mmsi);
   renderFavs();
+  requestLabels();   // lotto C (media-4, punto 77): le mie navi hanno l'etichetta sempre visibile, con il loro nome
   if (favOnly) setFilter(filter, { types: noTypes, status: noStatus, fav: true });
 }
 // «Solo le mie navi» acceso o spento (casella #f-fav, e per il lotto C la pillola del nastro)

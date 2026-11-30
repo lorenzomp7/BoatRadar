@@ -198,3 +198,77 @@ test('punto 60: parseLabelPrefs, il nome sempre, campi sconosciuti scartati, mai
   assert.deepEqual(parseLabelPrefs(JSON.stringify({ v: 2, on: false, fields: ['speed'] })), def, 'versione sconosciuta');
   assert.deepEqual(LABEL_FIELDS.map(f => f.key), ['name', 'speed', 'dest', 'age', 'mmsi', 'imo', 'dims']);
 });
+
+// --- punto 77: tre classi ----------------------------------------------------------------------------------------------
+const { labelClass, labelScore } = AL;
+
+test('punto 77: labelClass, sempre (selezionata e mie navi), obbligatoria (≥ 120 m o passeggeri in moto), facoltativa', () => {
+  assert.equal(labelClass({ selected: true }), 'always');
+  assert.equal(labelClass({ fav: true, length: 10 }), 'always');
+  assert.equal(labelClass({ length: 120 }), 'required');
+  assert.equal(labelClass({ length: 119, shipType: 70, moving: true }), 'optional');
+  assert.equal(labelClass({ shipType: 65, moving: true }), 'required');
+  assert.equal(labelClass({ shipType: 65, moving: false }), 'optional');
+  assert.equal(labelClass({}), 'optional');
+  assert.equal(labelClass(null), 'optional');
+});
+
+test('punto 77: labelScore = animPriority più 1 se in moto', () => {
+  const now = 1_800_000_000_000, v = { shipType: 70, length: 160 };
+  assert.equal(labelScore({ ts: now, sog: 10 }, v, now), AL.animPriority({ ts: now }, v, false, now) + 1);
+  assert.equal(labelScore({ ts: now, sog: 0.2 }, v, now), AL.animPriority({ ts: now }, v, false, now));
+  assert.equal(labelScore({ ts: now, sog: 10 }, v, now, true), AL.animPriority({ ts: now }, v, true, now) + 1);
+});
+
+const at = (mmsi, x, y, cls, score = 1) => ({ mmsi, x, y, r: 6, size: estimateLabelSize(['NAVE ' + mmsi]), score, cls, candidates: ['tr'] });
+
+test('punto 77: la selezionata resta sempre visibile, anche sopra un\'altra etichetta e in un porto pieno', () => {
+  // sopra un'etichetta obbligatoria più importante e sopra i simboli
+  const sel = at(1, 100, 100, 'always', 0), big = at(2, 102, 101, 'required', 50);
+  const res = declutter([big, sel], { zoom: 14, obstacles: [{ x: 110, y: 70, w: 30, h: 30, mmsi: 3 }] });
+  assert.ok(res.has(1), 'la selezionata c\'è');
+  assert.ok(!res.has(2), 'l\'altra no: si sovrapporrebbe');
+  // porto pieno: 1000 navi a caso più la selezionata nel mezzo
+  const { items, obstacles } = harbour(1000, 21);
+  const s = { ...at(5, 500, 400, 'always', -10), candidates: labelCandidates(45) };
+  const full = declutter([...items.map(i => ({ ...i, cls: 'optional' })), s], { obstacles, zoom: 15 });
+  assert.ok(full.has(5));
+  // e nessuna facoltativa sopra di lei
+  for (const [mmsi, v] of full) if (mmsi !== 5) assert.equal(rectsOverlap(v.rect, full.get(5).rect), false, `${mmsi} sopra la selezionata`);
+  // le «sempre visibili» si disegnano per ultime (z più alto)
+  assert.ok([...full.values()].every(v => v === full.get(5) || v.z < full.get(5).z));
+});
+
+test('punto 77: due facoltative sovrapposte → una; obbligatoria contro facoltativa → l\'obbligatoria; due «sempre» → entrambe', () => {
+  assert.equal(declutter([at(1, 100, 100, 'optional', 3), at(2, 102, 100, 'optional', 1)], { zoom: 14 }).size, 1);
+  const r = declutter([at(1, 100, 100, 'optional', 9), at(2, 102, 100, 'required', 0)], { zoom: 14 });
+  assert.deepEqual([...r.keys()], [2]);
+  const both = declutter([at(1, 100, 100, 'always'), at(2, 102, 100, 'always')], { zoom: 14 });
+  assert.deepEqual([...both.keys()].sort(), [1, 2]);
+});
+
+test('punto 77: zoom per classe: 12 → sempre e obbligatorie, 8 → solo sempre, 7 → nessuna, 13 → tutte', () => {
+  const items = [at(1, 100, 100, 'always'), at(2, 400, 100, 'required'), at(3, 700, 100, 'optional')];
+  const keys = z => [...declutter(items, { zoom: z }).keys()].sort();
+  assert.deepEqual(keys(13), [1, 2, 3]);
+  assert.deepEqual(keys(12), [1, 2]);
+  assert.deepEqual(keys(8), [1]);
+  assert.deepEqual(keys(7), []);
+  assert.deepEqual([...declutter(items).keys()].sort(), [1, 2, 3], 'senza zoom nessun limite');
+});
+
+test('punto 77: navi nello stesso punto (simboli sovrapposti) → un solo nome, anche con altre posizioni libere; la selezionata prima', () => {
+  const size = estimateLabelSize(['GEMELLA']), cand = labelCandidates(null, null);
+  const a = { mmsi: 1, x: 300, y: 300, r: 4, size, score: 1, candidates: cand }, b = { ...a, mmsi: 2, y: 301.5 };
+  const obstacles = [a, b].map(s => ({ x: s.x - 5, y: s.y - 5, w: 10, h: 10, mmsi: s.mmsi }));
+  for (const strategy of ['pairs', 'grid']) {
+    assert.deepEqual([...declutter([a, b], { obstacles, strategy }).keys()], [1], strategy);
+    // la selezionata (sempre visibile) ha il suo nome anche così, e l'altra lo perde
+    assert.deepEqual([...declutter([a, { ...b, cls: 'always' }], { obstacles, strategy }).keys()], [2], strategy);
+    // due «sempre visibili» nello stesso punto: tutte e due
+    assert.deepEqual([...declutter([{ ...a, cls: 'always' }, { ...b, cls: 'always' }], { obstacles, strategy }).keys()].sort(), [1, 2], strategy);
+  }
+  // lontane quanto basta da non toccarsi: tutte e due
+  const c = { ...b, y: 320 }, oc = [a, c].map(s => ({ x: s.x - 5, y: s.y - 5, w: 10, h: 10, mmsi: s.mmsi }));
+  assert.equal(declutter([a, c], { obstacles: oc }).size, 2);
+});
