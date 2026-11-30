@@ -84,6 +84,14 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   nella vista, in `fmt=2` o in cache. Tetti di memoria in `TRACK_MAX_SLOTS`, `TRACK_MAX_SHIPS`, `GHOSTS_MAX` (più bassi
   su Render, `render.yaml`); un file nuovo come `track.js` va in `COPY`, `paths`, `buildFilter`, `node --check` e
   `test/api-pagina.test.js`. Test in `test/storico-server.test.js`; misure con `tools/carico.js --scia 61` e `--fantasmi`.
+- Oltre le navi (lotto A, media-4, punto 17; `objects.js`): boe e fari, stazioni base, aerei SAR, messaggi di sicurezza e
+  ogni messaggio dei radiofari di emergenza (MMSI 970/972/974, `beaconKind`) li smista `handleObject` in `handle()` prima di
+  `vessel(mmsi)`: mai in `positions`/`vessels`. Un tipo nuovo della sottoscrizione va in `EXTRA_TYPES` (e quindi in
+  `AISSTREAM_EXTRA_TYPES`), nei test che controllano la sottoscrizione (`test/server.test.js`, `test/oltre-server.test.js`)
+  e nel caso di `msgTypes`; i valori n.d. (quota 4095, velocità 1023, rotta 360) → null. `/api/objects?bbox=…&kinds=…&limit=…`
+  (`encodeObjects`/`decodeObjects`, cache `OBJECTS_CACHE_MS`); i radiofari attivi viaggiano nella vista `fmt=2` (`alarms`,
+  completa e delta, mai nel GeoJSON né in `include=`). Test con `test/fixtures/aisstream-oltre.json` (scritta a mano, senza
+  chiave). La banda reale dei tipi nuovi si misura dal PC con la propria chiave (`deploy/README.md`, «Oltre le navi»).
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono
   (`undefined`), non si mandano come `null`: la pagina li legge con `== null`.
 - Le risposte JSON passano per la compressione gzip esistente.

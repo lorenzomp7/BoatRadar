@@ -88,6 +88,12 @@ test('si abbona ad aisstream con la chiave e i tipi di messaggio attesi', async 
   for (const type of ['PositionReport', 'ShipStaticData', 'StaticDataReport']) {
     assert.ok(subscription.FilterMessageTypes.includes(type), type);
   }
+  // lotto A (media-4, punto 17): boe e fari, stazioni base, aerei SAR e messaggi di sicurezza sulla stessa connessione;
+  // mai AddressedSafetyMessage (comunicazione fra due stazioni)
+  for (const type of ['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport', 'SafetyBroadcastMessage']) {
+    assert.ok(subscription.FilterMessageTypes.includes(type), type);
+  }
+  assert.ok(!subscription.FilterMessageTypes.includes('AddressedSafetyMessage'));
   const status = await getJson('/api/status');
   assert.equal(status.hasKey, true);
   assert.equal(status.connected, true);

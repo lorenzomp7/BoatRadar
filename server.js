@@ -11,10 +11,11 @@ const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
-  dimFields, packDim, unpackDim, encodeLocations, SAMPLER } = require('./public/ais-logic');
+  dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 const { TrackStore, ghostSelect } = require('./track');
+const { ObjectStore } = require('./objects');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -77,6 +78,32 @@ const infoChanged = new Map();
 const tracks = new TrackStore({ maxSlots: envPositive('TRACK_MAX_SLOTS', 2_000_000), maxShips: envPositive('TRACK_MAX_SHIPS', 60_000),
   maxAgeMs: envPositive('TRACK_MAX_AGE_MS', 12 * 3600e3), maxFixes: Math.min(60, envPositive('TRACK_MAX_FIXES', 60)),
   sampler: { ...SAMPLER, minGapMs: envNumber('TRACK_MIN_GAP_MS', SAMPLER.minGapMs), movingMs: envNumber('TRACK_MOVING_MS', SAMPLER.movingMs) } });
+
+// Oltre le navi (lotto A, media-4, punto 17; objects.js): boe e fari (AtoN), stazioni base, aerei SAR e radiofari di
+// emergenza (MMSI 970/972/974) arrivano sulla stessa connessione e vanno in objects, mai in positions/vessels: niente
+// /api/locations, ricerca, conteggi delle navi né snapshot (dopo un riavvio si riempiono in pochi minuti). Tetti per tipo
+// (decisione 3, ~280 byte l'uno): OBJECTS_MAX_ATON 30.000, OBJECTS_MAX_BASE 10.000, OBJECTS_MAX_AIR 1.000,
+// OBJECTS_MAX_BEACON 2.000 (Render più bassi, render.yaml); oltre escono i meno recenti (objects.evicted).
+// AISSTREAM_EXTRA_TYPES: tipi in più della sottoscrizione, separati da virgola, solo fra EXTRA_TYPES (assente = tutti e
+// quattro, vuoto = nessuno): toglie per esempio BaseStationReport, il più frequente, senza un deploy di codice
+// (deploy/README.md, «Oltre le navi: memoria e traffico»).
+const EXTRA_TYPES = Object.freeze(['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport',
+  'SafetyBroadcastMessage']);
+const extraWanted = process.env.AISSTREAM_EXTRA_TYPES == null ? null
+  : new Set(process.env.AISSTREAM_EXTRA_TYPES.split(',').map(x => x.trim()));
+const SUBSCRIBED_TYPES = Object.freeze(['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport',
+  'ShipStaticData', 'StaticDataReport', ...EXTRA_TYPES.filter(t => !extraWanted || extraWanted.has(t))]);
+const objects = new ObjectStore({ max: { aton: envPositive('OBJECTS_MAX_ATON', 30000), base: envPositive('OBJECTS_MAX_BASE', 10000),
+  air: envPositive('OBJECTS_MAX_AIR', 1000), beacon: envPositive('OBJECTS_MAX_BEACON', 2000) } });
+// Messaggi per tipo (MessageType) in /api/status: dice quanto pesa ogni tipo del flusso (decisione 1, misura della banda).
+// Solo i 25 nomi della documentazione di aisstream; gli altri in other (mai chiavi arbitrarie).
+const AIS_TYPES = new Set(['PositionReport', 'UnknownMessage', 'AddressedSafetyMessage', 'AddressedBinaryMessage',
+  'AidsToNavigationReport', 'AssignedModeCommand', 'BaseStationReport', 'BinaryAcknowledge', 'BinaryBroadcastMessage',
+  'ChannelManagement', 'CoordinatedUTCInquiry', 'DataLinkManagementMessage', 'DataLinkManagementMessageData',
+  'ExtendedClassBPositionReport', 'GroupAssignmentCommand', 'GnssBroadcastBinaryMessage', 'Interrogation',
+  'LongRangeAisBroadcastMessage', 'MultiSlotBinaryMessage', 'SafetyBroadcastMessage', 'ShipStaticData', 'SingleSlotBinaryMessage',
+  'StandardClassBPositionReport', 'StandardSearchAndRescueAircraftReport', 'StaticDataReport']);
+const msgTypes = {};
 
 const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore, [alat, alon] (ancora se diversa, delta.js) }
 // Navi sparite (lotto A, punto 45): alla pulizia la posizione scaduta passa da positions a ghosts (lo stesso oggetto, con
@@ -175,10 +202,15 @@ function handle(msg) {
   }
   status.messages++;
   status.error = null;
+  const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
+  const tk = AIS_TYPES.has(type) ? type : 'other';
+  msgTypes[tk] = (msgTypes[tk] || 0) + 1;
   const md = msg.MetaData || {};
   // MMSI: intero da 1 a 9 cifre; altrimenti (stringa, 0, negativo, decimale, mancante) il messaggio non è di una nave
   const mmsi = md.MMSI;
   if (!Number.isInteger(mmsi) || mmsi <= 0 || mmsi > 999999999) return;
+  // punto 17: gli oggetti che non sono navi prima di vessel(mmsi); dataVersion cambia solo se cambiano gli allarmi
+  if (handleObject(msg.Message || {}, mmsi, md)) return;
   dataVersion++;
   const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
     oldDim = v.dimBits;
@@ -249,6 +281,45 @@ function handle(msg) {
   if (cur) cur.staticScore = staticImportance(v);
 }
 
+// Punto 17 (decisione 2): smista i messaggi che non sono di navi in objects. true = messaggio di un oggetto (niente vessels).
+// Coordinate con isValidFix di position-check.js (91/181 = n.d.); valori AIS «non disponibili» → null (quota 4095, velocità
+// 1023, rotta 360). Un messaggio di sicurezza (testo) di qualunque MMSI va in objects.text; ogni messaggio di un radiofaro
+// (MMSI 970/972/974) è del radiofaro.
+const intOr = (x, min, max) => Number.isInteger(x) && x >= min && x <= max ? x : null;
+const numOr = (x, min, max) => typeof x === 'number' && x >= min && x < max ? x : null;
+function handleObject(m, mmsi, md) {
+  const now = Date.now();
+  const changed = alarm => { if (alarm) dataVersion++; return true; };
+  const a = m.AidsToNavigationReport;
+  if (a) {
+    if (!isValidFix(a)) return true;
+    const sub = intOr(a.Type, 0, 31) ?? 0;
+    // fuori posizione: valido solo per un AtoN galleggiante e con il secondo del timestamp ≤ 59 (ITU-R M.1371, messaggio 21)
+    const off = atonFloating(sub) && a.OffPosition === true && !(a.Timestamp > 59);
+    const name = clean(String(a.Name || '') + String(a.NameExtension || '')) || clean(md.ShipName) || undefined;
+    return changed(objects.update('aton', mmsi, { lat: a.Latitude, lon: a.Longitude, name, sub, virtual: a.VirtualAtoN === true, off }, now));
+  }
+  const b = m.BaseStationReport;
+  if (b) return changed(isValidFix(b) && objects.update('base', mmsi, { lat: b.Latitude, lon: b.Longitude }, now));
+  const air = m.StandardSearchAndRescueAircraftReport;
+  if (air) {
+    return changed(isValidFix(air) && objects.update('air', mmsi, { lat: air.Latitude, lon: air.Longitude,
+      alt: intOr(air.Altitude, 0, 4094), sog: numOr(air.Sog, 0, 1023), cog: numOr(air.Cog, 0, 360) }, now));
+  }
+  const sb = m.SafetyBroadcastMessage;
+  if (sb) {
+    const before = objects.alarmsChanged;
+    objects.text(mmsi, sb.Text, now);
+    return changed(objects.alarmsChanged !== before);
+  }
+  const sub = beaconKind(mmsi);
+  if (!sub) return false;
+  const pos = m.PositionReport || m.StandardClassBPositionReport || m.ExtendedClassBPositionReport;
+  if (!pos || !isValidFix(pos)) return true;
+  return changed(objects.update('beacon', mmsi, { lat: pos.Latitude, lon: pos.Longitude, sub, navStat: pos.NavigationalStatus,
+    sog: numOr(pos.Sog, 0, 102.3), cog: numOr(pos.Cog, 0, 360), name: clean(md.ShipName) || undefined }, now));
+}
+
 let retry = 1000;
 let current = null;   // connessione aperta con aisstream.io
 let lastMessage = 0;  // ora dell'ultimo messaggio ricevuto
@@ -271,8 +342,8 @@ function connect() {
     console.log(`aisstream.io: connesso (compressione: ${negotiated ? 'sì' : 'no'}), invio sottoscrizione`);
     status.connected = true;
     dataVersion++;
-    ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: BBOX, FilterMessageTypes: ['PositionReport',
-      'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'ShipStaticData', 'StaticDataReport'] }));
+    // punto 17: i tipi in più viaggiano sulla stessa connessione (una sola per chiave)
+    ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: BBOX, FilterMessageTypes: SUBSCRIBED_TYPES }));
   });
   ws.on('message', data => {
     lastMessage = Date.now();
@@ -337,6 +408,7 @@ setInterval(() => {
   for (const [mmsi, t] of infoChanged) if (t < now - DELTA_MAX_MS) infoChanged.delete(mmsi);
   pruneOlder(candidates, now - LIMITS.movingMs);
   tracks.prune(now);   // punto 20: navi senza fix nelle ultime 12 h
+  objects.prune(now);  // punto 17: oggetti scaduti per tipo, testi dopo 6 h
   // i dati statici arrivano solo ogni 6 minuti: li conservo 48 ore, così una nave che riappare li ha subito
   const staticLimit = Date.now() - 48 * 3600 * 1000;
   for (const [mmsi, v] of vessels) if (!positions.has(mmsi) && !(v.staticTs > staticLimit)) { vessels.delete(mmsi); searchNames.delete(mmsi); }
@@ -553,7 +625,7 @@ function deltaLocations({ box, limit, filter, dim, since }, now) {
   if (sel.sampled) return null;
   const fc = { filter: filterKey(filter), total: sel.total, features: sel.rows.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) };
   const body = encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), full: false, since,
-    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))) });
+    removed: sel.removed.concat(removedLog.since(since, logBoxFor(box))), alarms: alarmRows(box, now) });
   deltaStats.rows += body.rows.length; deltaStats.removed += body.removed.length;
   return body;
 }
@@ -586,7 +658,8 @@ function sendLocations(req, res, query) {
     cacheStats.misses++;
     const { fc, expires } = locations(params, now);
     // fmt=2: la voce tiene già il corpo compatto, con time = ora della voce e lo stato del server di adesso
-    const out = params.fmt === 2 ? encodeLocations(fc, { time: now, boot: BOOT, status: statusBody() }) : fc;
+    // punto 17: con i radiofari di emergenza attivi nel riquadro (alarms), mai nel GeoJSON
+    const out = params.fmt === 2 ? encodeLocations(fc, { time: now, boot: BOOT, status: statusBody(), alarms: alarmRows(params.box, now) }) : fc;
     entry = { key, filtered, version: dataVersion, t: now, expires, raw: Buffer.from(JSON.stringify(out)),
       keepRaw: !gzip, gz: null, gzBuf: null, bytes: 0 };
     if (cached) {
@@ -689,6 +762,47 @@ function sendGhosts(req, res, query) {
   const send = (buf, more = {}) => { res.writeHead(200, { ...headers, ...more, 'Content-Length': buf.length }); res.end(buf); };
   if (!acceptsGzip(req)) return send(entry.raw);
   entry.gz.then(buf => send(buf, { 'Content-Encoding': 'gzip' }), () => send(entry.raw));
+}
+
+// Radiofari di emergenza attivi o con stato non dichiarato nel riquadro, per la vista fmt=2 (punto 17): righe [mmsi, lon,
+// lat, ago (ms prima di now), sub, state, name], al più 20, le più recenti prima
+const alarmRows = (box, now) => objects.alarms(box, now, inBox).map(o => [o.mmsi, r5(o.lon), r5(o.lat), now - o.ts, o.sub, o.state,
+  o.name || null]);
+
+// Risposta JSON in una piccola cache per chiave (come quella di sendGhosts): una voce vale ttl ms, al più size voci; ttl 0 =
+// spenta. gzip asincrono condiviso dalle richieste contemporanee, X-Cache, X-Server-Time.
+function sendCached(req, res, cache, { key, ttl, size = 20, build }) {
+  const now = Date.now();
+  let entry = cache.get(key);
+  const hit = !!entry && now - entry.t < ttl;
+  if (!hit) {
+    const body = build(now);
+    if (!ttl) return json(req, res, body, { ...timeHeaders(), 'X-Cache': 'miss' });
+    const raw = Buffer.from(JSON.stringify(body));
+    entry = { t: now, raw, gz: gzipAsync(raw) };
+    entry.gz.catch(() => {});
+    cache.delete(key); cache.set(key, entry);
+    for (const [k, e] of cache) if (cache.size > size || now - e.t >= ttl) cache.delete(k);
+  }
+  const headers = { ...apiHeaders(), ...timeHeaders(), 'X-Cache': hit ? 'hit' : 'miss' };
+  headers.Vary = headers.Vary ? headers.Vary + ', Accept-Encoding' : 'Accept-Encoding';
+  const send = (buf, more = {}) => { res.writeHead(200, { ...headers, ...more, 'Content-Length': buf.length }); res.end(buf); };
+  if (!acceptsGzip(req)) return send(entry.raw);
+  entry.gz.then(buf => send(buf, { 'Content-Encoding': 'gzip' }), () => send(entry.raw));
+}
+
+// Oltre le navi (punto 17): /api/objects?bbox=…&kinds=aton,base,air,beacon&limit=… (limit 1-2000, default 1000; kinds
+// sconosciuti ignorati, nessuno valido = righe vuote; bbox con roundBox come /api/locations, anche attraverso
+// l'antimeridiano) → encodeObjects di public/ais-logic.js: { time, total, cols, rows }, i più recenti prima. Cache di
+// OBJECTS_CACHE_MS (30 s; 0 = spenta) per riquadro arrotondato, kinds ordinati e limit, 20 voci.
+const OBJECTS_CACHE_MS = envNumber('OBJECTS_CACHE_MS', 30000);
+const objectsCache = new Map();
+function sendObjects(req, res, query) {
+  const box = roundBox(query.get('bbox')?.split(',').map(Number)), asked = Number(query.get('limit'));
+  const limit = Number.isInteger(asked) && asked >= 1 && asked <= 2000 ? asked : 1000;
+  const kinds = [...new Set(query.getAll('kinds').flatMap(v => v.split(',')).map(x => x.trim()))].filter(k => OBJECT_KINDS.includes(k)).sort();
+  sendCached(req, res, objectsCache, { key: `${box ? box.join(',') : ''}&${kinds.join(',')}&${limit}`, ttl: OBJECTS_CACHE_MS,
+    build: now => { const { total, rows } = objects.select({ box, kinds, limit, now, inBox }); return encodeObjects(rows, { time: now, total }); } });
 }
 
 // File statico della repo: le intestazioni partono solo quando il file è aperto. Se non si può
@@ -802,11 +916,13 @@ http.createServer((req, res) => {
   if (url === '/api/search') return json(req, res, search(query.get('q') || ''));
   if (url === '/api/track') return sendTrack(req, res, query);   // lotto A, punto 20
   if (url === '/api/ghosts') return sendGhosts(req, res, query); // lotto A, punto 45
+  if (url === '/api/objects') return sendObjects(req, res, query); // lotto A media-4, punto 17
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
-    track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, serverTime: Date.now() });
+    track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
+    serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });

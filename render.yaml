@@ -13,7 +13,7 @@ services:
     autoDeployTrigger: commit
     # nuovo deploy solo se cambia un file dell'immagine (le righe COPY del Dockerfile: lo controlla un test)
     buildFilter:
-      paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, render.yaml]
+      paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, objects.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, render.yaml]
     envVars:
       # storico (lotto A, punti 20 e 45): con 512 MB tetti più bassi della VM (deploy/README.md, «Storico: memoria e
       # traffico»): scie al massimo 600.000 slot (circa 10 MB), 20.000 navi (circa 4 MB) e 32 fix per nave (con 60 i 600.000
@@ -26,6 +26,12 @@ services:
         value: "20000"
       - key: GHOSTS_MAX
         value: "30000"
+      # oltre le navi (lotto A media-4, punto 17; deploy/README.md, «Oltre le navi: memoria e traffico»): boe e fari al
+      # massimo 10.000 (circa 3 MB) e stazioni base 3.000 (circa 1 MB)
+      - key: OBJECTS_MAX_ATON
+        value: "10000"
+      - key: OBJECTS_MAX_BASE
+        value: "3000"
       # chiave aisstream diversa da quella della VM: con la stessa chiave le due connessioni si ostacolano.
       # Render la chiede alla creazione del Blueprint; non va mai scritta qui.
       - key: AISSTREAM_KEY

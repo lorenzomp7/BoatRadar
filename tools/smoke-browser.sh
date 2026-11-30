@@ -92,6 +92,13 @@
 #      della scheda li conta (screenshot <dim>-scia.png); un clic vero sulla riga «Navi sparite» (≥ 44 px a 390) mostra
 #      SPARITA come pallino sbiadito (opacità 0,4); un clic vero sul pallino apre la scheda con «Perché non si vede»
 #      (screenshot <dim>-sparite.png); nessun errore JavaScript.
+#   9. (solo con il server locale, lotto A, media-4, punti 17, 19; sezione «oltre») con un server tutto suo
+#      (smoke-server.js --oltre, porta + 3: boe e fari, stazione base, aereo SAR, AIS-SART attivo vicino a Venezia e in prova
+#      a Genova), a 1280 e 390: senza strati nessuna /api/objects in 2 giri (window.fetch avvolto); a Venezia l'avviso
+#      'alarm' sotto l'header con [Mostra] (≥ 44 px a 390), clic vero → vista sul SART e popup con «ATTIVO» e «1530», pane
+#      alarm sopra l'overlayPane (zIndex), Esc chiude il popup e il focus torna; clic vero su «Boe e fari» (riga ≥ 44 px a
+#      390) a zoom 13 → una /api/objects e BOA PROVA disegnata, clic vero sul rombo → popup «BOA PROVA» (screenshot
+#      <dim>-oltre.png); nessun errore JavaScript; localStorage pulito.
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -112,14 +119,16 @@ OUT="diagnosi/smoke"
 mkdir -p "$OUT"
 SERVER_PID=""
 STORICO_PID=""
+OLTRE_PID=""
 TMP="$(mktemp -d)"
 
 cleanup() {
   agent-browser --session "$SESSION" close >/dev/null 2>&1 || true
   agent-browser --session "$SESSION-40min" close >/dev/null 2>&1 || true
-  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
+  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "$STORICO_PID" ] && kill "$STORICO_PID" 2>/dev/null || true
+  [ -n "$OLTRE_PID" ] && kill "$OLTRE_PID" 2>/dev/null || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -1899,6 +1908,104 @@ JS
     ok "storico $1: clic veri su «Navi sparite» (riga alta $gh px) e sul pallino di SPARITA (opacità $op) → «$(js "document.getElementById('why-gone').textContent" | tr -d '"')»"
     problems=$(page_problems)
     [ -z "$problems" ] || fail "storico $1: $problems"
+    "${AB[@]}" close >/dev/null 2>&1 || true
+  done
+
+  # --- oltre (lotto A, media-4, punti 17, 19) ----------------------------------
+  # Server tutto suo (smoke-server.js --oltre, porta + 3): i messaggi di test/fixtures/aisstream-oltre.json ogni 5 s. A 1280 e
+  # 390: niente richieste a strati spenti, avviso e popup del radiofaro attivo, «Boe e fari» con un clic vero.
+  kill "$STORICO_PID" 2>/dev/null || true
+  OPORT=$((PORT + 3))
+  node tools/smoke-server.js "$OPORT" --oltre > "$TMP/oltre.log" 2>&1 &
+  OLTRE_PID=$!
+  for _ in $(seq 1 150); do
+    grep -q '^pronto ' "$TMP/oltre.log" && break
+    kill -0 "$OLTRE_PID" 2>/dev/null || { cat "$TMP/oltre.log" >&2; fail "il server di «oltre» si è fermato"; }
+    sleep 0.1
+  done
+  grep -q '^pronto ' "$TMP/oltre.log" || { cat "$TMP/oltre.log" >&2; fail "il server di «oltre» non è pronto dopo 15 s"; }
+  OURL="http://127.0.0.1:$OPORT/"
+  # legenda aperta (su telefono parte chiusa), riga dell'interruttore $2 in vista e scoperta: stampa «x y altezza»
+  legend_row() {
+    if [ "$(js "document.getElementById('legend').open")" != true ]; then
+      "${AB[@]}" wait 300 >/dev/null
+      "${AB[@]}" wait --fn "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(), y = Math.round(r.top);
+        const still = window.__legY === y && performance.now() - window.__legT >= 300;
+        if (window.__legY !== y) { window.__legY = y; window.__legT = performance.now(); }
+        return still && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id === 'legend-sum'; })()" >/dev/null \
+        || fail "$1: il titolo della legenda non si ferma o resta coperto"
+      read -r lx ly <<<"$(js "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
+      click_at "$lx" "$ly"
+      "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "$1: la legenda non si apre"
+    fi
+    local try rx ry rh
+    for try in 1 2 3 4 5 6; do
+      read -r rx ry rh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#$2)'); b.scrollIntoView({ block: 'nearest' });
+        const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
+      [ "$(js "document.elementFromPoint($rx, $ry)?.closest('label')?.contains(document.getElementById('$2')) === true")" = true ] && { echo "$rx $ry $rh"; return 0; }
+      sleep 0.5
+    done
+    fail "$1: sopra la riga di #$2 ($rx $ry) c'è $(js "(e => e ? e.tagName + '#' + e.id + '.' + e.className : 'niente')(document.elementFromPoint($rx, $ry))")"
+  }
+  for size in "desktop 1280 800" "telefono 390 844"; do
+    set -- $size
+    name="$1"
+    AB=(agent-browser --session "$SESSION-oltre-$1")
+    block_unpkg
+    "${AB[@]}" set viewport "$2" "$3" >/dev/null
+    "${AB[@]}" open "$OURL" >/dev/null || fail "oltre $1: la pagina non si apre"
+    js "(localStorage.clear(), true)" >/dev/null
+    "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.has(247123450)" >/dev/null || fail "oltre $1: LAGUNA PRIMA non arriva"
+    js "(() => { if (window.__oltreFetch) return true; window.__oltreFetch = []; const f = window.fetch;
+      window.fetch = function (i) { const u = String(i && i.url || i); if (/\/api\/(objects|coverage)\?/.test(u)) window.__oltreFetch.push(u); return f.apply(this, arguments); };
+      return true; })()" >/dev/null
+    # strati spenti: nessuna richiesta in 2 giri
+    n=$(js "(async () => { await tick(); await tick(); return window.__oltreFetch.length; })()")
+    [ "$n" = 0 ] || fail "oltre $1: con gli strati spenti $n richieste a /api/objects o /api/coverage in 2 giri"
+    ok "oltre $1: strati spenti, nessuna /api/objects né /api/coverage in 2 giri"
+    # Venezia: il radiofaro attivo arriva con la vista (alarms) e l'avviso 'alarm' sta sotto l'header
+    js "(map.setView([45.43, 12.34], 10, { animate: false }), true)" >/dev/null
+    "${AB[@]}" wait --fn "alarms.has(970247001) && document.getElementById('notice').dataset.kind === 'alarm' && !document.getElementById('notice').hidden" >/dev/null \
+      || fail "oltre $1: niente avviso del radiofaro attivo (avviso «$(js "document.getElementById('notice').textContent")»)"
+    read -r bx by bh nt hb <<<"$(js "(() => { const b = document.getElementById('notice-show-alarm').getBoundingClientRect(),
+      n = document.getElementById('notice').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect();
+      return Math.round(b.left + b.width / 2) + ' ' + Math.round(b.top + b.height / 2) + ' ' + Math.round(b.height) + ' ' + Math.round(n.top) + ' ' + Math.round(h.bottom); })()" | tr -d '"')"
+    [ "$nt" -ge "$hb" ] || fail "oltre $1: l'avviso (cima $nt) sta sotto l'header (fondo $hb)? no"
+    if [ "$1" = telefono ]; then [ "$bh" -ge 44 ] || fail "oltre $1: [Mostra] è alto $bh px, meno di 44"; fi
+    [ "$(js "document.elementFromPoint($bx, $by)?.id === 'notice-show-alarm'")" = true ] || fail "oltre $1: [Mostra] coperto"
+    click_at "$bx" "$by"
+    "${AB[@]}" wait --fn "map.getZoom() >= 12 && !!pickPopup && /ATTIVO/.test(pickPopup.getElement()?.textContent || '') && /1530/.test(pickPopup.getElement().textContent)" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-oltre-errore.png" >/dev/null || true; fail "oltre $1: [Mostra] non apre il popup del radiofaro con «ATTIVO» e «1530»"; }
+    read -r za zo <<<"$(js "(() => { const z = p => Number(getComputedStyle(map.getPane(p)).zIndex); return z('alarm') + ' ' + z('overlayPane'); })()" | tr -d '"')"
+    [ "$za" -gt "$zo" ] || fail "oltre $1: il pane alarm (zIndex $za) non sta sopra le navi ($zo)"
+    "${AB[@]}" screenshot "$OUT/$1-oltre-allarme.png" >/dev/null
+    "${AB[@]}" press Escape >/dev/null
+    "${AB[@]}" wait --fn "!pickPopup && ['notice-show-alarm', 'map'].includes(document.activeElement?.id)" >/dev/null \
+      || fail "oltre $1: Esc non chiude il popup o il focus non torna (focus su $(js "document.activeElement?.id"))"
+    ok "oltre $1: avviso «$(js "document.querySelector('#notice .ntext').textContent" | tr -d '"')» sotto l'header, clic vero su [Mostra] (alto $bh px) → popup con «ATTIVO» e «1530», pane alarm $za sopra $zo, Esc chiude"
+    # «Boe e fari» con un clic vero a zoom 13: una /api/objects e BOA PROVA disegnata, poi un clic vero sul rombo
+    js "(map.setView([45.425, 12.345], 13, { animate: false }), window.__oltreFetch.length = 0, true)" >/dev/null
+    read -r rx ry rh <<<"$(legend_row "oltre $1" lay-aton)"
+    if [ "$1" = telefono ]; then [ "$rh" -ge 44 ] || fail "oltre $1: la riga «Boe e fari» è alta $rh px, meno di 44"; fi
+    click_at "$rx" "$ry"
+    "${AB[@]}" wait --fn "objects.on.has('aton') && localStorage.getItem('boatradar:strati') === 'aton'
+      && objects.layer?.getLayers().some(l => l.options.obj.name === 'BOA PROVA')" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-oltre-errore.png" >/dev/null || true; fail "oltre $1: BOA PROVA non compare con «Boe e fari»"; }
+    n=$(js "window.__oltreFetch.filter(u => u.includes('/api/objects?')).length")
+    [ "$n" = 1 ] || fail "oltre $1: «Boe e fari» ha fatto $n richieste a /api/objects (attesa una)"
+    js "(document.getElementById('legend').open = false, true)" >/dev/null
+    "${AB[@]}" wait 300 >/dev/null
+    read -r px py <<<"$(js "(() => { const r = document.getElementById('map').getBoundingClientRect(), c = map.latLngToContainerPoint([45.42, 12.34]);
+      return Math.round(r.left + c.x) + ' ' + Math.round(r.top + c.y); })()" | tr -d '"')"
+    click_at "$px" "$py"
+    "${AB[@]}" wait --fn "!!pickPopup && /BOA PROVA/.test(pickPopup.getElement()?.textContent || '') && /Boa laterale di sinistra/.test(pickPopup.getElement().textContent)" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-oltre-errore.png" >/dev/null || true; fail "oltre $1: il clic sul rombo di BOA PROVA non apre il suo popup"; }
+    "${AB[@]}" screenshot "$OUT/$1-oltre.png" >/dev/null
+    ok "oltre $1: clic veri su «Boe e fari» (riga alta $rh px) e sul rombo → popup «BOA PROVA» con «Boa laterale di sinistra»"
+    "${AB[@]}" press Escape >/dev/null
+    problems=$(page_problems)
+    [ -z "$problems" ] || fail "oltre $1: $problems"
+    js "(localStorage.clear(), true)" >/dev/null
     "${AB[@]}" close >/dev/null 2>&1 || true
   done
 fi

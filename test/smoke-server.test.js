@@ -47,3 +47,18 @@ test('smoke-server --storico (lotto A, media-3): SPARITA cargo in moto vicino a 
   assert.deepEqual({ ...STORICO_ENV }, { STALE_MOVING_MS: '20000', POSITIONS_CLEANUP_MS: '2000', TRACK_MOVING_MS: '5000', TRACK_MIN_GAP_MS: '2000' });
   assert.ok(!messaggi.some(m => m.MetaData.MMSI === SPARITA), 'non è nella fixture: arriva una volta sola');
 });
+
+test('smoke-server --oltre (lotto A, media-4): messaggi di aisstream-oltre.json, l\'aereo SAR avanza lungo la rotta', () => {
+  const { oltreMessages } = require('../tools/smoke-server');
+  const base = oltreMessages(0), later = oltreMessages(60000);
+  assert.equal(base.length, later.length);
+  const air = l => l.find(m => m.Message.StandardSearchAndRescueAircraftReport).Message.StandardSearchAndRescueAircraftReport;
+  const a = air(base), b = air(later);
+  const exp = AL.rhumbDestination(a.Latitude, a.Longitude, a.Cog, a.Sog * AL.KN * 60);
+  assert.ok(Math.abs(b.Latitude - exp.lat) < 1e-12 && Math.abs(b.Longitude - exp.lon) < 1e-12);
+  assert.ok(b.Latitude > a.Latitude && b.Longitude > a.Longitude, 'rotta 45°: verso nord-est');
+  // gli altri messaggi (AtoN, stazione base, radiofari, testo) restano identici
+  for (let i = 0; i < base.length; i++) if (!base[i].Message.StandardSearchAndRescueAircraftReport) assert.deepEqual(later[i], base[i]);
+  const sart = base.find(m => m.MetaData.MMSI === 970247001).Message.PositionReport;
+  assert.deepEqual([sart.Latitude, sart.Longitude, sart.NavigationalStatus], [45.425, 12.35, 14], 'SART attivo vicino a Venezia');
+});

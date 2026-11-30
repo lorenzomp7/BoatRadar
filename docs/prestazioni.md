@@ -248,6 +248,8 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-29 | dopo punti 20, 65, 45 (fmt=2), --expose-gc | 30000 | 0.82 | 186.6 | 6000 | 138.5 (438.6) | 0.8 / 2.3 | 1427 | 31 (100.6) | 0.6 / 0.8 | v22.23.5 |
 | 2026-11-29 | scia piena (--scia 61: 60 fix per nave; MB/1000 = heap, i buffer fuori heap nella sezione «Storico»), --expose-gc | 30000 | 1.61 | 401.3 | 6000 | 247 (1670.5) | 0.8 / 1.4 | 1427 | 56.9 (395.8) | 0.6 / 0.8 | v22.23.5 |
 | 2026-11-29 | fantasmi (--fantasmi: viste prima che scadano), --expose-gc | 30000 | 0.82 | 185.5 | 6000 | 253.7 (1626.6) | 0.8 / 2.3 | 1427 | 57.6 (384.1) | 0.5 / 1.1 | v22.23.5 |
+| 2026-11-29 | prima punti 17, 19, --expose-gc | 30000 | 0.82 | 186.5 | 6000 | 253.7 (1626.6) | 0.8 / 1.4 | 1427 | 57.6 (384.1) | 0.5 / 0.7 | v22.23.5 |
+| 2026-11-29 | prima punti 17, 19 (fmt=2), --expose-gc | 30000 | 0.82 | 187.1 | 6000 | 138.7 (438.8) | 0.7 / 1.4 | 1427 | 31.1 (100.6) | 0.4 / 1 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
