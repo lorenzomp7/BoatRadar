@@ -590,6 +590,45 @@ Lavora su `main_claude` salvo indicazione diversa.
   completi del canvas a mondo z3, Rotterdam z9 e z15 (`MISURA_SOLO_RIDISEGNI=1` solo quelli, `MISURA_DIR` per misurare la
   pagina di un'altra cartella, es. un worktree della versione di prima); a fine misura dice se serve il punto 55 (atlante
   dei simboli; per ora no, `docs/prestazioni.md`).
+- Etichette (lotto C, media-4, punti 30, 60, 77; funzioni pure nella sezione «Lotto C (media-4, punti 30, 60, 77)» in fondo
+  a `public/ais-logic.js`, sezione della pagina dopo i filtri rapidi; test in `test/etichette-logica.test.js`,
+  `test/pagina-etichette.test.js` e un caso in `test/pagina-confini.test.js`). Le disegna `ShipMarker` nel canvas delle navi
+  (`options.label` = `{ lines, x, y, w, h }` in px dal punto del marker, `setLabel`, `_drawLabel` dopo simbolo e distintivo:
+  testo `LABEL.text` `#e6edf3` di 11 px con l'alone `#0b1118` di 3 px, `strokeText` poi `fillText` con `maxWidth` = rettangolo
+  meno il margine, così una stima corta stringe il testo invece di uscire; selezionata `#ffc83d` in grassetto; ≥ 4,5:1
+  sull'alone, sul fondo e sulla mappa invertita; `labelBox` dentro `_updateBounds`): si muovono con l'animatore senza un
+  altro canvas né scie. Il testo si disegna una volta in un'immagine (`labelSprite`: canvas fuori dallo schermo alla
+  densità dello schermo, tenuto nell'oggetto dell'etichetta, uno per selezionata/no, `SPRITE_PAD`) e ogni ridisegno fa
+  `drawImage` a coordinate intere (con `strokeText`/`fillText` a ogni ridisegno il ridisegno dei dati a Rotterdam z13 passava
+  da 1,2 a 7 ms); senza `document.createElement` (test vm) il testo direttamente (`paintLabelText`). Il nome resta anche in tooltip, scheda ed elenco (nessuna informazione solo nell'etichetta).
+  Punto 30: `LABEL` (zoom 13/12/8, `charW` 6,6, `lineH` 13, `maxChars` 24, cella 80 × 20, `pairwiseMax` 200, `maxItems`
+  1500), `estimateLabelSize` (righe × 13 + 4, caratteri della riga più lunga × 6,6 + 6, senza misurare il testo),
+  `labelRect(pos, { x, y, r }, size)` (angolo sulla diagonale fuori dal cerchio del simbolo più `gap`), `rectsOverlap`,
+  `declutter(items, { obstacles, strategy, zoom })` → Map mmsi → `{ pos, rect, z }`: nell'ordine delle classi, poi
+  punteggio e MMSI, ogni etichetta al primo candidato che non tocca etichette già messe (margine 1 px) né simboli di altre
+  navi (il proprio no; i distintivi sì, anche il proprio); navi una sopra l'altra (il simbolo tocca quello di una nave
+  che ha già il nome, es. le due GEMELLA a 10 m) senza nome, salvo le «sempre visibili»; 'pairs' fino a 200 fra etichette
+  e ostacoli, poi 'grid' con l'indice a celle (stesso risultato, test con seme fisso). Pagina: `labels` (`{ on, fields, timer, moving, movingAt, sig,
+  stats: { runs, skipped, requests, sets, items, shown, ms, maxMs, times } }`, gli ultimi 200 tempi), interruttore `#labels`
+  «Nomi delle navi (zoom ≥ 13)» (`.smooth`, 44 px su telefono), `requestLabels()` (coda con la sola ultima richiesta: un
+  `setTimeout` di 50 ms, ogni richiesta lo riparte), `computeLabels()` (niente fra `movestart`/`zoomstart` e `moveend`,
+  oltre 5 s non conta più, né a scheda nascosta: `skipped`; navi in mappa nella vista allargata del 5 %, ostacoli =
+  `symbolBox` dal `_spec` (freccia 2 r, punto r, sagoma il riquadro del poligono con l'ancora al centro dello scafo) e i
+  distintivi `badgeAt`; `setLabel` solo dove la firma `labelKey` cambia). Chiamata a fine giro (dopo `syncNotice`), a ogni
+  scelta dell'animatore (`pickAnim`, ogni 3 s), a `moveend`, tornando visibile, da `select`, `deselect` e `favsChanged`.
+  Punto 60: `labelCandidates(cog, heading)` (come ShipXplorer, dalla parte opposta alla rotta: 0-90° `bl`, 90-180° `tl`,
+  180-270° `tr`, 270-360° `br`, poi a giro `bl → tl → tr → br`; rotta 360 = la prua; senza niente da `tr`), `LABEL_FIELDS`
+  e `labelLines(s, fields, now)` (nome o `favLabel` delle mie navi, «12,3 kn», «→ GENOVA», «5 min fa», «MMSI …», «IMO …»,
+  «150 × 22 m»; campo senza dato saltato; senza nome nessuna etichetta, salvo le «sempre visibili» con «MMSI …»),
+  `parseLabelPrefs` (`localStorage['boatradar:etichette']` = `{ v: 1, on, fields }`, il nome sempre, mai eccezioni);
+  in legenda `<details id="label-fields">` «Righe dei nomi» (`lf-<campo>`, il nome disattivato, 44 px su telefono).
+  Punto 77: `labelClass` («sempre visibile» = selezionata e mie navi da zoom 8, mai nascoste: al primo posto libero o al
+  primo candidato, possono sovrapporsi fra loro; «obbligatoria» = ≥ 120 m o passeggeri 60-69 in moto da zoom 12;
+  «facoltativa» le altre da zoom 13), `labelScore` (`animPriority` + 1 se in moto); le «sempre visibili» hanno `z` più
+  alto e la pagina le porta in cima con `bringToFront` (la selezionata per ultima) quando un'etichetta cambia. Nessun
+  Web Worker: la misura non lo chiede (`docs/prestazioni.md`, «Etichette»). Misura: `MISURA_ETICHETTE=1` o
+  `MISURA_SOLO_ETICHETTE=1` di `tools/misura-pagina.sh` («Rotterdam z13/z15 etichette», spente/accese alternate). Smoke:
+  `labels_check` di `tools/smoke-browser.sh`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
@@ -928,6 +967,13 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   nessuna nave e nessuna `/locations?bbox` al giro dopo, `fav` mai nell'indirizzo, pannello «Nessuna nave con questi
   filtri» con «Solo le mie navi» spuntata, un clic vero su «Solo le mie navi ×» lo toglie. Screenshot `<dim>-nastro.png`,
   `<dim>-filtri-pannello.png`, `<dim>-nastro-criteri.png`.
+- Etichette (lotto C, media-4, punti 30, 60, 77; `labels_check`, solo server locale, a 1280 e 390, dopo i simboli):
+  accese di default; a Venezia zoom 14 LAGUNA PRIMA con il nome (screenshot `<dim>-etichette-z14.png` con l'animazione
+  accesa: nessuna scia); a Genova zoom 14 le due GEMELLA a 10 m → una sola etichetta; 30 navi finte con un nome nello
+  stesso punto → nessuna coppia di etichette disegnate sovrapposta (rettangoli in px da `options.label`, screenshot
+  `<dim>-etichette-affollate.png`); clic vero sulla seconda GEMELLA nel popup → scheda e la sua etichetta (sempre
+  visibile, screenshot `<dim>-etichette-scelta.png`); a zoom 12 nessuna facoltativa; clic vero sulla riga «Nomi delle
+  navi» (≥ 44 px a 390) → nessuna etichetta e scelta salvata, un secondo clic le riaccende; `localStorage` pulito.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 
 ## Prestazioni (flameox)
