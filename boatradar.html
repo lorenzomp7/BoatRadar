@@ -414,6 +414,9 @@
   #listbtn:focus-visible, #list-legend:focus-visible {
     outline:2px solid #7cc4ff; outline-offset:-2px; }
   #listbtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+  /* lotto C (media-4, punti 30, 60): riga «nome accanto alla nave» nei simboli (come _drawLabel: testo chiaro con
+     l'alone scuro) */
+  #legend .labelsym { flex:none; width:12px; font-size:10px; line-height:1; color:#e6edf3; text-shadow:0 0 2px #0b1118, 0 0 2px #0b1118; }
   /* lotto C (media-3, punti 73, 74): nastro dei filtri rapidi nell'header, su una riga sua sotto la riga di stato (order
      dopo #status e «Mostra tutte», che su telefono hanno 5 e 6). Scorre in orizzontale (col dito; la rotella verticale la
      gira lo script) e non allarga l'header: contain:inline-size toglie le pillole dalla larghezza intrinseca, e il
@@ -588,6 +591,8 @@
          tratteggiate dopo 30 min -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="old"/></svg>sbiadita, tratteggiata = posizione vecchia (ferma)</div>
+    <!-- lotto C (media-4, punto 30): etichette con il nome (con «Nomi delle navi») -->
+    <div class="sym"><span class="labelsym" aria-hidden="true">Ab</span>nome accanto alla nave (da vicino, senza sovrapposizioni)</div>
     <!-- lotto A (media-3, punto 20): scia della nave scelta, colorata per velocità (speedColor di ais-logic.js) -->
     <!-- punto 45: navi sparite, pallini sbiaditi nel colore del tipo (con «Navi sparite» acceso) -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="3" class="ghost"/></svg>pallino sbiadito = nave sparita, ultima posizione nota (con «Navi sparite»)</div>
@@ -606,6 +611,9 @@
   <label class="smooth"><input type="checkbox" id="smooth"> Movimento fluido e posizione stimata</label>
   <!-- punto 14: vettori di rotta di tutte le navi da zoom 12 (la selezionata lo ha sempre), localStorage['boatradar:vettori'] -->
   <label class="smooth"><input type="checkbox" id="vectors"> Vettori di rotta di tutte le navi (zoom ≥ 12)</label>
+  <!-- lotto C (media-4, punti 30, 60, 77): nomi accanto alle navi senza sovrapposizioni (da zoom 13; selezionata e mie
+       navi da zoom 8, le navi grandi da 12), disegnati da ShipMarker; localStorage['boatradar:etichette'] -->
+  <label class="smooth"><input type="checkbox" id="labels"> Nomi delle navi (zoom ≥ 13)</label>
   <!-- lotto A (media-3, punto 45): navi sparite (posizioni scadute delle ultime 48 h), spento di default, da zoom 7;
        localStorage['boatradar:fantasmi']. La nota dice se il server non le ha (pagina nuova con un server vecchio) -->
   <label class="smooth"><input type="checkbox" id="ghosts" aria-describedby="ghosts-note"> Navi sparite (ultime 48 h, zoom ≥ 7)</label>
@@ -972,6 +980,8 @@ const ShipMarker = L.CircleMarker.extend({
       const c = badgeAt(sp);
       x0 = Math.min(x0, c.x - BADGE_HALF); y0 = Math.min(y0, c.y - BADGE_HALF); x1 = Math.max(x1, c.x + BADGE_HALF); y1 = Math.max(y1, c.y + BADGE_HALF);
     }
+    const lb = this.options.label;   // lotto C (media-4, punto 30): rettangolo dell'etichetta più l'alone (labelBox)
+    if (lb) { const b = labelBox(lb); x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
     this._pxBounds = L.bounds(this._point.add([x0 - t, y0 - t]), this._point.add([x1 + t, y1 + t]));
   },
   // hover e tooltip del canvas: con la sagoma il poligono, altrimenti il cerchio di raggio hit; più la tolleranza
@@ -1004,6 +1014,7 @@ const ShipMarker = L.CircleMarker.extend({
     this._paint(ctx, sp);
     if (this.options.selected) this._casing(ctx, sp);
     if (this.options.badge) this._drawBadge(ctx, p, sp);   // lotto B (punto 26): sopra il simbolo
+    if (this.options.label) this._drawLabel(ctx, p);   // lotto C (media-4, punto 30): il nome, accanto
   },
   // selezionata (revisione 9): sul percorso appena disegnato un contorno scuro largo il bordo + 2 × SELECTED_CASING_PX,
   // poi di nuovo il bordo giallo (con il suo tratteggio): il giallo resta in mezzo a due anelli scuri
@@ -1501,6 +1512,7 @@ function pickAnim(wall, T) {
   }
   anim.interval = frameInterval({ redrawMs: anim.redrawMs, maxPxPerS: maxPx, minMs: ANIM_MIN_MS });
   syncPositionRow();
+  requestLabels();   // lotto C (media-4, punto 77): etichette di nuovo a ogni scelta (ogni 3 s), dopo 50 ms di quiete
   const st = anim.stats;
   Object.assign(st, { picks: st.picks + 1, candidates: items.length, pickMoved: st.pickMoved + moved,
     settling: anim.settle.size, pickMs: perfNow() - t0 });
@@ -2009,6 +2021,7 @@ async function loadLocations() {
   renderList();   // punto 71: conteggio ed elenco a ogni giro (le righe solo se l'elenco si vede)
   if (fp.open) fpCount();   // lotto C (media-3, punto 74): numero del pannello dei filtri aperto
   syncNotice();   // punto 75: avviso sotto l'header
+  requestLabels();   // lotto C (media-4, punto 30): etichette dopo il giro
   // dati statici della nave aperta non ancora arrivati: li richiedo a ogni aggiornamento finché ci sono
   if (askSelected() && !meta.get(selected)?.staticTs) await loadDetail(selected);
   // scheda aggiornata a ogni giro (età), anche senza marker: con le ultime properties dice «posizione scaduta»
@@ -3996,6 +4009,130 @@ document.addEventListener('keydown', e => {
 $('fpanel').addEventListener('cancel', e => { e.preventDefault(); fpClose(false); });
 $('fpanel').addEventListener('close', () => { if (fp.open) { fp.open = false; clearTimeout(fp.liveTimer); } });
 syncRibbon();
+
+// --- Lotto C (media-4, punti 30, 60, 77): etichette con i nomi delle navi --------------------------------------------
+// Le disegna ShipMarker nel canvas delle navi (options.label, _drawLabel dopo simbolo e distintivo, labelBox dentro
+// _updateBounds): si muovono con l'animatore senza un altro canvas, e il ridisegno parziale non lascia scie. Il calcolo
+// (computeLabels → declutter di ais-logic.js) è separato dal disegno: navi in mappa nella vista, simboli e distintivi come
+// ostacoli, poi setLabel solo dove il risultato cambia (labels.sig). Coda con la sola ultima richiesta (requestLabels):
+// un calcolo dopo LABEL_QUIET_MS di quiete, mai con la mappa in movimento (fra movestart e moveend) né a scheda nascosta.
+// Interruttore #labels, salvato in localStorage['boatradar:etichette'] = { v: 1, on, fields }.
+const { LABEL, estimateLabelSize, declutter } = AisLogic;
+const LABELS_KEY = 'boatradar:etichette', LABEL_QUIET_MS = 50, LABEL_STUCK_MS = 5000, LABEL_TIMES = 200;
+const LABEL_FONT = `${LABEL.font}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+const labels = { on: true, fields: ['name'], timer: 0, moving: false, movingAt: 0, sig: new Map(),
+  stats: { runs: 0, skipped: 0, requests: 0, sets: 0, items: 0, shown: 0, ms: 0, maxMs: 0, times: [] } };
+try {
+  const saved = JSON.parse(localStorage.getItem(LABELS_KEY));
+  if (saved && saved.on === false) labels.on = false;
+} catch { /* niente di salvato o localStorage che lancia: accese */ }
+function saveLabels() {
+  try { localStorage.setItem(LABELS_KEY, JSON.stringify({ v: 1, on: labels.on, fields: labels.fields })); } catch { /* vale solo in memoria */ }
+}
+// rettangolo dell'etichetta (px dal punto del marker) più l'alone e un px: quello che _drawLabel può toccare
+function labelBox(l) {
+  const h = LABEL.haloW / 2 + 1;
+  return { x0: l.x - h, y0: l.y - h, x1: l.x + l.w + h, y1: l.y + l.h + h };
+}
+ShipMarker.prototype.setLabel = function (l) { this.options.label = l || null; return this.redraw(); };
+// testo con l'alone (strokeText, poi fillText) dentro il rettangolo: maxWidth stringe il testo se la stima (charW) è
+// corta, così niente esce dal rettangolo calcolato. Selezionata: giallo e grassetto
+ShipMarker.prototype._drawLabel = function (ctx, p) {
+  const l = this.options.label, sel = !!this.options.selected, x = p.x + l.x + LABEL.pad, maxW = Math.max(1, l.w - 2 * LABEL.pad);
+  ctx.save();
+  if (ctx.setLineDash) ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  ctx.font = (sel ? 'bold ' : '') + LABEL_FONT;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = LABEL.haloW;
+  ctx.strokeStyle = LABEL.halo;
+  ctx.fillStyle = sel ? LABEL.selText : LABEL.text;
+  l.lines.forEach((t, i) => {
+    const y = p.y + l.y + 2 + i * LABEL.lineH;
+    ctx.strokeText(t, x, y, maxW);
+    ctx.fillText(t, x, y, maxW);
+  });
+  ctx.restore();
+};
+// Ostacolo e ancora di un simbolo in px dal punto del marker (l'antenna): freccia 2 r, punto r, sagoma il riquadro del
+// poligono (ancora: il centro dello scafo e il raggio che la contiene), più un px
+function symbolBox(sp) {
+  if (sp.shape === 'hull') {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of sp.poly) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    return { x0: x0 - 1, y0: y0 - 1, x1: x1 + 1, y1: y1 + 1, cx: sp.cx, cy: sp.cy, r: sp.hit + 1 };
+  }
+  const e = (sp.shape === 'dot' ? sp.r : 2 * sp.r) + 1;
+  return { x0: -e, y0: -e, x1: e, y1: e, cx: 0, cy: 0, r: e };
+}
+const labelsMoving = () => labels.moving && perfNow() - labels.movingAt < LABEL_STUCK_MS;
+function requestLabels() {
+  labels.stats.requests++;
+  clearTimeout(labels.timer);
+  labels.timer = setTimeout(computeLabels, LABEL_QUIET_MS);
+}
+// firma di un'etichetta: setLabel (e quindi un ridisegno) solo se cambia
+const labelKey = l => `${l.lines.join('\n')}|${l.x}|${l.y}|${l.w}|${l.h}`;
+function computeLabels() {
+  labels.timer = 0;
+  const st = labels.stats;
+  if (labelsMoving() || document.hidden) { st.skipped++; return; }   // moveend e visibilitychange chiedono di nuovo
+  const t0 = perfNow(), zoom = map.getZoom(), want = new Map();
+  if (labels.on && zoom >= LABEL.zoomOptional) {
+    const b = map.getBounds().pad(0.05), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
+    const now = clock.now(), items = [], obstacles = [], at = new Map();
+    for (const [mmsi, m] of markers) {
+      const mk = m.marker, ll = mk.getLatLng(), sp = mk._spec;
+      if (!sp || !inViewBox(box, ll.lat, ll.lng)) continue;
+      const c = map.latLngToContainerPoint(ll), sb = symbolBox(sp);
+      at.set(mmsi, c);
+      obstacles.push({ x: c.x + sb.x0, y: c.y + sb.y0, w: sb.x1 - sb.x0, h: sb.y1 - sb.y0, mmsi });
+      if (mk.options.badge) {   // lotto B (punto 26): il distintivo è di tutti, anche della sua nave
+        const d = badgeAt(sp);
+        obstacles.push({ x: c.x + d.x - BADGE_HALF, y: c.y + d.y - BADGE_HALF, w: 2 * BADGE_HALF, h: 2 * BADGE_HALF });
+      }
+      const name = meta.get(mmsi)?.name;
+      if (!name) continue;
+      const lines = [AisLogic.labelLine(name)];
+      items.push({ mmsi, lines, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: estimateLabelSize(lines),
+        score: animPriority(m.track?.length ? lastFix(m) : {}, meta.get(mmsi), mmsi === selected, now) });
+    }
+    const res = declutter(items, { obstacles });
+    for (const it of items) {
+      const r = res.get(it.mmsi), c = at.get(it.mmsi);
+      if (r) want.set(it.mmsi, { lines: it.lines, x: Math.round(r.rect.x - c.x), y: Math.round(r.rect.y - c.y), w: r.rect.w, h: r.rect.h });
+    }
+    st.items = items.length;
+  }
+  for (const [mmsi, l] of want) {
+    const mk = markers.get(mmsi).marker, k = labelKey(l);
+    if (labels.sig.get(mmsi) === k && mk.options.label) continue;
+    labels.sig.set(mmsi, k);
+    mk.setLabel(l);
+    st.sets++;
+  }
+  for (const mmsi of [...labels.sig.keys()]) {
+    if (want.has(mmsi)) continue;
+    labels.sig.delete(mmsi);
+    const mk = markers.get(mmsi)?.marker;
+    if (mk?.options.label) { mk.setLabel(null); st.sets++; }
+  }
+  const ms = perfNow() - t0;
+  st.runs++; st.shown = want.size; st.ms = ms; st.maxMs = Math.max(st.maxMs, ms);
+  st.times.push(ms);
+  if (st.times.length > LABEL_TIMES) st.times.shift();
+}
+map.on('movestart zoomstart', () => { labels.moving = true; labels.movingAt = perfNow(); });
+map.on('moveend', () => { labels.moving = false; requestLabels(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) requestLabels(); });
+$('labels').checked = labels.on;
+$('labels').addEventListener('change', () => {
+  labels.on = !!$('labels').checked;
+  saveLabels();
+  requestLabels();
+});
 
 // --- Ricerca (punto 12) ---------------------------------------------------------------------------------------------
 // Ordine e punteggio come /api/search (normQuery, searchScore, compareSearch di ais-logic.js). La richiesta parte

@@ -2455,6 +2455,80 @@
     return { q, none: n };
   }
 
+  // Lotto C (media-4, punti 30, 60, 77): etichette con i nomi delle navi, disegnate da ShipMarker nel canvas delle navi.
+  // Qui solo il calcolo (test in test/etichette-logica.test.js): dimensione stimata senza misurare il testo (righe × lineH
+  // + 4, caratteri della riga più lunga, al più maxChars, × charW + 2 × pad), rettangolo accanto al simbolo e declutter:
+  // le etichette in ordine di importanza, ognuna al primo posto libero da etichette già messe e da simboli di altre navi.
+  // Coordinate in px dello schermo (contenitore della mappa). Colori: testo e testo della selezionata ≥ 4,5:1 sull'alone.
+  const LABEL = { zoomOptional: 13, zoomRequired: 12, zoomAlways: 8, charW: 6.6, lineH: 13, pad: 3, gap: 3, maxChars: 24,
+    cell: { w: 80, h: 20 }, pairwiseMax: 200, maxItems: 1500, margin: 1, font: 11, halo: '#0b1118', haloW: 3,
+    text: '#e6edf3', selText: '#ffc83d' };
+  const chars = s => [...String(s ?? '')].length;
+  // una riga al più maxChars caratteri (codepoint): oltre, tagliata con «…»
+  const labelLine = s => { const a = [...String(s ?? '')]; return a.length > LABEL.maxChars ? a.slice(0, LABEL.maxChars - 1).join('') + '…' : a.join(''); };
+  function estimateLabelSize(lines) {
+    if (!Array.isArray(lines) || !lines.length) return { w: 0, h: 0 };
+    const n = Math.min(LABEL.maxChars, Math.max(...lines.map(chars)));
+    return { w: Math.ceil(n * LABEL.charW + 2 * LABEL.pad), h: lines.length * LABEL.lineH + 4 };
+  }
+  // Rettangolo { x, y, w, h } dell'etichetta in posizione pos ('tr', 'tl', 'bl', 'br': in alto/basso a destra/sinistra)
+  // accanto al simbolo anchor = { x, y, r } (centro e raggio in px): l'angolo vicino al simbolo sulla diagonale, fuori
+  // dal cerchio di raggio r più gap
+  function labelRect(pos, anchor, size) {
+    const d = (finite(anchor?.r) ? anchor.r : 0) * Math.SQRT1_2 + LABEL.gap, w = size?.w || 0, h = size?.h || 0;
+    const right = pos === 'tr' || pos === 'br', top = pos === 'tr' || pos === 'tl';
+    return { x: right ? anchor.x + d : anchor.x - d - w, y: top ? anchor.y - d - h : anchor.y + d, w, h };
+  }
+  // due rettangoli si sovrappongono (o stanno a meno di margin px): bordo contro bordo no
+  const rectsOverlap = (a, b, margin = 0) =>
+    a.x < b.x + b.w + margin && b.x < a.x + a.w + margin && a.y < b.y + b.h + margin && b.y < a.y + a.h + margin;
+  // Declutter: items = [{ mmsi, x, y, r, size: { w, h }, score, candidates }] (centro e raggio del simbolo, dimensione
+  // dell'etichetta, posizioni da provare in ordine; senza, 'tr'); obstacles = [{ x, y, w, h, mmsi }] (simboli: quello
+  // della stessa nave non conta per la sua etichetta). In ordine di score decrescente poi MMSI crescente, ogni etichetta va
+  // nella prima posizione che non tocca (margin) etichette già messe né simboli di altre navi; se nessuna è libera resta
+  // nascosta. strategy 'pairs' (ogni rettangolo contro tutti), 'grid' (indice a celle di LABEL.cell) o 'auto' (a coppie
+  // fino a pairwiseMax fra etichette e ostacoli): stesso risultato. Al più maxItems etichette candidate.
+  // → Map mmsi → { pos, rect, z } (z = ordine di disegno). Mai eccezioni.
+  function declutter(items, { obstacles = [], strategy = 'auto' } = {}) {
+    const out = new Map();
+    const ok = it => it && Number.isFinite(it.x) && Number.isFinite(it.y) && it.size?.w > 0 && it.size?.h > 0;
+    const list = (Array.isArray(items) ? items.filter(ok) : [])
+      .sort((a, b) => (b.score || 0) - (a.score || 0) || a.mmsi - b.mmsi).slice(0, LABEL.maxItems);
+    const obs = (Array.isArray(obstacles) ? obstacles : []).filter(o => o && [o.x, o.y, o.w, o.h].every(Number.isFinite));
+    const m = LABEL.margin, grid = strategy === 'grid' || (strategy === 'auto' && list.length + obs.length > LABEL.pairwiseMax);
+    const all = [];   // rettangoli occupati: { x, y, w, h, mmsi? (solo i simboli) }
+    const cells = new Map(), CW = LABEL.cell.w, CH = LABEL.cell.h;
+    const span = r => [Math.floor((r.x - m) / CW), Math.floor((r.y - m) / CH), Math.floor((r.x + r.w + m) / CW), Math.floor((r.y + r.h + m) / CH)];
+    const add = r => {
+      if (!grid) return void all.push(r);
+      const [x0, y0, x1, y1] = span(r);
+      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+        const k = cx * 65536 + cy;   // celle in un numero (schermi ben sotto 65.536 × 80 px)
+        const c = cells.get(k);
+        if (c) c.push(r); else cells.set(k, [r]);
+      }
+    };
+    const hits = (r, mmsi) => {
+      const bad = o => o.mmsi !== mmsi && rectsOverlap(r, o, o.sym ? 0 : m);
+      if (!grid) return all.some(bad);
+      const [x0, y0, x1, y1] = span(r);
+      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) if (cells.get(cx * 65536 + cy)?.some(bad)) return true;
+      return false;
+    };
+    for (const o of obs) add({ x: o.x, y: o.y, w: o.w, h: o.h, mmsi: o.mmsi, sym: true });
+    for (const it of list) {
+      const cand = Array.isArray(it.candidates) && it.candidates.length ? it.candidates : ['tr'];
+      for (const pos of cand) {
+        const rect = labelRect(pos, it, it.size);
+        if (hits(rect, it.mmsi)) continue;
+        add(rect);   // un'etichetta occupa il posto per tutte le navi (mmsi assente)
+        out.set(it.mmsi, { pos, rect, z: out.size });
+        break;
+      }
+    }
+    return out;
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -2478,5 +2552,6 @@
     segmentDepth, withoutZone,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
-    filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip };
+    filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
+    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter };
 });
