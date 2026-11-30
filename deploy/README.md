@@ -268,7 +268,9 @@ scheda nascosta i giri non chiedono niente a nessun server; solo con una regola 
 sistema permesse (punto 28) `alertTick` chiede ogni 60 s `include=` delle mie navi e **solo alla VM** (mai a Render, mai la
 vista): circa 0,2 MB all'ora per scheda nascosta con 49 navi, dai 10 TB della VM. «Solo le mie navi» (filtro della sola
 pagina) toglie vista e Baltico: resta solo `include=`. Preferite, regole e storico degli avvisi stanno nel browser
-(`localStorage`): il server non sa niente di chi segue quali navi.
+(`localStorage`): il server non sa niente di chi segue quali navi. Anche le zone del punto 47 (lotto B, media-4) e i loro
+avvisi stanno solo nel browser e non aggiungono traffico: le navi di una zona sono quelle della vista già chiesta (scope
+«navi nella zona», solo con la zona nella vista) o le mie navi di `include=` (anche a scheda nascosta con `alertTick`).
 
 ### Compatibilità fra pagina e server (tipi di nave del lotto A, formato del lotto C)
 

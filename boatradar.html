@@ -313,6 +313,55 @@
     #fav-emoji label { width:44px; height:44px; }
     #fav-alias { min-height:44px; }
   }
+  /* lotto B (media-4, punto 47): zone. Scheda «Zone» dell'elenco (righe come «Le mie navi»), barra di disegno #zone-bar
+     (computer: in basso al centro; telefono: sopra il pannello chiuso, pulsanti da 44 px) e mirino #zone-cross al centro
+     dell'area libera (sotto l'avviso #notice, sopra la mappa). Contorno delle zone #7cc4ff (≥ 3:1 sul fondo e sulla mappa
+     invertita: test/zone-logica.test.js) */
+  #sheet-zones[hidden], #zone-bar[hidden], #zone-cross[hidden], #zone-r-row[hidden], #al-zone-row[hidden], #al-zone-none[hidden] { display:none; }
+  #legend svg .zone { fill:rgba(124,196,255,.15); stroke:#7cc4ff; stroke-width:1.5; }
+  #sheet-zones .sheet-tools { flex-wrap:wrap; }
+  #sheet-zones .zshow { display:inline-flex; align-items:center; gap:6px; min-height:32px; font-size:13px; color:var(--muted); cursor:pointer; }
+  #zone-list { list-style:none; margin:8px 0 0; padding:0; }
+  #zone-list li.zrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 4px; padding:6px 10px; background:#0f1720;
+    border:1px solid var(--line); border-left:3px solid #7cc4ff; border-radius:8px; font-size:13px; }
+  #zone-list .zinfo { flex:1 1 140px; min-width:0; overflow-wrap:anywhere; }
+  #zone-list .zinfo small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #zone-list .zbtns { display:flex; gap:4px; }
+  #zone-list .hbtn { min-height:32px; }
+  #zone-list .empty { color:var(--muted); font-size:12.5px; padding:6px 2px; margin:0; line-height:1.4; }
+  #zone-bar { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:985; width:min(440px, calc(100% - 24px));
+    background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.4); padding:10px 12px;
+    font-size:13px; }
+  #zone-bar .zbhead { margin:0 0 6px; color:var(--muted); line-height:1.4; }
+  #zone-bar .zbhead b { color:var(--text); margin-right:4px; }
+  #zone-bar .zbrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:6px 0 0; }
+  #zone-bar .hbtn { min-height:36px; }
+  #zone-bar .hbtn[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  #zone-bar .zprimary { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  #zone-bar input, #zone-bar select { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 6px;
+    font:inherit; min-height:36px; }
+  #zone-name { flex:1 1 120px; min-width:0; }
+  #zone-bar .hbtn:focus-visible, #zone-bar input:focus-visible, #zone-bar select:focus-visible, #zone-list .hbtn:focus-visible,
+    #zone-show:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  #zone-error:not(:empty) { margin:6px 0 0; padding:6px 8px; border:1px solid var(--accent); border-radius:8px; }
+  #zone-error:not(:empty)::before { content:'⚠ '; content:'⚠ ' / ''; }
+  /* mirino: due linee chiare con il contorno scuro, il centro libero (si vede il punto della mappa) */
+  #zone-cross { position:fixed; z-index:975; width:28px; height:28px; margin:-14px 0 0 -14px; pointer-events:none;
+    background:linear-gradient(#e6edf3, #e6edf3) center / 2px 100% no-repeat, linear-gradient(#e6edf3, #e6edf3) center / 100% 2px no-repeat;
+    -webkit-mask:radial-gradient(circle, transparent 4px, #000 5px); mask:radial-gradient(circle, transparent 4px, #000 5px);
+    filter:drop-shadow(0 0 1px #0b1118) drop-shadow(0 0 1px #0b1118); }
+  /* durante il disegno gli avvisi (#toast) stanno sopra la barra, non sul campo del nome */
+  body.zone-drawing #toast { bottom:calc(var(--zone-bar-h, 0px) + 36px); }
+  @media (max-width: 640px) {
+    body.zone-drawing #toast { bottom:calc(var(--sheet-h) + var(--zone-bar-h, 0px) + 12px); }
+    #zone-bar { left:0; right:0; bottom:var(--sheet-h); transform:none; width:auto; border-radius:12px 12px 0 0; padding:8px 10px; }
+    #zone-bar .hbtn, #zone-bar input, #zone-bar select { min-height:44px; }
+    #zone-list .hbtn, #zone-new, #sheet-zones .zshow { min-height:44px; }
+    #zone-list .hbtn { min-width:44px; }
+    /* durante il disegno la legenda non copre la barra e l'attribuzione resta sopra di lei */
+    body.zone-drawing #legend { visibility:hidden; }   /* solo durante il disegno: niente Tab né clic sulla legenda */
+    body.zone-drawing .leaflet-container .leaflet-bottom { bottom:calc(var(--sheet-h) + var(--zone-bar-h, 0px)); }
+  }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
@@ -498,6 +547,8 @@
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-8L3,-4V7H-3V-4Z" class="old"/></svg>sagoma tratteggiata = direzione presa dalla rotta, non dalla prua</div>
     <!-- punto 14: vettore di rotta con una tacca al minuto; la bandierina sulla punta dice da che lato accosta -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,6V-8M-2,-1H2M2,-8H-1" class="vec"/></svg>linea = dove sarà la nave fra 6 min (una tacca al minuto)</div>
+    <!-- lotto B (media-4, punto 47): zone disegnate nella scheda «Zone» dell'elenco -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M-5,5L-3,-7L5,-4L4,6Z" class="zone"/></svg>contorno azzurro = zona disegnata da te (scheda «Zone»)</div>
     <!-- lotto B (punto 26): distintivo delle mie navi, in alto a destra del simbolo (emoji scelta o stella) -->
     <div class="sym"><span class="favsym" aria-hidden="true">⭐</span>simbolo in alto a destra = una delle mie navi</div>
     <!-- punto 8: le navi sbiadiscono con l'età della posizione (bordo chiaro dopo 2 min); le ferme restano fino a 6 h,
@@ -574,6 +625,8 @@
     <div id="sheet-tabs" role="tablist" aria-label="Elenchi di navi">
       <button type="button" role="tab" id="tab-area" aria-selected="true" aria-controls="sheet-area" tabindex="0">In quest'area</button>
       <button type="button" role="tab" id="tab-favs" aria-selected="false" aria-controls="sheet-favs" tabindex="-1">Le mie navi (<span id="fav-count">0</span>)</button>
+      <!-- lotto B (media-4, punto 47): zone disegnate e i loro avvisi -->
+      <button type="button" role="tab" id="tab-zones" aria-selected="false" aria-controls="sheet-zones" tabindex="-1">Zone (<span id="zone-count">0</span>)</button>
     </div>
     <div id="sheet-area" role="tabpanel" aria-labelledby="tab-area">
     <p id="list-count"></p>
@@ -595,8 +648,34 @@
         <button type="button" id="ah-clear" class="hbtn" hidden>Cancella lo storico</button>
       </section>
     </div>
+    <!-- lotto B (media-4, punto 47): zone (poligono o cerchio) disegnate sulla mappa, solo in questo browser -->
+    <div id="sheet-zones" role="tabpanel" aria-labelledby="tab-zones" hidden>
+      <div class="sheet-tools"><button type="button" id="zone-new" class="hbtn"><span aria-hidden="true">＋</span> Nuova zona</button>
+        <label class="zshow"><input type="checkbox" id="zone-show"> Mostra le zone sulla mappa</label></div>
+      <ul id="zone-list" aria-label="Zone"></ul>
+    </div>
   </div>
 </section>
+<!-- lotto B (media-4, punto 47): barra di disegno di una zona (fuori dalla mappa: i suoi clic non sono punti). Tocco o clic
+     sulla mappa = un punto; da tastiera (frecce sulla mappa) o col dito impreciso «Aggiungi punto al centro» mette il punto
+     sotto il mirino #zone-cross; Esc o «Annulla» annullano. Annunci in #zone-live -->
+<section id="zone-bar" aria-labelledby="zone-bar-title" hidden>
+  <p class="zbhead"><b id="zone-bar-title">Nuova zona</b> <span id="zone-hint"></span></p>
+  <div class="zbrow" role="group" aria-label="Forma della zona">
+    <button type="button" id="zone-k-poly" class="hbtn" aria-pressed="true">Poligono</button>
+    <button type="button" id="zone-k-circle" class="hbtn" aria-pressed="false">Cerchio</button>
+  </div>
+  <div class="zbrow">
+    <button type="button" id="zone-add" class="hbtn">Aggiungi punto al centro</button>
+    <button type="button" id="zone-undo" class="hbtn">Togli l'ultimo punto</button>
+    <span id="zone-r-row"><label for="zone-radius">Raggio</label> <select id="zone-radius"></select></span>
+  </div>
+  <div class="zbrow"><label for="zone-name">Nome</label> <input type="text" id="zone-name" maxlength="32" autocomplete="off" placeholder="Es. Porto di Genova">
+    <button type="button" id="zone-cancel" class="hbtn">Annulla</button><button type="button" id="zone-save" class="hbtn zprimary">Salva</button></div>
+  <div id="zone-error" role="alert"></div>
+</section>
+<div id="zone-cross" aria-hidden="true" hidden></div>
+<div id="zone-live" class="sr-only" aria-live="polite"></div>
 <aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span><span class="plabel"> Tra le mie navi</span></button><button type="button" id="alerts-btn" class="pbtn" hidden><span aria-hidden="true">🔔</span><span class="plabel"> Avvisi</span></button><button type="button" id="fav-edit-btn" class="pbtn" aria-expanded="false" aria-controls="fav-edit" hidden><span aria-hidden="true">✎</span><span class="plabel"> Nome e simbolo</span></button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
 <!-- lotto B (media-3, punti 28, 48): regole degli avvisi. showModal (top layer, il resto della pagina inerte; dove manca
      hidden = false); Esc o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto -->
@@ -610,6 +689,8 @@
     <label><input type="radio" name="al-scope" id="al-scope-favs" value="favs"> <span>Tutte le mie navi (<span id="al-favs-n">0</span>)</span></label>
     <!-- punto 48: le navi in mappa nella vista di adesso, con i filtri di adesso; oltre 200 la regola è rifiutata -->
     <label><input type="radio" name="al-scope" id="al-scope-area" value="area"> <span>Navi in quest'area con i filtri di adesso (al massimo 200): <span id="al-area-n">0 navi</span></span></label>
+    <!-- lotto B (media-4, punto 47): le navi in mappa nella zona scelta sotto, con i filtri di adesso -->
+    <label id="al-scope-zone-row"><input type="radio" name="al-scope" id="al-scope-zone" value="zone"> <span>Navi nella zona con i filtri di adesso (al massimo 200): <span id="al-zone-n">0 navi</span></span></label>
   </fieldset>
   <fieldset><legend>Quando la nave</legend>
     <label><input type="checkbox" id="al-t-departure"> <span>parte</span></label>
@@ -626,6 +707,14 @@
     <div class="arow"><label><input type="checkbox" id="al-t-speed"> <span>va oltre</span></label>
       <label class="sr-only" for="al-speed">Velocità</label><select id="al-speed"><option value="5">5 kn</option><option value="10">10 kn</option>
       <option value="15">15 kn</option><option value="20" selected>20 kn</option><option value="25">25 kn</option><option value="30">30 kn</option></select></div>
+  </fieldset>
+  <!-- lotto B (media-4, punto 47): avvisi di zona, con una zona disegnata nella scheda «Zone» -->
+  <fieldset id="al-zone-box"><legend>Zona</legend>
+    <p id="al-zone-none" class="anote">Disegna una zona nella scheda «Zone» dell'elenco.</p>
+    <div class="arow" id="al-zone-row"><label for="al-zone">Zona</label><select id="al-zone"></select></div>
+    <label><input type="checkbox" id="al-t-enter"> <span>entra nella zona</span></label>
+    <label><input type="checkbox" id="al-t-exit"> <span>esce dalla zona</span></label>
+    <label><input type="checkbox" id="al-t-cross"> <span>la attraversa fra due segnali</span></label>
   </fieldset>
   <label class="ablock" for="al-ports">Solo per i porti (facoltativo): nomi o LOCODE separati da virgola, confrontati con la destinazione dichiarata</label>
   <input type="text" id="al-ports" autocomplete="off" placeholder="Es. GENOVA, ITGOA">
@@ -1948,6 +2037,7 @@ function select(mmsi, props) {
 let pickPopup = null, pickOpener = null, pickCenter = null, pickSeq = 0;
 function pick(point, touch = TOUCH) {
   if (map._animatingZoom) return;
+  if (zoneDrawing()) return;   // lotto B (media-4, punto 47): durante il disegno di una zona un tocco è un punto, non una scelta
   const r = pickRadius(touch), size = map.getSize(), items = [];
   for (const [mmsi, m] of markers) {
     // lotto A: simbolo già calcolato dal marker (_spec, ricalcolato da _project a ogni zoom e ridisegno). Freccia e
@@ -3938,26 +4028,32 @@ $('fav-emoji').addEventListener('change', e => {
 });
 
 // Schede dell'elenco: «In quest'area» (punto 71) e «Le mie navi»; le righe dell'area solo con la sua scheda (renderList)
+// Lotto B (media-4, punto 47): terza scheda «Zone» (renderZones solo con lei: prima dell'avvio la sezione delle zone non
+// c'è ancora); frecce a giro sulle tre schede, Home e Fine
+const SHEET_TABS = ['area', 'favs', 'zones'];
 function setSheetTab(key, focus = false) {
-  sheet.tab = key === 'favs' ? 'favs' : 'area';
-  for (const [k, id] of [['area', 'tab-area'], ['favs', 'tab-favs']]) {
-    $(id).setAttribute('aria-selected', String(sheet.tab === k));
-    $(id).setAttribute('tabindex', sheet.tab === k ? '0' : '-1');
+  sheet.tab = SHEET_TABS.includes(key) ? key : 'area';
+  for (const k of SHEET_TABS) {
+    $('tab-' + k).setAttribute('aria-selected', String(sheet.tab === k));
+    $('tab-' + k).setAttribute('tabindex', sheet.tab === k ? '0' : '-1');
   }
   $('sheet-area').hidden = sheet.tab !== 'area';
   $('sheet-favs').hidden = sheet.tab !== 'favs';
-  if (focus) $(sheet.tab === 'favs' ? 'tab-favs' : 'tab-area').focus();
+  $('sheet-zones').hidden = sheet.tab !== 'zones';
+  if (focus) $('tab-' + sheet.tab).focus();
   renderList();
   renderFavs();
+  if (sheet.tab === 'zones') renderZones();
 }
 $('sheet-tabs').addEventListener('click', e => {
   const t = e.target?.closest?.('[role="tab"]');
-  if (t) setSheetTab(t.id === 'tab-favs' ? 'favs' : 'area');
+  if (t) setSheetTab(SHEET_TABS.find(k => t.id === 'tab-' + k) || 'area');
 });
 $('sheet-tabs').addEventListener('keydown', e => {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
   e.preventDefault();
-  setSheetTab(e.key === 'Home' ? 'area' : e.key === 'End' ? 'favs' : sheet.tab === 'area' ? 'favs' : 'area', true);
+  const i = SHEET_TABS.indexOf(sheet.tab), n = SHEET_TABS.length;
+  setSheetTab(e.key === 'Home' ? SHEET_TABS[0] : e.key === 'End' ? SHEET_TABS[n - 1] : SHEET_TABS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n], true);
 });
 
 // Righe di «Le mie navi» (al più 49: sempre ridisegnate, scritte solo se cambiano; il focus resta sulla stessa nave)
@@ -4035,7 +4131,8 @@ const ALERTS_KEY = 'boatradar:avvisi', ALERT_TICK_MS = 60000, NOTIFY_MAX = 5, NO
 const HISTORY_KEY = 'boatradar:storico-avvisi';
 // tipi del dialog (caselle #al-t-<tipo>) con il testo della regola nell'elenco «Avvisi attivi»
 const ALERT_LABEL = { departure: 'parte', arrival: 'arriva', destination: 'cambia destinazione', draught: 'cambia pescaggio',
-  status: 'cambia stato', eta: 'cambia ETA', position: 'posizione', reappear: 'ricompare', speed: 'velocità' };
+  status: 'cambia stato', eta: 'cambia ETA', position: 'posizione', reappear: 'ricompare', speed: 'velocità',
+  enter: 'entra', exit: 'esce', cross: 'attraversa' };   // lotto B (media-4, punto 47): tipi di zona
 let alertRules = parseAlerts((() => { try { return localStorage.getItem(ALERTS_KEY); } catch { return null; } })());
 const alertState = new Map();   // 'regola:mmsi' → stato di alertStep
 const freshRules = new Set();   // regole create in questa pagina (le altre ripartono in silenzio)
@@ -4071,6 +4168,7 @@ function areaLoaded(rule) {
 function ruleTargets(rule, background = false) {
   if (rule.scope === 'ship') return favs.has(rule.mmsi) ? [rule.mmsi] : [];
   if (rule.scope === 'favs') return favMmsis();
+  if (rule.scope === 'zone') return background ? [] : zoneTargets(rule);   // lotto B (media-4, punto 47)
   if (background || !areaLoaded(rule)) return [];
   const list = viewShips(rule.box);
   return list.length <= ALERT.maxShips ? list : [];
@@ -4089,11 +4187,11 @@ function reportOf(mmsi, f) {
 const OBSERVE_GAP_MS = 2 * Math.max(REFRESH_MS, ALERT_TICK_MS), STATE_MAX_MS = 26 * 3600 * 1000;
 const watch = new Map();
 function alertRound(merged, background = false) {
-  if (alertsOpen) syncAreaCount();   // punto 48: conteggio dal vivo dell'area nel dialog
+  if (alertsOpen) { syncAreaCount(); syncZoneCount(); }   // punti 48 e 47: conteggi dal vivo dell'area e della zona nel dialog
   if (!alertRules.length) return;
   const now = clock.now(), events = new Map();
   for (const rule of alertRules) {
-    const observed = rule.scope !== 'area' || (!background && areaLoaded(rule));
+    const observed = rule.scope === 'zone' ? !background && zoneRuleLoaded(rule) : rule.scope !== 'area' || (!background && areaLoaded(rule));
     if (!observed) continue;
     let w = watch.get(rule.id);
     if (!w || now - w.last > OBSERVE_GAP_MS) watch.set(rule.id, w = { from: now, last: now });
@@ -4103,12 +4201,14 @@ function alertRound(merged, background = false) {
     for (const mmsi of ruleTargets(rule, background)) {
       const f = merged?.get(mmsi);
       if (!f) continue;
-      const key = rule.id + ':' + mmsi, out = alertStep(alertState.get(key), reportOf(mmsi, f), r, now);
+      const rep = reportOf(mmsi, f), key = rule.id + ':' + mmsi, out = alertStep(alertState.get(key), rep, r, now);
       alertState.set(key, out.st);
       for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, ev);
+      if (rule.zone) zoneRound(rule, mmsi, rep, now, events);   // lotto B (media-4, punto 47): entrata, uscita, attraversamento
     }
   }
   for (const [k, st] of alertState) if (!(now - (st?.ts ?? -Infinity) < STATE_MAX_MS)) alertState.delete(k);
+  pruneZoneState(now);
   if (events.size) deliverAlerts([...events.values()]);
 }
 function deliverAlerts(list) {
@@ -4148,7 +4248,7 @@ function notify(title, tag, mmsi) {
 }
 // Scheda nascosta: una prova al minuto delle mie navi, solo con regole e permesso, solo dal server principale
 async function alertTick() {
-  if (!document.hidden || alertBusy || !alertRules.some(r => r.scope !== 'area') || notifyPermission() !== 'granted' || backends.current() !== API_LIST[0]) return;
+  if (!document.hidden || alertBusy || !alertRules.some(r => r.scope !== 'area' && r.scope !== 'zone') || notifyPermission() !== 'granted' || backends.current() !== API_LIST[0]) return;
   const inc = includeParam(favMmsis());
   if (!inc) return;
   alertBusy = true;
@@ -4160,11 +4260,14 @@ async function alertTick() {
 setInterval(alertTick, ALERT_TICK_MS);
 
 // Dialog degli avvisi (scope: 'ship' dalla scheda, 'favs' da «Le mie navi»)
-const ruleWords = r => `${r.scope === 'ship' ? shipName(r.mmsi) || 'MMSI ' + r.mmsi : r.scope === 'area' ? 'Navi di un\'area' : 'Tutte le mie navi'}: `
+const ruleWords = r => `${r.scope === 'ship' ? shipName(r.mmsi) || 'MMSI ' + r.mmsi : r.scope === 'area' ? 'Navi di un\'area'
+  : r.scope === 'zone' ? 'Navi nella zona' : 'Tutte le mie navi'}: `
   + r.types.map(t => (t === 'speed' ? `oltre ${r.speedKn} kn` : t === 'reappear' ? `ricompare dopo ${r.silentH} h` : ALERT_LABEL[t] || t)).join(', ')
+  + (r.zone ? ` · zona «${zoneName(r.zone)}»` : '')   // lotto B (media-4, punto 47)
   + (r.ports?.length ? ` (porti: ${r.ports.join(', ')})` : '');
 // regola d'area: «sospesa» oltre ALERT.maxShips navi nel riquadro caricato, «area non caricata» altrove
 function areaState(r) {
+  if (r.scope === 'zone') return zoneRuleState(r);   // lotto B (media-4, punto 47)
   if (r.scope !== 'area') return '';
   if (!areaLoaded(r)) return ' · area non caricata ora';
   const n = viewShips(r.box).length;
@@ -4188,7 +4291,7 @@ async function askNotify() {
   try { await notifyApi()?.requestPermission?.(); } catch { /* resta com'è */ }
   syncAlertPerm();
 }
-function openAlerts(scope = 'favs') {
+function openAlerts(scope = 'favs', zoneId = null) {
   if (alertsOpen) return;
   if (pickPopup) map.closePopup();
   alertsOpen = true;
@@ -4199,19 +4302,22 @@ function openAlerts(scope = 'favs') {
   $('al-favs-n').textContent = String(favList.length);
   $('al-scope-ship').checked = scope === 'ship' && alertsShip != null;
   $('al-scope-area').checked = scope === 'area';
-  $('al-scope-favs').checked = !$('al-scope-ship').checked && !$('al-scope-area').checked;
+  $('al-scope-zone').checked = scope === 'zone' && zones.list.length > 0;   // lotto B (media-4, punto 47)
+  $('al-scope-favs').checked = !$('al-scope-ship').checked && !$('al-scope-area').checked && !$('al-scope-zone').checked;
   for (const t of Object.keys(ALERT_LABEL)) $('al-t-' + t).checked = false;
   if (!$('al-speed').value) $('al-speed').value = '20';
   if (!$('al-silent').value) $('al-silent').value = '6';
   $('al-ports').value = '';
   syncAreaCount();
+  syncZoneFields(zoneId);
   $('alerts-error').textContent = '';
   syncAlertPerm();
   renderRules();
   const d = $('alerts-dialog');
   d.hidden = false;
   if (typeof d.showModal === 'function') { try { d.showModal(); } catch { /* già aperto */ } }
-  ($('al-scope-ship').checked ? $('al-scope-ship') : $('al-scope-area').checked ? $('al-scope-area') : $('al-scope-favs')).focus();
+  ($('al-scope-ship').checked ? $('al-scope-ship') : $('al-scope-area').checked ? $('al-scope-area')
+    : $('al-scope-zone').checked ? $('al-scope-zone') : $('al-scope-favs')).focus();
 }
 // punto 48: navi in mappa nella vista di adesso (con i filtri di adesso), con il punto delle migliaia
 const { dotThousands } = AisLogic;
@@ -4226,21 +4332,27 @@ function closeAlerts() {
   (focusable(back) ? back : $('panel').style.display === 'block' ? $('close') : $('q')).focus();
 }
 function alertsSave() {
-  const scope = $('al-scope-ship').checked && alertsShip != null ? 'ship' : $('al-scope-area').checked ? 'area' : 'favs';
+  const scope = $('al-scope-ship').checked && alertsShip != null ? 'ship' : $('al-scope-area').checked ? 'area'
+    : $('al-scope-zone').checked ? 'zone' : 'favs';
+  const zoneId = $('al-zone').value || null, zone = zoneById(zoneId);   // lotto B (media-4, punto 47)
   const b = map.getBounds(), area = scope === 'area' ? { box: boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth()), fkey: activeFilterKey() } : {};
   const rule = { id: 'r' + clock.now().toString(36) + (ruleSeq++).toString(36), scope, mmsi: scope === 'ship' ? alertsShip : null,
-    types: Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked), ports: $('al-ports').value.split(','), ...area, created: clock.now() };
+    types: Object.keys(ALERT_LABEL).filter(t => $('al-t-' + t).checked), ports: $('al-ports').value.split(','), ...area, created: clock.now(),
+    ...(zoneId && { zone: zoneId }), ...(scope === 'zone' && { fkey: activeFilterKey() }) };
   rule.speedKn = rule.types.includes('speed') ? Number($('al-speed').value) : null;
   rule.silentH = rule.types.includes('reappear') ? Number($('al-silent').value) : null;
-  const v = validateRule(rule, { count: scope === 'area' ? viewShips(area.box).length : 0 });
+  const v = validateRule(rule, { count: scope === 'area' ? viewShips(area.box).length : scope === 'zone' && zone ? zoneShips(zone).length : 0 });
   // regola d'area: solo con l'area caricata (contate le navi vere, non quelle di una vista più piccola) e senza «Solo le mie navi»
   const error = scope === 'area' && favOnly ? 'Con «Solo le mie navi» acceso l\'area non si carica: spegnilo e riprova.'
     : scope === 'area' && !areaLoaded(rule) ? 'Aspetta il caricamento dell\'area e riprova.'
+    : scope === 'zone' && zone && favOnly ? 'Con «Solo le mie navi» acceso la zona non si carica: spegnilo e riprova.'
+    : scope === 'zone' && zone && !zoneRuleLoaded(rule) ? 'Porta la zona nella mappa, aspetta il caricamento e riprova.'
     : !v.ok ? v.text : alertRules.length >= ALERT.maxRules ? `Al massimo ${ALERT.maxRules} avvisi: togline uno.` : '';
   if (error) { $('alerts-error').textContent = error; return; }
   alertRules = parseAlerts(saveAlerts([...alertRules, rule]));   // ripulita come quando si rilegge (porti, soglie)
   freshRules.add(rule.id);
   saveRules();
+  renderZones();   // lotto B (media-4, punto 47): «N avvisi» nelle righe delle zone
   closeAlerts();
   toast('Avviso salvato: ' + esc(ruleWords(rule)) + '.');
 }
@@ -4314,6 +4426,369 @@ $('ah-clear').addEventListener('click', () => {
 });
 $('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="history"]')) undoClearHistory(); });
 renderHistory();
+
+// --- Zone (lotto B, media-4, punto 47) -------------------------------------------------------------------------------------
+// Zone disegnate dall'utente, solo in questo browser: localStorage['boatradar:zone'] (parseZones/saveZones di ais-logic.js,
+// al più ZONE.max, vertici GeoJSON [lon, lat]), disegnate nel pane «zones» (zIndex 320, sotto navi sparite, scia e navi, non
+// interattivo, canvas suo) con il bordo #7cc4ff da 2 px (3 px la zona appena vista con «Vedi») e riempimento 0,08; casella
+// «Mostra le zone sulla mappa» (localStorage['boatradar:zone-mostra'] '1'/'0', accesa di default). Scheda «Zone (N)» di
+// #sheet: «Nuova zona», una riga per zona con nome (sempre con esc()), forma, numero di avvisi e i pulsanti «Vedi»
+// (fitBounds sull'area libera), «Avvisi…» (openAlerts('zone', id)) ed «Elimina» (toglie anche le sue regole; avviso
+// «Zona eliminata.» con «Annulla»). Disegno (zoneDraw): barra #zone-bar (Poligono/Cerchio con aria-pressed, «Aggiungi punto
+// al centro» sotto il mirino #zone-cross al centro dell'area libera, «Togli l'ultimo punto», raggio, nome, «Annulla»,
+// «Salva»); un tocco o clic sulla mappa è un punto (pick() torna subito: niente scelta delle navi), vertici e linee
+// tratteggiate nel pane «zoneEdit» (630); Esc (capture, dopo i dialog) annulla con il focus su «Nuova zona»; annunci in
+// #zone-live; su telefono il pannello scende a chiuso durante il disegno e torna com'era alla fine. Una zona non si
+// modifica: si elimina e si ridisegna.
+// Avvisi: tipi enter, exit, cross nelle regole con rule.zone (per una delle mie navi, per tutte o per lo scope 'zone' =
+// navi in mappa nella zona allargata di ZONE_NEAR_M con i filtri di adesso, valutato come la regola d'area: zona caricata
+// dal giro, senza campione, stesso filtro, al più ALERT.maxShips navi, mai a scheda nascosta). zoneRound dopo alertStep:
+// zoneStep con lo stato in zoneState ('regola:zona:mmsi', potato come alertState); con lo scope 'zone' una nave senza stato
+// parte dal fix precedente di m.track se è più nuovo della regola (zoneSeed). Gli eventi vanno in deliverAlerts come gli
+// altri, con zone = il nome della zona (storico). Test in test/pagina-zone.test.js.
+const { ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, zoneBox, zoneLatLngs, zoneLatLngBounds, zoneStep, zoneSeed } = AisLogic;
+const ZONES_KEY = 'boatradar:zone', ZONE_SHOW_KEY = 'boatradar:zone-mostra', ZONE_COLOR = '#7cc4ff', ZONE_NEAR_M = 2000;
+const CAN_ZONES = typeof L.polygon === 'function' && typeof L.circle === 'function' && typeof L.layerGroup === 'function'
+  && typeof map.createPane === 'function';
+const readZoneKey = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const zones = { list: parseZones(readZoneKey(ZONES_KEY)), layer: null, renderer: null, show: readZoneKey(ZONE_SHOW_KEY) !== '0', focus: null, html: null };
+const zoneDraw = { active: false, kind: 'poly', pts: [], c: null, radius: 1000, layers: null, renderer: null, before: null };
+const zoneState = new Map();   // 'regola:zona:mmsi' → stato di zoneStep
+let deletedZone = null, zoneSeq = 0;
+function zoneDrawing() { return zoneDraw.active; }
+const zoneById = id => zones.list.find(z => z.id === id) || null;
+const zoneName = id => zoneById(id)?.name || 'zona eliminata';
+const wrapLon = x => (x >= -180 && x < 180 ? x : ((x + 180) % 360 + 360) % 360 - 180);
+const round7 = v => Math.round(v * 1e7) / 1e7;
+function saveZoneList() {
+  try { zones.list.length ? localStorage.setItem(ZONES_KEY, saveZones(zones.list)) : localStorage.removeItem(ZONES_KEY); }
+  catch { /* valgono solo in memoria */ }
+}
+function zonePaneOf(name, z) {
+  if (map.getPane?.(name)) return;
+  const p = map.createPane(name);
+  p.style.zIndex = String(z);
+  p.style.pointerEvents = 'none';
+}
+function drawZones() {
+  if (!CAN_ZONES) return;
+  if (!zones.layer) {
+    if (!zones.show || !zones.list.length) return;
+    zonePaneOf('zones', 320);
+    zones.renderer = L.canvas({ pane: 'zones', padding: 0.5 });
+    zones.layer = L.layerGroup();
+  }
+  zones.layer.clearLayers();
+  if (!zones.show) { zones.layer.remove(); return; }
+  zones.layer.addTo(map);
+  for (const z of zones.list) {
+    const o = { pane: 'zones', renderer: zones.renderer, interactive: false, color: ZONE_COLOR, weight: z.id === zones.focus ? 3 : 2,
+      opacity: 1, fillColor: ZONE_COLOR, fillOpacity: 0.08 };
+    zones.layer.addLayer(z.kind === 'circle' ? L.circle(zoneLatLngs(z), { ...o, radius: z.r }) : L.polygon(zoneLatLngs(z), o));
+  }
+}
+// Righe della scheda «Zone» (al più 20: scritte solo se cambiano; il focus resta sullo stesso pulsante della stessa zona)
+const zoneShape = z => (z.kind === 'circle' ? `cerchio, raggio ${radiusWords(z.r)}` : `poligono, ${z.pts.length} punti`);
+const radiusWords = r => (r >= 1000 ? `${String(Math.round(r / 100) / 10).replace('.', ',')} km` : `${Math.round(r)} m`);
+function renderZones() {
+  $('zone-count').textContent = String(zones.list.length);
+  $('zone-show').checked = zones.show;
+  const count = id => alertRules.filter(r => r.zone === id).length;
+  const html = !zones.list.length
+    ? '<li class="empty">Nessuna zona. Con «Nuova zona» disegni un poligono o un cerchio sulla mappa; poi «Avvisi…» per sapere quando una nave entra, esce o la attraversa.</li>'
+    : zones.list.map(z => {
+      const n = count(z.id), name = esc(z.name), id = esc(z.id);
+      return `<li class="zrow"><div class="zinfo"><b>${name}</b><small>${esc(zoneShape(z))} · ${n === 0 ? 'nessun avviso' : n === 1 ? '1 avviso' : n + ' avvisi'}</small></div>`
+        + `<div class="zbtns"><button type="button" class="hbtn" data-zview="${id}">Vedi<span class="sr-only"> ${name}</span></button>`
+        + `<button type="button" class="hbtn" data-zalerts="${id}">Avvisi…<span class="sr-only"> per ${name}</span></button>`
+        + `<button type="button" class="hbtn" data-zdel="${id}">Elimina<span class="sr-only"> ${name}</span></button></div></li>`;
+    }).join('');
+  if (html === zones.html) return;
+  const a = document.activeElement, inList = a && a !== $('zone-list') && $('zone-list').contains(a);
+  const keep = inList ? Object.entries(a.dataset || {}).find(([k]) => k.startsWith('z')) : null;
+  $('zone-list').innerHTML = zones.html = html;
+  if (inList) {
+    const again = keep && $('zone-list').querySelector?.(`[data-${keep[0].replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${keep[1]}"]`);
+    (focusable(again) ? again : $('zone-new')).focus();
+  }
+}
+// «Vedi»: la zona nell'area libera (sotto l'header, sopra il pannello su telefono, a sinistra della scheda o dell'elenco)
+function viewZone(id) {
+  const z = zoneById(id);
+  if (!z) return;
+  const { top, bottom, right } = freeArea();
+  map.fitBounds(zoneLatLngBounds(z), { animate: !reducedMotion(), paddingTopLeft: [24, top + 24], paddingBottomRight: [right + 24, bottom + 24] });
+  zones.focus = id;
+  if (!zones.show) { zones.show = true; saveZoneShow(); }
+  drawZones();
+}
+function saveZoneShow() { try { localStorage.setItem(ZONE_SHOW_KEY, zones.show ? '1' : '0'); } catch { /* solo in memoria */ } }
+function deleteZone(id) {
+  const index = zones.list.findIndex(z => z.id === id);
+  if (index < 0) return;
+  deletedZone = { zone: zones.list[index], index, rules: alertRules.filter(r => r.zone === id) };
+  zones.list = zones.list.filter(z => z.id !== id);
+  saveZoneList();
+  removeRules(r => r.zone === id);
+  for (const k of [...zoneState.keys()]) if (k.split(':')[1] === id) zoneState.delete(k);
+  if (zones.focus === id) zones.focus = null;
+  drawZones();
+  renderZones();
+  clearedRecent = null;   // l'«Annulla» di questo avviso riporta la zona, non i recenti di un avviso di prima
+  toast('Zona eliminata. <button type="button" class="tbtn" id="zone-undo-del" data-undo="zone">Annulla</button>');
+  $('zone-undo-del').focus();   // la riga sparisce: il focus va su «Annulla» (l'avviso resta finché è lì)
+}
+function undoDeleteZone() {
+  if (!deletedZone) return;
+  const { zone, index, rules } = deletedZone;
+  deletedZone = null;
+  if (zones.list.length >= ZONE.max || zoneById(zone.id)) return;
+  zones.list.splice(Math.min(index, zones.list.length), 0, zone);
+  saveZoneList();
+  alertRules = parseAlerts(saveAlerts([...alertRules, ...rules.filter(r => !alertRules.some(x => x.id === r.id))]));
+  saveRules();
+  drawZones();
+  renderZones();
+  zoneSay(`Zona «${zone.name}» ripristinata.`);
+}
+$('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="zone"]')) undoDeleteZone(); });
+$('zone-list').addEventListener('click', e => {
+  const t = e.target, view = t?.closest?.('[data-zview]'), al = t?.closest?.('[data-zalerts]'), del = t?.closest?.('[data-zdel]');
+  if (view) viewZone(view.dataset.zview);
+  else if (al) openAlerts('zone', al.dataset.zalerts);
+  else if (del) deleteZone(del.dataset.zdel);
+});
+$('zone-show').addEventListener('change', () => { zones.show = !!$('zone-show').checked; saveZoneShow(); drawZones(); });
+$('alerts-rules').addEventListener('click', () => renderZones());   // «Togli» nel dialog: «N avvisi» delle righe
+
+// Disegno di una zona
+const zoneSay = text => { $('zone-live').textContent = ''; setTimeout(() => { $('zone-live').textContent = text; }, 50); };
+$('zone-radius').innerHTML = ZONE.radii.map(r => `<option value="${r}">${radiusWords(r)}</option>`).join('');
+// mirino al centro dell'area libera della mappa (su telefono sopra la barra), in coordinate della pagina
+function zoneCrossPoint() {
+  const { size, top, bottom, right } = freeArea();
+  let low = size.y - bottom;
+  const m = $('map').getBoundingClientRect(), bar = $('zone-bar').getBoundingClientRect();
+  if (isPhone() && bar && bar.height > 0) low = Math.min(low, bar.top - m.top);
+  return { x: (size.x - right) / 2, y: (top + low) / 2, left: m.left || 0, top: m.top || 0 };
+}
+function zoneCenterLatLng() {
+  const p = zoneCrossPoint(), ll = map.containerPointToLatLng([p.x, p.y]);
+  return Number.isFinite(ll?.lat) && Number.isFinite(ll?.lng) ? ll : map.getCenter();
+}
+function syncZoneBar() {
+  const circle = zoneDraw.kind === 'circle', n = zoneDraw.pts.length;
+  $('zone-k-poly').setAttribute('aria-pressed', String(!circle));
+  $('zone-k-circle').setAttribute('aria-pressed', String(circle));
+  $('zone-add').textContent = circle ? 'Centro sotto il mirino' : 'Aggiungi punto al centro';
+  $('zone-undo').hidden = circle;
+  $('zone-r-row').hidden = !circle;
+  $('zone-hint').textContent = circle ? (zoneDraw.c ? 'Centro scelto: scegli il raggio e salva.' : 'Tocca la mappa o usa il mirino per il centro.')
+    : n ? `${n} ${n === 1 ? 'punto' : 'punti'}${n < ZONE.minPts ? `: ne servono almeno ${ZONE.minPts}` : ''}.` : 'Tocca la mappa o usa il mirino per i punti.';
+  const bar = $('zone-bar').getBoundingClientRect();
+  document.documentElement.style.setProperty('--zone-bar-h', (zoneDraw.active && bar ? Math.round(bar.height || 0) : 0) + 'px');
+  if (zoneDraw.active) {
+    const p = zoneCrossPoint();
+    $('zone-cross').style.left = p.left + p.x + 'px';
+    $('zone-cross').style.top = p.top + p.y + 'px';
+  }
+}
+function drawDraft() {
+  if (!CAN_ZONES) return;
+  if (!zoneDraw.layers) {
+    if (!zoneDraw.active) return;
+    zonePaneOf('zoneEdit', 630);
+    zoneDraw.renderer = L.canvas({ pane: 'zoneEdit', padding: 0.5 });
+    zoneDraw.layers = L.layerGroup().addTo(map);
+  }
+  zoneDraw.layers.clearLayers();
+  if (!zoneDraw.active) return;
+  const o = { pane: 'zoneEdit', renderer: zoneDraw.renderer, interactive: false, color: ZONE_COLOR, weight: 2, opacity: 1 };
+  const vertex = (ll, first) => L.circleMarker(ll, { ...o, radius: first ? 6 : 4, fillColor: '#0b1118', fillOpacity: 1 });
+  if (zoneDraw.kind === 'circle') {
+    if (!zoneDraw.c) return;
+    const ll = [zoneDraw.c[1], zoneDraw.c[0]];
+    zoneDraw.layers.addLayer(L.circle(ll, { ...o, radius: zoneDraw.radius, dashArray: '6 6', fillColor: ZONE_COLOR, fillOpacity: 0.08 }));
+    zoneDraw.layers.addLayer(vertex(ll, true));
+    return;
+  }
+  const ll = zoneDraw.pts.length ? zoneLatLngs({ kind: 'poly', pts: zoneDraw.pts }) : [];
+  if (ll.length >= 2) zoneDraw.layers.addLayer(L.polyline(ll.length >= 3 ? [...ll, ll[0]] : ll, { ...o, dashArray: '6 6' }));
+  ll.forEach((p, i) => zoneDraw.layers.addLayer(vertex(p, i === 0)));
+}
+function addZonePoint(ll) {
+  if (!zoneDraw.active || !ll || !Number.isFinite(ll.lat) || !Number.isFinite(ll.lng)) return;
+  const p = [round7(wrapLon(ll.lng)), round7(ll.lat)];
+  $('zone-error').textContent = '';
+  if (zoneDraw.kind === 'circle') {
+    zoneDraw.c = p;
+    zoneSay('Centro del cerchio scelto. Puoi salvare.');
+  } else {
+    if (zoneDraw.pts.length >= ZONE.maxPts) { $('zone-error').textContent = ZONE_REASONS['many-points']; return; }
+    zoneDraw.pts.push(p);
+    const n = zoneDraw.pts.length;
+    zoneSay(`Punto ${n} aggiunto.${n >= ZONE.minPts ? ' Puoi salvare.' : ` Ne servono almeno ${ZONE.minPts}.`}`);
+  }
+  drawDraft();
+  syncZoneBar();
+}
+function startDraw() {
+  if (zoneDraw.active) return;
+  if (zones.list.length >= ZONE.max) { toast(`Al massimo ${ZONE.max} zone: eliminane una.`); return; }
+  if ($('panel').style.display === 'block') closePanel();
+  if (pickPopup) map.closePopup();
+  Object.assign(zoneDraw, { active: true, kind: 'poly', pts: [], c: null, before: isPhone() ? sheet.stop : null });
+  $('zone-name').value = '';
+  $('zone-error').textContent = '';
+  $('zone-radius').value = String(zoneDraw.radius);
+  document.body.classList.add('zone-drawing');
+  if (isPhone()) { $('legend').open = false; setStop(0); }
+  map.doubleClickZoom?.disable();   // due tocchi veloci sono due punti, non uno zoom
+  $('zone-bar').hidden = false;
+  $('zone-cross').hidden = false;
+  syncZoneBar();
+  setTimeout(() => { if (zoneDraw.active) syncZoneBar(); }, 260);   // telefono: mirino e barra dopo la discesa del pannello (220 ms)
+  drawDraft();
+  zoneSay('Nuova zona: tocca la mappa per aggiungere un punto, o sposta la mappa e usa «Aggiungi punto al centro». Esc annulla.');
+  $('zone-k-poly').focus();
+}
+function endDraw(focusEl) {
+  zoneDraw.active = false;
+  zoneDraw.pts = [];
+  zoneDraw.c = null;
+  $('zone-bar').hidden = true;
+  $('zone-cross').hidden = true;
+  document.body.classList.remove('zone-drawing');
+  map.doubleClickZoom?.enable();
+  drawDraft();
+  syncZoneBar();
+  if (zoneDraw.before != null && isPhone()) setStop(Math.max(1, zoneDraw.before));   // il pannello com'era, con «Nuova zona» in vista
+  zoneDraw.before = null;
+  setSheetTab('zones');
+  focusEl.focus();
+}
+function cancelDraw() {
+  if (!zoneDraw.active) return;
+  endDraw($('zone-new'));
+  zoneSay('Disegno della zona annullato.');
+}
+function saveDraw() {
+  const draft = zoneDraw.kind === 'circle' ? { kind: 'circle', c: zoneDraw.c, r: Number($('zone-radius').value) } : { kind: 'poly', pts: zoneDraw.pts };
+  const v = zoneCheck(draft);
+  if (!v.ok) { $('zone-error').textContent = v.text; return; }
+  if (zones.list.length >= ZONE.max) { $('zone-error').textContent = `Al massimo ${ZONE.max} zone: eliminane una.`; return; }
+  const z = { id: 'z' + clock.now().toString(36) + (zoneSeq++).toString(36), name: $('zone-name').value.trim() || `Zona ${zones.list.length + 1}`,
+    ...draft, created: clock.now() };
+  const next = parseZones(saveZones([...zones.list, z]));
+  if (next.length !== zones.list.length + 1) { $('zone-error').textContent = 'Zona non valida: ridisegnala.'; return; }
+  zones.list = next;
+  saveZoneList();
+  drawZones();
+  renderZones();
+  const saved = zones.list[zones.list.length - 1];
+  endDraw($('zone-new'));
+  const row = $('zone-list').querySelector?.(`[data-zalerts="${saved.id}"]`);
+  if (focusable(row)) row.focus();
+  zoneSay(`Zona «${saved.name}» salvata. Con «Avvisi…» scegli quando avvisarti.`);
+}
+$('zone-new').addEventListener('click', startDraw);
+$('zone-k-poly').addEventListener('click', () => { zoneDraw.kind = 'poly'; $('zone-error').textContent = ''; drawDraft(); syncZoneBar(); });
+$('zone-k-circle').addEventListener('click', () => { zoneDraw.kind = 'circle'; $('zone-error').textContent = ''; drawDraft(); syncZoneBar(); });
+$('zone-add').addEventListener('click', () => addZonePoint(zoneCenterLatLng()));
+$('zone-undo').addEventListener('click', () => {
+  if (!zoneDraw.pts.length) return;
+  zoneDraw.pts.pop();
+  zoneSay(`Ultimo punto tolto: ${zoneDraw.pts.length} ${zoneDraw.pts.length === 1 ? 'punto' : 'punti'}.`);
+  drawDraft();
+  syncZoneBar();
+});
+$('zone-radius').addEventListener('change', () => { zoneDraw.radius = Number($('zone-radius').value) || 1000; drawDraft(); });
+$('zone-save').addEventListener('click', saveDraw);
+$('zone-cancel').addEventListener('click', cancelDraw);
+map.on('click', e => { if (zoneDraw.active) addZonePoint(e.latlng); });
+map.on('moveend', () => { if (zoneDraw.active) syncZoneBar(); });
+window.addEventListener?.('resize', () => { if (zoneDraw.active) syncZoneBar(); });
+// Esc durante il disegno: dopo i dialog (registrati prima, in capture) e prima di popup, legenda, scheda e pannello
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !zoneDraw.active || e.defaultPrevented) return;
+  e.preventDefault();
+  e.stopPropagation();
+  cancelDraw();
+}, true);
+
+// Avvisi delle zone
+// riquadro della zona allargato di ZONE_NEAR_M: le navi lì vicino si osservano già (il primo report dentro non sarebbe un avviso)
+function zoneNearBox(z) {
+  const [w, s, e, n] = zoneBox(z), dLat = ZONE_NEAR_M / 111195;
+  const dLon = dLat / Math.max(0.02, Math.cos(Math.min(89, Math.max(Math.abs(s), Math.abs(n))) * Math.PI / 180));
+  return [wrapLon(w - dLon), Math.max(-90, s - dLat), wrapLon(e + dLon), Math.min(90, n + dLat)];
+}
+// navi in mappa (già filtrate) vicino alla zona, più quelle con uno stato di questa regola (es. appena uscite)
+function zoneShips(z, rule = null) {
+  const out = new Set(viewShips(zoneNearBox(z)));
+  if (rule) for (const k of zoneState.keys()) {
+    const [rid, zid, mmsi] = k.split(':');
+    if (rid === rule.id && zid === z.id && markers.has(Number(mmsi))) out.add(Number(mmsi));
+  }
+  return [...out];
+}
+function zoneRuleLoaded(rule) {
+  const z = zoneById(rule.zone);
+  return !!z && areaLoaded({ ...rule, box: zoneBox(z) });
+}
+function zoneTargets(rule) {
+  const z = zoneById(rule.zone);
+  if (!z || !zoneRuleLoaded(rule)) return [];
+  const list = zoneShips(z, rule);
+  return list.length <= ALERT.maxShips ? list : [];
+}
+// «Avvisi attivi»: regola sulle navi della zona sospesa o non caricata
+function zoneRuleState(r) {
+  const z = zoneById(r.zone);
+  if (!z) return ' · zona eliminata';
+  if (!zoneRuleLoaded(r)) return ' · zona non caricata ora';
+  const n = zoneShips(z).length;
+  return n > ALERT.maxShips ? ` · sospesa: ${dotThousands(n)} navi > ${ALERT.maxShips}` : '';
+}
+function zoneRound(rule, mmsi, rep, now, events) {
+  const z = zoneById(rule.zone);
+  if (!z) return;
+  const key = `${rule.id}:${z.id}:${mmsi}`;
+  let st = zoneState.get(key) || null;
+  if (!st && rule.scope === 'zone') {   // nave appena vista vicino alla zona: si parte dal fix di prima, se più nuovo della regola
+    const tr = markers.get(mmsi)?.track, prev = tr && tr.length >= 2 ? tr[tr.length - 2] : null;
+    if (prev && Number.isFinite(rule.created) && prev.ts > rule.created && prev.ts < toMs(rep.ts)) st = zoneSeed(prev, z);
+  }
+  const out = zoneStep(st, rep, z, rule, now);
+  if (out.st) zoneState.set(key, out.st);
+  for (const ev of out.events) if (!events.has(ev.id)) events.set(ev.id, { ...ev, zone: ev.zoneName });   // storico: il nome
+}
+function pruneZoneState(now) {
+  const ids = new Set(alertRules.map(r => r.id));
+  for (const [k, st] of zoneState) if (!ids.has(k.split(':')[0]) || !(now - (st?.ts ?? -Infinity) < STATE_MAX_MS)) zoneState.delete(k);
+}
+// Dialog: tendina della zona (vuota = nessuna), caselle dei tipi di zona attive solo con una zona scelta, conteggio dal vivo
+function syncZoneFields(zoneId) {
+  const has = zones.list.length > 0;
+  $('al-scope-zone-row').hidden = !has;
+  $('al-zone-none').hidden = has;
+  $('al-zone-row').hidden = !has;
+  $('al-zone').innerHTML = '<option value="">Scegli una zona</option>' + zones.list.map(z => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join('');
+  $('al-zone').value = has && zoneById(zoneId) ? zoneId : '';
+  syncZoneTypes();
+}
+function syncZoneTypes() {
+  const on = !!zoneById($('al-zone').value);
+  for (const t of ['enter', 'exit', 'cross']) $('al-t-' + t).disabled = !on;
+  syncZoneCount();
+}
+function syncZoneCount() {
+  const z = zoneById($('al-zone').value), n = z ? zoneShips(z).length : 0;
+  $('al-zone-n').textContent = `${dotThousands(n)} ${n === 1 ? 'nave' : 'navi'}`;
+}
+$('al-zone').addEventListener('change', syncZoneTypes);
+drawZones();
+renderZones();
 
 async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)

@@ -208,7 +208,9 @@ test('ALERT: soglie dei tipi del punto 48 e 200 navi per regola d\'area', () => 
   assert.equal(AL.ALERT.speedHystKn, 1);
   assert.equal(AL.ALERT.maxShips, 200);
   assert.deepEqual([...AL.SILENT_HOURS], [1, 3, 6, 12, 24]);
-  assert.deepEqual([...AL.ALERT_TYPES], ['departure', 'arrival', 'destination', 'draught', 'status', 'eta', 'position', 'reappear', 'speed']);
+  // lotto B (media-4, punto 47): in coda i tipi di zona (test/zone-logica.test.js)
+  assert.deepEqual([...AL.ALERT_TYPES], ['departure', 'arrival', 'destination', 'draught', 'status', 'eta', 'position', 'reappear', 'speed',
+    'enter', 'exit', 'cross']);
 });
 
 test('pescaggio: 8,0 → 8,1 nessun avviso, → 8,4 sì (dal valore di riferimento), da e a', () => {

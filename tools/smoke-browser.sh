@@ -59,6 +59,13 @@
 #      distintivo; «Le mie navi» con una riga che riapre la scheda; «Solo le mie navi» → solo lei e nessuna vista in 2 giri;
 #      «🔔 Avvisi» → «va oltre 5 kn» → avviso al giro dopo e voce «Oggi» nello storico; Esc chiude il dialog e non la scheda
 #      (screenshot $name-preferite.png e $name-avvisi.png); alla fine localStorage pulito;
+#   3b quater. (solo con il server locale, lotto B, media-4, punto 47, vedi zones_check) scheda «Zone» e «Nuova zona» con
+#      clic veri (barra di disegno con pulsanti ≥ 44 px a 390, mirino visibile); punti davanti a LAGUNA PRIMA (in moto verso
+#      est) con la mappa spostata da script e clic veri su «Aggiungi punto al centro» (a 1280 anche un quarto punto con un
+#      clic vero sulla mappa); nome «Laguna» con tasti veri e «Salva» → riga nell'elenco e poligono nel pane «zones» sotto le
+#      navi (screenshot $name-zone.png); ☆ e «🔔 Avvisi» → «entra» in «Laguna» con clic veri → entro 90 s «LAGUNA PRIMA è
+#      entrata in «Laguna»» e la voce «Oggi» nello storico; «Nuova zona» ed Esc → nessuna zona in più e focus su «Nuova zona»;
+#      «Elimina» → zona e regola tolte; alla fine localStorage pulito;
 #   3c. (solo con il server locale, punti 13, 63, 42) a zoom 14 su LAGUNA PRIMA (247123450, che smoke-server fa avanzare
 #      coerente con velocità e rotta) 6 letture della posizione mostrata in 3 s: distanza dal primo fix mai in calo, nave
 #      in movimento, stima entro il suo limite; #smooth spento con un clic vero sulla sua riga (≥ 44 px a 390) e la nave
@@ -635,6 +642,151 @@ favs_check() {
   ok "$name: Esc chiude il dialog senza chiudere la scheda, focus su «🔔 Avvisi»"
   "${AB[@]}" press Escape >/dev/null
   js "(['boatradar:preferite', 'boatradar:avvisi', 'boatradar:storico-avvisi', 'boatradar:filtri'].forEach(k => localStorage.removeItem(k)), true)" >/dev/null
+}
+
+# --- zone (lotto B, media-4, punto 47) ------------------------------------
+# Solo con il server locale, dopo favs_check. LAGUNA PRIMA (247123450) va verso est a 11,2 kn e smoke-server la sposta a ogni
+# ripetizione (20 s, ~115 m): la zona sta fra 200 e 600 m davanti a lei (larga 400 m: almeno un report dentro), così la
+# regola nasce con la nave fuori e l'entrata arriva in ~35-60 s. Punti messi sotto il mirino (zone_aim sposta la mappa da
+# script, poi clic vero su «Aggiungi punto al centro»); a 1280 il quarto con un clic vero sulla mappa.
+# zone_aim E N: mappa a zoom 15 con il punto E metri a est e N a nord della posizione iniziale della nave sotto il mirino
+zone_aim() {
+  js "(() => { const b = window.__zoneBase, lat = b.lat + $2 / 111195, lon = b.lng + $1 / (111195 * Math.cos(b.lat * Math.PI / 180));
+    map.setView([lat, lon], 15, { animate: false }); const p = zoneCrossPoint(), c = map.getSize();
+    map.panBy([c.x / 2 - p.x, c.y / 2 - p.y], { animate: false }); syncZoneBar(); window.__zoneAim = { lat, lng: lon }; return true; })()" >/dev/null
+}
+zones_check() {
+  local name="$1" fav=247123450 phone n
+  phone=$(js "matchMedia('(max-width: 640px)').matches")
+  "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
+  js "(['boatradar:zone', 'boatradar:zone-mostra', 'boatradar:avvisi', 'boatradar:preferite', 'boatradar:storico-avvisi'].forEach(k => localStorage.removeItem(k)), true)" >/dev/null
+  # favs_check pulisce localStorage ma la pagina ricorda ancora la preferita e le regole: si riparte da zero anche in memoria
+  js "(favList = [], favsChanged($fav), alertRules = [], document.getElementById('toast').style.display = 'none',
+    map.setView(markers.get($fav).marker.getLatLng(), 15, { animate: false }), true)" >/dev/null
+  if [ "$phone" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
+  "${AB[@]}" wait 300 >/dev/null
+  click_el "$name" "#tab-zones" 44 || fail "$name: zone: scheda «Zone»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('tab-zones').getAttribute('aria-selected') === 'true' && !document.getElementById('sheet-zones').hidden" >/dev/null \
+    || fail "$name: zone: la scheda «Zone» non si apre"
+  click_el "$name" "#zone-new" 44 || fail "$name: zone: «Nuova zona»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "zoneDrawing() && !document.getElementById('zone-bar').hidden && document.activeElement?.id === 'zone-k-poly'
+    && getComputedStyle(document.getElementById('zone-cross')).display !== 'none'" >/dev/null \
+    || fail "$name: zone: «Nuova zona» non apre la barra col focus su «Poligono» (focus $(js "document.activeElement?.id"))"
+  local small
+  small=$(js "(() => { if (!matchMedia('(max-width: 640px)').matches) return 'ok';
+    const bad = [...document.querySelectorAll('#zone-bar button, #zone-bar input, #zone-bar select')].filter(e => e.getClientRects().length)
+      .map(e => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.height < 44 || r.width < 44);
+    return bad.length ? bad.map(([id, r]) => id + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)).join(', ') : 'ok'; })()" | tr -d '"')
+  [ "$small" = ok ] || fail "$name: zone: bersagli sotto 44 px nella barra: $small"
+  ok "$name: scheda «Zone» e «Nuova zona» con clic veri → barra di disegno (pulsanti ≥ 44 px a 390), mirino, focus su «Poligono»"
+  "${AB[@]}" wait 400 >/dev/null   # telefono: il pannello scende a chiuso (220 ms) e la barra con lui
+  js "(window.__zoneBase = markers.get($fav).marker.getLatLng(), true)" >/dev/null
+  # telefono: triangolo; computer: rettangolo (il quarto vertice con un clic vero sulla mappa)
+  local pts
+  if [ "$phone" = true ]; then pts="200,250 600,0 200,-250"; else pts="200,250 600,250 600,-250"; fi
+  n=0
+  for pt in $pts; do
+    n=$((n + 1))
+    zone_aim "${pt%,*}" "${pt#*,}"
+    "${AB[@]}" wait 150 >/dev/null
+    click_el "$name" "#zone-add" 44 || fail "$name: zone: «Aggiungi punto al centro»: $CLICK_WHY"
+    "${AB[@]}" wait --fn "zoneDraw.pts.length === $n" >/dev/null || fail "$name: zone: il punto $n non si aggiunge ($(js "zoneDraw.pts.length") punti)"
+    local off
+    off=$(js "Math.round(map.distance(window.__zoneAim, [zoneDraw.pts[$((n - 1))][1], zoneDraw.pts[$((n - 1))][0]]))")
+    [ "$off" -le 5 ] || fail "$name: zone: punto $n a $off m dal mirino"
+  done
+  if [ "$phone" != true ]; then
+    js "(() => { const b = window.__zoneBase, k = 111195 * Math.cos(b.lat * Math.PI / 180);
+      map.setView([b.lat, b.lng + 400 / k], 15, { animate: false }); return true; })()" >/dev/null
+    "${AB[@]}" wait 200 >/dev/null
+    local geo x y
+    geo=$(js "(() => { const b = window.__zoneBase, k = 111195 * Math.cos(b.lat * Math.PI / 180), ll = [b.lat - 250 / 111195, b.lng + 200 / k];
+      const p = map.latLngToContainerPoint(ll), m = document.getElementById('map').getBoundingClientRect(), x = m.left + p.x, y = m.top + p.y;
+      const hit = document.elementFromPoint(x, y); window.__zoneAim = { lat: ll[0], lng: ll[1] };
+      return document.getElementById('map').contains(hit) ? 'ok ' + Math.round(x) + ' ' + Math.round(y) : 'sopra il punto c\\'è ' + (hit?.id || hit?.className); })()" | tr -d '"')
+    case "$geo" in ok*) ;; *) fail "$name: zone: quarto punto: $geo" ;; esac
+    read -r x y <<<"${geo#ok }"
+    click_at "$x" "$y"
+    "${AB[@]}" wait --fn "zoneDraw.pts.length === 4" >/dev/null || fail "$name: zone: il clic vero sulla mappa non aggiunge il quarto punto"
+    [ "$(js "selected == null && getComputedStyle(document.getElementById('panel')).display === 'none'")" = true ] \
+      || fail "$name: zone: il clic sulla mappa durante il disegno ha aperto una scheda"
+    ok "$name: zone: quarto punto con un clic vero sulla mappa ($x, $y), nessuna scheda aperta"
+  fi
+  ok "$name: zone: $n punti sotto il mirino con clic veri su «Aggiungi punto al centro» (a meno di 5 m dal punto voluto)"
+  click_el "$name" "#zone-name" 44 || fail "$name: zone: campo del nome: $CLICK_WHY"
+  "${AB[@]}" keyboard type "Laguna" >/dev/null
+  click_el "$name" "#zone-save" 44 || fail "$name: zone: «Salva»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "!zoneDrawing() && zones.list.length === 1 && zones.list[0].name === 'Laguna'
+    && JSON.parse(localStorage.getItem('boatradar:zone') || '{}').zones?.length === 1
+    && document.querySelector('#zone-list [data-zdel]') && zones.layer?.getLayers().length === 1" >/dev/null \
+    || fail "$name: zone: «Salva» non salva la zona (errore «$(js "document.getElementById('zone-error').textContent")»)"
+  local zp
+  zp=$(js "(() => { const z = +getComputedStyle(map.getPane('zones')).zIndex, o = +getComputedStyle(map.getPane('overlayPane')).zIndex;
+    return z === 320 && z < o && getComputedStyle(map.getPane('zones')).pointerEvents === 'none' ? 'ok' : 'zones ' + z + ', navi ' + o; })()" | tr -d '"')
+  [ "$zp" = ok ] || fail "$name: zone: pane $zp"
+  "${AB[@]}" wait 400 >/dev/null   # telefono: dopo «Salva» il pannello torna a metà (220 ms)
+  local zid
+  zid=$(js "zones.list[0].id" | tr -d '"')
+  click_el "$name" "#zone-list [data-zview=\"$zid\"]" 44 || fail "$name: zone: «Vedi»: $CLICK_WHY"
+  "${AB[@]}" wait 800 >/dev/null
+  local seen
+  seen=$(js "(() => { const b = zoneLatLngBounds(zones.list[0]), fa = freeArea(), m = document.getElementById('map').getBoundingClientRect();
+    const p = [map.latLngToContainerPoint(b[0]), map.latLngToContainerPoint(b[1])], c = { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+    // il centro nell'area libera (l'avviso sotto l'header può comparire dopo, al giro che segue lo spostamento) e la zona
+    // dentro la mappa a destra dell'elenco
+    const ok = c.y >= fa.top && c.y <= fa.size.y - fa.bottom && c.x >= 0 && c.x <= fa.size.x - fa.right
+      && p.every(q => q.x >= -1 && q.x <= fa.size.x - fa.right + 1 && q.y >= -1 && q.y <= fa.size.y - fa.bottom + 1);
+    return ok ? 'ok' : 'zona fuori dall\'area libera: ' + JSON.stringify(p) + ' ' + JSON.stringify(fa); })()" | tr -d '"')
+  [ "$seen" = ok ] || fail "$name: zone: «Vedi»: $seen"
+  "${AB[@]}" screenshot "$OUT/$name-zone.png" >/dev/null
+  ok "$name: nome «Laguna» con tasti veri e «Salva» → riga nell'elenco e poligono nel pane «zones» (320, sotto le navi); «Vedi» con un clic vero → zona nell'area libera"
+  # ☆ su LAGUNA PRIMA e avviso «entra» in «Laguna» con clic veri; la nave deve essere ancora fuori
+  js "(select($fav), true)" >/dev/null
+  "${AB[@]}" wait 400 >/dev/null
+  click_el "$name" "#fav" 44 || fail "$name: zone: ☆ $CLICK_WHY"
+  "${AB[@]}" wait --fn "favs.has($fav)" >/dev/null || fail "$name: zone: ☆ non salva la nave"
+  click_el "$name" "#alerts-btn" 44 || fail "$name: zone: «🔔 Avvisi»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('alerts-dialog').open" >/dev/null || fail "$name: zone: il dialog non si apre"
+  "${AB[@]}" select "#al-zone" "$zid" >/dev/null || fail "$name: zone: non riesco a scegliere la zona"
+  "${AB[@]}" wait --fn "!document.getElementById('al-t-enter').disabled" >/dev/null || fail "$name: zone: «entra» resta disattivata"
+  click_el "$name" "#al-t-enter" 0 || fail "$name: zone: «entra nella zona»: $CLICK_WHY"
+  click_el "$name" "#al-save" 44 || fail "$name: zone: «Salva» del dialog: $CLICK_WHY"
+  "${AB[@]}" wait --fn "!document.getElementById('alerts-dialog').open && alertRules.some(r => r.zone === '$zid' && r.types.includes('enter'))" >/dev/null \
+    || fail "$name: zone: regola non salvata (errore «$(js "document.getElementById('alerts-error').textContent")»)"
+  [ "$(js "(() => { const m = markers.get($fav).props; return !AisLogic.pointInZone(m.lat ?? markers.get($fav).marker.getLatLng().lat, m.lon ?? markers.get($fav).marker.getLatLng().lng, zones.list[0]); })()")" = true ] \
+    || fail "$name: zone: LAGUNA PRIMA è già dentro la zona quando nasce la regola (troppo lento?)"
+  local t entered=false
+  for t in $(seq 1 30); do
+    js "(tick(), true)" >/dev/null
+    sleep 3
+    if [ "$(js "/LAGUNA PRIMA è entrata in «Laguna»/.test(document.getElementById('toast').textContent)
+      && /^Oggi/.test(document.querySelector('#ah-list h3')?.textContent || '')
+      && JSON.parse(localStorage.getItem('boatradar:storico-avvisi') || '{}').events?.some(e => e.type === 'enter' && e.zone === 'Laguna')")" = true ]; then
+      entered=true; break
+    fi
+  done
+  [ "$entered" = true ] || { "${AB[@]}" screenshot "$OUT/$name-zone-errore.png" >/dev/null || true
+    fail "$name: zone: nessun avviso di entrata in 90 s (avviso «$(js "document.getElementById('toast').textContent")», storico $(js "localStorage.getItem('boatradar:storico-avvisi')"))"; }
+  ok "$name: ☆ e «entra» in «Laguna» con clic veri → dopo $((t * 3)) s «$(js "document.getElementById('toast').textContent" | tr -d '"')», voce «Oggi» nello storico"
+  # «Nuova zona» ed Esc: nessuna zona in più, focus su «Nuova zona»
+  "${AB[@]}" press Escape >/dev/null
+  "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display === 'none'" >/dev/null || fail "$name: zone: Esc non chiude la scheda"
+  if [ "$phone" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
+  js "(setSheetTab('zones'), document.getElementById('toast').style.display = 'none', true)" >/dev/null
+  "${AB[@]}" wait 300 >/dev/null
+  click_el "$name" "#zone-new" 44 || fail "$name: zone: «Nuova zona» (di nuovo): $CLICK_WHY"
+  "${AB[@]}" wait --fn "zoneDrawing()" >/dev/null || fail "$name: zone: il disegno non parte"
+  "${AB[@]}" press Escape >/dev/null
+  "${AB[@]}" wait --fn "!zoneDrawing() && zones.list.length === 1 && document.activeElement?.id === 'zone-new' && document.getElementById('zone-bar').hidden" >/dev/null \
+    || fail "$name: zone: Esc (disegno $(js "zoneDrawing()"), zone $(js "zones.list.length"), focus $(js "document.activeElement?.id"))"
+  ok "$name: «Nuova zona» ed Esc → nessuna zona in più, focus su «Nuova zona»"
+  "${AB[@]}" wait 400 >/dev/null   # telefono: il pannello torna a metà (220 ms)
+  click_el "$name" "#zone-list [data-zdel=\"$zid\"]" 44 || fail "$name: zone: «Elimina»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "zones.list.length === 0 && !alertRules.some(r => r.zone) && !localStorage.getItem('boatradar:zone')" >/dev/null \
+    || fail "$name: zone: «Elimina» non toglie zona e regola"
+  ok "$name: «Elimina» con un clic vero → zona e regola tolte"
+  js "(document.getElementById('toast').style.display = 'none', setSheetTab('area'), ['boatradar:zone', 'boatradar:zone-mostra', 'boatradar:avvisi', 'boatradar:preferite', 'boatradar:storico-avvisi'].forEach(k => localStorage.removeItem(k)), favList = [], favsChanged($fav), alertRules = [], true)" >/dev/null
+  if [ "$phone" = true ]; then js "(setStop(0), true)" >/dev/null; else js "(setList(false), true)" >/dev/null; fi
 }
 
 # --- avviso offline (lotto B, punto 75) ------------------------------------
@@ -1505,6 +1657,9 @@ check() {
 
   # le mie navi e avvisi (lotto B, media-3, punti 26, 28, 48): solo con il server locale (la nave della fixture)
   [ -n "${SMOKE_URL:-}" ] || favs_check "$name"
+
+  # zone (lotto B, media-4, punto 47): solo con il server locale (LAGUNA PRIMA in moto verso est)
+  [ -n "${SMOKE_URL:-}" ] || zones_check "$name"
 
   # link condivisibili (punto 25): solo con il server locale (la nave della fixture)
   [ -n "${SMOKE_URL:-}" ] || link_check "$name"
