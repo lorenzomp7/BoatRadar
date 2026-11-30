@@ -72,6 +72,13 @@ negativo) vale come il default. Lo stato della cache è in `locationsCache` di `
 | `GHOST_MS` | `172800000` (48 h) | punto 45: per quanto resta una nave sparita (posizione scaduta) dopo la sua ultima posizione |
 | `GHOSTS_MAX` | `100000` (circa 20 MB; Render `30000`) | navi sparite al massimo; oltre esce la scaduta per prima (`ghosts.evicted` di `/api/status`) |
 | `GHOSTS_CACHE_MS` | `30000` | ms per cui una risposta di `/api/ghosts` si riusa (per bbox arrotondato e `limit`, al massimo 20 voci); `0` = cache spenta |
+| `AISSTREAM_EXTRA_TYPES` | assente = `AidsToNavigationReport,BaseStationReport,StandardSearchAndRescueAircraftReport,SafetyBroadcastMessage` | lotto A media-4, punto 17: tipi di messaggio in più della sottoscrizione (sezione «Oltre le navi: memoria e traffico»), separati da virgola, solo fra questi quattro (gli altri nomi si ignorano); vuoto = nessuno, come prima. Serve a togliere un tipo che pesa troppo senza un deploy di codice |
+| `OBJECTS_MAX_ATON` | `30000` (Render `10000`) | boe e fari tenuti al massimo; oltre escono i meno recenti (`objects.evicted` di `/api/status`) |
+| `OBJECTS_MAX_BASE` | `10000` (Render `3000`) | stazioni base a terra al massimo |
+| `OBJECTS_MAX_AIR`, `OBJECTS_MAX_BEACON` | `1000`, `2000` | aerei SAR e radiofari di emergenza al massimo |
+| `OBJECTS_CACHE_MS` | `30000` | ms per cui una risposta di `/api/objects` si riusa (per bbox arrotondato, tipi e `limit`, al massimo 20 voci); `0` = cache spenta |
+| `COVERAGE_MAX_CELLS` | `200000` (~18 MB; Render `60000`) | punto 19: celle da 0,25° della copertura al massimo; oltre, le celle nuove si scartano (`coverage.dropped` di `/api/status`) finché la pulizia non libera quelle senza messaggi da 24 h; `0` = copertura spenta (niente `cov` nella vista, `/api/coverage` 404) |
+| `COVERAGE_CACHE_MS` | `60000` | ms per cui una risposta di `/api/coverage` si riusa (per bbox arrotondato, passo e `limit`, al massimo 20 voci); `0` = cache spenta |
 
 `vessels` di `/api/status` conta le posizioni in memoria, non le navi in mappa: comprende anche le posizioni già
 scadute che la pulizia non ha ancora tolto (al massimo `POSITIONS_CLEANUP_MS`, 60 s) e, con il punto 8, le navi ferme
@@ -142,6 +149,67 @@ con le intestazioni): circa 25 KB per ora di scheda aperta. Le navi sparite solo
 default), da zoom 7, quando la vista chiesta cambia o ogni 5 min: al massimo 1.500 righe, circa 20-24 KB, cioè circa
 0,3 MB per ora a vista ferma. Sulla quota di 5 GB di Render (sezione «Costi e quote di Render») pesano poco: 100 ore di
 scheda con la scia aperta e lo strato acceso sono circa 32 MB.
+
+## Oltre le navi: memoria e traffico
+
+Lotto A (media-4, punto 17): sulla stessa connessione con aisstream (una per chiave) arrivano anche boe e fari
+(`AidsToNavigationReport`, un messaggio ogni 3 min per AtoN), stazioni base a terra (`BaseStationReport`, uno ogni 10 s
+per stazione), aerei ed elicotteri SAR (`StandardSearchAndRescueAircraftReport`) e messaggi di sicurezza
+(`SafetyBroadcastMessage`, rari: dicono se un AIS-SART è attivo o in prova). Non si chiede `AddressedSafetyMessage`
+(messaggio fra due stazioni). Vanno in `objects.js`, mai fra le navi; i radiofari di emergenza (MMSI 970/972/974) che
+prima la mappa mostrava come navi ora sono oggetti a parte. Dopo un riavvio si riempiono in pochi minuti (niente snapshot).
+
+| Voce | VM (container da 1 GB) | Render Free (512 MB) |
+|---|---|---|
+| Boe e fari | 30.000 (~9 MB, ~280 byte l'uno) | 10.000 (~3 MB) |
+| Stazioni base | 10.000 (~3 MB) | 3.000 (~1 MB) |
+| Aerei SAR, radiofari, testi di sicurezza | 1.000, 2.000, 2.000 mittenti (< 1,5 MB) | uguali |
+| Copertura (punto 19) | 200.000 celle (~18 MB: Map ~40 byte e contatori 52 byte per cella) | 60.000 celle (~5,5 MB) |
+| In tutto | ~27 MB con i tetti pieni (misure in `docs/prestazioni.md`, «Oltre le navi») | ~10 MB |
+
+Conservazione: boe e fari 60 min, stazioni base 30 min, aerei 10 min, radiofari 30 min, testi 6 h dall'ultima
+ricezione (anche ripetuta). Contatori in `/api/status`: `objects` (`aton`, `base`, `air`, `beacon`, `texts`, `evicted`),
+`msgTypes` (messaggi ricevuti per tipo, solo i 25 nomi di aisstream più `other`) e `coverage` (`cells`, `dropped`, `bytes`
+compresi gli array degli slot, `connectedLastHourMs` = ms di connessione con aisstream nell'ultima ora completa; `null`
+con la copertura spenta). Controllo dopo il deploy: `curl -s https://<API_HOST>/api/status | jq '.coverage, .objects'`.
+
+Copertura (punto 19): aisstream non dice quale stazione riceve, quindi si contano i messaggi di posizione di navi e
+radiofari (anche quelli poi scartati come salto) per cella da 0,25°, ora per ora nelle ultime 24 h. Dopo un riavvio
+riparte da zero: l'avviso «pochi segnali» della pagina aspetta la prima ora completa (`h` null fino ad allora), e
+un'ora con aisstream staccato più di 5 min (`connectedLastHourMs` sotto 3.300.000) non lo fa comparire (`h` null: i
+messaggi sono pochi ovunque, non solo dove la ricezione è scarsa). `/api/coverage` a 1° e 4° allinea il riquadro ai
+multipli del passo (viste quasi uguali di utenti diversi usano la stessa voce della cache) e somma da un aggregato del
+mondo ricalcolato al più una volta al minuto; il mondo chiesto a 0,25° passa subito al passo più grosso. Se il
+tetto si riempie con i dati veri (`coverage.dropped` che cresce) si passa a celle da 0,5° prima di cambiare struttura.
+
+**Banda (da misurare dal PC con la propria chiave).** Stima del piano: 50-150 messaggi/s in più (soprattutto le
+stazioni base), cioè fino a ~50-90 KB/s non compressi e ~8-15 KB/s compressi; il traffico in entrata della VM è gratis
+e quello in uscita (verso le pagine) non cambia. La misura si fa così, senza mai scrivere la chiave in un file della repo:
+
+1. Ferma ogni altro `server.js` con la stessa chiave (una connessione per chiave) e registra 2-5 minuti di flusso con
+   Proxelar come in `AGENTS.md`, «Diagnosi del flusso aisstream», poi
+   `node tools/estrai-fixture.js diagnosi/aisstream.proxelar.json`: stampa messaggi al secondo, KB/s e i tipi
+   (cancella poi la sessione `.proxelar.json`, che contiene la chiave).
+2. Oppure, collegato diretto (con la compressione vera; anche qui una sola connessione per chiave: ferma la VM o usa
+   una chiave separata): avvia `node server.js` con la chiave nell'ambiente (`AISSTREAM_KEY=…`, mai nel file) e dopo 5 minuti leggi `curl -s http://localhost:8765/api/status | jq .msgTypes`
+   due volte a 60 s di distanza: la differenza per tipo diviso 60 = messaggi al secondo di ogni tipo.
+3. Dopo il deploy, lo stesso su `https://<API_HOST>/api/status`.
+
+Se `BaseStationReport` supera il 25 % dei messaggi o la banda cresce più del 50 % rispetto a prima, si toglie
+dall'elenco senza cambiare il codice: in `deploy/compose.yml`, sotto `environment:`,
+`AISSTREAM_EXTRA_TYPES: AidsToNavigationReport,StandardSearchAndRescueAircraftReport,SafetyBroadcastMessage` (su Render
+la stessa variabile nelle impostazioni del servizio), poi `docker compose up -d`. Le stazioni base del punto 19 restano
+allora solo quelle già viste. `AISSTREAM_EXTRA_TYPES=` (vuoto) torna alla sottoscrizione di prima. Annota qui la
+decisione con la misura.
+
+Traffico della pagina (gzip): i radiofari attivi viaggiano dentro la vista `fmt=2` (`alarms`, al più 20 righe, campo
+assente se non ce ne sono: nessuna richiesta in più). Gli strati «Boe e fari», «Aerei di soccorso» e «Radiofari in
+prova» sono spenti di default e a scheda nascosta non chiedono niente; accesi, `/api/objects` solo quando cambia la vista
+chiesta o ogni 3 min (60 s con gli aerei): i simboli di un porto sono ~4-6 KB per richiesta, ~0,1 MB per ora. Sulla
+quota di 5 GB di Render (sezione «Costi e quote di Render») 100 ore di scheda con gli strati accesi sono ~10-25 MB.
+La copertura viaggia nella vista come `cov` (`{ h, n }`, una ventina di byte); lo strato «Copertura», spento di default,
+chiede `/api/coverage` quando cambia la vista chiesta o ogni 10 min: una regione a 1° ~7 KB, il mondo a 4° ~10-33 KB
+(~0,05-0,2 MB/h).
 
 ## Indirizzi
 
@@ -287,6 +355,8 @@ qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = c
 | vecchia (sette categorie, GeoJSON) | nuovo | **Formato:** senza `fmt` il server risponde con il GeoJSON di prima, in più `length` e `cls` (la pagina vecchia li ignora). **Tipi:** la pagina vecchia manda `service`: il server nuovo lo legge come `tug` + `authority` e, con `service` nella richiesta, `other` comprende anche le unità veloci come prima (`legacyTypes`). Senza `service` (es. `types=cargo,other`) il server nuovo non sa che la pagina è vecchia e le unità veloci (20-29, 40-49) mancano: la pagina vecchia non ha `acceptedFilterKey` (e `filter` torna uguale a quello mandato), quindi mancano finché non si ricarica. |
 | nuova (storico, lotto A media-3) | senza `/api/track` e `/api/ghosts` | 404: niente scia (riga «Scia»: «non disponibile su questo server») e nessun nuovo tentativo fino alla prossima nave scelta; navi sparite: nota «Navi sparite non disponibili su questo server.» nella legenda e nessun'altra richiesta a quel server; nessun errore in console. Senza i dati di viaggio in `include=` (`destination`, `draught`, `eta`, `aisClass`) la pagina li prende come sempre da `/api/vessel`. |
 | vecchia | con lo storico | proprietà in più in `include=` ignorate; `/api/track` e `/api/ghosts` mai chiesti |
+| nuova (oltre le navi, lotto A media-4) | senza `/api/objects` e `/api/coverage` | nessun `alarms` né `cov` nella vista (nessun radiofaro attivo, nessun avviso «pochi segnali»); strati accesi → 404: nota «Strati non disponibili su questo server.» nella legenda e nessun'altra richiesta a quel server. Da GitHub Pages il 404 di un server di prima della revisione del lotto A non ha CORS e arriva come errore di rete: dopo 2 errori di rete di fila sullo stesso endpoint (con la rete dell'utente presente e la vista riuscita) la pagina fa lo stesso (anche per `/api/ghosts`); i server nuovi rispondono a ogni `/api/…` sconosciuto con un 404 JSON con CORS |
+| vecchia | con gli oggetti | `alarms` e `cov` della vista ignorati, `/api/objects` e `/api/coverage` mai chiesti; i radiofari di emergenza (MMSI 970/972/974), che prima comparivano come navi, spariscono dalla mappa della pagina vecchia finché non si ricarica |
 | nuova | nuovo | nessun problema: `filter` torna sempre uguale a quello mandato (la pagina scrive solo chiavi nuove, mai `service`; test in `test/filtri-logica.test.js`). Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
 
 Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisce anche la pagina vecchia, tranne il caso

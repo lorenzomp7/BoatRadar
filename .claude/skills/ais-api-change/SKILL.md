@@ -84,6 +84,23 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   nella vista, in `fmt=2` o in cache. Tetti di memoria in `TRACK_MAX_SLOTS`, `TRACK_MAX_SHIPS`, `GHOSTS_MAX` (più bassi
   su Render, `render.yaml`); un file nuovo come `track.js` va in `COPY`, `paths`, `buildFilter`, `node --check` e
   `test/api-pagina.test.js`. Test in `test/storico-server.test.js`; misure con `tools/carico.js --scia 61` e `--fantasmi`.
+- Oltre le navi (lotto A, media-4, punto 17; `objects.js`): boe e fari, stazioni base, aerei SAR, messaggi di sicurezza e
+  ogni messaggio dei radiofari di emergenza (MMSI 970/972/974, `beaconKind`) li smista `handleObject` in `handle()` prima di
+  `vessel(mmsi)`: mai in `positions`/`vessels`. Un tipo nuovo della sottoscrizione va in `EXTRA_TYPES` (e quindi in
+  `AISSTREAM_EXTRA_TYPES`), nei test che controllano la sottoscrizione (`test/server.test.js`, `test/oltre-server.test.js`)
+  e nel caso di `msgTypes`; i valori n.d. (quota 4095, velocità 1023, rotta 360) → null. `/api/objects?bbox=…&kinds=…&limit=…`
+  (`encodeObjects`/`decodeObjects`, cache `OBJECTS_CACHE_MS`); i radiofari attivi viaggiano nella vista `fmt=2` (`alarms`,
+  completa e delta, mai nel GeoJSON né in `include=`). Test con `test/fixtures/aisstream-oltre.json` (scritta a mano, senza
+  chiave). La banda reale dei tipi nuovi si misura dal PC con la propria chiave (`deploy/README.md`, «Oltre le navi»).
+- Copertura (punto 19, `CoverageGrid` di `objects.js`): ogni posizione valida ricevuta di nave o radiofaro va in
+  `coverage.add` (anche un salto poi scartato: è stata ricevuta), mai AtoN o stazioni base; `cov` nelle viste `fmt=2`
+  (completa e delta, con `covSum`: `h` null se aisstream era staccato più di 5 min nell'ultima ora, `UptimeLog`);
+  `/api/coverage` con `roundBox`, poi `alignBox` per i passi 1 e 4 (chiave e calcolo), passo 0,25/1/4 scelto subito dal
+  numero di celle e cache `COVERAGE_CACHE_MS`; `COVERAGE_MAX_CELLS=0` la spegne (404). Test di celle e bbox
+  all'antimeridiano in `test/objects.test.js` e via HTTP in `test/oltre-server.test.js`.
+- Un endpoint nuovo sotto `/api/` che un server vecchio non ha: i server rispondono a ogni `/api/…` sconosciuto con un 404
+  JSON con CORS, ma quelli già in giro no (da Pages = errore di rete): nella pagina trattalo come non disponibile dopo 404
+  o dopo 2 errori di rete di fila (`apiNetError` di `boatradar.html`), mai riprovando a ogni giro.
 - Nelle properties di `/api/locations` i campi facoltativi mancanti (`heading`, `rot`) si omettono
   (`undefined`), non si mandano come `null`: la pagina li legge con `== null`.
 - Le risposte JSON passano per la compressione gzip esistente.

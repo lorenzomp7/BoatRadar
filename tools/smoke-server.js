@@ -3,7 +3,7 @@
 // senza chiave e senza rete: serve alla verifica nel browser (tools/smoke-browser.sh) e alla misura della pagina
 // (tools/misura-pagina.sh).
 //
-//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico]   (default 8799, test/fixtures/aisstream-esempio.json)
+//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre]   (default 8799, test/fixtures/aisstream-esempio.json)
 //
 // I messaggi si ripetono ogni 20 s; le navi con velocità e rotta valide (punti 13, 42) si spostano coerenti con SOG e
 // COG (lossodromia, rhumbDestination di public/ais-logic.js) per il tempo passato dalla prima ripetizione, così la
@@ -13,6 +13,9 @@
 // mandata una volta sola: diventa una nave sparita), ripetizioni ogni 5 s e a server.js STALE_MOVING_MS=20000,
 // POSITIONS_CLEANUP_MS=2000, TRACK_MOVING_MS=5000, TRACK_MIN_GAP_MS=2000 (scia di LAGUNA PRIMA con un fix ogni 5 s,
 // SPARITA fantasma dopo circa 20 s).
+// --oltre (lotto A, media-4, punti 17 e 19): in più i messaggi di test/fixtures/aisstream-oltre.json (boe e fari, stazione
+// base, aereo SAR, AIS-SART attivo vicino a Venezia e in prova a Genova, messaggio «SART TEST») a ogni ripetizione, ogni
+// 5 s; l'aereo avanza lungo la rotta (oltreMessages).
 // Scrive «pronto http://127.0.0.1:<porta>» quando la pagina ha dati; si ferma con Ctrl+C o SIGTERM.
 'use strict';
 const { spawn } = require('node:child_process');
@@ -46,9 +49,23 @@ function storicoMessages() {
   { MessageType: 'ShipStaticData', MetaData: { MMSI: SPARITA, ShipName: 'SPARITA' },
     Message: { ShipStaticData: { Name: 'SPARITA', Type: 70, Destination: 'TRIESTE', Dimension: { A: 80, B: 20, C: 8, D: 8 } } } }];
 }
+// Lotto A (media-4): messaggi di aisstream-oltre.json dopo ms millisecondi; l'aereo SAR (velocità e rotta valide) si sposta
+// lungo la rotta, gli altri restano com'erano
+const OLTRE = path.join(ROOT, 'test', 'fixtures', 'aisstream-oltre.json');
+function oltreMessages(ms, list = JSON.parse(fs.readFileSync(OLTRE, 'utf8')).messaggi) {
+  return list.map(m => {
+    const a = m.Message?.StandardSearchAndRescueAircraftReport;
+    if (!a || !(a.Sog > 0 && a.Sog < 1023 && a.Cog >= 0 && a.Cog < 360) || ms <= 0) return m;
+    const to = rhumbDestination(a.Latitude, a.Longitude, a.Cog, a.Sog * KN * ms / 1000);
+    return { ...m, Message: { StandardSearchAndRescueAircraftReport: { ...a, Latitude: to.lat, Longitude: to.lon } } };
+  });
+}
 function main() {
   const argv = process.argv.slice(2), st = argv.indexOf('--storico'), storico = st >= 0;
   if (storico) argv.splice(st, 1);
+  const ol = argv.indexOf('--oltre'), oltre = ol >= 0;
+  if (oltre) argv.splice(ol, 1);
+  const oltreList = oltre ? JSON.parse(fs.readFileSync(OLTRE, 'utf8')).messaggi : [];
   const at = argv.indexOf('--navi');
   const navi = at >= 0 ? Number(argv.splice(at, 2)[1]) : 0;
   if (at >= 0 && !(navi > 0)) { console.error('--navi vuole un numero positivo'); process.exit(2); }
@@ -62,6 +79,7 @@ function main() {
     if (storico && firstSend == null) for (const m of storicoMessages()) ws.send(JSON.stringify(m));
     firstSend ??= now;
     for (const m of messaggi) ws.send(JSON.stringify(moved(m, now - firstSend)));
+    if (oltre) for (const m of oltreMessages(now - firstSend, oltreList)) ws.send(JSON.stringify(m));
   };
 
   let server = null;
@@ -69,7 +87,7 @@ function main() {
   fakeAis.on('connection', ws => ws.once('message', () => {
     send(ws);
     // ripete i messaggi ogni 20 s, così le navi non scadono e il server non riapre la connessione
-    const timer = setInterval(() => send(ws), storico ? 5000 : 20000);
+    const timer = setInterval(() => send(ws), storico || oltre ? 5000 : 20000);
     ws.on('close', () => clearInterval(timer));
   }));
 
@@ -110,4 +128,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV };
+module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV, oltreMessages };

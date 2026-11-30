@@ -110,6 +110,34 @@ Lavora su `main_claude` salvo indicazione diversa.
   `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml` (con gli envVars
   `TRACK_MAX_SLOTS=600000`, `TRACK_MAX_SHIPS=20000`, `GHOSTS_MAX=30000` per i 512 MB di Render), in `node --check` di
   `test.yml` e nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/track.test.js`).
+- `objects.js` (lotto A, media-4, punti 17, 19): oggetti AIS che non sono navi, classe pura senza timer. `ObjectStore`
+  (`maps` per tipo `aton`, `base`, `air`, `beacon`, ordine = ultimo messaggio con `delete` + `set`; `update(kind, mmsi, fields,
+  now)` unisce i campi (il nome resta), oltre `max` per tipo escono i meno recenti (`evicted`), → `true` se l'oggetto è o era
+  un allarme (radiofaro con stato diverso da 'test'); `text(mmsi, text, now)` (testo di sicurezza `cleanText` ≤ 162, lo
+  stesso dallo stesso MMSI entro 10 min dall'ultimo accettato `ts` è un doppione → null, altrimenti la gravità; ogni
+  ricezione, anche un doppione, aggiorna `seen`, da cui contano l'età del testo per lo stato e la pulizia: revisione 1, un
+  «MOB TEST» ripetuto resta «in prova»; al più `textMax` 2000 mittenti; con un radiofaro noto ricalcola lo stato e conta
+  `alarmsChanged`); stato dei radiofari con `beaconState` e l'ultimo testo (`textTs` = `seen`);
+  `select({ box, kinds, limit, now, inBox })` → `{ total, rows }` (i più recenti prima, poi MMSI, raccolti e ordinati come
+  `ghostSelect`; scaduti esclusi anche prima della pulizia); `alarms(box, now, inBox)` (attivi o 'unknown', al più 20);
+  `prune(now)` (`KEEP_MS`: AtoN 60 min, base 30, aerei 10, radiofari 30; testi 6 h); `stats()`; `OBJECT_BYTES` 280) e
+  `CoverageGrid` (punto 19: `cellId` di `public/ais-logic.js`, 24 contatori orari `Uint16` saturanti per cella in un solo
+  `Uint16Array` più il totale delle 24 h in un `Uint32Array`, cresciuti a blocchi fino a `maxCells`, Map cella → slot, `ids`
+  slot → cella (-1 = libero), lista dei liberi; `add(lat, lon, now)` (oltre il tetto `dropped`), `advance` azzera la colonna
+  `ora % 24` di ogni ora nuova (al più 24), `each(box, fn)` scorre la griglia del riquadro o gli slot (nessun controllo con il
+  riquadro del mondo), `sum(box, now)` → `{ h, n }` (`h` = ultima ora completa, null finché non ce n'è una intera dopo il
+  primo dato), `cells(box, step, now, limit)` → `{ step, rows: [[lon, lat, n, h]] }` (celle allineate all'angolo −90, −180;
+  revisione 3: il passo si sceglie subito con `cellCount`, righe × colonne del riquadro allineato al passo e al più le celle
+  in memoria, così il mondo a 0,25° non crea 200.000 righe; a 0,25° `each`, a 1° e 4° `aggregate` = somme del mondo in
+  array tipizzati, ricalcolate al più ogni `aggMs` (60 s) o al cambio d'ora, filtrate per il riquadro allineato con
+  `alignBox` (revisione 5); al passo 4 oltre `limit` le più piene), `prune` (libera le celle senza messaggi da 24 h; scorre
+  la Map solo quando l'ora è cambiata, `pruneRuns`: revisione 6), `stats()` → `{ cells, dropped, bytes }` (`bytes` con
+  contatori, Map e array `ids`/`free`, revisione 10)); `alignBox(box, step)` (passo ≥ 1: riquadro verso l'esterno ai
+  multipli del passo dall'angolo −180, −90, anche attraverso l'antimeridiano) e `UptimeLog` (revisione 8: ms di
+  connessione con aisstream per ora, `up`/`down` da `server.js`, `msIn(h, now)`, `lastHourOk(now)` = l'ultima ora completa
+  collegata salvo al più 5 min).
+  Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`,
+  in `node --check` di `test.yml` e nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/objects.test.js`).
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
 - `public/ais-logic.js`: funzioni pure della pagina (tipi di nave, ETA, ricerca locale, età della posizione, filtri…), modulo UMD
   (`window.AisLogic` nel browser, `require` in Node) con test in `test/ais-logic.test.js` (filtri: `test/filtri-logica.test.js`).
@@ -576,6 +604,87 @@ Lavora su `main_claude` salvo indicazione diversa.
   e `/api/track`), scenario «Genova z9 fantasmi» di `tools/misura-pagina.sh` (`MISURA_SOLO_FANTASMI=1`) (`docs/prestazioni.md`, «Storico»); memoria e traffico in
   `deploy/README.md`, «Storico: memoria e traffico». Smoke: `trail_check` e la sezione «storico» di `tools/smoke-browser.sh`
   con `tools/smoke-server.js --storico` (nave SPARITA, 247000999).
+- Oltre le navi (lotto A, media-4, punti 17, 19; funzioni pure nella sezione «Lotto A (media-4…)» dopo `whyGone` in
+  `public/ais-logic.js`, test in `test/oltre-logica.test.js`, `test/objects.test.js`, `test/oltre-server.test.js`,
+  `test/pagina-oltre.test.js`; fixture scritta a mano `test/fixtures/aisstream-oltre.json`). Punto 17: sottoscrizione con
+  `SUBSCRIBED_TYPES` = i cinque tipi di prima più `EXTRA_TYPES` (`AidsToNavigationReport`, `BaseStationReport`,
+  `StandardSearchAndRescueAircraftReport`, `SafetyBroadcastMessage`; mai `AddressedSafetyMessage`), filtrati da
+  `AISSTREAM_EXTRA_TYPES` (assente = tutti, vuoto = nessuno, nomi fuori dai quattro ignorati); `msgTypes` in `/api/status`
+  (messaggi per `MessageType`, o la prima chiave di `Message`, solo i 25 nomi di aisstream, il resto in `other`).
+  `handleObject` in `handle()` dopo il controllo dell'MMSI e prima di `vessel(mmsi)` (e del `dataVersion++`): AtoN (`sub` =
+  tipo 0-31, nome `Name` + `NameExtension`, `virtual`, `off` solo per i galleggianti con il secondo ≤ 59), stazioni base,
+  aerei (`alt` 0-4094, 4095 n.d.; `sog` < 1023; `cog` < 360), testi di sicurezza di qualunque MMSI e ogni messaggio dei
+  radiofari (`beaconKind`: MMSI 970/972/974, posizioni con `navStat`, `sog`, `cog`, nome dai `MetaData`) vanno in
+  `objects`, mai in `positions`/`vessels` (niente vista, ricerca, `vessels` di `/api/status`, snapshot); coordinate con
+  `isValidFix`; `dataVersion++` solo se cambia un allarme. Tetti `OBJECTS_MAX_ATON` 30.000, `OBJECTS_MAX_BASE` 10.000,
+  `OBJECTS_MAX_AIR` 1.000, `OBJECTS_MAX_BEACON` 2.000 (Render 10.000 e 3.000 in `render.yaml`), `objects.prune` nella
+  pulizia, `objects` in `/api/status`. `/api/objects?bbox=…&kinds=…&limit=…` (limit 1-2000, default 1000; `kinds` fra
+  `OBJECT_KINDS`, anche ripetuti, ordinati; nessuno valido = righe vuote; `roundBox`/`inBox`) → `encodeObjects`: `{ time,
+  total, cols: OBJ_COLS, rows }` (`kind, mmsi, lon, lat, ago, name, sub, virtual, off, alt, sog, cog, state, text, textAgo`,
+  null finali tolti) con la cache di `sendCached` (`OBJECTS_CACHE_MS` 30 s, 20 voci, chiave riquadro arrotondato + tipi +
+  limit, `X-Cache`, gzip, `X-Server-Time`). Vista `fmt=2` completa (in cache) e delta: `alarms` = `alarmRows(box, now)`
+  (`[mmsi, lon, lat, ago, sub, state, name]` dei radiofari 'active' o 'unknown' nel riquadro, al più 20; campo assente
+  senza), mai nel GeoJSON; `decodeLocations` le dà in `alarms` (`decodeAlarms`, `[]` se assenti). Logica: `ATON_TYPES` e
+  `atonName` (ITU-R M.1371, 0 e fuori tabella = non specificato), `atonFloating` (20-31), `beaconKind`, `beaconState`
+  (14 → 'active', 15 → 'test', poi testo degli ultimi 10 min e nome con «ACTIVE»/«TEST» a parola intera, altrimenti
+  'unknown'), `safetySeverity`, `decodeObjects`, `objectWords` (righe del popup), `alarmText` (senza secondi),
+  `OBJ_COLORS` (≥ 3:1 sul fondo e sulla mappa invertita); `noticeState` con `s.alarms` (`{ n, ago, sub, state }`): tipo
+  'alarm' per primo, anche prima di offline, con [Mostra] (`show-alarm`). Pagina (sezione dopo le navi sparite):
+  riquadro apribile `#layers-box` «Oltre le navi» in legenda (chiuso: la legenda resta corta e non copre l'avviso; il
+  titolo dice quanti strati sono accesi, `#layers-count`, e dopo una ricarica con strati accesi parte aperto) con il
+  fieldset `#layers` e `#lay-aton` (zoom ≥ 9), `#lay-air` e `#lay-beacon` (radiofari in prova,
+  zoom ≥ 5), spenti di default, `localStorage['boatradar:strati']` (chiavi separate da virgola), nota `#layers-note` con un
+  404 (nessun'altra richiesta a quel server); `objects` (`{ on, rows, key, server, fetchedAt, unavailable, busy, seq,
+  version, drawnKey, layer, renderer, shown, stats }`), `syncObjects` da `moveend`, `visibilitychange` e dalla fine di
+  `loadLocations` (richiesta con `boxParam(lastAsked)` + tipi solo quando cambiano, cambia il server o dopo 3 min, 60 s con
+  gli aerei; mai a scheda nascosta), `drawObjects` (`ObjectMarker` = `L.CircleMarker.extend` con `_updateBounds` e
+  `_updatePath` propri, `drawObjectShape`: rombo AtoN pieno se galleggiante, scuro con il punto se fisso, vuoto
+  tratteggiato se virtuale, punto rosso se fuori posizione; aereo ruotato sulla rotta; radiofaro in prova cerchio vuoto con
+  la X; contorno `#0b1118`; pane `objects` zIndex 370, canvas suo, non interattivo); `alarms` (Map mmsi → radiofaro attivo)
+  da `syncAlarms(med.value)` in `loadLocations` (una vista la sostituisce; senza vista restano per al più 2 giri),
+  `alarmLayer` nel pane `alarm` (zIndex 610, sopra navi ed etichette: cerchio rosso con la X bianca), annuncio in
+  `#alarm-live` (`role="alert"`) una volta per MMSI nuovo (`alarmAnnounced`), avviso con `alarmSummary` (solo radiofari con
+  un segnale degli ultimi 30 min, `ALARM_KEEP_MS`: con il server irraggiungibile l'avviso non resta per sempre; in
+  `#notice-live` no: il testo cambia ogni minuto); [Mostra] → `showAlarm` (`setView` zoom almeno 12, senza animazione con
+  `prefers-reduced-motion`, e `openObject`); [Ho capito] (`dismiss-alarm`, revisione 9) → `dismissAlarms`: `alarmSeen`
+  (mmsi → stato, `sessionStorage['boatradar:radiofari-visti']`, «mmsi:stato» solo 970/972/974, al più 100) toglie quei
+  radiofari dall'avviso e dall'annuncio per la sessione della scheda, salvo il passaggio da «non dichiarato» ad attivo; X
+  rossa e popup restano. Revisione 2: un giro con vista e Baltico in errore chiama `syncAlarms(null)` prima del `throw`
+  (dopo 2 giri via i radiofari: «Sei offline» non resta coperto), e X rossa, tocco (`pickAlarm`) e [Mostra] usano solo
+  `liveAlarms` (segnale degli ultimi 30 min) anche senza giri nuovi. Revisione 7: `apiNetError` per `/api/objects`,
+  `/api/coverage` e `/api/ghosts`: due errori di rete (`TypeError`, non un tempo scaduto) di fila sullo stesso endpoint
+  dello stesso server, con `navigator.onLine` non falso e la vista del giro riuscita, = non disponibile come un 404 (un
+  server vecchio risponde 404 senza CORS); una risposta azzera `netErrors`. `pick`: `pickAlarm` prima delle navi, `pickObject` dopo (prima di
+  `pickGhost`), raggio almeno 10 px. `openObject` = popup `className: 'pick obj'` con `pickPopup`/`pickOpener` di «N navi
+  qui» (Esc, ×, focus che torna), titolo `h3` (nome AIS o tipo), tabella di `objectWords` con `esc()`, per un radiofaro
+  attivo «Se sei in mare avvisa la Guardia costiera: VHF canale 16, numero 1530», «Centra»; sotto l'avviso se visibile.
+  Punto 19: `COVERAGE_MAX_CELLS` (200.000; Render 60.000; `0` = spenta: niente `cov`, `/api/coverage` 404) e `coverage.add`
+  per ogni posizione valida di nave (anche un salto poi scartato) o radiofaro, `coverage.prune` nella pulizia, `coverage` in
+  `/api/status`; `cov` = `covSum(box)` (`coverage.sum`, con `h` null se `uptime.lastHourOk` è falso: con aisstream staccato per parte
+  dell'ultima ora i messaggi sono pochi ovunque, revisione 8; `connectedLastHourMs` in `coverage` di `/api/status`) nelle
+  risposte `fmt=2` complete e delta; `/api/coverage?bbox=…&step=0.25|1|4&limit=…`
+  (passo non valido 1, limit 1-8000 default 4000) → `{ time, step, hour, cols: ['lon','lat','n','h'], rows, stations }`
+  (`stations` = stazioni base del riquadro `[mmsi, lon, lat, ago]`, al più 2000) con `sendCached` (`COVERAGE_CACHE_MS` 60 s;
+  con passo 1 o 4 riquadro e chiave allineati con `alignBox`: viste quasi uguali di utenti diversi trovano la cache).
+  Un percorso `/api/…` sconosciuto risponde 404 in JSON con CORS (`{ error: 'non trovato' }`, revisione 7), così la pagina
+  su Pages legge il 404 di un server senza l'API invece di un errore di rete.
+  Logica: `COV` (`step` 0,25, `hours` 24, `lowH` 20, `colors` a luminosità crescente, il più chiaro ≥ 3:1), `cellId`
+  (90 nell'ultima riga, 180 = −180, non validi null), `cellOrigin`, `covStep` (≤ 4 → 4°, 5-7 → 1°, ≥ 8 → 0,25°),
+  `covLevel` (< 10, 10-100, 100-1.000, oltre, riportati all'area di una cella da 0,25°), `decodeCoverage`, `lowSignal`
+  (`cov.h` < 20, zoom ≥ 7, meno di 10 navi nella vista, giro finito); `encodeLocations`/`decodeLocations` con `cov`
+  (`covOf`, null se assente); `noticeState` con `s.lowSignal`: 'low-signal' ultimo, dopo le mappe vuote, «Qui BoatRadar
+  riceve pochi segnali: navi assenti o posizioni vecchie.» [Mostra la copertura] (`coverage`) [Ho capito]
+  (`dismiss-signal`). Pagina: `#lay-cov` (chiave `cov` di `boatradar:strati`), legenda `#cov-legend` con i quattro gradini e
+  la nota `#cov-note` (visibili solo a strato acceso, `syncCovLegend`; la legenda su computer è alta al più fino a
+  `--header-b`, così non finisce sotto l'header con nastro e filtri attivi); `coverage` (`{ on, rows, stations, step, key, server, fetchedAt, unavailable, busy, seq, version,
+  drawnKey, layer, renderer, stationLayer, stats }`), `syncCoverage` (passo dallo zoom, richiesta quando cambiano riquadro
+  chiesto, passo o server, o dopo 10 min; mai a scheda nascosta; 404 = nota), `drawCoverage` (`L.rectangle` senza bordo,
+  `interactive: false`, opacità 0,35 nel pane `coverage` zIndex 300; stazioni base come quadrati vuoti nel pane `objects`,
+  toccabili con `pickObject`); `viewCov` dalla vista (`syncAlarms`), `loaded` calcolato una volta in `syncNotice`,
+  `signalDismissed` per la sessione della pagina; `setLayer(k, on)`. `test/pagina-helpers.js` ha `L.rectangle` finto.
+  Misure: `tools/carico.js --oltre` e `--copertura C` (`docs/prestazioni.md`, «Oltre le navi»).
+  Memoria, banda da misurare e come togliere un tipo in `deploy/README.md`, «Oltre le navi: memoria e traffico».
+  Smoke: sezione «oltre» di `tools/smoke-browser.sh` con `tools/smoke-server.js --oltre`.
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`
   (`{url, name, sleeps}`, prima la VM poi Render) e il primo in `window.BOATRADAR_API`. Servito vuoto da
@@ -709,6 +818,15 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   --storico`, porta + 2), a 1280 e 390: scia di LAGUNA PRIMA con almeno 3 punti, pane `trail` sotto le navi e riga «Scia»
   (screenshot `<dim>-scia.png`); clic vero sulla riga «Navi sparite» (≥ 44 px a 390) → SPARITA come pallino con opacità 0,4;
   clic vero sul pallino → scheda con «Perché non si vede» (screenshot `<dim>-sparite.png`); nessun errore JavaScript.
+- Oltre le navi (lotto A, media-4, punti 17, 19): sezione «oltre» con un server tutto suo (`tools/smoke-server.js --oltre`,
+  porta + 3: i messaggi di `test/fixtures/aisstream-oltre.json` ogni 5 s), a 1280 e 390: con gli strati spenti nessuna
+  `/api/objects` né `/api/coverage` in 2 giri (`window.fetch` avvolto); a Venezia avviso 'alarm' sotto l'header con
+  [Mostra] (≥ 44 px a 390, non coperto), clic vero → zoom ≥ 12 e popup con «ATTIVO» e «1530», pane `alarm` sopra
+  l'overlayPane, Esc lo chiude e il focus torna (screenshot `<dim>-oltre-allarme.png`); clic vero su «Boe e fari» (riga
+  ≥ 44 px a 390) a zoom 13 → una `/api/objects` e BOA PROVA disegnata, clic vero sul rombo → popup «BOA PROVA» con «Boa
+  laterale di sinistra» (screenshot `<dim>-oltre.png`); clic vero su «Copertura» (riga ≥ 44 px a 390) a Genova → una
+  `/api/coverage`, celle nel pane `coverage` sopra le tile e il quadrato della stazione base (screenshot
+  `<dim>-copertura.png`); nessun errore JavaScript; `localStorage` pulito.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48): `favs_check` (solo server locale, 1280 e 390) dopo il
   pannello: clic vero su «☆ Tra le mie navi» nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; «Prova» con tasti veri

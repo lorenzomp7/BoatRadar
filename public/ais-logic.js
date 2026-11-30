@@ -645,6 +645,193 @@
     return { kind: 'unknown', text: `Nessun segnale da ${words}: fuori copertura o AIS spento` };
   }
 
+  // Lotto A (media-4, punti 17, 19): oltre le navi. Test in test/oltre-logica.test.js (server: test/objects.test.js,
+  // test/oltre-server.test.js; pagina: test/pagina-oltre.test.js).
+  // Punto 17: oggetti che non sono navi, dalla stessa connessione con aisstream: boe e fari (AidsToNavigationReport, aton),
+  // stazioni base a terra (BaseStationReport, base), aerei ed elicotteri SAR (StandardSearchAndRescueAircraftReport, air) e
+  // radiofari di emergenza (posizioni da MMSI 970/972/974: AIS-SART, MOB, EPIRB; beacon). Non sono navi: mai in /api/locations.
+  const OBJECT_KINDS = Object.freeze(['aton', 'base', 'air', 'beacon']);
+  // Tipi di AtoN (ITU-R M.1371, messaggio 21): 1-19 fissi, 20-31 galleggianti; 0 e valori fuori tabella = non specificato
+  const ATON_TYPES = Object.freeze(['Aiuto alla navigazione (tipo non specificato)', 'Punto di riferimento', 'Racon',
+    'Struttura fissa in mare', 'Segnalamento di relitto (emergenza)', 'Fanale senza settori', 'Fanale a settori',
+    'Fanale d\'allineamento anteriore', 'Fanale d\'allineamento posteriore', 'Meda cardinale nord', 'Meda cardinale est',
+    'Meda cardinale sud', 'Meda cardinale ovest', 'Meda laterale di sinistra', 'Meda laterale di dritta',
+    'Meda di canale preferito a sinistra', 'Meda di canale preferito a dritta', 'Meda di pericolo isolato', 'Meda di acque sicure',
+    'Meda speciale', 'Boa cardinale nord', 'Boa cardinale est', 'Boa cardinale sud', 'Boa cardinale ovest',
+    'Boa laterale di sinistra', 'Boa laterale di dritta', 'Boa di canale preferito a sinistra', 'Boa di canale preferito a dritta',
+    'Boa di pericolo isolato', 'Boa di acque sicure', 'Boa speciale', 'Battello faro / LANBY / piattaforma']);
+  const atonType = t => Number.isInteger(t) && t >= 0 && t <= 31 ? t : 0;
+  const atonName = t => ATON_TYPES[atonType(t)];
+  const atonFloating = t => Number.isInteger(t) && t >= 20 && t <= 31;
+  // radiofaro di emergenza dall'MMSI (mmsiKind del punto 27): 'sart' | 'mob' | 'epirb' o null
+  const BEACON_SUBS = Object.freeze(['sart', 'mob', 'epirb']);
+  function beaconKind(mmsi) {
+    const k = mmsiKind(mmsi).kind;
+    return BEACON_SUBS.includes(k) ? k : null;
+  }
+  // Stato di un radiofaro: 'active' con lo stato di navigazione 14 (AIS-SART attivo), 'test' con 15 (in prova); altrimenti
+  // dal testo di sicurezza (messaggio 14) degli ultimi 10 min o dal nome («SART ACTIVE», «SART TEST»); senza niente 'unknown'
+  // (la pagina lo tratta come un allarme: «stato non dichiarato»).
+  const BEACON_TEXT_MS = 10 * MIN_MS;
+  const wordIn = (s, w) => typeof s === 'string' && new RegExp(`\\b${w}\\b`, 'i').test(s);
+  function beaconState(b) {
+    if (!b || typeof b !== 'object') return 'unknown';
+    if (b.navStat === 14) return 'active';
+    if (b.navStat === 15) return 'test';
+    for (const s of [finite(b.textAgeMs) && b.textAgeMs <= BEACON_TEXT_MS ? b.text : null, b.name]) {
+      if (wordIn(s, 'ACTIVE')) return 'active';
+      if (wordIn(s, 'TEST')) return 'test';
+    }
+    return 'unknown';
+  }
+  // Gravità di un messaggio di sicurezza (testo AIS): 'alarm' da un radiofaro con «ACTIVE» o con MAYDAY / SART ACTIVE /
+  // MOB ACTIVE / EPIRB ACTIVE da chiunque; 'test' con «TEST»; altrimenti 'info'
+  function safetySeverity(mmsi, text) {
+    if (typeof text !== 'string' || !text) return 'info';
+    if (/\bMAYDAY\b|\b(SART|MOB|EPIRB) ACTIVE\b/i.test(text)) return 'alarm';
+    if (wordIn(text, 'TEST')) return 'test';
+    if (beaconKind(mmsi) && wordIn(text, 'ACTIVE')) return 'alarm';
+    return 'info';
+  }
+  // Corpo compatto di /api/objects: { time, total, cols: OBJ_COLS, rows }, ago e textAgo = ms prima di time (ora del server),
+  // lon e lat a 5 decimali, null finali tolti. sub = tipo AtoN (0-31) o 'sart' | 'mob' | 'epirb'.
+  const OBJ_COLS = Object.freeze(['kind', 'mmsi', 'lon', 'lat', 'ago', 'name', 'sub', 'virtual', 'off', 'alt', 'sog', 'cog',
+    'state', 'text', 'textAgo']);
+  function encodeObjects(list, { time, total } = {}) {
+    const rows = [];
+    for (const o of Array.isArray(list) ? list : []) {
+      const row = OBJ_COLS.map(k => k === 'lon' || k === 'lat' ? round5(o[k]) : k === 'ago' ? time - o.ts
+        : k === 'textAgo' ? (finite(o.textTs) ? time - o.textTs : null) : o[k] ?? null);
+      while (row.length && row[row.length - 1] === null) row.pop();
+      rows.push(row);
+    }
+    return { time, total: finite(total) ? total : rows.length, cols: OBJ_COLS, rows };
+  }
+  // → { time, total, objects: [{ kind, mmsi, lon, lat, ts, … }] } (solo i campi presenti, ts e textTs nell'ora del server);
+  // righe non valide (tipo sconosciuto, MMSI, coordinate) scartate; corpo non valido = null. Mai eccezioni.
+  function decodeObjects(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !finite(body.time) || !Array.isArray(body.rows)) return null;
+    const cols = Array.isArray(body.cols) && body.cols.every(k => typeof k === 'string') ? body.cols : OBJ_COLS;
+    const objects = [];
+    for (const row of body.rows) {
+      if (!Array.isArray(row)) continue;
+      const v = {};
+      cols.forEach((k, i) => { if (row[i] != null) v[k] = row[i]; });
+      if (!OBJECT_KINDS.includes(v.kind) || !validMmsi(v.mmsi) || !finite(v.lon) || !finite(v.lat) || Math.abs(v.lat) > 90
+        || Math.abs(v.lon) > 180) continue;
+      const o = { kind: v.kind, mmsi: v.mmsi, lon: v.lon, lat: v.lat, ts: finite(v.ago) ? body.time - v.ago : body.time };
+      for (const k of ['name', 'sub', 'virtual', 'off', 'alt', 'sog', 'cog', 'state', 'text']) if (k in v) o[k] = v[k];
+      if (finite(v.textAgo)) o.textTs = body.time - v.textAgo;
+      objects.push(o);
+    }
+    return { time: body.time, total: finite(body.total) ? body.total : objects.length, objects };
+  }
+  const BEACON_SHORT = Object.freeze({ sart: 'AIS-SART', mob: 'uomo a mare, MOB', epirb: 'EPIRB' });
+  const STATE_WORDS = Object.freeze({ active: 'ATTIVO: possibile persona o mezzo in pericolo', test: 'in prova',
+    unknown: 'stato non dichiarato: trattato come attivo' });
+  const decimalComma = x => String(Math.round(x * 10) / 10).replace('.', ',');
+  // Righe del popup di un oggetto: [[etichetta, valore]] in testo semplice (la pagina le passa da esc())
+  function objectWords(o, now) {
+    if (!o || typeof o !== 'object' || !OBJECT_KINDS.includes(o.kind)) return [];
+    const out = [];
+    if (o.kind === 'aton') {
+      out.push(['Tipo', atonName(o.sub)]);
+      if (o.virtual) out.push(['Virtuale', 'sì (segnalamento solo elettronico, in mare non c\'è)']);
+      if (o.off) out.push(['Fuori posizione', 'sì']);
+    } else if (o.kind === 'base') out.push(['Tipo', 'Stazione base AIS a terra']);
+    else if (o.kind === 'air') {
+      out.push(['Tipo', 'Aereo o elicottero di soccorso (SAR)']);
+      out.push(['Quota', !Number.isInteger(o.alt) || o.alt < 0 || o.alt > 4094 ? 'n.d.' : o.alt === 4094 ? '4.094 m o più' : `${dotThousands(o.alt)} m`]);
+      if (finite(o.sog)) out.push(['Velocità', `${decimalComma(o.sog)} kn` + (finite(o.cog) ? ` · rotta ${Math.round(o.cog)}°` : '')]);
+    } else {
+      out.push(['Tipo', MMSI_KIND_LABEL[o.sub] || 'Radiofaro di emergenza']);
+      out.push(['Stato', STATE_WORDS[o.state] || STATE_WORDS.unknown]);
+    }
+    if (validMmsi(o.mmsi)) out.push(['MMSI', String(o.mmsi).padStart(9, '0')]);
+    const age = formatAge(finite(now) && finite(o.ts) ? Math.max(0, now - o.ts) : NaN);
+    if (age) out.push(['Ultimo segnale', age]);
+    if (typeof o.text === 'string' && o.text) {
+      const ta = formatAge(finite(now) && finite(o.textTs) ? Math.max(0, now - o.textTs) : NaN);
+      out.push(['Messaggio', `«${o.text}»` + (ta ? ` (${ta})` : '')]);
+    }
+    return out;
+  }
+  // Avviso dei radiofari attivi nella vista: a = { n, ago (ms dell'ultimo segnale del più recente), sub, state } → testo senza
+  // secondi, o null senza radiofari
+  function alarmText(a) {
+    if (!a || typeof a !== 'object' || !(a.n >= 1)) return null;
+    const age = formatAge(finite(a.ago) ? Math.max(0, a.ago) : 0);
+    if (a.n > 1) return `⚠ ${a.n} radiofari di emergenza qui vicino: il più recente ${age}.`;
+    const what = BEACON_SHORT[a.sub] || 'AIS-SART';
+    return a.state === 'active' ? `⚠ Radiofaro di emergenza attivo (${what}) qui vicino: ultimo segnale ${age}.`
+      : `⚠ Radiofaro di emergenza (${what}) qui vicino, stato non dichiarato: ultimo segnale ${age}.`;
+  }
+  // Colori dei simboli degli strati (pagina): chiari sul fondo scuro, tutti con il contorno #0b1118; rosso solo per i
+  // radiofari attivi e il segno «fuori posizione». ≥ 3:1 sul fondo e sulla mappa invertita (test/oltre-logica.test.js).
+  const OBJ_COLORS = Object.freeze({ aton: '#e6edf3', base: '#c9d4e0', air: '#e6edf3', beacon: '#c9d4e0', alarm: '#ff5a5a',
+    off: '#ff5a5a', outline: '#0b1118' });
+  // Punto 19: copertura. aisstream non dice quale stazione riceve: si contano i messaggi di posizione di navi e radiofari
+  // per cella di 0,25° (circa 28 × 20 km alle nostre latitudini), in 24 contatori orari sul server (CoverageGrid di
+  // objects.js). cellId = riga × 1440 + colonna dall'angolo sud-ovest (-90, -180); 90 nell'ultima riga, 180 = -180.
+  // colors: quattro gradini di messaggi in 24 h per cella da 0,25° (< 10, 10-100, 100-1.000, > 1.000) a luminosità crescente.
+  const COV = Object.freeze({ step: 0.25, hours: 24, lowH: 20, colors: Object.freeze(['#3b5b8c', '#3f8fb0', '#58c0a0', '#c8f08f']),
+    limits: Object.freeze([10, 100, 1000]) });
+  const COV_COLS = 1440, COV_ROWS = 720;
+  function cellId(lat, lon) {
+    if (!finite(lat) || !finite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    const row = Math.min(COV_ROWS - 1, Math.floor((lat + 90) / COV.step)), col = Math.floor((lon + 180) / COV.step) % COV_COLS;
+    return row * COV_COLS + col;
+  }
+  const cellOrigin = id => ({ lat: Math.floor(id / COV_COLS) * COV.step - 90, lon: (id % COV_COLS) * COV.step - 180 });
+  // passo delle celle per lo zoom della pagina: ≤ 4 → 4°, 5-7 → 1°, ≥ 8 → 0,25°
+  const covStep = zoom => zoom <= 4 ? 4 : zoom <= 7 ? 1 : 0.25;
+  // gradino 0-3 dei messaggi in 24 h di una cella di passo step, riportati all'area di una cella da 0,25°
+  function covLevel(n24, step) {
+    const k = finite(step) && step > 0 ? (step / COV.step) ** 2 : 1, n = finite(n24) ? n24 / k : 0;
+    return n < COV.limits[0] ? 0 : n < COV.limits[1] ? 1 : n <= COV.limits[2] ? 2 : 3;
+  }
+  const COV_STEPS = Object.freeze([0.25, 1, 4]);
+  // corpo di /api/coverage → { time, step, hour, cells: [{ lon, lat, n, h }], stations: [{ kind: 'base', mmsi, lon, lat, ts }] }
+  // (angolo sud-ovest della cella, n in 24 h, h nell'ultima ora completa); righe non valide scartate; corpo non valido = null
+  function decodeCoverage(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !finite(body.time) || !COV_STEPS.includes(body.step)
+      || !Array.isArray(body.rows)) return null;
+    const cells = [], stations = [];
+    for (const r of body.rows) {
+      if (!Array.isArray(r) || !finite(r[0]) || !finite(r[1]) || !finite(r[2])) continue;
+      cells.push({ lon: r[0], lat: r[1], n: r[2], h: finite(r[3]) ? r[3] : 0 });
+    }
+    for (const r of Array.isArray(body.stations) ? body.stations : []) {
+      if (!Array.isArray(r) || !validMmsi(r[0]) || !finite(r[1]) || !finite(r[2])) continue;
+      stations.push({ kind: 'base', mmsi: r[0], lon: r[1], lat: r[2], ts: finite(r[3]) ? body.time - r[3] : body.time });
+    }
+    return { time: body.time, step: body.step, hour: finite(body.hour) ? body.hour : null, cells, stations };
+  }
+  // cov della vista fmt=2: { h (ultima ora completa, null se non nota), n (24 h) } o null
+  const covOf = c => c && typeof c === 'object' && finite(c.n) && (c.h === null || finite(c.h)) ? { h: c.h, n: c.n } : null;
+  // avviso «pochi segnali»: meno di COV.lowH messaggi nell'ultima ora nel riquadro chiesto, da zoom 7, meno di 10 navi
+  // nella vista, a giro finito
+  function lowSignal(s) {
+    if (!s || typeof s !== 'object' || !s.loaded) return false;
+    const c = covOf(s.cov);
+    return !!c && finite(c.h) && c.h < COV.lowH && finite(s.zoom) && s.zoom >= 7 && finite(s.inView) && s.inView < 10;
+  }
+  // Righe dei radiofari attivi nella vista fmt=2 ([mmsi, lon, lat, ago, sub, state, name]) → oggetti { mmsi, lon, lat, ts,
+  // sub, state, name } (ts nell'ora del server); solo stato 'active' o 'unknown', righe non valide scartate
+  const ALARMS_MAX = 20;
+  function decodeAlarms(list, time) {
+    const out = [];
+    if (!Array.isArray(list) || !finite(time)) return out;
+    for (const r of list) {
+      if (!Array.isArray(r)) continue;
+      const [mmsi, lon, lat, ago, sub, state, name] = r;
+      if (!validMmsi(mmsi) || !finite(lon) || !finite(lat) || !BEACON_SUBS.includes(sub) || (state !== 'active' && state !== 'unknown')) continue;
+      out.push({ mmsi, lon, lat, ts: finite(ago) ? time - ago : time, sub, state, name: typeof name === 'string' ? name : null });
+      if (out.length >= ALARMS_MAX) break;
+    }
+    return out;
+  }
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -1136,7 +1323,9 @@
   // risposta (ms); boot: identità del processo del server (un since di un altro avvio non vale); status: stato del server
   // (hasKey, connected, error, vessels, compression, limits; mai serverTime, che viaggia nell'intestazione X-Server-Time);
   // full false = delta (punto 66) con removed (MMSI tolti, mai uno delle righe) e since (l'ora chiesta).
-  function encodeLocations(fc, { time, boot = null, status, full = true, removed, since } = {}) {
+  // Lotto A (media-4): alarms = righe dei radiofari attivi nel riquadro ([mmsi, lon, lat, ago, sub, state, name], al più 20;
+  // campo assente se non ce ne sono); cov = { h, n } messaggi di posizione nel riquadro (punto 19; assente senza copertura).
+  function encodeLocations(fc, { time, boot = null, status, full = true, removed, since, alarms, cov } = {}) {
     const features = Array.isArray(fc?.features) ? fc.features : [];
     const rows = [], ids = new Set();
     for (const f of features) {
@@ -1155,6 +1344,8 @@
     if (removed) body.removed = [...new Set(removed)].filter(m => !ids.has(m));
     if (since != null) body.since = since;
     if (status) body.status = status;
+    if (Array.isArray(alarms) && alarms.length) body.alarms = alarms.slice(0, ALARMS_MAX);
+    if (cov && typeof cov === 'object') body.cov = cov;
     return body;
   }
 
@@ -1168,7 +1359,7 @@
     if (body.fmt == null && Array.isArray(body.features)) {
       const total = Number.isFinite(body.total) ? body.total : body.features.length;
       return { format: 1, full: true, time: null, boot: null, filter: filterOf(body), total, sampled: total > body.features.length,
-        features: body.features, removed: [], status: null };
+        features: body.features, removed: [], status: null, alarms: [], cov: null };
     }
     if (body.fmt !== 2 || !Array.isArray(body.rows) || !Number.isFinite(body.time)) return null;
     const cols = Array.isArray(body.cols) && body.cols.every(k => typeof k === 'string') ? body.cols : LOC_COLS;
@@ -1187,7 +1378,8 @@
     const removed = Array.isArray(body.removed) ? [...new Set(body.removed.filter(m => validMmsi(m) && !ids.has(m)))] : [];
     return { format: 2, full: body.full !== false, time: body.time, boot: typeof body.boot === 'string' ? body.boot : null,
       filter: filterOf(body), total: Number.isFinite(body.total) ? body.total : features.length, sampled: body.sampled === true,
-      features, removed, status: body.status && typeof body.status === 'object' ? body.status : null };
+      features, removed, status: body.status && typeof body.status === 'object' ? body.status : null,
+      alarms: decodeAlarms(body.alarms, body.time), cov: covOf(body.cov) };
   }
 
   // Fase C2 (punti 21, 66): aggiornamenti incrementali della vista nella pagina. world = { server, query, format, boot, time,
@@ -1379,7 +1571,12 @@
   // con una fonte fallita), riprova in corso, nessun dato, server in avvio, provo il prossimo server, solo Baltico, vuota con
   // i filtri, vuota (mai sotto zoom 4). Testi senza secondi: non cambiano a ogni giro (si annunciano solo quando cambiano).
   // → { kind, text, actions: [{ key, label }] } o null; mai eccezioni.
-  const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista' };
+  // Lotto A (media-4, punto 17): s.alarms = { n, ago, sub, state } dei radiofari di emergenza attivi nella vista → tipo
+  // 'alarm' per primo, anche prima di offline (alarmText), con [Mostra] e [Ho capito] (revisione 9: la pagina toglie dai suoi
+  // alarms i radiofari visti, per MMSI e per la sessione; la X rossa resta sulla mappa).
+  // Punto 19: s.lowSignal (lowSignal) → tipo 'low-signal' ultimo, dopo le mappe vuote, con [Mostra la copertura] [Ho capito].
+  const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista', 'show-alarm': 'Mostra',
+    'dismiss-alarm': 'Ho capito', coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito' };
   // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
   function clockText(t) {
     const d = new Date(t);
@@ -1391,6 +1588,8 @@
       if (!s || typeof s !== 'object') return null;
       const out = (kind, text, keys = []) => ({ kind, text, actions: keys.map(key => ({ key, label: NOTICE_ACTIONS[key] })) });
       const failed = !!(s.worldFailed || s.balticFailed), primary = s.primary !== false;
+      const alarm = alarmText(s.alarms);
+      if (alarm) return out('alarm', alarm, ['show-alarm', 'dismiss-alarm']);
       if (s.online === false) {
         if (!failed) return null;   // la rete è appena andata via: si aspetta l'esito del giro
         const at = clockText(s.lastDataAt);
@@ -1405,10 +1604,13 @@
         return out('switching', `Provo il ${primary ? 'server principale' : name}…`);
       }
       if (s.worldFailed) return out('world-down', 'Il server dei dati mondiali non risponde: vedi solo il Baltico.');
-      if (!s.loaded || s.inView !== 0 || !finite(s.zoom)) return null;
-      const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
-      if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
-      return wider.length ? out('empty', 'Nessuna nave in quest\'area.', wider) : null;
+      if (s.loaded && s.inView === 0 && finite(s.zoom)) {
+        const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
+        if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
+        if (wider.length) return out('empty', 'Nessuna nave in quest\'area.', wider);
+      }
+      if (s.lowSignal) return out('low-signal', 'Qui BoatRadar riceve pochi segnali: navi assenti o posizioni vecchie.', ['coverage', 'dismiss-signal']);
+      return null;
     } catch { return null; }
   }
   // Parte della riga di stato dopo «N in mappa · agg. HH:MM:SS» (stessi testi di prima del punto 75). viewFailed: vista
@@ -2005,6 +2207,8 @@
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
     SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords,
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
+    OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
+    COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

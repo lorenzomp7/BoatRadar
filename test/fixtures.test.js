@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { startServer, waitFor } = require('./helpers');
 const { isValidFix, step } = require('../position-check');
+const { beaconKind } = require('../public/ais-logic');
 
 const DIR = path.join(__dirname, 'fixtures');
 const files = fs.readdirSync(DIR).filter(f => /^aisstream-.+\.json$/.test(f)).sort();
@@ -33,7 +34,8 @@ for (const file of files) {
       fixture.messaggi.forEach((msg, i) => {
         const pos = POSITION_TYPES.map(t => msg.Message?.[t]).find(Boolean);
         const mmsi = msg.MetaData?.MMSI;
-        if (!pos || !mmsi || !isValidFix(pos)) return;
+        // lotto A (media-4, punto 17): le posizioni dei radiofari di emergenza (MMSI 970/972/974) non sono navi
+        if (!pos || !mmsi || !isValidFix(pos) || beaconKind(mmsi)) return;
         const fix = { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, ts: i };
         const r = step(accepted.get(mmsi), candidates.get(mmsi), fix);
         if (r.accept) accepted.set(mmsi, r.moving ? { ...fix, moving: true } : fix);
