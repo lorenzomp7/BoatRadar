@@ -267,9 +267,13 @@ function handle(msg) {
     // precisione 1/10 di primo (~185 m); dalla classe A (ITU-R M.1371)
     const fix = pos ? { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, cog: pos.Cog,
       heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts,
-      classA: !!m.PositionReport, staticScore: staticImportance(v) }   // per il campione (sample.js), non vanno nella risposta
+      classA: !!m.PositionReport, staticScore: staticImportance(v),   // per il campione (sample.js), non vanno nella risposta
+      dts: null, rep: false, approx: false }
       : { lat: lr.Latitude, lon: lr.Longitude, sog: intIn(lr.Sog, 0, 62) ?? 102.3, cog: intIn(lr.Cog, 0, 359) ?? 360,
-        heading: null, rot: null, navStat: lr.NavigationalStatus, ts, classA: true, staticScore: staticImportance(v), approx: true };
+        heading: null, rot: null, navStat: lr.NavigationalStatus, ts, classA: true, staticScore: staticImportance(v),
+        dts: null, rep: false, approx: true };
+    // revisione 8: dts, rep e approx sempre nel letterale (stessa forma per tutte le posizioni: V8 non cambia la classe
+    // nascosta a ogni nave ritrasmessa o approssimata; misura in docs/prestazioni.md, «Diretta e salute»)
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
     // punto 33: copia ritrasmessa con un fix diretto recente → niente posizione (i dati statici del messaggio sì)
     // (revisione 5: anche il tipo 27 ritrasmesso)
