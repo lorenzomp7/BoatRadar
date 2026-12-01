@@ -17,7 +17,9 @@ jobs:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
           [ -n "$RENDER_API_KEY" ] || { echo "::error::Manca il secret RENDER_API_KEY"; exit 1; }
-          get() { curl -sS --fail-with-body -H "Authorization: Bearer $RENDER_API_KEY" -H 'Accept: application/json' "https://api.render.com/v1/$1"; }
+          # una sezione che fallisce (es. 403) non ferma le altre
+          get() { curl -sS --fail-with-body -H "Authorization: Bearer $RENDER_API_KEY" -H 'Accept: application/json' "https://api.render.com/v1/$1" || echo '[]'; }
+          set +e
           {
             echo "## Project"
             get 'projects?limit=100' | jq -r '.[] | (.project // .) | "- \(.name) (\(.id))"'
