@@ -1,0 +1,53 @@
+# Copia il secret AISSTREAM_KEY del repo nella variabile AISSTREAM_KEY del servizio BoatRadar su Render e lo rideploya.
+# Serve perché il valore di un secret di GitHub non si può leggere: solo un workflow può usarlo.
+# Richiede il secret RENDER_API_KEY (Render → Account Settings → API Keys; si può cancellare dopo l'uso).
+# La chiave non compare mai nei log: GitHub maschera i secret e il valore passa da jq a curl su stdin, mai negli argomenti.
+# Attenzione: la stessa chiave serve anche alla VM (deploy-backend.yml). Una chiave aisstream accetta una sola connessione:
+# quando la VM esiste e usa AISSTREAM_KEY, togliere la variabile da Render (deploy/README.md, «Due backend»).
+name: Chiave aisstream su Render
+
+on:
+  workflow_dispatch:   # solo a mano: prima serve il secret RENDER_API_KEY
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chiave-render
+  cancel-in-progress: false
+
+jobs:
+  copia:
+    runs-on: ubuntu-latest
+    env:
+      RENDER_SERVICE_ID: srv-dc7fa4mk1f9s73dk3320   # boatradar-685o (Francoforte)
+    steps:
+      - name: Controlla i secret
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
+        run: |
+          if [ -z "$RENDER_API_KEY" ]; then
+            echo "::error::Manca il secret RENDER_API_KEY: crealo in Render (Account Settings → API Keys) e aggiungilo in Settings → Secrets and variables → Actions → Secrets, poi rilancia questo workflow."
+            exit 1
+          fi
+          if [ -z "$AISSTREAM_KEY" ]; then
+            echo "::error::Manca il secret AISSTREAM_KEY."
+            exit 1
+          fi
+      - name: Scrivi AISSTREAM_KEY su Render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
+        run: |
+          jq -n --arg v "$AISSTREAM_KEY" '{value: $v}' \
+            | curl -sS --fail-with-body -o /dev/null -w 'Render: variabile aggiornata (HTTP %{http_code})\n' \
+                -X PUT "https://api.render.com/v1/services/$RENDER_SERVICE_ID/env-vars/AISSTREAM_KEY" \
+                -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' --data @-
+      - name: Nuovo deploy su Render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          curl -sS --fail-with-body -o /dev/null -w 'Render: deploy avviato (HTTP %{http_code})\n' \
+            -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
+            -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' --data '{}'

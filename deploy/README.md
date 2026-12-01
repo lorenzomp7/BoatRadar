@@ -295,6 +295,13 @@ memoria vuota**: le navi ricompaiono man mano che arrivano i messaggi. Anche il 
 la regione di un servizio esistente: per spostarlo si cancella il servizio dalla dashboard, il Blueprint lo ricrea con un
 nome nuovo (`boatradar-xxxx`) e `RENDER_HOST` va aggiornata, poi si rilancia il workflow *GitHub Pages*.
 
+**Chiave aisstream su Render** (facoltativa, dal 01/12/2026): il workflow *Chiave aisstream su Render*
+(`.github/workflows/chiave-render.yml`) copia il secret `AISSTREAM_KEY` del repo nella variabile `AISSTREAM_KEY` del
+servizio e lo rideploya. Serve il secret `RENDER_API_KEY` (Render → Account Settings → API Keys; dopo si può cancellare).
+È la **stessa** chiave che *Deploy backend* manda alla VM: va bene finché la VM non esiste (`VM_HOST` vuota); quando la VM
+parte, togliere `AISSTREAM_KEY` dall'Environment di Render, altrimenti aisstream chiude una delle due connessioni. Con la
+chiave Render riceve tutto il mondo da aisstream (fino al 31/12/2026) e Open Waters resta acceso per le zone viste.
+
 **Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
 chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua (`AISSTREAM_KEY` resta facoltativa, e se c'è deve
 essere diversa da quella della VM). Con `OPENWATERS_REST=1` (già in `render.yaml`) il server chiede a Open Waters
