@@ -1576,7 +1576,8 @@
   // alarms i radiofari visti, per MMSI e per la sessione; la X rossa resta sulla mappa).
   // Punto 19: s.lowSignal (lowSignal) → tipo 'low-signal' ultimo, dopo le mappe vuote, con [Mostra la copertura] [Ho capito].
   const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista', 'show-alarm': 'Mostra',
-    'dismiss-alarm': 'Ho capito', coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito' };
+    'dismiss-alarm': 'Ho capito', coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito',
+    'refresh-area': 'Aggiorna quest\'area' };   // gruppo 5, lotto B, punto 79: risparmio dati
   // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
   function clockText(t) {
     const d = new Date(t);
@@ -1608,6 +1609,12 @@
         const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
         if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
         if (wider.length) return out('empty', 'Nessuna nave in quest\'area.', wider);
+      }
+      // gruppo 5, lotto B, punto 79: s.saver = { on, stale, at } (risparmio dati acceso: nessun giro senza un tocco); il
+      // pulsante quando la vista esce dall'area chiesta o i dati hanno più di 2 min (stale)
+      if (s.saver?.on) {
+        const at = clockText(s.saver.at);
+        return out('saver', at ? `Risparmio dati: navi delle ${at}.` : 'Risparmio dati: nessuna nave scaricata ancora.', s.saver.stale ? ['refresh-area'] : []);
       }
       if (s.lowSignal) return out('low-signal', 'Qui BoatRadar riceve pochi segnali: navi assenti o posizioni vecchie.', ['coverage', 'dismiss-signal']);
       return null;
@@ -2299,6 +2306,10 @@
     return { word, abbr };
   }
 
+  // Punto 79: risparmio dati proposto (una volta per sessione) con navigator.connection: saveData o rete 2G (solo Chrome e
+  // Android lo danno; altrove niente)
+  const saverSuggested = c => !!c && typeof c === 'object' && (c.saveData === true || c.effectiveType === '2g' || c.effectiveType === 'slow-2g');
+
   // Punto 39: viste salvate, localStorage['boatradar:viste'] = { v: 1, views: [{ id, name, h, created }] }; h = viewHash del
   // punto 25 (validato con parseLink e riscritto normalizzato), nome cleanText ≤ 32 (vuoto «Vista N», N = posizione), id
   // /^v[a-z0-9]{1,24}$/ senza doppioni, al più VIEW_MAX. Mai eccezioni. parseLink e viewHash sono più avanti nel modulo:
@@ -2757,7 +2768,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
-    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews,
+    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,

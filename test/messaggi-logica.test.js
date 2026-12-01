@@ -163,3 +163,29 @@ test('statusNote: vista non riuscita (in avvio, provo il prossimo, attesa); nien
 test('statusNote: mai eccezioni', () => {
   for (const s of [undefined, null, {}, { st: 'x' }, { viewFailed: true }]) assert.equal(typeof AL.statusNote(s), 'string');
 });
+
+// --- Gruppo 5, lotto B, punto 79: risparmio dati ---------------------------------------------------------------------------
+test('noticeState: risparmio dati (kind saver) dopo gli altri e prima di low-signal; [Aggiorna quest\'area] solo se i dati sono vecchi', () => {
+  const on = { on: true, stale: false, at: T };
+  const n = AL.noticeState({ ...base, saver: on });
+  assert.equal(n.kind, 'saver');
+  assert.equal(n.text, `Risparmio dati: navi delle ${hhmm(T)}.`);
+  assert.deepEqual(keys(n), []);
+  assert.deepEqual(AL.noticeState({ ...base, saver: { ...on, stale: true } }).actions, [{ key: 'refresh-area', label: 'Aggiorna quest\'area' }]);
+  assert.equal(AL.noticeState({ ...base, saver: { ...on, at: null } }).text, 'Risparmio dati: nessuna nave scaricata ancora.');
+  assert.equal(AL.noticeState({ ...base, saver: { ...on, on: false } }), null, 'spento: niente');
+  // prima di low-signal, dopo tutti gli altri
+  assert.equal(AL.noticeState({ ...base, saver: on, lowSignal: true }).kind, 'saver');
+  assert.equal(AL.noticeState({ ...base, saver: on, inView: 0 }).kind, 'empty');
+  assert.equal(AL.noticeState({ ...base, saver: on, online: false, worldFailed: true }).kind, 'offline');
+  assert.equal(AL.noticeState({ ...base, saver: on, worldFailed: true }).kind, 'world-down');
+});
+
+test('saverSuggested: saveData o rete 2G/slow-2g (solo Chrome e Android); assente o 4g → no', () => {
+  assert.equal(AL.saverSuggested({ saveData: true, effectiveType: '4g' }), true);
+  assert.equal(AL.saverSuggested({ effectiveType: '2g' }), true);
+  assert.equal(AL.saverSuggested({ effectiveType: 'slow-2g' }), true);
+  assert.equal(AL.saverSuggested({ effectiveType: '4g', saveData: false }), false);
+  assert.equal(AL.saverSuggested({ effectiveType: '3g' }), false);
+  for (const c of [undefined, null, 5, 'x']) assert.equal(AL.saverSuggested(c), false);
+});
