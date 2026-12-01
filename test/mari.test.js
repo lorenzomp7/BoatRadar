@@ -12,7 +12,7 @@ const { startServer } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const FILE = 'vendor/naturalearth/mari.json';
-const SHA = '69af16c7a6b35f016204e23a8a4116d060b86b73e2e3abd25575d5ed75295544';
+const SHA = 'fef2389873cfb776b23faf40b38aff0ec408176660f728b2b269acc9d1297a5b';
 const read = f => fs.readFileSync(path.join(ROOT, f));
 const data = L.decodeSeas(JSON.parse(read(FILE)));
 
@@ -125,4 +125,28 @@ test('server: mari.json da ASSETS con la cache di vendor/; nell\'immagine Docker
   assert.match(pages, /mkdir -p _site\/vendor\/naturalearth/);
   assert.match(pages, /cp vendor\/naturalearth\/mari\.json _site\/vendor\/naturalearth\//);
   assert.match(pages, /cp vendor\/naturalearth\/LICENSE _site\/vendor\/naturalearth\//);
+});
+
+test('revisione 9: nomi dei mari con le maiuscole uniformi (parola generica minuscola, nome proprio maiuscolo)', () => {
+  const { seaName } = require('../tools/mari-ne.js');
+  assert.equal(seaName('Mar Glaciale Artico'), 'mar Glaciale Artico');
+  assert.equal(seaName('Mare di Bering'), 'mare di Bering');
+  assert.equal(seaName('mar Ligure'), 'mar Ligure');
+  assert.equal(seaName('Oceano antartico'), 'oceano Antartico');
+  assert.equal(seaName('Golfo del Messico'), 'golfo del Messico');
+  assert.equal(seaName('Baia Di Mackenzie'), 'baia di Mackenzie');
+  assert.equal(seaName("Golfo dell'Alaska"), "golfo dell'Alaska");
+  assert.equal(seaName('la Manica'), 'la Manica');
+  assert.equal(seaName('Skagerrak'), 'Skagerrak');
+  const names = data.seas.map(s => s.n);
+  for (const n of ['mar Glaciale Artico', 'mare di Bering', 'mar Ligure', 'oceano Antartico']) assert.ok(names.includes(n), n);
+  assert.ok(!names.some(n => /^(Mar|Mare|Oceano|Golfo|Baia|Stretto|Canale) /.test(n)), 'nessuna parola generica maiuscola');
+});
+
+test('revisione 4: senza mare «vicino a X» solo entro 5 NM, oltre distanza e direzione dal porto', () => {
+  // Genova (44,40; 8,93): Savona, il porto più vicino di Natural Earth, è a ~20 NM
+  const g = L.placeWords(44.40, 8.93, data);
+  assert.equal(L.seaAt(44.40, 8.93, data), null);
+  assert.match(g, /^\d+ NM a (NE|E) di Savona$/);
+  assert.equal(L.placeWords(51.9, 4.3, data), 'vicino a Rotterdam');   // ~2 NM
 });

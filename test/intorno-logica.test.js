@@ -165,8 +165,9 @@ test('punto 52: COUNTRY_TZ è la tabella di tools/fusi-paesi.js su zone.tab di t
 });
 
 test('punto 52: locodeZone («ITLIV», «IT LIV», «it-liv» → Europe/Rome; nomi liberi e paesi con più fusi → null)', () => {
-  for (const d of ['ITLIV', 'IT LIV', 'it-liv', ' ITLIV ']) assert.deepEqual(L.locodeZone(d), { code: 'ITLIV', cc: 'IT', zone: 'Europe/Rome' }, d);
-  assert.deepEqual(L.locodeZone('NLRTM'), { code: 'NLRTM', cc: 'NL', zone: 'Europe/Amsterdam' });
+  for (const d of ['IT LIV', 'it-liv', ' IT LIV ']) assert.deepEqual(L.locodeZone(d), { code: 'ITLIV', cc: 'IT', zone: 'Europe/Rome', compact: false }, d);
+  assert.deepEqual(L.locodeZone('ITLIV'), { code: 'ITLIV', cc: 'IT', zone: 'Europe/Rome', compact: true });
+  assert.deepEqual(L.locodeZone('NLRTM'), { code: 'NLRTM', cc: 'NL', zone: 'Europe/Amsterdam', compact: true });
   for (const d of ['LIVORNO', 'USNYC', 'US NYC', 'XXABC', '', null, 42, 'IT LIVORNO', 'ITLI'])
     assert.equal(L.locodeZone(d), null, String(d));
   // destinazioni comuni che sembrano un codice ma sono parole (AT = Austria, GE = Georgia, MA = Marocco…)
@@ -177,9 +178,10 @@ test('punto 52: locodeZone («ITLIV», «IT LIV», «it-liv» → Europe/Rome; n
 test('punto 52: portTimeWords con l\'ora legale (ETA di luglio a Roma → UTC+2, di dicembre UTC+1)', () => {
   const z = L.locodeZone('ITLIV');
   const july = L.portTimeWords(Date.UTC(2027, 6, 15, 7, 0), z);
-  assert.equal(july, 'ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)');
-  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2, 8, 0), z), 'ETA 2 dic 09:00 ora del porto ITLIV, Italia (UTC+1)');
-  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2, 8, 0), L.locodeZone('ISREY')), 'ETA 2 dic 08:00 ora del porto ISREY, Islanda (UTC)');
+  assert.equal(july, 'ETA 15 lug 09:00 ora del porto, se ITLIV è un codice UN/LOCODE (Italia, UTC+2)');
+  assert.equal(L.portTimeWords(Date.UTC(2027, 6, 15, 7, 0), L.locodeZone('IT LIV')), 'ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)');
+  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2, 8, 0), L.locodeZone('IT-LIV')), 'ETA 2 dic 09:00 ora del porto ITLIV, Italia (UTC+1)');
+  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2, 8, 0), L.locodeZone('IS REY')), 'ETA 2 dic 08:00 ora del porto ISREY, Islanda (UTC)');
   assert.equal(L.portTimeWords(NaN, z), null);
   assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2), null), null);
   assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2), { code: 'XXABC', cc: 'XX', zone: 'Non/Esiste' }), null);
@@ -234,4 +236,23 @@ test('punto 51: weatherWords salta i dati mancanti, null, NaN, testi e codici WM
   assert.equal(L.WMO_IT[95], 'temporale');
   assert.equal(L.WMO_IT[45], 'nebbia');
   assert.equal(L.WMO_IT[61], 'pioggia debole');
+});
+
+test('revisione 6: relativeSide confronta l\'angolo arrotondato (5,4° → a prua; 5,6° → a dritta 6°; 175,4° → a dritta 175°)', () => {
+  assert.equal(L.sideWords(L.relativeSide(5.4, 0)), 'a prua');
+  assert.equal(L.sideWords(L.relativeSide(5.6, 0)), 'a dritta 6°');
+  assert.equal(L.sideWords(L.relativeSide(-5.4, 0)), 'a prua');
+  assert.equal(L.sideWords(L.relativeSide(175.4, 0)), 'a dritta 175°');
+  assert.equal(L.sideWords(L.relativeSide(175.6, 0)), 'a poppa');
+  assert.equal(L.sideWords(L.relativeSide(184.6, 0)), 'a sinistra 175°');
+});
+
+test('revisione 1: una parola di 5 lettere (porti e isole) non è un UN/LOCODE; l\'elenco è quello di tools/locode-parole.js', () => {
+  for (const d of ['CORFU', 'ZADAR', 'VARNA', 'PAROS', 'SAMOS', 'COLON', 'SYROS', 'CHIOS', 'NADOR', 'BEIRA', 'GAVLE', 'PLOCE',
+    'GENOA', 'MALTA', 'AT SEA', 'Corfu', 'corfù']) assert.equal(L.locodeZone(d), null, d);
+  const { notLocode } = require('../tools/locode-parole.js');
+  assert.deepEqual([...L.NOT_LOCODE].sort(), notLocode().sort());
+  assert.ok(L.NOT_LOCODE.size > 20);
+  // solo parole che sembrerebbero un codice: due lettere di un paese a un fuso più tre
+  for (const w of L.NOT_LOCODE) assert.ok(/^[A-Z]{5}$/.test(w) && L.COUNTRY_TZ[w.slice(0, 2)], w);
 });

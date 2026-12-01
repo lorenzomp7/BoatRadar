@@ -252,3 +252,74 @@ test('punto 57: marker senza scia (track mancante o vuota, come le navi finte de
   page.get(`select(999000001)`);
   assert.match(page.el('near-list').innerHTML, /Posizione della nave non nota/);
 });
+
+test('revisione 2: clic su una vicina → scheda della vicina con il focus sul suo titolo (il pulsante premuto non c\'è più)', async () => {
+  shift = 0;
+  const page = startPage({ routes });
+  await opened(page);
+  const target = { closest: sel => (sel.includes('data-near') ? { dataset: { near: '247200002' } } : null) };
+  page.fireEl('content', 'click', { target });
+  assert.equal(page.get('selected'), 247200002);
+  const a = page.document.activeElement;
+  assert.equal(a?.id, '#panel-head h2');
+  assert.equal(a.tabIndex, -1);
+});
+
+test('revisione 3: vicine con i filtri di adesso, con il campione del server e senza zona caricata', async () => {
+  shift = 0;
+  const page = startPage({ routes });
+  await opened(page);
+  const note = () => page.el('near-note').innerHTML, list = () => page.el('near-list').innerHTML;
+  assert.doesNotMatch(note(), /filtri|campione/);
+  // filtro: solo petroliere (EST); la nave scelta resta
+  page.get("setFilter(parseFilter({ types: 'tanker' }))");
+  await until(() => !page.markers().has(247200003) && page.markers().has(247200002), 'solo la petroliera (e la scelta)');
+  page.get('render(selected)');
+  assert.deepEqual(nearRows(page), [247200002]);
+  assert.match(note(), /con i filtri di adesso/);
+  page.get('setFilter(null)');
+  await until(() => page.markers().has(247200003), 'di nuovo tutte');
+  // campione del server per il filtro di adesso
+  page.get('(worldTotal = 900, worldShown = 50, worldKey = activeFilterKey(), render(selected))');
+  assert.match(note(), /campione.*avvicina la mappa/);
+  page.get('(worldTotal = worldShown = 0, render(selected))');
+  // nessuna zona caricata (vista non chiesta: nessun tipo acceso, solo le mie navi): niente elenco
+  page.get('(lastAsked = null, render(selected))');
+  assert.doesNotMatch(list(), /data-near/);
+  assert.match(list(), /nessuna zona caricata/i);
+});
+
+test('revisione 10: il nome AIS delle vicine passa da esc()', async () => {
+  shift = 0;
+  const page = startPage({ routes });
+  await opened(page);
+  page.get(`(meta.set(247200003, { ...meta.get(247200003), name: '<script>x</script><img src=x onerror=1>' }), render(selected))`);
+  const html = page.el('near-list').innerHTML;
+  assert.doesNotMatch(html, /<script|<img/);
+  assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
+});
+
+test('revisione 5: esito parziale in cache solo 5 min; dopo un 429 nessuna richiesta a Open-Meteo per 10 min', async () => {
+  let marine429 = true;
+  const base = wxRoutes();
+  const page = await withShips(startPage({ routes: (url, now) => (url.startsWith('https://marine-api.open-meteo.com/') && marine429
+    ? { status: 429 } : base(url, now)) }));
+  page.get('select(247400001)');
+  await until(() => /Vento/.test(page.el('wx').innerHTML), 'vento senza onde');
+  assert.doesNotMatch(page.el('wx').innerHTML, /Onde/);
+  assert.equal(page.get(`wxCache.get(wxCell(44.1, 8.35).key).partial`), true);
+  assert.equal(page.get('wxFresh({ at: clock.now() - 6 * 60000, partial: true })'), false, 'parziale: scade dopo 5 min');
+  assert.equal(page.get('wxFresh({ at: clock.now() - 6 * 60000 })'), true, 'completo: 30 min');
+  assert.ok(page.get('wxPauseUntil') > page.get('clock.now()') + 9 * 60000, 'pausa di 10 min');
+  // altra nave, altra cella: nessuna richiesta durante la pausa
+  marine429 = false;
+  const n = wxRequests(page).length;
+  page.get('select(247400002)');
+  await sleep(150);
+  assert.equal(wxRequests(page).length, n);
+  assert.match(page.el('wx').innerHTML, /Meteo non disponibile ora/);
+  // finita la pausa si richiede
+  page.get('wxPauseUntil = 0');
+  page.get('render(selected)');
+  await until(() => /Onde/.test(page.el('wx').innerHTML), 'meteo dopo la pausa');
+});

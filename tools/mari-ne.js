@@ -61,10 +61,25 @@ function ring(coords) {
   if (out.length >= 4 && out[0] === out[out.length - 2] && out[1] === out[out.length - 1]) out.length -= 2;
   return out.length >= 6 ? out : null;
 }
+// Nomi in italiano con le maiuscole uniformi (revisione 9): parola generica iniziale minuscola («mar Ligure», «mare di
+// Bering», «golfo del Messico», «baia di Mackenzie»), la prima parola dopo di lei e le preposizioni con la maiuscola
+// («oceano Antartico», «mar Glaciale Artico»); il resto com'è in Natural Earth. Nomi senza parola generica invariati.
+const GENERIC = new Set(['mar', 'mare', 'oceano', 'golfo', 'baia', 'baía', 'bahía', 'stretto', 'stretti', 'canale', 'canal', 'lago',
+  'laguna', 'lagoa', 'fiordo', 'bacino', 'passaggio', 'seno', 'guba', 'fiume', 'rio']);
+const LINKS = new Set(['di', 'del', 'della', 'dello', 'dei', 'degli', 'delle', 'de', 'do', 'dos', 'da', 'a', 'e']);
+function seaName(name) {
+  const words = String(name).trim().split(/\s+/);
+  if (!GENERIC.has(words[0].toLowerCase())) return words.join(' ');
+  words[0] = words[0].toLowerCase();
+  let k = 1;
+  while (k < words.length && (LINKS.has(words[k].toLowerCase()) || /^(d|dell|dall|nell)'$/i.test(words[k]))) { words[k] = words[k].toLowerCase(); k++; }
+  if (k < words.length) words[k] = words[k].replace(/^(d'|dell'|l')?(\p{L})/iu, (_, pre, c) => (pre || '').toLowerCase() + c.toUpperCase());
+  return words.join(' ');
+}
 function build(seasJson, portsJson) {
   const seas = [];
   for (const f of seasJson.features) {
-    const pr = f.properties || {}, n = String(pr.name_it || pr.name || '').trim();
+    const pr = f.properties || {}, n = pr.name_it || pr.name ? seaName(pr.name_it || pr.name) : '';
     if (!n || !f.geometry) continue;
     const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
     const p = [];
@@ -105,4 +120,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(err => { console.error(err); process.exit(1); });
-module.exports = { simplify, ring, build, sha256, FILES, TAG };
+module.exports = { simplify, ring, build, seaName, sha256, FILES, TAG };

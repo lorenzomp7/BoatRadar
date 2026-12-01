@@ -2649,8 +2649,9 @@
   function relativeSide(bearing, ref) {
     if (!finite(bearing) || !finite(ref) || ref < 0 || ref >= 360) return null;
     const diff = ((bearing - ref) % 360 + 540) % 360 - 180, deg = Math.round(Math.abs(diff));
-    if (Math.abs(diff) <= 5) return { side: 'prua', deg };
-    if (Math.abs(diff) > 175) return { side: 'poppa', deg };
+    // confronto sull'angolo arrotondato, quello che si legge (revisione 6: 5,4° non diventa «a dritta 5°»)
+    if (deg <= 5) return { side: 'prua', deg };
+    if (deg > 175) return { side: 'poppa', deg };
     return { side: diff > 0 ? 'dritta' : 'sinistra', deg };
   }
   const sideWords = r => !r ? null : r.side === 'prua' || r.side === 'poppa' ? 'a ' + r.side : `a ${r.side} ${r.deg}°`;
@@ -2760,17 +2761,26 @@
     WS: 'Pacific/Apia', YE: 'Asia/Aden', YT: 'Indian/Mayotte', ZA: 'Africa/Johannesburg', ZM: 'Africa/Lusaka',
     ZW: 'Africa/Harare',
   });
-  // Parole che sembrano un UN/LOCODE (2 lettere di un paese con un fuso + 3) ma sono destinazioni comuni scritte per nome
-  // (AT = Austria, GE = Georgia, MA = Marocco…): mai un porto
-  const NOT_LOCODE = new Set(['ATSEA', 'GENOA', 'MALTA', 'MALMO', 'DOVER', 'PALMA', 'LAGOS', 'SINES', 'BELEM', 'GAETA']);
-  // Destinazione dichiarata come UN/LOCODE («ITLIV», «IT LIV», «IT-LIV») di un paese con un solo fuso → { code, cc, zone },
-  // altrimenti null (nomi liberi come «LIVORNO», paesi con più fusi come gli Stati Uniti: il punto 37 non c'è)
+  // 61 parole di 5 lettere (porti di Natural Earth v5.1.2 e nomi comuni di tools/locode-parole.js) che
+  // sembrerebbero un UN/LOCODE compatto: generato da tools/locode-parole.js, non modificare a mano
+  const NOT_LOCODE = new Set([
+    'ALGER', 'ASSAB', 'ATSEA', 'BAKAR', 'BANES', 'BEIRA', 'BELEM', 'BOWEN', 'CHIOS', 'COLON', 'COMOX', 'CORFU', 'COWES',
+    'CRETE', 'DOVER', 'GAETA', 'GALLE', 'GASPE', 'GAVLE', 'GENOA', 'GIJON', 'KERCH', 'LAGOS', 'LAPAZ', 'LULEA', 'MALMO',
+    'MALTA', 'MANTA', 'MOLDE', 'NADOR', 'NATAL', 'NAXOS', 'OMURA', 'PALMA', 'PARNU', 'PAROS', 'PEMBA', 'PERTH', 'PEVEK',
+    'PLOCE', 'PRAIA', 'RONNE', 'SAMOS', 'SANYA', 'SINES', 'SINOP', 'SITKA', 'SLIGO', 'SOCHI', 'SOHAR', 'SOREL', 'STORD',
+    'SYROS', 'TOKYO', 'VAASA', 'VADSO', 'VARDO', 'VARNA', 'VEJLE', 'VISBY', 'ZADAR',
+  ]);
+  // Destinazione dichiarata come UN/LOCODE di un paese con un solo fuso → { code, cc, zone, compact }, altrimenti null
+  // (nomi liberi come «LIVORNO», paesi con più fusi come gli Stati Uniti: il punto 37 non c'è). «IT LIV» e «IT-LIV» si
+  // leggono sempre come codici; la forma compatta «ITLIV» (compact: la pagina dice «se ITLIV è un codice UN/LOCODE») solo
+  // se non è una parola di NOT_LOCODE (revisione 1: «CORFU» non è Colombia); NOT_LOCODE vale anche per «AT SEA».
+  // Testo senza accenti (come tools/locode-parole.js: «corfù» = CORFU).
   function locodeZone(dest) {
     if (typeof dest !== 'string') return null;
-    const m = /^([A-Z]{2})[ -]?([A-Z2-9]{3})$/.exec(dest.trim().toUpperCase());
-    if (!m || NOT_LOCODE.has(m[1] + m[2])) return null;
+    const m = /^([A-Z]{2})([ -]?)([A-Z2-9]{3})$/.exec(dest.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase());
+    if (!m || NOT_LOCODE.has(m[1] + m[3])) return null;
     const zone = Object.hasOwn(COUNTRY_TZ, m[1]) ? COUNTRY_TZ[m[1]] : null;
-    return zone ? { code: m[1] + m[2], cc: m[1], zone } : null;
+    return zone ? { code: m[1] + m[3], cc: m[1], zone, compact: !m[2] } : null;
   }
   // Nome del paese in italiano (Intl.DisplayNames), o il codice
   function countryName(cc) {
@@ -2784,7 +2794,9 @@
       const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: z.zone, day: 'numeric', month: 'numeric',
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset' }).formatToParts(new Date(etaMs)).map(p => [p.type, p.value]));
       const off = String(parts.timeZoneName || '').replace(/^GMT/, 'UTC').replace('-', '−').replace(/^UTC[+−]?0?$/, 'UTC');
-      return `ETA ${Number(parts.day)} ${MONTHS[Number(parts.month) - 1]} ${parts.hour}:${parts.minute} ora del porto ${z.code}, ${countryName(z.cc)} (${off})`;
+      const when = `ETA ${Number(parts.day)} ${MONTHS[Number(parts.month) - 1]} ${parts.hour}:${parts.minute}`;
+      return z.compact ? `${when} ora del porto, se ${z.code} è un codice UN/LOCODE (${countryName(z.cc)}, ${off})`
+        : `${when} ora del porto ${z.code}, ${countryName(z.cc)} (${off})`;
     } catch { return null; }
   }
 
@@ -2866,13 +2878,16 @@
     }
     return best && { n: best.n, d: best.d, b: bearingDeg(best, { lat, lon }) };
   }
-  // «mar Ligure · 8,0 NM a SO di Savona», «vicino a Rotterdam» (nessun mare: in porto o in un canale), «oceano Atlantico»
-  // (nessun porto entro 60 NM); null senza dati, senza posizione o lontano da tutto
+  // «mar Ligure · 8,0 NM a SO di Savona»; senza mare (in porto, in un canale, sotto costa fuori dai poligoni) «vicino a
+  // Rotterdam» entro PORT_NEAR_M, oltre «19 NM a NE di Savona» (revisione 4); «oceano Atlantico» senza porti entro 60 NM;
+  // null senza dati, senza posizione o lontano da tutto
+  const PORT_NEAR_M = 5 * NM;
   function placeWords(lat, lon, data, fmt = C_FMT) {
     if (!data) return null;
     const sea = seaAt(lat, lon, data), port = nearestPort(lat, lon, data.ports);
-    if (sea && port) return `${sea} · ${fmt.dist(port.d)} a ${compassWords(port.b)} di ${port.n}`;
-    if (port) return `vicino a ${port.n}`;
+    const from = port && `${fmt.dist(port.d)} a ${compassWords(port.b)} di ${port.n}`;
+    if (sea && port) return `${sea} · ${from}`;
+    if (port) return port.d <= PORT_NEAR_M ? `vicino a ${port.n}` : from;
     return sea;
   }
 
@@ -2943,6 +2958,6 @@
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
     LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
     C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox,
-    nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, locodeZone, portTimeWords,
+    nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, NOT_LOCODE, locodeZone, portTimeWords,
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords };
 });

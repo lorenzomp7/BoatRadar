@@ -791,7 +791,7 @@ Misure in Node 22.23 su questa macchina (`node -e` con le funzioni di `public/ai
 
 | Cosa | Misura | Soglia |
 |---|---|---|
-| `vendor/naturalearth/mari.json` | 175.396 byte, 69.202 con gzip -9 (scaricato una volta, alla prima scheda) | ≤ 250 KB, ≤ 100 KB gzip |
+| `vendor/naturalearth/mari.json` | 175.396 byte, 69.465 con gzip -9 da Pages, 175 KB dalla VM senza gzip (scaricato una volta, alla prima scheda) | ≤ 250 KB, ≤ 100 KB gzip |
 | `JSON.parse` + `decodeSeas` | 14 ms, una volta per pagina | — |
 | `seaAt` di 1.000 punti a caso nel mondo | mediana 3,4 ms su 5 giri (≈ 3 µs a punto) | ≤ 50 ms |
 | `placeWords` (mare + porto più vicino fra 1.081) | 0,07 ms | — |

@@ -942,8 +942,10 @@ around_check() {
   "${AB[@]}" screenshot "$OUT/$name-intorno.png" >/dev/null
   click_el "$name" "#near-list [data-near]" 44 || fail "$name: intorno: riga della vicina: $CLICK_WHY"
   "${AB[@]}" wait --fn "selected !== $ship && [247555001, 247555002].includes(selected)" >/dev/null || fail "$name: intorno: il clic sulla vicina non apre la sua scheda"
+  [ "$(js "document.activeElement === document.querySelector('#panel-head h2')")" = true ] \
+    || fail "$name: intorno: dopo il clic sulla vicina il focus non è sul titolo della scheda ($(js "document.activeElement?.tagName"))"
   js "(recent = JSON.parse(window.__recentBefore), saveRecent(), true)" >/dev/null
-  ok "$name: intorno di VELA BLU: «$where» · «$time» · $(echo "$wx" | cut -c1-90)… · vicina «$near» · 2 richieste a Open-Meteo (finte), 0 riaprendo · × libera"
+  ok "$name: intorno di VELA BLU: «$where» · «$time» · $(echo "$wx" | cut -c1-90)… · vicina «$near» · 2 richieste a Open-Meteo (finte), 0 riaprendo · × libera · focus sul titolo della vicina"
   js "(closePanel(), true)" >/dev/null
 }
 # Segnali nautici: tile di OpenSeaMap annullate (block_external). Legenda aperta, clic vero sulla riga «Segnali nautici» (≥ 44
@@ -959,13 +961,13 @@ seamarks_check() {
   "${AB[@]}" wait --fn "seamarks.on && localStorage.getItem('boatradar:segnali') === '1'" >/dev/null || fail "$name: segnali: il clic non accende lo strato"
   "${AB[@]}" wait 500 >/dev/null
   local z8
-  z8=$(js "document.querySelectorAll('.seamarks img').length + ' ' + !document.getElementById('seamarks-note').hidden + ' ' + document.getElementById('seamarks-note').textContent" | tr -d '"')
+  z8=$(js "document.querySelectorAll('.seamarks img').length + ' ' + !document.getElementById('seamarks-note').classList.contains('sr-only') + ' ' + document.getElementById('seamarks-note').textContent" | tr -d '"')
   case "$z8" in "0 true Si vedono da zoom 9"*) ;; *) fail "$name: segnali: a zoom 8 atteso nessuna tile e la nota ($z8)" ;; esac
   js "(map.setView([44.35, 8.9], 10, { animate: false }), true)" >/dev/null
   "${AB[@]}" wait --fn "[...document.querySelectorAll('.seamarks img')].some(i => i.src.includes('tiles.openseamap.org/seamark/10/'))" >/dev/null \
     || fail "$name: segnali: a zoom 10 nessuna tile di OpenSeaMap"
   local info
-  info=$(js "(() => { const l = document.querySelector('.seamarks'); return getComputedStyle(l).filter + ' | ' + document.getElementById('seamarks-note').hidden
+  info=$(js "(() => { const l = document.querySelector('.seamarks'); return getComputedStyle(l).filter + ' | ' + document.getElementById('seamarks-note').classList.contains('sr-only')
     + ' | ' + /OpenSeaMap/.test(document.querySelector('.leaflet-control-attribution').textContent) + ' | ' + l.style.zIndex; })()" | tr -d '"')
   case "$info" in "none | true | true | 2") ;; *) fail "$name: segnali: filtro, nota, attribuzione o zIndex inattesi ($info)" ;; esac
   "${AB[@]}" screenshot "$OUT/$name-segnali.png" >/dev/null
