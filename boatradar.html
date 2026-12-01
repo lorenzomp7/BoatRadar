@@ -117,6 +117,7 @@
   #legend-sym { border-top:1px solid var(--line); margin-top:6px; }   /* separatore fra tipi e simboli (riquadro apribile) */
   #legend svg { width:12px; height:16px; flex:none; fill:var(--text); stroke:#0b1118; stroke-width:1; }
   #legend svg .old { fill-opacity:.2; stroke:#c9d4e0; stroke-width:1.5; stroke-dasharray:3 2; }
+  #legend svg .approx { fill:#9fb4c8; fill-opacity:.6; stroke:#c9d4e0; stroke-width:1.5; stroke-dasharray:1 3; }   /* gruppo 5, lotto A (punto 32) */
   #legend svg .fading { fill-opacity:.5; stroke:#c9d4e0; stroke-width:1; }
   #legend svg .hollow { fill:#0b1118; stroke:var(--text); stroke-width:1.5; }
   #legend svg .vec { fill:none; stroke:#c9d4e0; stroke-width:1.5; }
@@ -611,6 +612,8 @@
          tratteggiate dopo 30 min -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="old"/></svg>sbiadita, tratteggiata = posizione vecchia (ferma)</div>
+    <!-- gruppo 5, lotto A (punto 32): posizione del tipo 27 (AIS a lungo raggio), precisione di circa 200 m -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="approx"/></svg>contorno a puntini = posizione approssimata (AIS a lungo raggio)</div>
     <!-- lotto C (media-4, punto 30): etichette con il nome (con «Nomi delle navi») -->
     <div class="sym"><span class="labelsym" aria-hidden="true">Ab</span>nome accanto alla nave (da vicino, senza sovrapposizioni)</div>
     <!-- lotto A (media-3, punto 20): scia della nave scelta, colorata per velocità (speedColor di ais-logic.js) -->
@@ -1188,6 +1191,9 @@ const FADE = { fill: 0.95, oldFill: 0.2, selectedFill: 0.6, border: '#c9d4e0', b
 // Stile del marker: STYLE (normale o selezionata) combinato con l'età della posizione (ageOf: ora corretta e limiti
 // della sua fonte). La nave selezionata tiene il bordo giallo pieno e il riempimento almeno al 60 %.
 function markerStyle(props, sel, now = clock.now()) {
+  // gruppo 5, lotto A (punto 32): posizione approssimata (tipo 27, ~200 m) = contorno a puntini, diverso dal tratteggio delle
+  // posizioni vecchie, anche per la selezionata
+  if (props?.approx) return { ...markerStyle({ ...props, approx: undefined }, sel, now), dashArray: '1 3' };
   const a = ageOf(props, now), fill = Math.min(FADE.fill, a.opacity);
   // selected: il marker lo usa per il simbolo (lotto A: freccia anche da lontano, vettore di rotta)
   if (sel) return { ...STYLE.selected, selected: true, opacity: 1, fillOpacity: Math.max(fill, FADE.selectedFill), dashArray: a.dashed ? '6 3' : null };
@@ -1223,7 +1229,8 @@ function ageDot(props, now = clock.now()) {
 function tooltipText(mmsi) {
   const p = markers.get(mmsi)?.props || {}, words = ageWords(p);
   // lotto B (punto 26): con l'alias o l'emoji delle mie navi (favLabel); il contenuto del tooltip è HTML: esc()
-  return esc((favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : ''));
+  return esc((favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : '')
+    + (p.approx ? ' · approssimata' : ''));   // gruppo 5, lotto A (punto 32)
 }
 
 // Properties della posizione di una nave: dal marker, o le ultime della nave selezionata se il marker manca
@@ -1589,6 +1596,8 @@ function placeAll() {
 }
 // Riga «Posizione» della scheda: come è calcolata la posizione mostrata adesso (velocità, rotta ed età restano del fix)
 function positionWords(mmsi, now = clock.now()) {
+  // gruppo 5, lotto A (punto 32): l'ultimo segnale è del tipo 27, precisione di circa 1/10 di primo (~185 m)
+  if (propsOf(mmsi).approx) return 'approssimata (AIS a lungo raggio, circa 200 m)';
   const m = markers.get(mmsi);
   if (!anim.enabled || !m?.track?.length) return 'ultimo segnale';
   const pos = positionAt(m.track, playNow()), last = lastFix(m);

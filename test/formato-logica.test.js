@@ -12,7 +12,7 @@ const fc = (features, extra = {}) => ({ type: 'FeatureCollection', filter: '', t
 
 test('LOC_COLS e DIM_ZOOM come nel contratto fra i lotti', () => {
   assert.deepEqual(AL.LOC_COLS, ['mmsi', 'lon', 'lat', 'sog', 'cog', 'heading', 'rot', 'navStat', 'ago', 'name', 'shipType',
-    'length', 'cls', 'dim', 'rep']);   // gruppo 5, lotto A: rep (punto 33) in coda
+    'length', 'cls', 'dim', 'rep', 'approx']);   // gruppo 5, lotto A: rep (punto 33) e approx (punto 32) in coda
   assert.equal(AL.DIM_ZOOM, 13);
 });
 

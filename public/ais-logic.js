@@ -871,6 +871,18 @@
   const REPEAT_MS = 60000;
   const repeatOk = (prev, now, ms = REPEAT_MS) => !(prev && finite(prev.dts) && now - prev.dts < ms);
 
+  // Punto 32 (test in test/lungo-raggio.test.js): posizione approssimata del tipo 27 (AIS a lungo raggio, ~185 m), regola di
+  // AIS-catcher: la si prende solo se l'ultimo fix è già approssimato, manca, o è più vecchio di min(maxMs, 0,25 NM / velocità)
+  // (velocità valida > 0 dell'ultimo fix; n.d. o 0 → maxMs, 10 min). longRangeOk(prev, now) → true = la si può accettare.
+  const LONG_RANGE_MAX_MS = 600000;
+  function longRangeOk(prev, now, maxMs = LONG_RANGE_MAX_MS) {
+    if (!prev || prev.approx) return true;
+    if (!finite(prev.ts) || !finite(now)) return true;
+    const kn = finite(prev.sog) && prev.sog > 0 && prev.sog < 102.3 ? prev.sog : 0;
+    const limit = kn ? Math.min(maxMs, 0.25 / kn * 3600e3) : maxMs;
+    return now - prev.ts >= limit;
+  }
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -1353,7 +1365,7 @@
   // ago = millisecondi fra time (ora del server della risposta) e timestampExternal, così la riga non dipende dall'orologio
   // del telefono; null per i campi mancanti, quelli in coda tolti. Il GeoJSON resta il formato di base (pagine vecchie).
   const LOC_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'heading', 'rot', 'navStat', 'ago', 'name', 'shipType',
-    'length', 'cls', 'dim', 'rep']);   // gruppo 5, lotto A: rep (punto 33) in coda, mai in mezzo
+    'length', 'cls', 'dim', 'rep', 'approx']);   // gruppo 5, lotto A: rep (punto 33) e approx (punto 32) in coda, mai in mezzo
   const DIM_ZOOM = 13;   // da questo zoom la pagina chiede anche le dimensioni A-D (dim=1, lotto A: sagome)
   const round5 = x => Math.round(x * 1e5) / 1e5 + 0;
   const validMmsi = n => Number.isInteger(n) && n > 0 && n <= 999999999;
@@ -2666,7 +2678,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
-    healthWords, sparkPath, REPEAT_MS, repeatOk,
+    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, longRangeOk,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

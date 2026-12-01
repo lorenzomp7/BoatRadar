@@ -12,7 +12,7 @@ const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
   dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects, REPEAT_MS,
-  repeatOk } = require('./public/ais-logic');
+  repeatOk, LONG_RANGE_MAX_MS, longRangeOk } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 const { TrackStore, ghostSelect } = require('./track');
@@ -89,8 +89,10 @@ const tracks = new TrackStore({ maxSlots: envPositive('TRACK_MAX_SLOTS', 2_000_0
 // AISSTREAM_EXTRA_TYPES: tipi in più della sottoscrizione, separati da virgola, solo fra EXTRA_TYPES (assente = tutti e
 // quattro, vuoto = nessuno): toglie per esempio BaseStationReport, il più frequente, senza un deploy di codice
 // (deploy/README.md, «Oltre le navi: memoria e traffico»).
+// Gruppo 5, lotto A, punto 32: anche LongRangeAisBroadcastMessage (tipo 27, posizioni approssimate a lungo raggio; canali 75
+// e 76: probabilmente pochi o nessuno, lo dice msgTypes), che si toglie allo stesso modo.
 const EXTRA_TYPES = Object.freeze(['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport',
-  'SafetyBroadcastMessage']);
+  'SafetyBroadcastMessage', 'LongRangeAisBroadcastMessage']);
 const extraWanted = process.env.AISSTREAM_EXTRA_TYPES == null ? null
   : new Set(process.env.AISSTREAM_EXTRA_TYPES.split(',').map(x => x.trim()));
 const SUBSCRIBED_TYPES = Object.freeze(['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport',
@@ -138,11 +140,15 @@ const GHOSTS_MAX = envPositive('GHOSTS_MAX', 100_000);
 const ghostStats = { evicted: 0 };
 const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di conferma (position-check.js)
 const vessels = new Map();   // mmsi -> { mmsi, name, imo, callSign, shipType, destination, draught, aisClass, … }
-const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0, repeatIgnored: 0 };
+const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0, repeatIgnored: 0, longRangeIgnored: 0 };
 // Punto 33: un messaggio ritrasmesso (RepeatIndicator > 0) non sposta una nave con un fix diretto (p.dts) da meno di
 // REPEAT_WINDOW_MS (60 s, REPEAT_MS di public/ais-logic.js; la variabile REPEAT_MS solo per i test): repeatIgnored in
 // /api/status. Accettato, la posizione ha rep: true (rep: 1 nelle risposte, «via ripetitore» nella scheda).
 const REPEAT_WINDOW_MS = envPositive('REPEAT_MS', REPEAT_MS);
+// Punto 32: tipo 27 (LongRangeAisBroadcastMessage, posizione approssimata) ignorato se l'ultimo fix preciso è più recente di
+// min(LONG_RANGE_WINDOW_MS, 0,25 NM alla sua velocità) (longRangeOk; 10 min, la variabile LONG_RANGE_MAX_MS solo per i test):
+// longRangeIgnored in /api/status. Accettato: approx (approx: 1 nelle risposte), in copertura, mai nella scia.
+const LONG_RANGE_WINDOW_MS = envPositive('LONG_RANGE_MAX_MS', LONG_RANGE_MAX_MS);
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
 // (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
 // Identità di questo avvio del processo (lotto C): un since= di un altro avvio non vale (punto 66). Ora + caso, in base 36.
@@ -250,24 +256,34 @@ function handle(msg) {
   // classe AIS dall'ultimo messaggio (in /api/vessel): la scheda spiega che le navi di classe B non mandano i dati di viaggio
   if (m.PositionReport || m.ShipStaticData) v.aisClass = 'A';
   else if (m.StandardClassBPositionReport || m.ExtendedClassBPositionReport || m.StaticDataReport) v.aisClass = 'B';
-  if (pos) {
+  // punto 32: posizione approssimata a lungo raggio (tipo 27): stesso percorso delle altre, con approx e senza la scia
+  const lr = m.LongRangeAisBroadcastMessage;
+  if (pos || lr) {
     if (m.ExtendedClassBPositionReport) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
+    const src = pos || lr, ts = Date.now();
     // heading e rot fanno parte del fix: passano anche per candidato e conferma di position-check.js
-    const fix = { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, cog: pos.Cog,
-      heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts: Date.now(),
-      classA: !!m.PositionReport, staticScore: staticImportance(v) };   // per il campione (sample.js), non vanno nella risposta
+    // tipo 27: velocità intera 0-62 (63 = n.d. → 102,3), rotta intera 0-359 (511 = n.d. → 360), niente prua né accostata,
+    // precisione 1/10 di primo (~185 m); dalla classe A (ITU-R M.1371)
+    const fix = pos ? { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, cog: pos.Cog,
+      heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts,
+      classA: !!m.PositionReport, staticScore: staticImportance(v) }   // per il campione (sample.js), non vanno nella risposta
+      : { lat: lr.Latitude, lon: lr.Longitude, sog: intIn(lr.Sog, 0, 62) ?? 102.3, cog: intIn(lr.Cog, 0, 359) ?? 360,
+        heading: null, rot: null, navStat: lr.NavigationalStatus, ts, classA: true, staticScore: staticImportance(v), approx: true };
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
     // punto 33: copia ritrasmessa con un fix diretto recente → niente posizione (i dati statici del messaggio sì)
-    const repeated = Number.isInteger(pos.RepeatIndicator) && pos.RepeatIndicator > 0;
-    if (repeated && isValidFix(pos) && !repeatOk(positions.get(mmsi), fix.ts, REPEAT_WINDOW_MS)) status.repeatIgnored++;
-    else if (!isValidFix(pos)) { status.rejected++; health.add('rejected', fix.ts); }
+    const repeated = !!pos && Number.isInteger(pos.RepeatIndicator) && pos.RepeatIndicator > 0;
+    if (repeated && isValidFix(src) && !repeatOk(positions.get(mmsi), ts, REPEAT_WINDOW_MS)) status.repeatIgnored++;
+    // punto 32: tipo 27 solo se l'ultimo fix preciso è abbastanza vecchio (longRangeOk) o era già approssimato
+    else if (lr && isValidFix(src) && !longRangeOk(positions.get(mmsi), ts, LONG_RANGE_WINDOW_MS)) status.longRangeIgnored++;
+    else if (!isValidFix(src)) { status.rejected++; health.add('rejected', ts); }
     else {
-      coverage?.add(pos.Latitude, pos.Longitude, fix.ts);   // punto 19: ricevuta, anche se poi è un salto scartato
+      coverage?.add(src.Latitude, src.Longitude, ts);   // punto 19: ricevuta, anche se poi è un salto scartato
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
       if (r.accept) {
         const next = r.moving ? { ...fix, moving: true } : fix, old = positions.get(mmsi);
-        // punto 33: dts = ora dell'ultimo fix diretto (resta quella di prima per un ritrasmesso), rep solo per i ritrasmessi
-        if (repeated) { next.rep = true; if (old?.dts != null) next.dts = old.dts; } else next.dts = fix.ts;
+        // punto 33: dts = ora dell'ultimo fix diretto (resta quella di prima per un ritrasmesso e per un tipo 27), rep solo
+        // per i ritrasmessi
+        if (repeated || lr) { if (repeated) next.rep = true; if (old?.dts != null) next.dts = old.dts; } else next.dts = fix.ts;
         // revisione 1 (delta.js): ancora lasciata = la pagina che aveva la nave lì la deve togliere, ovunque sia ora
         // (ancora in due numeri sulla posizione, alat e alon, solo se diversa dalla posizione stessa: niente oggetto in più
         // per nave e niente numeri in più per le navi ferme e appena ancorate)
@@ -278,8 +294,9 @@ function handle(msg) {
         ghosts.delete(mmsi);   // punto 45: di nuovo viva
         moved = true;
         health.add('accepted', fix.ts);   // punto 34
-        // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer)
-        tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
+        // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer); punto 32:
+        // mai una posizione approssimata (~185 m: una scia a zig-zag)
+        if (!lr) tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
       } else { status.rejected++; health.add('rejected', fix.ts); }
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
@@ -566,6 +583,7 @@ function shipFeature(mmsi, p, { dim = false, voyage = false } = {}) {
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
       rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
       cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined, rep: p.rep ? 1 : undefined,
+      approx: p.approx ? 1 : undefined,
       ...(voyage && { destination: v.destination || undefined, draught: v.draught ?? undefined, eta: v.eta ?? undefined,
         aisClass: v.aisClass ?? undefined }) } };
 }

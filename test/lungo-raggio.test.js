@@ -23,7 +23,7 @@ test('punto 33: repeatOk → no se c\'è un fix diretto da meno di REPEAT_MS (60
 // --- Server -------------------------------------------------------------------------------------------------------------
 const GZ = { 'Accept-Encoding': 'gzip' };
 let srv;
-before(async () => { srv = await startServer({ REPEAT_MS: '400', LOCATIONS_CACHE_MS: '0', LOCATIONS_CACHE_STABLE_MS: '0' }); });
+before(async () => { srv = await startServer({ REPEAT_MS: '400', LONG_RANGE_MAX_MS: '600', LOCATIONS_CACHE_MS: '0', LOCATIONS_CACHE_STABLE_MS: '0' }); });
 after(async () => { await srv?.stop(); });
 
 async function sendAll(msgs) {
@@ -109,4 +109,83 @@ test('punto 33: i dati statici di un messaggio ritrasmesso aggiornano la nave', 
   await sendAll([ext(44.5, 0, 36), ext(44.501, 1, 37)]);
   assert.equal((await ship(B)).geometry.coordinates[1], 44.5);
   assert.equal((await srv.getJson(`/api/vessel?mmsi=${B}`)).shipType, 37);
+});
+
+// --- Punto 32: logica ---------------------------------------------------------------------------------------------------
+test('punto 32: longRangeOk → regola di AIS-catcher, min(10 min, 0,25 NM alla velocità dell\'ultimo fix preciso)', () => {
+  const T = 1_800_000_000_000, MIN = 60000;
+  assert.equal(AL.LONG_RANGE_MAX_MS, 600000);
+  assert.equal(AL.longRangeOk(undefined, T), true, 'nave mai vista');
+  // casi del Piano: fix preciso di 2 min prima con velocità n.d. → no; dopo 10 min → sì
+  assert.equal(AL.longRangeOk({ ts: T - 2 * MIN, sog: 102.3 }, T), false);
+  assert.equal(AL.longRangeOk({ ts: T - 10 * MIN, sog: 102.3 }, T), true);
+  assert.equal(AL.longRangeOk({ ts: T - 9 * MIN, sog: 0 }, T), false, 'ferma: 10 min');
+  // 0,25 NM a 12 kn = 75 s
+  assert.equal(AL.longRangeOk({ ts: T - 80000, sog: 12 }, T), true);
+  assert.equal(AL.longRangeOk({ ts: T - 70000, sog: 12 }, T), false);
+  assert.equal(AL.longRangeOk({ ts: T - 1000, approx: true }, T), true, 'ultimo già approssimato: sempre');
+  assert.equal(AL.longRangeOk({ ts: T - 100, sog: 0 }, T, 50), true, 'finestra data');
+});
+
+// --- Punto 32: server ---------------------------------------------------------------------------------------------------
+const lr = (mmsi, lat, lon, sog = 10, cog = 90, extra = {}) => ({ MessageType: 'LongRangeAisBroadcastMessage', MetaData: { MMSI: mmsi },
+  Message: { LongRangeAisBroadcastMessage: { MessageID: 27, RepeatIndicator: 0, UserID: mmsi, Valid: true, PositionAccuracy: false,
+    Raim: false, NavigationalStatus: 0, Longitude: lon, Latitude: lat, Sog: sog, Cog: cog, PositionLatency: false, Spare: false, ...extra } } });
+
+test('punto 32: sottoscrizione con LongRangeAisBroadcastMessage sulla stessa connessione; AISSTREAM_EXTRA_TYPES vuoto lo toglie', async () => {
+  assert.ok(srv.subscription.FilterMessageTypes.includes('LongRangeAisBroadcastMessage'));
+  assert.equal(srv.fakeAis.clients.size, 1);
+  const none = await startServer({ AISSTREAM_EXTRA_TYPES: '' });
+  try { assert.ok(!none.subscription.FilterMessageTypes.includes('LongRangeAisBroadcastMessage')); } finally { await none.stop(); }
+});
+
+test('punto 32: tipo 27 subito dopo un fix preciso con velocità n.d. → ignorato; dopo la finestra → accettato con approx: 1 (casi del Piano)', async () => {
+  const M = 247320001;
+  const ign = (await srv.getJson('/api/status')).longRangeIgnored;
+  await sendAll([pr(M, 44.6, 9.6, 102.3, 0, { TrueHeading: 45, RateOfTurn: 5 })]);
+  await sleep(200);
+  await sendAll([lr(M, 44.601, 9.601)]);
+  let f = await ship(M);
+  assert.deepEqual(f.geometry.coordinates, [9.6, 44.6]);
+  assert.equal(f.properties.approx, undefined);
+  assert.equal((await srv.getJson('/api/status')).longRangeIgnored, ign + 1);
+  await sleep(650);
+  await sendAll([lr(M, 44.602, 9.602, 63, 511)]);
+  f = await ship(M);
+  assert.deepEqual(f.geometry.coordinates, [9.602, 44.602]);
+  assert.equal(f.properties.approx, 1);
+  assert.equal(f.properties.sog, 102.3, 'Sog 63 = n.d.');
+  assert.equal(f.properties.cog, 360, 'Cog 511 = n.d.');
+  assert.equal(f.properties.heading, undefined, 'niente prua');
+  assert.equal(f.properties.rot, undefined, 'niente accostata');
+  // due tipi 27 di fila: il secondo sempre accettato
+  await sendAll([lr(M, 44.603, 9.603, 12, 45)]);
+  f = await ship(M);
+  assert.deepEqual([f.geometry.coordinates, f.properties.sog, f.properties.cog, f.properties.approx], [[9.603, 44.603], 12, 45, 1]);
+  // un fix preciso dopo → approx assente
+  await sendAll([pr(M, 44.604, 9.604, 11, 0)]);
+  f = await ship(M);
+  assert.equal(f.properties.approx, undefined);
+  assert.equal(f.properties.sog, 11);
+  const st = await srv.getJson('/api/status');
+  assert.ok(st.msgTypes.LongRangeAisBroadcastMessage >= 3, 'msgTypes lo conta');
+});
+
+test('punto 32: nave vista solo a lungo raggio → in mappa con approx, in copertura, mai nella scia; fmt=2 con approx in coda', async () => {
+  const M = 247320002;
+  const cov0 = (await srv.getJson('/api/locations?bbox=9.6,44.65,9.8,44.85&fmt=2')).cov?.n ?? 0;
+  await sendAll([lr(M, 44.7, 9.7), lr(M, 44.71, 9.7)]);
+  const res = await srv.get('/api/locations?bbox=9.6,44.65,9.8,44.85&fmt=2', GZ);
+  const body = JSON.parse(zlib.gunzipSync(res.body).toString('utf8'));
+  assert.equal(body.cols[body.cols.length - 1], 'approx');
+  const row = body.rows.find(r => r[0] === M);
+  assert.equal(row[body.cols.indexOf('approx')], 1);
+  assert.equal(body.cov.n, cov0 + 2, 'le posizioni approssimate contano nella copertura');
+  const track = await srv.getJson(`/api/track?mmsi=${M}`);
+  assert.deepEqual(track.rows, [], 'nessun fix approssimato nella scia');
+  // non valido (91/181) → scartato come gli altri
+  const rej = (await srv.getJson('/api/status')).rejected;
+  await sendAll([lr(247320003, 91, 181)]);
+  assert.equal((await srv.getJson('/api/status')).rejected, rej + 1);
+  assert.equal((await srv.getJson('/api/locations?include=247320003')).features.length, 0);
 });
