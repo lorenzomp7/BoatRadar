@@ -393,7 +393,12 @@
     body.zone-drawing #legend { visibility:hidden; }   /* solo durante il disegno: niente Tab né clic sulla legenda */
     body.zone-drawing .leaflet-container .leaflet-bottom { bottom:calc(var(--sheet-h) + var(--zone-bar-h, 0px)); }
   }
+  /* gruppo 5, lotto B «Mappa e uso» (punti 81, 59, 39, 79, 80, 78, 82) */
+  #alerts-rules li.ruleundo span { font-style:italic; color:var(--muted); }   /* punto 81: «Avviso tolto.» (#8b9bb0, 5,8:1) */
+  @media (max-width: 640px) {
+  }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
+
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
   #sheet-handle, #panel-handle { display:none; }
@@ -2543,15 +2548,21 @@ $('content').addEventListener('input', e => {
 // Avviso in basso per TOAST_MS. Il testo va anche in #toast-live (sr-only, role="status", sempre presente): una regione
 // che passa da display:none non viene annunciata. Con il focus dentro l'avviso (il campo del link di «Condividi», punto
 // 25) resta aperto; chiudendolo con il focus dentro (clic o Esc) il focus va su back (es. #share), se si vede.
+// Gruppo 5, lotto B, punto 81: action = { id, label, run, undo } aggiunge un solo pulsante d'azione (classe tbtn, l'id
+// voluto; data-undo="<undo>" per un «Annulla», altrimenti data-act="<id>") e un solo gestore del clic chiama l'azione
+// dell'avviso di adesso (toastAction): un avviso nuovo, o chiuso dopo TOAST_MS, la dimentica. 15 s, prolungati col focus
+// dentro (WCAG 2.2.1: 5 s sono pochi per chi usa un lettore di schermo).
 const TOAST_MS = 15000;
-let toastTimer, liveTimer, toastBack = null;
+let toastTimer, liveTimer, toastBack = null, toastAction = null;
 const toastHasFocus = () => { const a = document.activeElement; return !!a && a !== $('toast') && $('toast').contains(a); };
-function toast(html, { back = null } = {}) {
-  $('toast').innerHTML = html;
+function toast(html, { back = null, action = null } = {}) {
+  toastAction = action && typeof action.run === 'function' ? action : null;
+  const a = toastAction, attr = a ? (a.undo ? `data-undo="${esc(a.undo)}"` : `data-act="${esc(a.id)}"`) : '';
+  $('toast').innerHTML = html + (a ? ` <button type="button" class="tbtn" id="${esc(a.id)}" ${attr}>${esc(a.label)}</button>` : '');
   $('toast').style.display = 'block';
   toastBack = back;
   // testo dell'avviso (dal DOM; senza DOM vero, dall'HTML senza tag), svuotato e riscritto: lo stesso testo si riannuncia
-  const text = ($('toast').textContent || String(html).replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+  const text = ($('toast').textContent || String($('toast').innerHTML).replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
   $('toast-live').textContent = '';
   clearTimeout(liveTimer);
   liveTimer = setTimeout(() => { $('toast-live').textContent = text; }, 100);
@@ -2564,14 +2575,16 @@ function hideToast() {
   clearTimeout(toastTimer);
   $('toast').style.display = 'none';
   toastBack = null;
+  toastAction = null;
   if (inside && back && back.getClientRects().length) back.focus();
 }
-// un clic chiude l'avviso, ma non nel campo con il link da copiare (punto 25); Esc con il focus nell'avviso lo chiude
-// (prima degli altri Esc: la scheda resta aperta)
-// «Annulla» di «Recenti cancellati» (punto 72) rimette i recenti
+// un clic chiude l'avviso, ma non nel campo con il link da copiare (punto 25); un clic sul pulsante d'azione chiude e poi
+// chiama l'azione (che può aprire un altro avviso); Esc con il focus nell'avviso lo chiude (prima degli altri Esc: la
+// scheda resta aperta)
 $('toast').onclick = e => {
-  if (e?.target?.closest?.('[data-undo]')) undoClearRecent();
-  if (!e?.target?.closest?.('input')) hideToast();
+  const act = e?.target?.closest?.('[data-act], [data-undo]') ? toastAction : null;
+  if (act || !e?.target?.closest?.('input')) hideToast();
+  act?.run();
 };
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || !toastHasFocus()) return;
@@ -4555,7 +4568,7 @@ function activateRecent(i) {
     recent = { q: [], ships: [] };
     saveRecent();
     // avviso con «Annulla» (annunciato da #toast-live); un clic sull'avviso lo chiude
-    toast('Recenti cancellati. <button type="button" class="tbtn" id="recent-undo" data-undo="recent">Annulla</button>');
+    toast('Recenti cancellati.', { action: { id: 'recent-undo', label: 'Annulla', undo: 'recent', run: undoClearRecent } });
     return;
   }
   const m = markers.get(it.mmsi);
@@ -4685,20 +4698,54 @@ function syncFavButton(fresh = false) {
     + `<span class="emo${e ? '' : ' none'}" aria-hidden="true">${e ? esc(e) : 'no'}</span>`
     + `<span class="sr-only">${e ? esc(FAV_EMOJI_NAMES[e]) : 'nessun simbolo (la stella)'}</span></label>`).join('');
 }
+// Gruppo 5, lotto B, punto 81: togliere senza conferma. ★ toglie subito (con le regole «Questa nave») e l'avviso «Tolta da
+// Le mie navi.» [Annulla] la rimette al suo posto (restoreAt: stesso indice, alias, emoji, data) con le sue regole, finché
+// l'avviso c'è; ☆ aggiunge e l'avviso «Salvata in Le mie navi.» [Apri] apre la scheda «Le mie navi» dell'elenco. Il focus
+// resta su ☆ (back: dopo «Annulla» ci torna).
 $('fav').addEventListener('click', () => {
   if (selected == null) return;
-  if (favs.has(selected)) {
-    favList = removeFav(favList, selected);
-    removeRules(r => r.scope === 'ship' && r.mmsi === selected);   // punto 28: i suoi avvisi non valgono più
-  } else {
-    const next = setFav(favList, { mmsi: selected, added: clock.now() });
-    if (!next) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
-    favList = next;
-    emojiKey = '';
+  const mmsi = selected;
+  if (favs.has(mmsi)) {
+    const index = favList.findIndex(f => f.mmsi === mmsi), entry = favList[index];
+    const rules = alertRules.filter(r => r.scope === 'ship' && r.mmsi === mmsi);
+    favList = removeFav(favList, mmsi);
+    removeRules(r => r.scope === 'ship' && r.mmsi === mmsi);   // punto 28: i suoi avvisi non valgono più
+    favsChanged(mmsi);
+    toast('Tolta da Le mie navi.', { back: $('fav'), action: { id: 'fav-undo', label: 'Annulla', undo: 'fav', run: () => undoRemoveFav(entry, index, rules) } });
+    return;
   }
-  favsChanged(selected);
-  if (favs.has(selected)) setFavEdit(true);   // appena aggiunta: nome e simbolo a portata
+  const next = setFav(favList, { mmsi, added: clock.now() });
+  if (!next) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
+  favList = next;
+  emojiKey = '';
+  favsChanged(mmsi);
+  setFavEdit(true);   // appena aggiunta: nome e simbolo a portata
+  toast('Salvata in Le mie navi.', { back: $('fav'), action: { id: 'fav-open', label: 'Apri', run: () => openFavsTab(mmsi) } });
 });
+// «Annulla» della preferita tolta: di nuovo al suo posto, e le sue regole in coda finché ce ne stanno (ALERT.maxRules)
+function undoRemoveFav(entry, index, rules) {
+  if (!entry || favs.has(entry.mmsi)) return;
+  if (favList.length >= FAV_MAX) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
+  favList = restoreAt(favList, entry, index, (a, b) => a.mmsi === b.mmsi);
+  const back = rules.filter(r => !alertRules.some(x => x.id === r.id));
+  if (back.length) {
+    const next = parseAlerts(saveAlerts([...alertRules, ...back]));
+    const lost = back.filter(r => !next.some(x => x.id === r.id)).length;
+    alertRules = next;
+    saveRules();
+    if (lost) toast(`Nave ripristinata, ma ${lost === 1 ? '1 avviso non è tornato' : lost + ' avvisi non sono tornati'}: al massimo ${ALERT.maxRules} avvisi.`);
+  }
+  emojiKey = '';
+  favsChanged(entry.mmsi);
+}
+// «Apri» della preferita aggiunta: scheda «Le mie navi» dell'elenco (telefono: scheda nave chiusa e pannello a metà;
+// computer: elenco a destra) con il focus sulla riga della nave
+function openFavsTab(mmsi) {
+  if (isPhone()) { if (selected != null) closePanel(); setStop(1); } else setList(true);
+  setSheetTab('favs');
+  const row = $('fav-list').querySelector?.(`[data-fav="${mmsi}"]`);
+  (row || $('tab-favs')).focus();
+}
 function saveAlias() {
   clearTimeout(aliasTimer); aliasTimer = null;
   const cur = favList.find(f => f.mmsi === selected);
@@ -4969,10 +5016,18 @@ function areaState(r) {
   const n = viewShips(r.box).length;
   return n > ALERT.maxShips ? ` · sospesa: ${dotThousands(n)} navi > ${ALERT.maxShips}` : '';
 }
+// Gruppo 5, lotto B, punto 81: «Togli» toglie subito; la riga diventa «Avviso tolto.» [Annulla] (ruleUndo: id → { rule,
+// index }) fino alla chiusura del dialog (dentro il <dialog> modale l'avviso in basso non si può toccare)
+const ruleUndo = new Map();
 function renderRules() {
-  $('alerts-rules-box').hidden = !alertRules.length;
-  $('alerts-rules').innerHTML = alertRules.map(r => `<li><span>${esc(ruleWords(r) + areaState(r))}</span><button type="button" class="hbtn" data-rule="${esc(r.id)}">`
-    + `Togli<span class="sr-only"> l'avviso ${esc(ruleWords(r))}</span></button></li>`).join('');
+  const rows = alertRules.map(r => `<li><span>${esc(ruleWords(r) + areaState(r))}</span><button type="button" class="hbtn" data-rule="${esc(r.id)}">`
+    + `Togli<span class="sr-only"> l'avviso ${esc(ruleWords(r))}</span></button></li>`);
+  for (const [id, u] of [...ruleUndo].sort((a, b) => a[1].index - b[1].index)) {
+    rows.splice(Math.min(u.index, rows.length), 0, `<li class="ruleundo"><span>Avviso tolto.</span><button type="button" class="hbtn" id="ru-${esc(id)}" `
+      + `data-rule-undo="${esc(id)}">Annulla<span class="sr-only"> la rimozione di: ${esc(ruleWords(u.rule))}</span></button></li>`);
+  }
+  $('alerts-rules-box').hidden = !rows.length;
+  $('alerts-rules').innerHTML = rows.join('');
 }
 const PERM_TEXT = { unsupported: 'Notifiche di sistema non disponibili in questo browser: gli avvisi compaiono solo nella pagina.',
   granted: 'Notifiche di sistema attive: arrivano quando la scheda del browser è in secondo piano.',
@@ -5021,6 +5076,7 @@ function syncAreaCount() { const n = viewShips().length; $('al-area-n').textCont
 function closeAlerts() {
   if (!alertsOpen) return;
   alertsOpen = false;
+  ruleUndo.clear();   // gruppo 5, punto 81: chiuso il dialog, le regole tolte restano tolte
   const d = $('alerts-dialog'), back = alertsOpener;
   alertsOpener = null;
   if (typeof d.close === 'function') { try { d.close(); } catch { /* già chiuso */ } }
@@ -5065,12 +5121,32 @@ $('al-save').addEventListener('click', alertsSave);
 $('al-cancel').addEventListener('click', closeAlerts);
 $('al-notify').addEventListener('click', () => askNotify());
 $('alerts-rules').addEventListener('click', e => {
+  const undo = e.target?.closest?.('[data-rule-undo]')?.dataset.ruleUndo;
+  if (undo) { undoRemoveRule(undo); return; }
   const id = e.target?.closest?.('[data-rule]')?.dataset.rule;
-  if (!id) return;
+  const index = alertRules.findIndex(r => r.id === id);
+  if (index < 0) return;
+  ruleUndo.set(id, { rule: alertRules[index], index });
   removeRules(r => r.id === id);
   renderRules();
-  $('al-save').focus();
+  renderZones();   // «N avvisi» nelle righe delle zone
+  document.getElementById('ru-' + id)?.focus();   // la riga cambiata: il focus su «Annulla»
 });
+// «Annulla» di una regola tolta: di nuovo al suo posto (restoreAt), se ce ne stanno ancora (ALERT.maxRules)
+function undoRemoveRule(id) {
+  const u = ruleUndo.get(id);
+  if (!u) return;
+  if (!alertRules.some(r => r.id === id) && alertRules.length >= ALERT.maxRules) {
+    $('alerts-error').textContent = `Al massimo ${ALERT.maxRules} avvisi: togline uno.`;
+    return;
+  }
+  ruleUndo.delete(id);
+  alertRules = parseAlerts(saveAlerts(restoreAt(alertRules, u.rule, u.index, (a, b) => a.id === b.id)));
+  saveRules();
+  renderRules();
+  renderZones();
+  $('alerts-rules').querySelector?.(`[data-rule="${id}"]`)?.focus();
+}
 // Esc con il dialog aperto: prima di tutti gli altri Esc (capture, stopPropagation), chiude senza salvare; il cancel nativo
 // del dialog (Esc del browser) fa lo stesso, e un close da fuori allinea lo stato
 document.addEventListener('keydown', e => {
@@ -5123,11 +5199,9 @@ $('ah-clear').addEventListener('click', () => {
   alertHistory = [];
   writeHistory();
   renderHistory();
-  clearedRecent = null;   // l'«Annulla» di questo avviso riporta lo storico, non i recenti di un avviso di prima
-  toast('Storico degli avvisi cancellato. <button type="button" class="tbtn" id="history-undo" data-undo="history">Annulla</button>');
+  toast('Storico degli avvisi cancellato.', { action: { id: 'history-undo', label: 'Annulla', undo: 'history', run: undoClearHistory } });
   $('history-undo').focus();   // il pulsante cancellato sparisce: il focus va su «Annulla» (l'avviso resta finché è lì)
 });
-$('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="history"]')) undoClearHistory(); });
 renderHistory();
 
 // --- Zone (lotto B, media-4, punto 47) -------------------------------------------------------------------------------------
@@ -5257,8 +5331,7 @@ function deleteZone(id) {
   if (zones.focus === id) zones.focus = null;
   drawZones();
   renderZones();
-  clearedRecent = null;   // l'«Annulla» di questo avviso riporta la zona, non i recenti di un avviso di prima
-  toast('Zona eliminata. <button type="button" class="tbtn" id="zone-undo-del" data-undo="zone">Annulla</button>');
+  toast('Zona eliminata.', { action: { id: 'zone-undo-del', label: 'Annulla', undo: 'zone', run: undoDeleteZone } });
   $('zone-undo-del').focus();   // la riga sparisce: il focus va su «Annulla» (l'avviso resta finché è lì)
 }
 function undoDeleteZone() {
@@ -5280,7 +5353,6 @@ function undoDeleteZone() {
   // revisione 11: le regole che non ci stanno più non tornano senza dirlo
   if (lost) toast(`Zona «${esc(zone.name)}» ripristinata, ma ${lost === 1 ? '1 avviso non è tornato' : lost + ' avvisi non sono tornati'}: al massimo ${ALERT.maxRules} avvisi.`);
 }
-$('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="zone"]')) undoDeleteZone(); });
 $('zone-list').addEventListener('click', e => {
   const t = e.target, view = t?.closest?.('[data-zview]'), al = t?.closest?.('[data-zalerts]'), del = t?.closest?.('[data-zdel]');
   if (view) viewZone(view.dataset.zview);
@@ -5544,7 +5616,12 @@ dropZoneFromRules(zid => !zoneById(zid));
 drawZones();
 renderZones();
 
+// --- Mappa e uso (gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78, 82) ------------------------------------------------------
+// Punto 81: restoreAt (public/ais-logic.js) per «Annulla» di preferite e regole (usata dai gestori qui sopra, dopo l'avvio).
+const { restoreAt } = AisLogic;
+
 async function tick() {
+
   roundBusy++;   // lotto C: giri in corso (periodicTick)
   try { await loadLocations(); }
   catch (err) {

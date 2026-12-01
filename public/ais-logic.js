@@ -2213,6 +2213,18 @@
   }
   const zoneQuote = ev => (cleanText(ev?.zoneName) ? `«${cleanText(ev.zoneName)}»` : 'una zona');
 
+  // Lotto B (gruppo 5, punti 81, 59, 39, 79, 80, 78): funzioni pure della pagina «Mappa e uso».
+  // Punto 81 (togliere senza conferma, con «Annulla»): restoreAt rimette item all'indice di prima in una copia della lista,
+  // mai oltre la fine (la lista può essere cambiata nel frattempo; indice non intero o negativo = in fondo); se c'è già
+  // (same, default ===) la lista resta com'è.
+  function restoreAt(list, item, index, same = (a, b) => a === b) {
+    const out = Array.isArray(list) ? list.slice() : [];
+    if (out.some(x => same(x, item))) return out;
+    const i = Number.isInteger(index) && index >= 0 ? Math.min(index, out.length) : out.length;
+    out.splice(i, 0, item);
+    return out;
+  }
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -2641,6 +2653,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
+    restoreAt,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
