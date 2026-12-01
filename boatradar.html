@@ -1931,6 +1931,44 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
 // Numero dell'ultimo giro avviato (punto 9): i giri possono sovrapporsi (spostamento della mappa o cambio dei filtri
 // mentre un giro aspetta ancora il Baltico o Render): uno più vecchio dell'ultimo avviato non tocca marker né riga di stato
 let roundSeq = 0;
+// Una nave di un giro (o, gruppo 5 lotto A, di un evento della diretta) nella mappa: meta, filtri, marker nuovo o fix in
+// più. Corpo del ciclo di loadLocations spostato qui senza cambiarlo (continue → return); hidden raccoglie i marker che i
+// filtri tolgono. now = ora corretta, T = ora di riproduzione del giro.
+function placeShip(mmsi, f, now, T, hidden) {
+    if (ageOf(f.properties, now).gone) return;
+    ghostAlive(mmsi);   // lotto A (punto 45): di nuovo viva, anche se un filtro la nasconde
+    const [lon, lat] = f.geometry.coordinates;
+    const { name, shipType, length, dim } = f.properties;
+    if (name || shipType != null || length != null || dim) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
+      ...(shipType != null && { shipType }), ...(length != null && { length }), ...(dim && { dim }) });   // lotto A: length, dim
+    if (name && recentMmsi.has(mmsi)) refreshRecentName(mmsi);   // punto 72: nome delle navi aperte di recente
+    const color = typeOf(meta.get(mmsi)?.shipType).color;
+    let m = markers.get(mmsi);
+    // posizione più vecchia di quella già in mappa (es. l'altra fonte è in ritardo): il marker resta dov'è
+    if (m && isNewer(m.props?.timestampExternal, f.properties.timestampExternal)) return;
+    // filtri (punto 9) con il filtro di adesso, anche su una risposta chiesta con il filtro di prima
+    if (hiddenByFilter(mmsi, f.properties, now)) { if (m) hidden.add(mmsi); return; }
+    const fx = fixOf(f.properties, lat, lon);
+    if (!m) {
+      // la nave selezionata (es. scelta dalla ricerca, arrivata con include=) nasce già con il bordo giallo
+      // posizione iniziale: quella dell'ora di riproduzione (punti 13, 42), o il fix ad animazione spenta
+      const sel = mmsi === selected, track = [fx], pos = anim.enabled ? positionAt(track, T) : fx;
+      const marker = new ShipMarker([pos.lat, pos.lon], { renderer, ...markerStyle(f.properties, sel, now), fillColor:color })
+        .setSymbol(symbolOf(mmsi, f.properties)).addTo(map);   // clic: map.on('click') → pick (punto 10)
+      if (sel) marker.bringToFront();
+      marker.bindTooltip(() => tooltipText(mmsi), { direction:'top' });
+      m = { marker, track, shown: pos, movedAt: perfNow() };
+      markers.set(mmsi, m);
+    } else {
+      m.track = pushFix(m.track, fx);
+      // le navi animate (o che scivolano alla loro posizione) le muove il ciclo, senza salti; le altre vanno subito alla
+      // posizione di adesso
+      if (!anim.enabled || (!anim.set.has(mmsi) && !anim.settle.has(mmsi))) draw(m, targetOf(m, T), undefined, true);
+      m.marker.setSymbol(symbolOf(mmsi, f.properties));   // colore, opacità e tratteggio dopo il ciclo, con un solo setStyle
+    }
+    m.props = f.properties;
+}
+
 async function loadLocations() {
   const urgent = firstRound || visibleAgain;
   firstRound = visibleAgain = false;
@@ -2000,40 +2038,7 @@ async function loadLocations() {
   // server) non entra in mappa
   const now = clock.now(), T = anim.enabled ? playNow() : 0;   // ora di riproduzione una volta per giro
   const hidden = new Set();   // marker che i filtri tolgono in questo giro (la loro posizione nuova non passa)
-  for (const [mmsi, f] of merged) {
-    if (ageOf(f.properties, now).gone) continue;
-    ghostAlive(mmsi);   // lotto A (punto 45): di nuovo viva, anche se un filtro la nasconde
-    const [lon, lat] = f.geometry.coordinates;
-    const { name, shipType, length, dim } = f.properties;
-    if (name || shipType != null || length != null || dim) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
-      ...(shipType != null && { shipType }), ...(length != null && { length }), ...(dim && { dim }) });   // lotto A: length, dim
-    if (name && recentMmsi.has(mmsi)) refreshRecentName(mmsi);   // punto 72: nome delle navi aperte di recente
-    const color = typeOf(meta.get(mmsi)?.shipType).color;
-    let m = markers.get(mmsi);
-    // posizione più vecchia di quella già in mappa (es. l'altra fonte è in ritardo): il marker resta dov'è
-    if (m && isNewer(m.props?.timestampExternal, f.properties.timestampExternal)) continue;
-    // filtri (punto 9) con il filtro di adesso, anche su una risposta chiesta con il filtro di prima
-    if (hiddenByFilter(mmsi, f.properties, now)) { if (m) hidden.add(mmsi); continue; }
-    const fx = fixOf(f.properties, lat, lon);
-    if (!m) {
-      // la nave selezionata (es. scelta dalla ricerca, arrivata con include=) nasce già con il bordo giallo
-      // posizione iniziale: quella dell'ora di riproduzione (punti 13, 42), o il fix ad animazione spenta
-      const sel = mmsi === selected, track = [fx], pos = anim.enabled ? positionAt(track, T) : fx;
-      const marker = new ShipMarker([pos.lat, pos.lon], { renderer, ...markerStyle(f.properties, sel, now), fillColor:color })
-        .setSymbol(symbolOf(mmsi, f.properties)).addTo(map);   // clic: map.on('click') → pick (punto 10)
-      if (sel) marker.bringToFront();
-      marker.bindTooltip(() => tooltipText(mmsi), { direction:'top' });
-      m = { marker, track, shown: pos, movedAt: perfNow() };
-      markers.set(mmsi, m);
-    } else {
-      m.track = pushFix(m.track, fx);
-      // le navi animate (o che scivolano alla loro posizione) le muove il ciclo, senza salti; le altre vanno subito alla
-      // posizione di adesso
-      if (!anim.enabled || (!anim.set.has(mmsi) && !anim.settle.has(mmsi))) draw(m, targetOf(m, T), undefined, true);
-      m.marker.setSymbol(symbolOf(mmsi, f.properties));   // colore, opacità e tratteggio dopo il ciclo, con un solo setStyle
-    }
-    m.props = f.properties;
-  }
+  for (const [mmsi, f] of merged) placeShip(mmsi, f, now, T, hidden);
   // se è fallita la richiesta include=, la nave selezionata non è sparita: manca solo la risposta, resta dov'è
   // (ma non oltre il limite della sua posizione). Ogni marker rimasto prende lo stile della sua età di adesso,
   // anche se in questo giro non si è spostato (un solo setStyle per marker: colore del tipo e stile dell'età).
