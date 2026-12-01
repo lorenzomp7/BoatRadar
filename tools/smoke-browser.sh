@@ -720,6 +720,7 @@ zones_check() {
   "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
   js "(['boatradar:zone', 'boatradar:zone-mostra', 'boatradar:avvisi', 'boatradar:preferite', 'boatradar:storico-avvisi'].forEach(k => localStorage.removeItem(k)), true)" >/dev/null
   # favs_check pulisce localStorage ma la pagina ricorda ancora la preferita e le regole: si riparte da zero anche in memoria
+  "${AB[@]}" wait --fn "!roundBusy && markers.has($fav)" >/dev/null || fail "$name: zone: $fav non è in mappa"
   js "(favList = [], favsChanged($fav), alertRules = [], document.getElementById('toast').style.display = 'none',
     map.setView(markers.get($fav).marker.getLatLng(), 15, { animate: false }), true)" >/dev/null
   if [ "$phone" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
@@ -739,6 +740,8 @@ zones_check() {
   [ "$small" = ok ] || fail "$name: zone: bersagli sotto 44 px nella barra: $small"
   ok "$name: scheda «Zone» e «Nuova zona» con clic veri → barra di disegno (pulsanti ≥ 44 px a 390), mirino, focus su «Poligono»"
   "${AB[@]}" wait 400 >/dev/null   # telefono: il pannello scende a chiuso (220 ms) e la barra con lui
+  # in CI una volta la nave mancava per un momento (giro dello zoom 15 in corso): si aspetta che ci sia
+  "${AB[@]}" wait --fn "!roundBusy && markers.has($fav)" >/dev/null || fail "$name: zone: $fav non è in mappa"
   js "(window.__zoneBase = markers.get($fav).marker.getLatLng(), true)" >/dev/null
   # telefono: triangolo; computer: rettangolo (il quarto vertice con un clic vero sulla mappa)
   local pts
