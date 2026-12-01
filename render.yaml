@@ -6,7 +6,9 @@ services:
     name: boatradar
     runtime: docker
     plan: free
-    region: frankfurt
+    # oregon: il servizio boatradar su Render esiste dal 03/10/2026 in Oregon e Render non permette di cambiare
+    # la regione di un servizio esistente (con frankfurt il Blueprint non si applica: «changing region not supported»)
+    region: oregon
     branch: main
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/status
