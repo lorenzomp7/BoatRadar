@@ -741,7 +741,10 @@ zones_check() {
   ok "$name: scheda «Zone» e «Nuova zona» con clic veri → barra di disegno (pulsanti ≥ 44 px a 390), mirino, focus su «Poligono»"
   "${AB[@]}" wait 400 >/dev/null   # telefono: il pannello scende a chiuso (220 ms) e la barra con lui
   # in CI una volta la nave mancava per un momento (giro dello zoom 15 in corso): si aspetta che ci sia
-  "${AB[@]}" wait --fn "!roundBusy && markers.has($fav)" >/dev/null || fail "$name: zone: $fav non è in mappa"
+  "${AB[@]}" wait --fn "!roundBusy && markers.has($fav)" >/dev/null || { "${AB[@]}" screenshot "$OUT/$name-zone-errore.png" >/dev/null || true
+    fail "$name: zone: $fav non è in mappa ($(js "JSON.stringify({ n: markers.size, favOnly, f: activeFilterKey(), z: map.getZoom(),
+      c: map.getCenter(), asked: lastAsked, live: live.state, seq: roundSeq, loaded: loadedSeq, st: document.getElementById('status').textContent,
+      w: worldView && { q: worldView.query, s: worldView.sampled, has: !!worldView.store?.get?.($fav) } })"))"; }
   js "(window.__zoneBase = markers.get($fav).marker.getLatLng(), true)" >/dev/null
   # telefono: triangolo; computer: rettangolo (il quarto vertice con un clic vero sulla mappa)
   local pts
