@@ -885,7 +885,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   `worldView.time`, `streamRound` (righe con `placeShip` e `source: 'aisstream'`, tolte del server solo se sue, mai la
   selezionata né le mie navi, stile delle toccate, legenda, elenco, etichette, animatore, `syncLive`; niente riga di stato né
   annunci); `ping` → `worldView.time`; `sampled` → `blockedQuery`; `bye` → subito di nuovo; errore → `streamFailed`
-  (`retryAt` 30 s × 2^(fails−1) fino a 10 min). Con la diretta attiva per la vista del giro `worldRequests` dà `liveView()`
+  (`retryAt` 30 s × 2^(fails−1) fino a 10 min; revisione 6: risposta rifiutata, `readyState` 2 dopo un 503 con
+  `Retry-After: 60` o un 409, almeno `STREAM_REFUSED_MS` 60 s, `live.stats.refused`). Con la diretta attiva per la vista del giro `worldRequests` dà `liveView()`
   (`applied: true`, nessuna richiesta) e `takeView` non la riapplica. Ritardo: `anim.delay` (`delayTarget` 7 s con la
   diretta `on`, 15 s senza) in `playNow` con `delayStep`; «in differita di N s» col valore di adesso.
   `test/pagina-helpers.js`: `eventSource` di `startPage` (EventSource finto, `page.sources`, `source.emit`, `source.fail`).

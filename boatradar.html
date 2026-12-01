@@ -3805,12 +3805,14 @@ document.addEventListener('visibilitychange', syncHealth);
 // /api/stream con i parametri della vista e since/boot di worldView. Ogni evento delta si applica a worldView.store e mette
 // in mappa le sue righe con placeShip (streamRound); i giri chiedono ancora Baltico, include= e il resto, ma non la vista
 // (liveView). Ritorno al polling (il giro dopo chiede il delta con since=, come prima): errore (nuovo tentativo dopo 30 s, poi
-// 60, 120… fino a 10 min), nessun evento da STREAM_SILENT_MS, sampled (mai più per quella vista), bye (subito di nuovo),
+// 60, 120… fino a 10 min; revisione 6: una risposta rifiutata, 503 con Retry-After: 60 o 409, lascia l'EventSource CLOSED e
+// il primo passo è almeno STREAM_REFUSED_MS, 60 s; un errore di rete lo lascia CONNECTING), nessun evento da STREAM_SILENT_MS, sampled (mai più per quella vista), bye (subito di nuovo),
 // scheda nascosta. Niente annunci per gli eventi (ogni 5 s): « · in diretta» nella riga di stato.
-const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_RETRY_MAX_MS = 600000, LIVE_SINCE_MAX_MS = 600000;
+const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_REFUSED_MS = 60000, STREAM_RETRY_MAX_MS = 600000,
+  LIVE_SINCE_MAX_MS = 600000;
 const liveOffer = new Map();   // server → l'ultima vista diceva status.stream === true
 const live = { es: null, server: null, query: null, boot: null, state: 'off', lastAt: 0, fails: 0, retryAt: 0, blockedQuery: null,
-  status: null, last: null, total: 0, stats: { opened: 0, events: 0, pings: 0, rows: 0, errors: 0, fallbacks: 0, rounds: 0 } };
+  status: null, last: null, total: 0, stats: { opened: 0, events: 0, pings: 0, rows: 0, errors: 0, refused: 0, fallbacks: 0, rounds: 0 } };
 // la diretta si può aprire (o tenere) adesso: pura lettura di stato (il lotto B aggiunge il risparmio dati)
 function streamWanted() {
   if (typeof EventSource !== 'function' || document.hidden) return false;
@@ -3835,9 +3837,11 @@ function closeStream(fallback = false) {
   live.es = null; live.state = 'off';
   anim.delayTarget = ANIM_DELAY_MS;
 }
-function streamFailed() {
+function streamFailed(refused = false) {
   live.stats.errors++; live.fails++;
-  live.retryAt = clock.now() + Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_MS * 2 ** (live.fails - 1));
+  if (refused) live.stats.refused++;
+  const wait = Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_MS * 2 ** (live.fails - 1));
+  live.retryAt = clock.now() + (refused ? Math.max(STREAM_REFUSED_MS, wait) : wait);
   closeStream(true);
 }
 function openStream() {
@@ -3851,7 +3855,8 @@ function openStream() {
   es.addEventListener('ping', mine(onStreamPing));
   es.addEventListener('sampled', mine(() => { live.blockedQuery = live.query; closeStream(true); }));
   es.addEventListener('bye', mine(() => { live.retryAt = clock.now(); closeStream(true); }));
-  es.onerror = mine(streamFailed);
+  // readyState 2 (CLOSED): il browser non riprova da solo, cioè il server ha risposto con un errore (503 pieno, 409)
+  es.onerror = mine(() => streamFailed(es.readyState === 2));
 }
 const sameLiveView = w => !!w && w.server === live.server && w.query === live.query && w.boot === live.boot;
 function liveOn() { live.state = 'on'; live.lastAt = clock.now(); anim.delayTarget = liveDelayMs(live.status?.streamEveryMs); }

@@ -229,7 +229,8 @@ comunque `STREAM_MAX=0` in `render.yaml`: con 5 GB al mese e lo stato del piano 
 lunghe), solo per una vista senza campione e a scheda visibile; con la diretta attiva i suoi giri non chiedono la vista
 (Baltico, `include=` e il resto sì) e la riga di stato dice « · in diretta». Ritorno al polling sempre possibile: errore,
 60 s senza eventi, `sampled`, scheda nascosta o 503 → il giro dopo chiede il delta con `since=` come prima; nuovo tentativo
-dopo 30 s, 60, 120… fino a 10 min. Traffico misurato: come il polling (rapporto 0,98-1,02), 8 s di ritardo in meno nella
+dopo 30 s, 60, 120… fino a 10 min; dopo un rifiuto (503 con `Retry-After: 60` perché piena, o 409) il primo nuovo
+tentativo è dopo 60 s (l'`EventSource` non legge lo stato HTTP: la pagina lo riconosce da `readyState` CLOSED). Traffico misurato: come il polling (rapporto 0,98-1,02), 8 s di ritardo in meno nella
 mappa (riproduzione a 7 s invece di 15 s).
 
 **Caddy.** Il sito della VM (scritto da `.github/workflows/deploy-backend.yml`) è

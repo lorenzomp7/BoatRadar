@@ -190,3 +190,23 @@ test('diretta: anim.delay da 15 a 7 s in 16 s di passi e ritorno, senza che anim
   assert.equal(page.get('anim.delay'), 15000);
   for (let i = 1; i < Ts.length; i++) assert.ok(Ts[i] >= Ts[i - 1], 'mai indietro');
 });
+
+test('revisione 6: diretta rifiutata (503 con Retry-After: 60, readyState CLOSED) → primo nuovo tentativo dopo 60 s, non 30', async () => {
+  const page = await ready({ routes: routes() });
+  page.sources[0].fail({ refused: true });
+  assert.equal(page.get('live.state'), 'off');
+  assert.equal(page.get('live.stats.refused'), 1);
+  page.advance(31000);
+  await page.tick();
+  assert.equal(page.sources.length, 1, 'a 31 s ancora niente (Retry-After: 60)');
+  page.advance(30000);
+  await page.tick();
+  assert.equal(page.sources.length, 2, 'dopo 60 s di nuovo');
+  // un errore di rete dopo un evento resta sui 30 s × 2^(n−1)
+  page.sources[1].emit('ping', { time: page.pageNow(), status: { stream: true } });
+  page.sources[1].fail();
+  assert.equal(page.get('live.stats.refused'), 1);
+  page.advance(61000);
+  await page.tick();
+  assert.equal(page.sources.length, 3, 'secondo errore (di rete): 60 s');
+});

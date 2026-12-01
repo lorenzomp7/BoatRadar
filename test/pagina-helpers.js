@@ -324,7 +324,11 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     addEventListener(type, fn) { this.listeners.push({ type, fn }); }
     close() { this.closed = true; }
     emit(type, data) { for (const l of this.listeners) if (l.type === type) l.fn({ type, data: JSON.stringify(data), lastEventId: '' }); }
-    fail() { const e = { type: 'error' }; this.onerror?.(e); for (const l of this.listeners) if (l.type === 'error') l.fn(e); }
+    // fail({ refused: true }): risposta rifiutata (503, 409), readyState 2 come nel browser; senza, un errore di rete (0)
+    fail({ refused = false } = {}) {
+      this.readyState = refused ? 2 : 0;
+      const e = { type: 'error' }; this.onerror?.(e); for (const l of this.listeners) if (l.type === 'error') l.fn(e);
+    }
   };
   const ctx = vm.createContext({
     ...(href && { location: loc, history }), ...(Notification && { Notification }), ...(EventSource && { EventSource }),
