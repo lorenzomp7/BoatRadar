@@ -106,9 +106,34 @@ test('diretta: 60 s senza eventi → chiusa; scheda nascosta → chiusa e riaper
   const s2 = page.sources[1];
   page.setHidden(true);
   assert.equal(s2.closed, true, 'nascosta: chiusa');
+  const before = viewReqs(page).length;
   page.setHidden(false);
+  assert.equal(page.sources.length, 2, 'visibilitychange non riapre da solo: prima il giro');
   await until(() => page.sources.length === 3, 'riaperta al giro visibile');
-  assert.equal(page.sources[2].closed, false);
+  const s3 = page.sources[2];
+  assert.equal(s3.closed, false);
+  const asked = viewReqs(page).slice(before);
+  assert.equal(asked.length, 1, 'il giro visibile chiede la vista una volta');
+  assert.ok(s3.url.includes(`&since=${page.get('worldView.time')}&`), 'since = time della vista del giro visibile');
+  assert.ok(asked[0].end <= page.pageNow());
+  // con la diretta attiva il giro dopo non chiede la vista: mai le due insieme
+  s3.emit('ping', { time: page.pageNow(), status: { stream: true } });
+  await page.tick();
+  assert.equal(viewReqs(page).length, before + 1, 'nessuna /locations?bbox insieme alla diretta');
+});
+
+test('revisione 2: worldView di oltre 10 min (scheda nascosta a lungo) → niente diretta col since vecchio, prima un giro', async () => {
+  const page = await ready({ routes: routes() });
+  page.sources[0].emit('ping', { time: page.pageNow(), status: { stream: true } });
+  page.setHidden(true);
+  page.advance(11 * 60000);
+  assert.equal(page.get('streamWanted()'), false, 'nascosta');
+  page.document.hidden = false;
+  assert.equal(page.get('streamWanted()'), false, 'vista di 11 min fa: no');
+  await page.tick();
+  assert.equal(page.sources.length, 2);
+  assert.ok(page.sources[1].url.includes(`&since=${page.get('worldView.time')}&`));
+  assert.ok(page.pageNow() - page.get('worldView.time') < 60000);
 });
 
 test('diretta: mai da un server che dorme (Render), senza status.stream, con un campione o senza EventSource', async () => {

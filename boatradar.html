@@ -3807,7 +3807,7 @@ document.addEventListener('visibilitychange', syncHealth);
 // (liveView). Ritorno al polling (il giro dopo chiede il delta con since=, come prima): errore (nuovo tentativo dopo 30 s, poi
 // 60, 120… fino a 10 min), nessun evento da STREAM_SILENT_MS, sampled (mai più per quella vista), bye (subito di nuovo),
 // scheda nascosta. Niente annunci per gli eventi (ogni 5 s): « · in diretta» nella riga di stato.
-const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_RETRY_MAX_MS = 600000;
+const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_RETRY_MAX_MS = 600000, LIVE_SINCE_MAX_MS = 600000;
 const liveOffer = new Map();   // server → l'ultima vista diceva status.stream === true
 const live = { es: null, server: null, query: null, boot: null, state: 'off', lastAt: 0, fails: 0, retryAt: 0, blockedQuery: null,
   status: null, last: null, total: 0, stats: { opened: 0, events: 0, pings: 0, rows: 0, errors: 0, fallbacks: 0, rounds: 0 } };
@@ -3818,6 +3818,8 @@ function streamWanted() {
   const w = worldView, b = backends.current();
   if (!w || w.format !== 2 || w.sampled || w.server !== b.url || b.sleeps || liveOffer.get(w.server) !== true) return false;
   if (w.query !== viewQuery() || viewWanted()) return false;
+  // revisione 2: since più vecchio di DELTA_MAX_MS (10 min) = 409 del server: prima un giro con la vista
+  if (!(clock.now() - w.time < LIVE_SINCE_MAX_MS)) return false;
   return clock.now() >= live.retryAt && w.query !== live.blockedQuery;
 }
 const liveActive = (server, query) => live.state === 'on' && !!live.es && live.server === server && live.query === query;
@@ -3909,7 +3911,9 @@ function syncStream() {
   if (live.es && (!want || !sameLiveView(worldView))) closeStream(false);
   if (!live.es && want) openStream();
 }
-document.addEventListener('visibilitychange', syncStream);
+// revisione 2: nascosta → chiusa subito; di nuovo visibile la riapre syncStream a fine del primo giro, con il since della
+// vista appena chiesta (mai la diretta col since vecchio insieme alla vista del giro)
+document.addEventListener('visibilitychange', () => { if (document.hidden) syncStream(); });
 
 // --- Avviso sotto l'header (punto 75)-------------------------------------------------------------------------------
 // #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora
