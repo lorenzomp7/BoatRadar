@@ -80,8 +80,9 @@ negativo) vale come il default. Lo stato della cache è in `locationsCache` di `
 | `COVERAGE_MAX_CELLS` | `200000` (~18 MB; Render `60000`) | punto 19: celle da 0,25° della copertura al massimo; oltre, le celle nuove si scartano (`coverage.dropped` di `/api/status`) finché la pulizia non libera quelle senza messaggi da 24 h; `0` = copertura spenta (niente `cov` nella vista, `/api/coverage` 404) |
 | `COVERAGE_CACHE_MS` | `60000` | ms per cui una risposta di `/api/coverage` si riusa (per bbox arrotondato, passo e `limit`, al massimo 20 voci); `0` = cache spenta |
 | `STREAM_MAX` | `200` (Render `0`) | gruppo 5, lotto A, punto 54: connessioni della diretta (`/api/stream`, sezione «Diretta (SSE) e salute del flusso») al massimo; oltre 503 con `Retry-After: 60` e la pagina resta al polling; `0` = diretta spenta (503, `status.stream` falso: la pagina non la apre mai) |
-| `STREAM_GROUPS_MAX` | `50` | viste diverse della diretta aperte insieme (un calcolo del delta ciascuna a ogni push); una vista nuova oltre il tetto riceve 503 come con la diretta piena |
-| `STREAM_PUSH_MS` | `5000` | ogni quanti ms la diretta manda i cambi di ogni vista; `10000` dimezza il calcolo se `stream.computeMs` di `/api/status` è alto |
+| `STREAM_GROUPS_MAX` | `20` | viste diverse della diretta aperte insieme (un calcolo del delta ciascuna a ogni push); una vista nuova oltre il tetto riceve 503 come con la diretta piena |
+| `STREAM_PUSH_MS` | `10000` | ogni quanti ms la diretta manda i cambi di ogni vista (revisione 1: era 5000); `20000` dimezza ancora il calcolo se `stream.computeMs` di `/api/status` è alto |
+| `STREAM_BUDGET_MS` | `25` | calcolo massimo della diretta in un giro (uno al secondo): oltre, i gruppi rimasti vanno al giro dopo, dal più vecchio (`stream.deferred` di `/api/status`); il ciclo degli eventi non resta occupato a lungo |
 | `STREAM_PING_MS`, `STREAM_MAX_MS` | `25000`, `1800000` (30 min) | ping senza altri eventi; dopo `STREAM_MAX_MS` la connessione si chiude (`bye`) e la pagina la riapre subito |
 | `AISSTREAM_EXTRA_TYPES` (gruppo 5) | assente = i quattro tipi sopra più `LongRangeAisBroadcastMessage` | punto 32: anche il tipo 27 a lungo raggio si toglie così (es. `AidsToNavigationReport,BaseStationReport,StandardSearchAndRescueAircraftReport,SafetyBroadcastMessage`) |
 
@@ -221,7 +222,7 @@ chiede `/api/coverage` quando cambia la vista chiesta o ogni 10 min: una regione
 Gruppo 5, lotto A (punti 54, 34, 32, 33; misure in `docs/prestazioni.md`, «Diretta e salute»).
 
 **Diretta (punto 54).** `/api/stream?<parametri della vista fmt=2>&since=T&boot=B` è una connessione Server-Sent Events: il
-primo evento è il delta da `since` (come `/api/locations`), poi ogni `STREAM_PUSH_MS` (5 s) un evento `delta` con i cambi
+primo evento è il delta da `since` (come `/api/locations`), poi ogni `STREAM_PUSH_MS` (10 s) un evento `delta` con i cambi
 della vista (calcolati una volta per gruppo di connessioni con la stessa vista e scritti a tutte), un `ping` ogni 25 s senza
 altri eventi, `sampled` se la vista diventa un campione e `bye` dopo 30 min. Gzip a stream per connessione con un flush a ogni
 evento (~64 KB di memoria l'una). La pagina la apre solo dalla VM (mai da un server con `sleeps`, cioè Render, che ha
@@ -230,8 +231,9 @@ lunghe), solo per una vista senza campione e a scheda visibile; con la diretta a
 (Baltico, `include=` e il resto sì) e la riga di stato dice « · in diretta». Ritorno al polling sempre possibile: errore,
 60 s senza eventi, `sampled`, scheda nascosta o 503 → il giro dopo chiede il delta con `since=` come prima; nuovo tentativo
 dopo 30 s, 60, 120… fino a 10 min; dopo un rifiuto (503 con `Retry-After: 60` perché piena, o 409) il primo nuovo
-tentativo è dopo 60 s (l'`EventSource` non legge lo stato HTTP: la pagina lo riconosce da `readyState` CLOSED). Traffico misurato: come il polling (rapporto 0,98-1,02), 8 s di ritardo in meno nella
-mappa (riproduzione a 7 s invece di 15 s).
+tentativo è dopo 60 s (l'`EventSource` non legge lo stato HTTP: la pagina lo riconosce da `readyState` CLOSED). Traffico misurato: come il polling (rapporto 0,98-1,02), ritardo della mappa
+`streamEveryMs` + 2 s (`liveDelayMs`): con il push di 10 s della revisione 1 la riproduzione è a 12 s invece di 15 s (con
+5 s era a 7 s; per avere di nuovo 7 s, `STREAM_PUSH_MS=5000` se `stream.computeMs` e `stream.deferred` lo permettono).
 
 **Caddy.** Il sito della VM (scritto da `.github/workflows/deploy-backend.yml`) è
 `reverse_proxy boatradar:8765 { stream_close_delay 5m }`: Caddy passa subito le risposte `text/event-stream` (nessun
@@ -240,8 +242,8 @@ intervallo di flush da impostare) e, a un `caddy reload` (ogni deploy di qualunq
 dopo questo commit; per controllarlo: `cat /opt/caddy/sites/boatradar.caddy`.
 
 **Spegnerla senza codice.** `STREAM_MAX=0` in `deploy/compose.yml` (`environment:`) e `docker compose up -d`: `/api/stream`
-risponde 503, la vista dice `stream: false` e le pagine restano al polling dal giro dopo. Per alleggerirla: `STREAM_PUSH_MS=10000`
-o un `STREAM_GROUPS_MAX` più basso. Da guardare dopo il deploy, in `stream` di `/api/status`: `conns`, `groups`, `computeMs`
+risponde 503, la vista dice `stream: false` e le pagine restano al polling dal giro dopo. Per alleggerirla: `STREAM_PUSH_MS=20000`
+o un `STREAM_GROUPS_MAX` più basso (`stream.deferred` che cresce = i giri non bastano per le viste aperte). Da guardare dopo il deploy, in `stream` di `/api/status`: `conns`, `groups`, `computeMs`
 (p50 / p95 degli ultimi 200 calcoli: soglia 10 ms), `bytes` e `wireBytes` (prima e dopo il gzip), `closed` (`slow`,
 `sampled`, `bye`, `client`), `rejected` (`full`, `invalid`, `sampled`, `off`). Es.
 `curl -s https://<API_HOST>/api/status | jq .stream`.

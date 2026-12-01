@@ -6,15 +6,17 @@
 //
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
-//                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S]] [--salute]
+//                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S] [--viste V]] [--salute]
 //
 // --stream C (gruppo 5, lotto A, punto 54): diretta SSE contro polling dei delta, a tempo compresso 10 volte (STREAM_PUSH_MS
-// 500 ms e ping 2,5 s = 5 s e 25 s veri; polling ogni 1,5 s = 15 s veri). C client SSE sulla vista porto e C/5 sulla regione
+// di STREAM_DEFAULTS / 10, 1 s = 10 s veri dalla revisione 1, e ping 2,5 s = 25 s veri; polling ogni 1,5 s = 15 s veri). C client SSE sulla vista porto e C/5 sulla regione
 // (Europa), più un client in polling per vista con lo stesso generatore: le navi della regione trasmettono come ITU-R M.1371
 // con metà dei messaggi ricevuti (in moto un report ogni ~20 s, ferme ogni 180 s, tempo vero) per --durata S secondi (60 =
 // 10 min veri). Stampa KB per client all'ora (vera) della diretta e del polling (corpi gzip più intestazioni) e il rapporto,
 // tempo di un push per gruppo (p50 / p95, computeMs di /api/status), RSS e heap in più con le connessioni aperte (server e
 // client nello stesso processo: un limite superiore), CPU del processo e del solo calcolo dei push.
+// --viste V (revisione 1, con --stream): V viste in più da un client ciascuna (riquadri di 2° × 2° nella regione), quindi
+// 2 + V gruppi: per il tetto STREAM_GROUPS_MAX (20) e il budget di STREAM_BUDGET_MS per giro (gruppi rimandati, giro più lungo).
 // --salute (punto 34): costo di FlowHealth.add per messaggio (ns) e della scansione delle navi uniche delle 24 h con 30.000
 // posizioni e 100.000 navi sparite (Map sintetiche come quelle di server.js), /api/status ms mediana / p95.
 //
@@ -77,12 +79,12 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
-    scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, salute: false };
+    scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
     if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute'].includes(k)) { o[k] = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata'].includes(k) ? Number(argv[++i]) : argv[++i];
+    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -94,6 +96,8 @@ function args(argv) {
   if (!(Number.isInteger(o.copertura) && o.copertura >= 0 && o.copertura <= 1000000)) throw new Error('--copertura vuole il numero di celle, da 1 a 1.000.000');
   if (!(Number.isInteger(o.stream) && o.stream >= 0 && o.stream <= 1000)) throw new Error('--stream vuole il numero di client, da 1 a 1000');
   if (!(o.durata >= 5 && o.durata <= 3600)) throw new Error('--durata vuole i secondi della misura, da 5 a 3600');
+  if (!(Number.isInteger(o.viste) && o.viste >= 0 && o.viste <= 100)) throw new Error('--viste vuole il numero di viste in più, da 0 a 100');
+  if (o.viste && !o.stream) throw new Error('--viste vale con --stream');
   return o;
 }
 
@@ -417,6 +421,11 @@ async function streamTimes(port, ws, list, o) {
     f.due = r() * f.every;
   }
   const views = [['porto', PORT_BBOX, o.stream], ['regione', REGION_BBOX, Math.max(1, Math.round(o.stream / 5))]];
+  // revisione 1: viste in più (2° × 2° in griglia sulla regione, da Rotterdam verso est e sud), un client ciascuna
+  for (let i = 0; i < o.viste; i++) {
+    const w = 0 + (i % 10) * 2, n = 54 - Math.floor(i / 10) * 2;
+    views.push([`v${i + 1}`, `${w},${n - 2},${w + 2},${n}`, 1]);
+  }
   const status = async () => JSON.parse((await request(port, '/api/status', false)).body).stream;
   const full = async bbox => JSON.parse((await request(port, `/api/locations?bbox=${bbox}&fmt=2`, false)).body.toString('utf8'));
   global.gc?.();
@@ -480,7 +489,8 @@ async function streamTimes(port, ws, list, o) {
   const hours = o.durata * STREAM_SCALE / 3600;
   const out = { durataS: o.durata, oreVere: round(hours, 3), messaggi: sent, messaggiAlSecondoVeri: round(sent / (o.durata * STREAM_SCALE), 1),
     rssMb: round((mem1.rss - mem0.rss) / 1048576, 1), heapMb: round((mem1.heapUsed - mem0.heapUsed) / 1048576, 1),
-    connessioni: st0.conns, gruppi: st0.groups, pushMs: st1.computeMs,
+    connessioni: st0.conns, gruppi: st0.groups, pushMs: st1.computeMs, rimandati: st1.deferred - st0.deferred, giroMaxMs: st1.tickMs.max,
+    budgetMs: st1.budgetMs, pushOgniMs: st1.pushEveryMs,
     cpuMs: round((cpu.user + cpu.system) / 1000), cpuPercento: round((cpu.user + cpu.system) / 1000 / (o.durata * 10), 1),
     pushCpuMs: st1.computeMs.total - st0.computeMs.total, pushes: st1.pushes - st0.pushes, chiuse: st1.closed };
   for (const [name] of views) {
@@ -551,8 +561,9 @@ async function main(argv) {
   if (o.fantasmi) Object.assign(process.env, { STALE_MOVING_MS: '20000', STALE_STILL_MS: '20000', POSITIONS_CLEANUP_MS: '1000' });
   // gruppo 5, lotto A (punto 54): diretta a tempo compresso (STREAM_SCALE), abbastanza posti per i client della misura
   for (const k of ['STREAM_MAX', 'STREAM_PUSH_MS', 'STREAM_PING_MS', 'STREAM_MAX_MS']) delete process.env[k];
-  if (o.stream) Object.assign(process.env, { STREAM_MAX: String(Math.max(200, o.stream + Math.ceil(o.stream / 5) + 5)),
-    STREAM_PUSH_MS: String(5000 / STREAM_SCALE), STREAM_PING_MS: String(25000 / STREAM_SCALE) });
+  if (o.stream) Object.assign(process.env, { STREAM_MAX: String(Math.max(200, o.stream + Math.ceil(o.stream / 5) + o.viste + 5)),
+    STREAM_PUSH_MS: String(require(path.join(ROOT, 'stream')).STREAM_DEFAULTS.pushMs / STREAM_SCALE),
+    STREAM_PING_MS: String(25000 / STREAM_SCALE) });
 
   const subscribed = new Promise(resolve => fake.on('connection', ws => ws.once('message', () => resolve(ws))));
   const log = console.log; console.log = () => {};      // i messaggi di server.js non servono qui
@@ -664,6 +675,7 @@ async function main(argv) {
     const v = x => `${x.client} client: diretta ${x.kbOraDiretta} KB/h, polling ${x.kbOraPolling} KB/h (${x.richiestePolling} richieste), rapporto ${x.rapporto}`;
     console.log(`Diretta (${sr.durataS} s = ${sr.oreVere} h vere, ${sr.messaggiAlSecondoVeri} messaggi/s veri, ${sr.connessioni} connessioni in ${sr.gruppi} gruppi):\n`
       + `  porto ${v(sr.porto)}\n  regione ${v(sr.regione)}\n`
+      + `  push ogni ${sr.pushOgniMs} ms della misura (× ${STREAM_SCALE} veri), budget ${sr.budgetMs} ms per giro: ${sr.rimandati} gruppi rimandati, giro più lungo ${sr.giroMaxMs} ms\n`
       + `  push per gruppo ${sr.pushMs.p50} / ${sr.pushMs.p95} ms (p50 / p95 di ${sr.pushMs.n}), ${sr.pushes} push, CPU dei push ${sr.pushCpuMs} ms · `
       + `CPU del processo ${sr.cpuMs} ms (${sr.cpuPercento} % di un core, generatore e client compresi) · RSS +${sr.rssMb} MB, heap +${sr.heapMb} MB`);
   }

@@ -1451,8 +1451,8 @@ const motionWanted = (() => {
   return saved === '1' || (saved !== '0' && !matchMedia(REDUCE_QUERY).matches);
 })();
 const anim = { enabled: HAS_RAF && motionWanted, set: new Set(), settle: new Map(), T: -Infinity,
-  // gruppo 5, lotto A (punto 54, decisione 5): ritardo della riproduzione di adesso, bersaglio (7 s con la diretta, 15 s
-  // senza, scritto da «Diretta e salute») e ora dell'ultimo passo del ritardo
+  // gruppo 5, lotto A (punto 54, decisione 5): ritardo della riproduzione di adesso, bersaglio (push + 2 s con la diretta,
+  // 12 s con 10 s, 15 s senza, scritto da «Diretta e salute») e ora dell'ultimo passo del ritardo
   delay: ANIM_DELAY_MS, delayTarget: ANIM_DELAY_MS, delayAt: -Infinity,
   lastPick: -Infinity, lastStep: -Infinity, interval: ANIM_MIN_MS, redrawMs: 0, paused: false, raf: 0, timer: 0,
   // frames: fotogrammi del ciclo; wakes: risvegli con setTimeout; picks/candidates: scelte e navi in movimento nella
@@ -3807,7 +3807,7 @@ document.addEventListener('visibilitychange', syncHealth);
 // (liveView). Ritorno al polling (il giro dopo chiede il delta con since=, come prima): errore (nuovo tentativo dopo 30 s, poi
 // 60, 120… fino a 10 min; revisione 6: una risposta rifiutata, 503 con Retry-After: 60 o 409, lascia l'EventSource CLOSED e
 // il primo passo è almeno STREAM_REFUSED_MS, 60 s; un errore di rete lo lascia CONNECTING), nessun evento da STREAM_SILENT_MS, sampled (mai più per quella vista), bye (subito di nuovo),
-// scheda nascosta. Niente annunci per gli eventi (ogni 5 s): « · in diretta» nella riga di stato.
+// scheda nascosta. Niente annunci per gli eventi (ogni STREAM_PUSH_MS, 10 s): « · in diretta» nella riga di stato.
 const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_REFUSED_MS = 60000, STREAM_RETRY_MAX_MS = 600000,
   LIVE_SINCE_MAX_MS = 600000;
 const liveOffer = new Map();   // server → l'ultima vista diceva status.stream === true

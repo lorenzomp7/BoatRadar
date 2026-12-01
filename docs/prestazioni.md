@@ -262,6 +262,7 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-12-01 | dopo punti 54, 34, 32, 33 (ripetuta) | 30000 | 1.96 | 200.5 | 6000 | 254.6 (1626.6) | 1 / 11.7 | 1427 | 57.9 (384.1) | 0.7 / 2.3 | v22.23.5 |
 | 2026-12-01 | diretta 50 | 30000 | 0.92 | 194.6 | 6000 | 254.5 (1626.6) | 1 / 5.3 | 1427 | 57.8 (384.1) | 0.8 / 5.2 | v22.23.5 |
 | 2026-12-01 | diretta 200 | 30000 | 0.92 | 195.9 | 6000 | 254.6 (1626.6) | 0.9 / 2.7 | 1427 | 57.8 (384.1) | 0.5 / 1.5 | v22.23.5 |
+| 2026-12-01 | revisione lotto A: diretta 50 + 18 viste (push 10 s, budget 25 ms, dts nel letterale) | 30000 | 0.9 | 195 | 6000 | 254.2 (1626.6) | 0.8 / 1.4 | 1427 | 57.7 (384.1) | 0.8 / 1.1 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -425,7 +426,7 @@ client all'ora vera, corpi gzip più intestazioni):
 | solo il gruppo del porto (10 client, misura di prova) | 2.067 / 2.031 (1,02) | — | 6,6 / 13,7 ms | 0,27 s in 36 push | +1,4 MB |
 
 - Byte: la diretta pesa quanto il polling (0,98-1,02, soglia 1,3): il modello della decisione 1 (~1.980 KB/h per la vista
-  porto con il polling) torna; un contesto gzip per connessione compensa le righe in più. Tenuta: **push ogni 5 s**.
+  porto con il polling) torna; un contesto gzip per connessione compensa le righe in più. Tenuta: **push ogni 5 s** (revisione 1: 10 s, sotto).
 - Memoria: con 240 connessioni +29,4 MB di RSS, ma server e client stanno nello stesso processo (anche i socket dei client):
   limite superiore; dal lato del server ~64 KB di gzip più il socket per connessione (~15-20 MB con 200). Soglia ≤ 20 MB
   del solo server: plausibile, da confermare sulla VM con `docker stats` e `stream.conns`.
@@ -438,8 +439,35 @@ client all'ora vera, corpi gzip più intestazioni):
   calcoli al secondo, ~8 % di un core), oltre la pagina resta al polling (503). Decisione: **5 s, 200 connessioni, 50 viste**.
   Dopo il deploy: `stream.computeMs` (p50 / p95 degli ultimi 200 push) e `stream.groups` di `/api/status`; se il p95 resta
   sopra 10 ms con molti gruppi, `STREAM_PUSH_MS=10000` o un `STREAM_GROUPS_MAX` più basso, senza deploy di codice.
+  **Superata dalla revisione 1** (sotto): 10 s, 20 viste, 25 ms per giro.
 - Un indice delle navi cambiate (invece della scansione) o una sola scansione per tutti i gruppi di un giro abbasserebbero il
   calcolo: non fatto, da riprendere se `computeMs` sulla VM lo chiede.
+
+**Revisione 1** (diretta che blocca il ciclo degli eventi): `STREAM_PUSH_MS` 10 s (era 5), `STREAM_GROUPS_MAX` 20 (era 50) e
+`STREAM_BUDGET_MS` 25: in un giro (`setInterval` di 1 s) `tick` calcola i gruppi dovuti dal più vecchio (`lastT`) e si ferma
+appena il calcolo supera 25 ms; gli altri restano al giro dopo (`stream.deferred`). Il primo gruppo di un giro si calcola
+sempre (nessuno resta indietro per sempre), quindi un giro dura al più 25 ms più un calcolo (p95 ~12-28 ms). Con 20 viste e
+~4 ms l'una servono ~80 ms di calcolo ogni 10 s, cioè 4 giri da 25 ms su 10: nessun ritardo in tempo vero. Misure
+(`--stream 50 [--viste 18]`, push 1 s = 10 s veri, `tools/carico.js` ora prende il push da `STREAM_DEFAULTS`):
+
+| Misura | Gruppi | Porto: diretta / polling KB/h | Europa: diretta / polling KB/h | Push per gruppo p50 / p95 | Rimandati | Giro più lungo | CPU dei push |
+|---|---|---|---|---|---|---|---|
+| diretta 50, push 10 s | 2 | 1.967 / 2.052 (0,96) | 6.903 / 7.173 (0,96) | 9,0 / 28,1 ms | 1 | 61 ms | 1,26 s in 98 push |
+| diretta 50 + 18 viste | 20 | 1.711 / 2.069 (0,83) | 6.101 / 7.171 (0,85) | 3,3 / 8,2 ms | 741 | 184 ms | 1,64 s in 382 push |
+| ripetuta (riga della tabella sopra) | 20 | — | 5.617 / 7.196 (0,78) | 4,1 / 12,0 ms | 808 | 64 ms | 1,60 s in 328 push |
+
+- A tempo compresso il giro resta di 1 s vero (uno per push invece di 10): con 20 gruppi il budget ne calcola ~6-8 per giro e
+  i push di ogni gruppo arrivano ogni ~3 s della misura (30 s veri), da qui i rapporti 0,78-0,85 e i «rimandati». In tempo
+  vero i giri per push sono 10 e i 20 calcoli ci stanno: i rimandati sono un limite della misura, non del server. Sulla VM
+  `stream.deferred` deve restare vicino a 0; se cresce, i giri non bastano: `STREAM_GROUPS_MAX` più basso.
+- «Giro più lungo» è il massimo dall'avvio (`tickMs.max`), comprese le aperture delle 60-78 connessioni e la raccolta dei
+  rifiuti con generatore e client nello stesso processo: 61-184 ms in due misure uguali; il p95 di un calcolo resta 8-28 ms.
+
+**Revisione 8** (forme delle posizioni): `dts`, `rep` e `approx` sempre nel letterale del fix di `handle()` (prima `dts` e
+`rep` si aggiungevano dopo, `approx` solo al tipo 27: due o tre classi nascoste in più). `--delta`, due misure prima e due
+dopo: heap 56 → 55,7 MB (0,92 → 0,91 MB ogni 1000 navi), vista mondo 1,0-1,2 / 3,6-4,6 → 0,9-1,4 / 3,0-3,8 ms, porto
+0,7-0,8 → 0,5-0,9 ms, delta porto 5,4-6,6 → 4,2-5,5 ms, regione 5,8-9,9 → 9,4-9,7 ms: uguale entro il rumore, memoria
+non cresce (tre campi in più nel letterale, ma le forme diverse avevano già quei campi). Tenuta.
 
 **Salute del flusso** (`--salute`): `FlowHealth.add` 15-22 ns per messaggio (soglia 200 ns: nessun effetto sui messaggi al
 secondo); navi uniche delle 24 h con 30.000 posizioni e 100.000 navi sparite 0,4-0,7 ms di mediana (p95 21-25 ms: le prime

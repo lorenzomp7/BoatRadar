@@ -158,14 +158,15 @@ Lavora su `main_claude` salvo indicazione diversa.
   di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node --check` di `test.yml` e
   nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/salute.test.js`).
 - `stream.js` (gruppo 5, lotto A, punto 54): diretta con Server-Sent Events, parte pura senza timer. `sseFrame(event, data,
-  id)` (righe `event:`, `id:`, `data:` con il JSON su una riga) e `StreamHub({ max, maxGroups, pushMs, pingMs, maxMs })`
-  (`STREAM_DEFAULTS` 200, 50, 5 s, 25 s, 30 min): gruppi per chiave della vista (`params.key` di `locationsParams`),
+  id)` (righe `event:`, `id:`, `data:` con il JSON su una riga) e `StreamHub({ max, maxGroups, pushMs, pingMs, maxMs, budgetMs, perfNow })`
+  (`STREAM_DEFAULTS` 200, 20, 10 s, 25 s, 30 min, 25 ms; revisione 1: erano 50 e 5 s): gruppi per chiave della vista (`params.key` di `locationsParams`),
   `canAdd(key)` (oltre `max` connessioni o, per una vista nuova, oltre `maxGroups` gruppi: no), `add(key, params, conn, now)`
   (il gruppo nuovo parte da `now`: il primo delta l'ha già scritto il server), `remove(conn, why)`, `tick(now, compute,
-  status)` (per gruppo ogni `pushMs` un solo `compute(params, lastT, now)`: null → `sampled` e chiusura del gruppo; righe o
+  status)` (gruppi dovuti dal `lastT` più vecchio, fermandosi quando il calcolo del giro supera `budgetMs` misurato con
+  `perfNow`, salvo il primo: gli altri al giro dopo, `deferred`; per gruppo ogni `pushMs` un solo `compute(params, lastT, now)`: null → `sampled` e chiusura del gruppo; righe o
   tolte → un solo `sseFrame('delta', …)` scritto a tutte; `upTo` = now; poi `bye` oltre `maxMs` e `ping` con `{ time: upTo,
   status }` alle connessioni ferme da `pingMs`; le lente, `conn.slow()`, chiuse), `stats()` → `{ conns, groups, pushes,
-  events, bytes, pings, closed: { sampled, bye, slow, client } }`. Test in `test/stream.test.js` e
+  events, bytes, pings, deferred, closed: { sampled, bye, slow, client } }`. Test in `test/stream.test.js` e
   `test/stream-server.test.js`. Va negli stessi elenchi di `health.js` (lo controlla `test/stream.test.js`, che controlla anche
   `stream_close_delay` nel sito di Caddy e `STREAM_MAX` "0" in `render.yaml`).
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
@@ -865,13 +866,14 @@ Lavora su `main_claude` salvo indicazione diversa.
   `props.approx` → `dashArray: '1 3'` (anche la selezionata), « · approssimata» nel tooltip, «approssimata (AIS a lungo
   raggio, circa 200 m)» in testa a `positionWords`, riga `.sym` in legenda. `REPEAT_MS` e `LONG_RANGE_MAX_MS` hanno le
   variabili omonime solo per i test. Punto 54: server in `stream.js` qui sopra e `server.js`: `STREAM_MAX` (200, 0 = spenta),
-  `STREAM_GROUPS_MAX` (50, scostamento dal piano dopo la misura), `STREAM_PUSH_MS` (5 s), `STREAM_PING_MS` (25 s),
+  `STREAM_GROUPS_MAX` (20, scostamento dal piano dopo la misura; revisione 1), `STREAM_PUSH_MS` (10 s), `STREAM_BUDGET_MS`
+  (25 ms per giro), `STREAM_PING_MS` (25 s),
   `STREAM_MAX_MS` (30 min); `statusBody()` con `stream: STREAM_MAX > 0`; `sendStream`: spenta → 503; `include`, `fmt` diverso
   da 2, `since`/`boot` non validi (come il delta) → 409; senza posto (`canAdd`) → 503 con `Retry-After: 60`; primo corpo
   `deltaLocations` (null → 409 `campione`); `text/event-stream`, `Cache-Control: no-store, no-transform`,
   `X-Accel-Buffering: no`, CORS, gzip a stream (`windowBits` 13, `memLevel` 6, `Z_SYNC_FLUSH` a ogni evento), `retry:
   60000`; `setInterval` (al più ogni secondo) con `hub.tick(…, streamCompute, statusBody)`; `stream` in `/api/status` (`stats()`,
-  `max`, `maxGroups`, `pushEveryMs`, `opened`, `wireBytes`, `rejected`, `tickMs`, `computeMs` p50/p95 degli ultimi 200
+  `max`, `maxGroups`, `budgetMs`, `pushEveryMs`, `opened`, `wireBytes`, `rejected`, `tickMs`, `computeMs` p50/p95 degli ultimi 200
   calcoli). Caddy: `stream_close_delay 5m` nel sito; Render: `STREAM_MAX` "0". Logica della pagina: `STREAM_DELAY_MS` (7 s) e
   `delayStep(cur, target, dtMs)` (al più 0,5 s per secondo); `statusNote` con `live` (« · in diretta») e `saver` (« ·
   risparmio dati: aggiorna a mano», per il lotto B). Pagina: il corpo del ciclo dei marker di `loadLocations` è
@@ -887,10 +889,10 @@ Lavora su `main_claude` salvo indicazione diversa.
   annunci); `ping` → `worldView.time`; `sampled` → `blockedQuery`; `bye` → subito di nuovo; errore → `streamFailed`
   (`retryAt` 30 s × 2^(fails−1) fino a 10 min; revisione 6: risposta rifiutata, `readyState` 2 dopo un 503 con
   `Retry-After: 60` o un 409, almeno `STREAM_REFUSED_MS` 60 s, `live.stats.refused`). Con la diretta attiva per la vista del giro `worldRequests` dà `liveView()`
-  (`applied: true`, nessuna richiesta) e `takeView` non la riapplica. Ritardo: `anim.delay` (`delayTarget` 7 s con la
+  (`applied: true`, nessuna richiesta) e `takeView` non la riapplica. Ritardo: `anim.delay` (`delayTarget` `liveDelayMs(streamEveryMs)`, 12 s con il push di 10 s, con la
   diretta `on`, 15 s senza) in `playNow` con `delayStep`; «in differita di N s» col valore di adesso.
   `test/pagina-helpers.js`: `eventSource` di `startPage` (EventSource finto, `page.sources`, `source.emit`, `source.fail`).
-  Misure: `tools/carico.js --stream C [--durata S]` e `--salute` (`docs/prestazioni.md`, «Diretta e salute»);
+  Misure: `tools/carico.js --stream C [--durata S] [--viste V]` e `--salute` (`docs/prestazioni.md`, «Diretta e salute»);
   `tools/smoke-server.js --stream-ms N` (default 2000). Variabili, Caddy e come spegnerla in `deploy/README.md`, «Diretta
   (SSE) e salute del flusso».
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
