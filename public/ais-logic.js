@@ -883,6 +883,18 @@
     return now - prev.ts >= limit;
   }
 
+  // Punto 54, decisione 5 (test in test/diretta-logica.test.js): ritardo della riproduzione. Con la diretta attiva la mappa
+  // può stare a STREAM_DELAY_MS (7 s = push di 5 s + 2 s) invece di ANIM_DELAY_MS (15 s); delayStep(cur, target, dtMs) sposta
+  // il ritardo verso target di al più 0,5 s per secondo (scendendo la riproduzione va a 1,5×, salendo a 0,5×: mai indietro,
+  // nessuna nave salta). dt non finito o negativo = fermo.
+  const STREAM_DELAY_MS = 7000;
+  function delayStep(cur, target, dtMs) {
+    if (!finite(cur)) return finite(target) ? target : ANIM_DELAY_MS;
+    if (!finite(target) || !finite(dtMs) || dtMs <= 0) return cur;
+    const step = dtMs * 0.5;
+    return cur > target ? Math.max(target, cur - step) : Math.min(target, cur + step);
+  }
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -1667,9 +1679,11 @@
   // Parte della riga di stato dopo «N in mappa · agg. HH:MM:SS» (stessi testi di prima del punto 75). viewFailed: vista
   // del giro non riuscita (allora waking, primary, canTry, retryInS, backupName del server attivo); altrimenti st
   // (/api/status), worldTotal e inMap, e fromBackup (nome del server di riserva da cui vengono i dati, o null).
+  // Gruppo 5, lotto A: live (diretta attiva, punto 54) → « · in diretta»; saver (risparmio dati del lotto B, punto 79) →
+  // « · risparmio dati: aggiorna a mano», tutti e due solo con la vista riuscita.
   function statusNote(opts) {
     const { viewFailed = false, waking = false, primary = true, canTry = false, retryInS = 0, backupName = 'server di riserva',
-      st = null, worldTotal = 0, inMap = 0, fromBackup = null } = opts && typeof opts === 'object' ? opts : {};
+      st = null, worldTotal = 0, inMap = 0, fromBackup = null, live = false, saver = false } = opts && typeof opts === 'object' ? opts : {};
     if (viewFailed) {
       return waking ? ` · Mondo: ${primary ? 'server' : 'server di riserva'} in avvio, circa un minuto…`
         : canTry ? ` · Mondo: provo il ${primary ? 'server principale' : backupName}…`
@@ -1683,7 +1697,7 @@
       : ` · ${st.vessels} nel mondo` + (worldTotal > inMap ? ' (zoom per vederle tutte)' : '')
         + (c?.confirmed === false || (c?.confirmed == null && c?.negotiated === false)
           ? ' · Mondo: connessione non compressa, alcuni messaggi possono essere scartati' : ''))
-      + (fromBackup ? ' · ' + fromBackup : '');
+      + (fromBackup ? ' · ' + fromBackup : '') + (live ? ' · in diretta' : '') + (saver ? ' · risparmio dati: aggiorna a mano' : '');
   }
 
   // Lotto B, punto 72 (test in test/recenti-logica.test.js): ricerche recenti e navi aperte di recente, solo nel browser
@@ -2678,7 +2692,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
-    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, longRangeOk,
+    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, longRangeOk, STREAM_DELAY_MS, delayStep,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

@@ -1451,6 +1451,9 @@ const motionWanted = (() => {
   return saved === '1' || (saved !== '0' && !matchMedia(REDUCE_QUERY).matches);
 })();
 const anim = { enabled: HAS_RAF && motionWanted, set: new Set(), settle: new Map(), T: -Infinity,
+  // gruppo 5, lotto A (punto 54, decisione 5): ritardo della riproduzione di adesso, bersaglio (7 s con la diretta, 15 s
+  // senza, scritto da «Diretta e salute») e ora dell'ultimo passo del ritardo
+  delay: ANIM_DELAY_MS, delayTarget: ANIM_DELAY_MS, delayAt: -Infinity,
   lastPick: -Infinity, lastStep: -Infinity, interval: ANIM_MIN_MS, redrawMs: 0, paused: false, raf: 0, timer: 0,
   // frames: fotogrammi del ciclo; wakes: risvegli con setTimeout; picks/candidates: scelte e navi in movimento nella
   // vista all'ultima scelta; steps/moved: passi e setLatLng dei passi; pickMoved: setLatLng delle scelte; settling: navi
@@ -1463,7 +1466,13 @@ const anim = { enabled: HAS_RAF && motionWanted, set: new Set(), settle: new Map
 const fixOf = (p, lat, lon) => ({ lat, lon, sog: p.sog, cog: p.cog, heading: p.heading, navStat: p.navStat, ts: toMs(p.timestampExternal) });
 // ora di riproduzione di adesso (mai indietro, salvo orologio corretto di più di 2 s: playbackTime). Una volta per
 // fotogramma o giro, e passata a chi ne ha bisogno (clock.now() per ogni marker non serve)
-const playNow = () => (anim.T = playbackTime(clock.now(), ANIM_DELAY_MS, anim.T));
+// gruppo 5, lotto A (punto 54): il ritardo va verso anim.delayTarget di al più 0,5 s per secondo (delayStep), senza salti
+const playNow = () => {
+  const now = clock.now();
+  anim.delay = AisLogic.delayStep(anim.delay, anim.delayTarget, now - anim.delayAt);
+  anim.delayAt = now;
+  return (anim.T = playbackTime(now, anim.delay, anim.T));
+};
 // distanza in px fra due posizioni allo zoom zoom (equirettangolare, lon dal lato corto)
 function pxBetween(a, b, zoom) {
   const dLon = ((b.lon - a.lon + 540) % 360) - 180, lat = (a.lat + b.lat) / 2;
@@ -1602,13 +1611,13 @@ function positionWords(mmsi, now = clock.now()) {
   if (!anim.enabled || !m?.track?.length) return 'ultimo segnale';
   const pos = positionAt(m.track, playNow()), last = lastFix(m);
   if (pos.lat === last.lat && pos.lon === last.lon) return 'ultimo segnale';
-  if (pos.mode === 'interp') return `fra due segnali (in differita di ${ANIM_DELAY_MS / 1000} s)`;
+  if (pos.mode === 'interp') return `fra due segnali (in differita di ${Math.round(anim.delay / 1000)} s)`;
   if (pos.mode === 'estimate') {
     const age = formatAge(now - last.ts);
     return `stimata da velocità e rotta (ultimo segnale ${age === 'adesso' ? 'meno di 1 min fa' : age})`;
   }
   // riproduzione non ancora al secondo fix (prima del primo della traccia): la posizione mostrata è un segnale più vecchio
-  return `segnale precedente (in differita di ${ANIM_DELAY_MS / 1000} s)`;
+  return `segnale precedente (in differita di ${Math.round(anim.delay / 1000)} s)`;
 }
 // la riga della scheda aperta, aggiornata a ogni scelta (3 s) e quando cambia l'interruttore
 function syncPositionRow() {
@@ -1862,6 +1871,9 @@ async function fetchView(url, get, sample = true) {
 function takeView(d, server, fkey, sentKey, query) {
   if (!d) return [];
   if (d.status) inlineStatus.add(server); else inlineStatus.delete(server);
+  // gruppo 5, lotto A (punto 54): il server offre la diretta (status.stream della vista); vista della diretta già applicata
+  if (d.status && !d.applied) liveOffer.set(server, d.status.stream === true);
+  if (d.applied) { worldTotal = d.total; worldKey = fkey; askedSampled = false; worldShown = worldView.store.size; return [...worldView.store.values()]; }
   // server aggiornato o ripartito (boot nuovo): il filtro intero si riprova dal giro dopo
   if (filterRejected && filterRejected.server === server && filterRejected.boot !== d.boot) filterRejected = null;
   else if (sentKey && d.filter != null && d.filter !== sentKey)
@@ -1904,6 +1916,8 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   let view, wake = false, vc = null;
   if (noView) { worldTotal = worldShown = 0; worldKey = fkey; view = Promise.resolve(null); }
   else if (!world) view = skipped();
+  // gruppo 5, lotto A (punto 54): con la diretta attiva per questa vista nessuna richiesta, la vista tenuta (liveView)
+  else if (liveActive(server, query)) view = Promise.resolve(liveView());
   else if (probed?.url === viewUrl) view = Promise.resolve(probed.fc);
   else if (waking) {   // Render in avvio: la vista ha WAKE_TIMEOUT_MS (Render la tiene finché non è pronto), una alla volta
     wakeView = wake = true;
@@ -2068,7 +2082,7 @@ async function loadLocations() {
   const t = clock.now(), primary = backends.current() === API_LIST[0], fromBackup = server !== API_LIST[0].url;
   const note = statusNote({ viewFailed: med.status === 'rejected', waking: backends.waking(), primary, canTry: backends.canTry(t),
     retryInS: Math.ceil(backends.retryIn(t) / 1000), backupName: backupName(), st, worldTotal, inMap: markers.size,
-    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null });
+    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null, live: live.state === 'on' });
   $('status').textContent = `${markers.size} in mappa${filtersNote(noneTypes, noneStatus)} · agg. ${new Date(clock.now()).toLocaleTimeString('it-IT')}${note}`;
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco a ogni giro (le righe solo se l'elenco si vede)
@@ -2084,6 +2098,7 @@ async function loadLocations() {
   followCheck();   // punto 24: con l'animazione spenta «Segui» lavora solo qui, a ogni giro
   trailRound(); syncGhosts();   // lotto A (punti 20, 65, 45): scia (aggiornamento, Baltico) e navi sparite
   syncObjects(); syncCoverage();   // lotto A (media-4, punti 17, 19): strati «Oltre le navi» e copertura
+  syncStream();   // gruppo 5, lotto A (punto 54): diretta aperta, chiusa o lasciata com'è
 }
 
 // Nessuna nave scelta: tolgo il bordo giallo; senza selected la pagina non chiede più la nave con include=
@@ -3741,7 +3756,7 @@ map.on('moveend', () => { syncObjects(); syncCoverage(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncObjects(); syncCoverage(); } });
 
 // --- Diretta e salute (gruppo 5, lotto A, punti 54, 34) -------------------------------------------------------------------
-const { healthWords, sparkPath } = AisLogic;
+const { healthWords, sparkPath, STREAM_DELAY_MS } = AisLogic;
 // Punto 34: «Stato del server» nella legenda. Lo stato è in health.open (scritto dall'evento toggle del <details>), mai letto
 // da element.open all'avvio. Aperto e a scheda visibile: /status subito e poi ogni HEALTH_MS (setTimeout a catena); chiuso o
 // nascosto nessuna richiesta. Il contenuto si riscrive solo se cambia (health.html). I testi del server passano da esc().
@@ -3784,6 +3799,117 @@ function syncHealth() {
 }
 $('health-box').addEventListener('toggle', () => { health.open = !!$('health-box').open; syncHealth(); });
 document.addEventListener('visibilitychange', syncHealth);
+
+// Punto 54: diretta con Server-Sent Events (decisioni 1, 2 e 5). Solo dal server che la offre (status.stream della vista
+// fmt=2, liveOffer), mai da uno che dorme (Render, sleeps), solo per una vista fmt=2 senza campione e a scheda visibile:
+// /api/stream con i parametri della vista e since/boot di worldView. Ogni evento delta si applica a worldView.store e mette
+// in mappa le sue righe con placeShip (streamRound); i giri chiedono ancora Baltico, include= e il resto, ma non la vista
+// (liveView). Ritorno al polling (il giro dopo chiede il delta con since=, come prima): errore (nuovo tentativo dopo 30 s, poi
+// 60, 120… fino a 10 min), nessun evento da STREAM_SILENT_MS, sampled (mai più per quella vista), bye (subito di nuovo),
+// scheda nascosta. Niente annunci per gli eventi (ogni 5 s): « · in diretta» nella riga di stato.
+const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_RETRY_MAX_MS = 600000;
+const liveOffer = new Map();   // server → l'ultima vista diceva status.stream === true
+const live = { es: null, server: null, query: null, boot: null, state: 'off', lastAt: 0, fails: 0, retryAt: 0, blockedQuery: null,
+  status: null, last: null, total: 0, stats: { opened: 0, events: 0, pings: 0, rows: 0, errors: 0, fallbacks: 0, rounds: 0 } };
+// la diretta si può aprire (o tenere) adesso: pura lettura di stato (il lotto B aggiunge il risparmio dati)
+function streamWanted() {
+  if (typeof EventSource !== 'function' || document.hidden) return false;
+  if (noTypes || noStatus || favOnly) return false;
+  const w = worldView, b = backends.current();
+  if (!w || w.format !== 2 || w.sampled || w.server !== b.url || b.sleeps || liveOffer.get(w.server) !== true) return false;
+  if (w.query !== viewQuery() || viewWanted()) return false;
+  return clock.now() >= live.retryAt && w.query !== live.blockedQuery;
+}
+const liveActive = (server, query) => live.state === 'on' && !!live.es && live.server === server && live.query === query;
+// vista del giro con la diretta attiva: già applicata dagli eventi (takeView non la riapplica)
+function liveView() {
+  live.stats.rounds++;
+  return { format: 2, full: false, applied: true, time: worldView.time, boot: worldView.boot, filter: null, total: live.total,
+    sampled: false, features: [], removed: [], status: live.status, alarms: live.last?.alarms || [], cov: live.last?.cov || null };
+}
+function closeStream(fallback = false) {
+  if (live.es) { try { live.es.close(); } catch { /* già chiusa */ } }
+  if (fallback && live.state !== 'off') live.stats.fallbacks++;
+  live.es = null; live.state = 'off';
+  anim.delayTarget = ANIM_DELAY_MS;
+}
+function streamFailed() {
+  live.stats.errors++; live.fails++;
+  live.retryAt = clock.now() + Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_MS * 2 ** (live.fails - 1));
+  closeStream(true);
+}
+function openStream() {
+  const w = worldView;
+  Object.assign(live, { server: w.server, query: w.query, boot: w.boot, state: 'opening', lastAt: clock.now(), total: worldTotal,
+    last: null, status: null });
+  const es = live.es = new EventSource(`${w.server}/stream?${w.query}&since=${w.time}&boot=${encodeURIComponent(w.boot)}`);
+  live.stats.opened++;
+  const mine = fn => e => { if (live.es === es) fn(e); };   // eventi di una connessione già chiusa: niente
+  es.addEventListener('delta', mine(onStreamDelta));
+  es.addEventListener('ping', mine(onStreamPing));
+  es.addEventListener('sampled', mine(() => { live.blockedQuery = live.query; closeStream(true); }));
+  es.addEventListener('bye', mine(() => { live.retryAt = clock.now(); closeStream(true); }));
+  es.onerror = mine(streamFailed);
+}
+const sameLiveView = w => !!w && w.server === live.server && w.query === live.query && w.boot === live.boot;
+function liveOn() { live.state = 'on'; live.lastAt = clock.now(); anim.delayTarget = STREAM_DELAY_MS; }
+function onStreamDelta(e) {
+  let d = null;
+  try { d = decodeLocations(JSON.parse(e.data)); } catch { /* non valido */ }
+  const w = worldView;
+  if (!d || d.full || d.boot !== live.boot || !sameLiveView(w)) { streamFailed(); return; }
+  applyLocations(w.store, d);
+  w.time = d.time;
+  live.fails = 0; live.last = d; live.total = d.total; worldTotal = d.total; worldShown = w.store.size;
+  if (d.status) live.status = d.status;
+  liveOn();
+  live.stats.events++; live.stats.rows += d.features.length;
+  streamRound(d);
+}
+function onStreamPing(e) {
+  let p = null;
+  try { p = JSON.parse(e.data); } catch { /* non valido */ }
+  if (!p || !Number.isFinite(p.time) || !sameLiveView(worldView)) { streamFailed(); return; }
+  worldView.time = Math.max(worldView.time, p.time);   // il server ha mandato tutti i cambi fino a p.time
+  if (p.status && typeof p.status === 'object') live.status = p.status;
+  live.stats.pings++;
+  liveOn();
+}
+// Righe di un evento in mappa (placeShip, come un giro) e navi tolte; niente riga di stato né avvisi (quelli a ogni giro)
+function streamRound(d) {
+  const now = clock.now(), T = anim.enabled ? playNow() : 0, hidden = new Set(), touched = new Set();
+  for (const f of d.features) {
+    placeShip(f.mmsi, { ...f, properties: { ...f.properties, source: 'aisstream' } }, now, T, hidden);
+    touched.add(f.mmsi);
+  }
+  const drop = mmsi => { const m = markers.get(mmsi); if (m) { m.marker.remove(); markers.delete(mmsi); } };
+  for (const mmsi of hidden) drop(mmsi);
+  // tolte dal server: solo le sue (non il Baltico), mai la selezionata né le mie navi (arrivano con include=)
+  for (const mmsi of d.removed) {
+    const m = markers.get(mmsi);
+    if (m && m.props?.source === 'aisstream' && mmsi !== selected && !favs.has(mmsi)) drop(mmsi);
+  }
+  for (const mmsi of touched) {
+    const m = markers.get(mmsi);
+    if (!m) continue;
+    if (mmsi === selected) selectedProps = m.props;
+    m.marker.setStyle({ ...markerStyle(m.props, mmsi === selected, now), fillColor: typeOf(meta.get(mmsi)?.shipType).color });
+  }
+  syncLegendCounts();
+  renderList();
+  requestLabels();
+  if (anim.enabled && !anim.set.size) anim.lastPick = -Infinity;
+  startAnim(!anim.set.size);
+  if (selected) syncLive(selected);
+}
+// Fine di ogni giro e scheda nascosta o visibile: apre, chiude o lascia la diretta. Controllo del silenzio nel giro (15 s)
+function syncStream() {
+  if (live.es && clock.now() - live.lastAt > STREAM_SILENT_MS) streamFailed();
+  const want = streamWanted();
+  if (live.es && (!want || !sameLiveView(worldView))) closeStream(false);
+  if (!live.es && want) openStream();
+}
+document.addEventListener('visibilitychange', syncStream);
 
 // --- Avviso sotto l'header (punto 75)-------------------------------------------------------------------------------
 // #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora

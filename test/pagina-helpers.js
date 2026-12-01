@@ -63,7 +63,10 @@ async function until(fn, what, ms = 5000) {
 // Lotto B (media-3, punti 28, 48): notification = { permission, log } mette Notification nel contesto (senza: assente, come in
 // un browser che non la ha): permission è quella di Notification.permission (il test la può cambiare), requestPermission()
 // scrive 'request' in log e risponde con permission, ogni new Notification(title, options) scrive { title, ...options }.
-function startPage({ notification = null, routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
+// Gruppo 5, lotto A (punto 54): eventSource = true mette EventSource nel contesto (senza: assente, come in un browser che non
+// lo ha): ogni new EventSource(url) va in page.sources con url, closed e i listener; source.emit(type, data) manda un evento
+// (data in JSON come il server), source.fail() un errore (onerror e listener 'error').
+function startPage({ eventSource = false, notification = null, routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
   size = { x: 1000, y: 800 }, project = ll => ({ x: 500 + (ll.lng - 11) * 1e5, y: 400 - (ll.lat - 44) * 1e5 }),
   manualTime = null, raf = manualTime != null, zoom = 6, bounds = { w: 10, s: 43, e: 12, n: 45 }, canvas = () => ({}),
   viewport = { w: size.x, h: size.y }, rects = {}, href = null, nav = {}, trackView = false }) {
@@ -315,8 +318,16 @@ function startPage({ notification = null, routes, config = {}, session = {}, loc
     static requestPermission() { notification.log.push('request'); return Promise.resolve(notification.permission); }
     close() {}
   };
+  const sources = [];
+  const EventSource = eventSource && class {
+    constructor(url) { this.url = String(url); this.closed = false; this.listeners = []; this.onerror = null; sources.push(this); }
+    addEventListener(type, fn) { this.listeners.push({ type, fn }); }
+    close() { this.closed = true; }
+    emit(type, data) { for (const l of this.listeners) if (l.type === type) l.fn({ type, data: JSON.stringify(data), lastEventId: '' }); }
+    fail() { const e = { type: 'error' }; this.onerror?.(e); for (const l of this.listeners) if (l.type === 'error') l.fn(e); }
+  };
   const ctx = vm.createContext({
-    ...(href && { location: loc, history }), ...(Notification && { Notification }),
+    ...(href && { location: loc, history }), ...(Notification && { Notification }), ...(EventSource && { EventSource }),
     ...rafApi, performance: { now: () => pageNow() },
     console, URLSearchParams, URL, Promise, Map, Set, Math, JSON, Number, String, Array, Object, Error, TypeError,
     AbortController, Date: PageDate, fetch, L, document, sessionStorage,
@@ -365,7 +376,7 @@ function startPage({ notification = null, routes, config = {}, session = {}, loc
   return { ctx, el, get, requests, dispatch, stop, bodyClasses, cssVar, child: childOf, frame, rafPending: () => rafQueue.size + animTimers.size, rafOnly: () => rafQueue.size,
     animTimers: () => [...animTimers.values()].map(t => t.due - pageNow()), setMedia, moves: () => moves,
     setNow: t => { manual = t; }, setBounds, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; for (const m of get('markers').values()) reproject(m.marker); }, setCenter: c => { centerNow = c; },
-    urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow, status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
+    sources, urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow, status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
     map, canvasOptions, mapOptions, zoomOptions, keydown, document, layers,
     waitStatus: (re, what = String(re), ms) => until(() => re.test(status()), `${what} (stato: «${status()}»)`, ms) };
 }
