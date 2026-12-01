@@ -2671,7 +2671,12 @@ JS
       || fail "oltre $1: Esc non chiude il popup o il focus non torna (focus su $(js "document.activeElement?.id"))"
     ok "oltre $1: avviso «$(js "document.querySelector('#notice .ntext').textContent" | tr -d '"')» sotto l'header, clic vero su [Mostra] (alto $bh px) → popup con «ATTIVO» e «1530», pane alarm $za sopra $zo, Esc chiude"
     # «Boe e fari» con un clic vero a zoom 13: una /api/objects e BOA PROVA disegnata, poi un clic vero sul rombo
-    js "(map.setView([45.425, 12.345], 13, { animate: false }), window.__oltreFetch.length = 0, true)" >/dev/null
+    js "(map.setView([45.425, 12.345], 13, { animate: false }), true)" >/dev/null
+    # il giro dello spostamento finito prima del clic: con un giro in corso la richiesta parte col riquadro di prima e
+    # poi con quello nuovo (2 richieste, visto in CI)
+    "${AB[@]}" wait 500 >/dev/null
+    "${AB[@]}" wait --fn "!roundBusy" >/dev/null || fail "oltre $1: il giro dello spostamento non finisce"
+    js "(window.__oltreFetch.length = 0, true)" >/dev/null
     read -r rx ry rh <<<"$(legend_row "oltre $1" lay-aton)"
     if [ "$1" = telefono ]; then [ "$rh" -ge 44 ] || fail "oltre $1: la riga «Boe e fari» è alta $rh px, meno di 44"; fi
     click_at "$rx" "$ry"
@@ -2691,7 +2696,12 @@ JS
     ok "oltre $1: clic veri su «Boe e fari» (riga alta $rh px) e sul rombo → popup «BOA PROVA» con «Boa laterale di sinistra»"
     "${AB[@]}" press Escape >/dev/null
     # punto 19: «Copertura» con un clic vero a Genova (zoom 9): una /api/coverage, celle disegnate e la stazione base
-    js "(map.setView([44.41, 8.92], 9, { animate: false }), window.__oltreFetch.length = 0, true)" >/dev/null
+    js "(map.setView([44.41, 8.92], 9, { animate: false }), true)" >/dev/null
+    # il giro dello spostamento finito prima del clic: con un giro in corso la richiesta parte col riquadro di prima e
+    # poi con quello nuovo (2 richieste, visto in CI)
+    "${AB[@]}" wait 500 >/dev/null
+    "${AB[@]}" wait --fn "!roundBusy" >/dev/null || fail "oltre $1: il giro dello spostamento non finisce"
+    js "(window.__oltreFetch.length = 0, true)" >/dev/null
     read -r rx ry rh <<<"$(legend_row "oltre $1" lay-cov)"
     if [ "$1" = telefono ]; then [ "$rh" -ge 44 ] || fail "oltre $1: la riga «Copertura» è alta $rh px, meno di 44"; fi
     click_at "$rx" "$ry"
