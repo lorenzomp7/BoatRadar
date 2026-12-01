@@ -1,0 +1,28 @@
+# Mostra cosa c'è su Render (solo lettura): Project, Blueprint e servizi con id e indirizzo. Serve a tenere allineati
+# i workflow (RENDER_SERVICE_ID), la sentinella e deploy/README.md quando qualcosa cambia nome su Render.
+name: Render, cosa c'è
+
+on:
+  workflow_dispatch:   # solo a mano
+
+permissions:
+  contents: read
+
+jobs:
+  elenca:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Elenca Project, Blueprint e servizi
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          [ -n "$RENDER_API_KEY" ] || { echo "::error::Manca il secret RENDER_API_KEY"; exit 1; }
+          get() { curl -sS --fail-with-body -H "Authorization: Bearer $RENDER_API_KEY" -H 'Accept: application/json' "https://api.render.com/v1/$1"; }
+          {
+            echo "## Project"
+            get 'projects?limit=100' | jq -r '.[] | (.project // .) | "- \(.name) (\(.id))"'
+            echo "## Blueprint"
+            get 'blueprints?limit=100' | jq -r '.[] | (.blueprint // .) | "- \(.name) (\(.id)) · stato \(.status // "?") · repo \(.repo // "?") · ramo \(.branch // "?")"'
+            echo "## Servizi"
+            get 'services?limit=100' | jq -r '.[] | (.service // .) | "- \(.name) (\(.id)) · \(.serviceDetails.url // "?") · sospeso \(.suspended) · environment \(.environmentId // "nessuno")"'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
