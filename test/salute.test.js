@@ -153,7 +153,52 @@ test('punto 34: check() dice quali avvisi iniziano e finiscono, una volta sola',
   assert.deepEqual(a.ended, []);
   assert.deepEqual(h.check(T0 + 2000, c), { started: [], ended: [] });
   h.alerts(T0 + 2500, ctx());   // /api/status in mezzo: non consuma i cambi del controllo periodico
-  assert.deepEqual(h.check(T0 + 3000, ctx()), { started: [], ended: ['uncompressed'] });
+  // revisione 4: senza un valore (compressione) l'avviso finisce dopo 2 controlli di fila senza la condizione
+  assert.deepEqual(h.check(T0 + 3000, ctx()), { started: [], ended: [] });
+  assert.deepEqual(h.alerts(T0 + 3100, ctx()).map(a => a.code), ['uncompressed'], 'ancora attivo per /api/status');
+  assert.deepEqual(h.check(T0 + 4000, ctx()), { started: [], ended: ['uncompressed'] });
+  assert.deepEqual(h.alerts(T0 + 4100, ctx()), []);
+});
+
+test('revisione 4: scarti che oscillano attorno al 5 % → un solo avviso; finisce sotto il 4 % o dopo 2 controlli sotto il 5 %', () => {
+  const h = new FlowHealth({ now: T0 });
+  const c = ctx({ lastMessage: null });
+  const add = (acc, rej) => { for (let i = 0; i < acc; i++) h.add('accepted', T0 + 1000); for (let i = 0; i < rej; i++) h.add('rejected', T0 + 1000); };
+  add(949, 51);   // 5,1 %
+  const log = [];
+  const step = t => { const r = h.check(T0 + t, c); log.push(...r.started.map(a => '+' + a.code), ...r.ended.map(x => '-' + x)); };
+  step(2000);
+  add(41, 0); step(3000);    // 4,9 %
+  add(0, 3); step(4000);     // 5,17 %
+  add(60, 0); step(5000);    // 4,89 %
+  add(0, 3); step(6000);     // 5,2 %
+  assert.deepEqual(log, ['+rejects'], 'una sola riga «salute:», nessuna uscita mentre oscilla');
+  add(60, 0); step(7000);    // 4,8 %: primo controllo senza
+  add(0, 0); step(8000);     // secondo di fila: finisce
+  assert.deepEqual(log, ['+rejects', '-rejects']);
+  // sotto l'80 % della soglia (4 %) finisce subito
+  const g = new FlowHealth({ now: T0 });
+  for (let i = 0; i < 940; i++) g.add('accepted', T0); for (let i = 0; i < 60; i++) g.add('rejected', T0);
+  assert.deepEqual(g.check(T0 + 1000, c).started.map(a => a.code), ['rejects']);
+  for (let i = 0; i < 1000; i++) g.add('accepted', T0 + 1000);   // 3 %
+  assert.deepEqual(g.check(T0 + 2000, c).ended, ['rejects']);
+});
+
+test('revisione 4: low-rate finisce subito solo con l\'ultimo minuto ≥ 62,5 % della media; reconnects sotto 5', () => {
+  const h = new FlowHealth({ now: T0 });
+  const feed = (m, n) => { for (let i = 0; i < n; i++) h.add('msg', T0 + m * MIN + i); };
+  for (let m = 0; m < 40; m++) feed(m, 400);
+  feed(40, 100);
+  const at = m => T0 + m * MIN + 1000;
+  assert.deepEqual(h.check(at(41), ctx({ lastMessage: at(41) })).started.map(a => a.code), ['low-rate']);
+  feed(41, 220);   // 55 % della media: sopra la metà, sotto il 62,5 %
+  assert.deepEqual(h.check(at(42), ctx({ lastMessage: at(42) })).ended, [], 'nella banda: resta');
+  feed(42, 300);   // 75 %
+  assert.deepEqual(h.check(at(43), ctx({ lastMessage: at(43) })).ended, ['low-rate']);
+  const r = new FlowHealth({ now: T0 });
+  for (let i = 0; i < 7; i++) r.reconnect(T0 + i * 1000);
+  assert.deepEqual(r.check(T0 + 10000, ctx({ lastMessage: T0 + 10000 })).started.map(a => a.code), ['reconnects']);
+  assert.deepEqual(r.check(T0 + 61 * MIN, ctx({ lastMessage: T0 + 61 * MIN })).ended, ['reconnects'], 'nessuna nell\'ultima ora: subito');
 });
 
 test('punto 34: stats con disponibilità da UptimeLog, navi uniche e stato', () => {

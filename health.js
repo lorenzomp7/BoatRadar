@@ -19,6 +19,7 @@ const HEALTH_DEFAULTS = Object.freeze({
   rejectsMin: 50,           // …su almeno 50 posizioni (3 scartate su 3 non dicono niente)
   reconnectsMax: 6,         // più di 6 riconnessioni nell'ultima ora
 });
+const CLEAR = 0.8;   // revisione 4: un avviso con un valore finisce sotto l'80 % della sua soglia
 const ORDER = ['no-key', 'disconnected', 'silent', 'low-rate', 'uncompressed', 'rejects', 'reconnects'];
 
 const finite = x => typeof x === 'number' && Number.isFinite(x);
@@ -45,7 +46,8 @@ class FlowHealth {
     this.hours = new Ring(HOUR_SLOTS);
     this.downSince = t;        // all'avvio non c'è ancora la connessione
     this.since = new Map();    // codice → inizio della condizione (stabile fra due chiamate)
-    this.logged = new Set();   // codici attivi all'ultimo check()
+    this.held = new Map();     // revisione 4: avvisi attivi per check(): codice → { since, text, missing }
+    this.metrics = {};         // valori dell'ultimo conditions(), per l'uscita con isteresi
   }
 
   // porta gli anelli al minuto e all'ora di now (azzera i minuti e le ore passati, al più una volta ciascuno)
@@ -131,6 +133,7 @@ class FlowHealth {
       let n = 0, s = 0;
       for (let i = Math.max(this.startMin, last - 60); i < last; i++) { const v = this.msg.get(i); if (v > 0) { n++; s += v; } }
       const avg = n ? s / n : 0, v = this.msg.get(last);
+      this.metrics.lowOk = !(n >= o.lowRateMinMinutes && avg >= o.lowRateMinAvg) || v >= avg / 2 / CLEAR;
       if (n >= o.lowRateMinMinutes && avg >= o.lowRateMinAvg && v < avg / 2) {
         out.set('low-rate', { text: `Messaggi al minuto: ${dots(v)}, sotto la metà della media dell'ultima ora (${dots(avg)})` });
       }
@@ -140,16 +143,19 @@ class FlowHealth {
       out.set('uncompressed', { text: 'Connessione con aisstream non compressa: aisstream può scartare messaggi' });
     }
     const acc = this.sum(this.acc, cur - 59, cur), rej = this.sum(this.rej, cur - 59, cur);
+    this.metrics.rejectsOk = acc + rej < o.rejectsMin || rej / (acc + rej) < o.rejectsRate * CLEAR;
     if (acc + rej >= o.rejectsMin && rej / (acc + rej) > o.rejectsRate) {
       out.set('rejects', { text: `Scartato il ${Math.round(rej / (acc + rej) * 100)} % delle posizioni nell'ultima ora` });
     }
     const rec = this.sum(this.rec, cur - 59, cur);
+    this.metrics.reconnectsOk = rec <= o.reconnectsMax * CLEAR;
     if (rec > o.reconnectsMax) out.set('reconnects', { text: `${rec} riconnessioni nell'ultima ora` });
     return out;
   }
 
-  // Avvisi attivi, nell'ordine di ORDER: [{ code, since, text }]; since = inizio della condizione, lo stesso fra due chiamate
-  alerts(now, ctx) {
+  // Condizioni di adesso, nell'ordine di ORDER: [{ code, since, text }]; since = inizio della condizione, lo stesso fra due
+  // chiamate
+  raw(now, ctx) {
     const cond = this.conditions(now, ctx);
     if (!finite(now)) return [];
     for (const code of [...this.since.keys()]) if (!cond.has(code)) this.since.delete(code);
@@ -164,11 +170,37 @@ class FlowHealth {
     return out;
   }
 
-  // Per il controllo periodico di server.js: avvisi iniziati (oggetti) e finiti (codici) dall'ultimo check()
+  // Avvisi attivi per /api/status: le condizioni di adesso più quelli che check() tiene ancora (isteresi); non cambia lo stato
+  alerts(now, ctx) {
+    const list = this.raw(now, ctx), have = new Set(list.map(a => a.code));
+    for (const [code, h] of this.held) if (!have.has(code)) list.push({ code, since: h.since, text: h.text });
+    return list.sort((a, b) => ORDER.indexOf(a.code) - ORDER.indexOf(b.code));
+  }
+
+  // Revisione 4: con i valori di adesso il codice è «chiaramente a posto» (sotto l'80 % della soglia); senza un valore
+  // (no-key, disconnected, silent, uncompressed) mai: allora servono 2 controlli di fila senza la condizione
+  clearNow(code) {
+    if (code === 'rejects') return this.metrics.rejectsOk === true;
+    if (code === 'low-rate') return this.metrics.lowOk === true;
+    if (code === 'reconnects') return this.metrics.reconnectsOk === true;
+    return false;
+  }
+
+  // Per il controllo periodico di server.js (ogni 30 s): avvisi iniziati (oggetti) e finiti (codici) dall'ultimo check().
+  // Un avviso finisce solo sotto l'80 % della soglia o dopo 2 controlli di fila senza la condizione: uno scarto vicino al
+  // 5 % non accende e spegne l'avviso (e una riga «salute:») a ogni controllo.
   check(now, ctx) {
-    const list = this.alerts(now, ctx), codes = new Set(list.map(a => a.code));
-    const started = list.filter(a => !this.logged.has(a.code)), ended = [...this.logged].filter(c => !codes.has(c));
-    this.logged = codes;
+    const list = this.raw(now, ctx), started = [], ended = [];
+    const have = new Set(list.map(a => a.code));
+    for (const a of list) {
+      const h = this.held.get(a.code);
+      if (h) { h.text = a.text; h.missing = 0; } else { this.held.set(a.code, { since: a.since, text: a.text, missing: 0 }); started.push(a); }
+    }
+    for (const [code, h] of [...this.held]) {
+      if (have.has(code)) continue;
+      h.missing++;
+      if (this.clearNow(code) || h.missing >= 2) { this.held.delete(code); ended.push(code); }
+    }
     return { started, ended };
   }
 }

@@ -249,7 +249,12 @@ o un `STREAM_GROUPS_MAX` più basso. Da guardare dopo il deploy, in `stream` di 
 corso (`thisMin`), media dell'ultima ora e delle 24 h, i 60 minuti e le 24 ore, navi uniche delle 24 h (`unique24h`,
 `unique24hPartial` = «almeno», se le navi sparite sono uscite per `GHOSTS_MAX`), disponibilità della connessione nelle 24 h,
 riconnessioni e scarti dell'ultima ora e gli avvisi in corso (`alerts`: `no-key`, `disconnected` e `silent` oltre 90 s,
-`low-rate` sotto metà della media dell'ultima ora, `uncompressed`, `rejects` oltre il 5 %, `reconnects` oltre 6). Sulla VM
+`low-rate` sotto metà della media dell'ultima ora, `uncompressed`, `rejects` oltre il 5 %, `reconnects` oltre 6). Un
+avviso finisce solo con il valore sotto l'80 % della soglia (scarti sotto il 4 %, ultimo minuto almeno al 62,5 % della
+media, al più 4 riconnessioni) o dopo 2 controlli di fila (1 min) senza la condizione: un valore che oscilla attorno alla
+soglia non scrive una riga a ogni controllo. `silent` a 90 s coincide con il controllo che riapre la connessione muta
+(`nessun dato da 90s, riapro la connessione` nel log): di solito dura un controllo, e se resta vuol dire che anche la
+riapertura non riceve dati; `disconnected` e `reconnects` dicono il resto. Sulla VM
 non ci sono gli avvisi di una piattaforma: ogni avviso che inizia o finisce scrive una riga nel log del container, da
 cercare con `docker logs boatradar 2>&1 | grep 'salute:'` (es. `salute: inizia silent: Nessun messaggio da aisstream da
 2 min`). Nella pagina il riquadro «Stato del server» in legenda (una `/api/status` al minuto solo se aperto).

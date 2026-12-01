@@ -148,8 +148,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   90 s, `since` = inizio), `silent` (connesso, nessun messaggio da 90 s, `since` = `lastMessage`), `low-rate` (ultimo minuto
   completo sotto metà della media dei minuti con messaggi dei 60 prima, con almeno 30 e media ≥ 100), `uncompressed`,
   `rejects` (oltre il 5 % con almeno 50 posizioni: scostamento dal piano, 3 su 3 non dicono niente), `reconnects` (oltre 6);
-  `since` stabile fra due chiamate; `check(now, ctx)` → `{ started, ended }` dall'ultimo `check` (le chiamate di
-  `/api/status` non li consumano). `HEALTH_DEFAULTS`. `server.js`: `health.add` accanto a `status.messages++`, alla posizione
+  `since` stabile fra due chiamate; `check(now, ctx)` → `{ started, ended }` con isteresi (revisione 4: un avviso attivo,
+  `held`, finisce solo sotto l'80 % della soglia, `clearNow`, o dopo 2 controlli di fila senza la condizione; `alerts` per
+  `/api/status` = condizioni di adesso più quelle tenute, senza cambiare lo stato). `HEALTH_DEFAULTS`. `server.js`: `health.add` accanto a `status.messages++`, alla posizione
   accettata e agli scarti, `reconnect` in `close`; controllo ogni `HEALTH_CHECK_MS` (30 s) con `console.warn('salute: inizia
   <codice>: <testo>')` / `'salute: finisce <codice>'`; `unique24h` = posizioni e navi sparite con `ts` delle ultime 24 h, in
   cache per `HEALTH_UNIQUE_MS` (60 s); `health` in `/api/status`. `HEALTH_SILENT_MS`, `HEALTH_CHECK_MS`, `HEALTH_UNIQUE_MS`
