@@ -290,8 +290,11 @@ Render Free: 512 MB di RAM e 0,1 CPU. Si spegne dopo 15 minuti senza traffico in
 connessione verso aisstream non conta) e alla visita successiva riparte in circa un minuto **con la
 memoria vuota**: le navi ricompaiono man mano che arrivano i messaggi. Anche il disco è effimero.
 
-**Servizio attuale** (dal 01/12/2026): `boatradar-685o` a Francoforte, https://boatradar-685o.onrender.com, Blueprint
-«BoatRadar» su `main`; la variabile del repo `RENDER_HOST` va impostata a `boatradar-685o.onrender.com`. Render non cambia
+**Servizio attuale** (dal 01/12/2026): servizio «BoatRadar» (`srv-dc7fa4mk1f9s73dk3320`, indirizzo `boatradar-685o`) a
+Francoforte, https://boatradar-685o.onrender.com, gestito dal Blueprint di questa repo su `main` (il `name` in `render.yaml`
+deve restare uguale al nome del servizio; i nomi di Blueprint e Project nella dashboard si possono cambiare liberamente:
+id e indirizzo non cambiano). Cosa c'è su Render: workflow *Render, cosa c'è* (`render-info.yml`, sola lettura);
+`RENDER_HOST` è `boatradar-685o.onrender.com` (default in `pages.yml`). Render non cambia
 la regione di un servizio esistente: per spostarlo si cancella il servizio dalla dashboard, il Blueprint lo ricrea con un
 nome nuovo (`boatradar-xxxx`) e `RENDER_HOST` va aggiornata, poi si rilancia il workflow *GitHub Pages*.
 

@@ -3,7 +3,9 @@
 # Campi: https://render.com/docs/blueprint-spec
 services:
   - type: web
-    name: boatradar
+    # stesso nome del servizio su Render (BoatRadar, srv-dc7fa4mk1f9s73dk3320): il Blueprint riconosce il servizio dal
+    # nome, e con un nome diverso alla prossima sincronizzazione ne creerebbe uno nuovo
+    name: BoatRadar
     runtime: docker
     plan: free
     region: frankfurt
