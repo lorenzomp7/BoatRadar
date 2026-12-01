@@ -146,8 +146,10 @@
   .pick.obj h3.pick-title { color:var(--text); font-size:14px; }
   #notice[data-kind="alarm"] { border-color:#ff5a5a; }
   /* la legenda (più alta con «Oltre le navi») resta sotto l'header anche quando cresce con il nastro e i filtri attivi
-     (--header-b, scritto da un ResizeObserver; su telefono vale la regola del blocco telefono) */
-  #legend { max-height:calc(100% - var(--header-b, 86px) - 32px); }
+     (--header-b, scritto da un ResizeObserver; su telefono vale la regola del blocco telefono) e, su computer, sotto
+     l'avviso visibile (--notice-b, fondo di #notice o 0: con «Stato del server» e «Segnali nautici» la legenda aperta
+     arrivava sopra «Aggiorna quest'area» del risparmio dati) */
+  #legend { max-height:calc(100% - max(var(--header-b, 86px), var(--notice-b, 0px)) - 32px); }
   #cov-legend[hidden], #cov-note[hidden] { display:none; }
   /* punto 19: gradini della copertura (colori di COV.colors, opacità come sulla mappa) */
   #cov-legend { display:grid; grid-template-columns:auto 1fr; gap:2px 6px; align-items:center; margin:0 0 4px 24px; font-size:12px; }
@@ -4208,10 +4210,17 @@ $('notice').addEventListener('click', e => {
 map.on('moveend', syncNotice);
 window.addEventListener('offline', syncNotice);
 {
-  const head = document.querySelector('header');
-  const syncHeaderVar = () => document.documentElement.style.setProperty('--header-b', Math.round(head.getBoundingClientRect().bottom) + 'px');
+  const head = document.querySelector('header'), note = $('notice');
+  // gruppo 5 (unione dei lotti): fondo dell'avviso visibile per l'altezza della legenda su computer (0 se nascosto)
+  const syncNoticeVar = () => document.documentElement.style.setProperty('--notice-b',
+    note.hidden ? '0px' : Math.round(note.getBoundingClientRect().bottom) + 'px');
+  const syncHeaderVar = () => {
+    document.documentElement.style.setProperty('--header-b', Math.round(head.getBoundingClientRect().bottom) + 'px');
+    syncNoticeVar();
+  };
   syncHeaderVar();
   new ResizeObserver(syncHeaderVar).observe(head);
+  new ResizeObserver(syncNoticeVar).observe(note);
 }
 
 // --- Filtri rapidi (lotto C, media-3, punti 73, 74) ------------------------------------------------------------------

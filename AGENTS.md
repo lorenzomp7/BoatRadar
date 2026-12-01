@@ -997,7 +997,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   riceve pochi segnali: navi assenti o posizioni vecchie.» [Mostra la copertura] (`coverage`) [Ho capito]
   (`dismiss-signal`). Pagina: `#lay-cov` (chiave `cov` di `boatradar:strati`), legenda `#cov-legend` con i quattro gradini e
   la nota `#cov-note` (visibili solo a strato acceso, `syncCovLegend`; la legenda su computer è alta al più fino a
-  `--header-b`, così non finisce sotto l'header con nastro e filtri attivi); `coverage` (`{ on, rows, stations, step, key, server, fetchedAt, unavailable, busy, seq, version,
+  `--header-b`, così non finisce sotto l'header con nastro e filtri attivi, e, dopo l'unione del gruppo 5, fino al fondo
+  dell'avviso visibile, `--notice-b` scritto da un `ResizeObserver` su `#notice` e da quello dell'header: con «Stato del
+  server» e «Segnali nautici» la legenda aperta copriva «Aggiorna quest'area»); `coverage` (`{ on, rows, stations, step, key, server, fetchedAt, unavailable, busy, seq, version,
   drawnKey, layer, renderer, stationLayer, stats }`), `syncCoverage` (passo dallo zoom, richiesta quando cambiano riquadro
   chiesto, passo o server, o dopo 10 min; mai a scheda nascosta; 404 = nota), `drawCoverage` (`L.rectangle` senza bordo,
   `interactive: false`, opacità 0,35 nel pane `coverage` zIndex 300; stazioni base come quadrati vuoti nel pane `objects`,
