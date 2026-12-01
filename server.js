@@ -18,6 +18,7 @@ const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./
 const { TrackStore, ghostSelect } = require('./track');
 const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
 const { FlowHealth } = require('./health');
+const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -687,8 +688,10 @@ const deltaStatus = () => ({ ...deltaStats, logEntries: removedLog.size, logShip
 const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Control-Expose-Headers': 'X-Cache, X-Server-Time' });
 // Stato del server nelle risposte fmt=2 (lotto C): quello che la pagina legge di /api/status, senza serverTime (la risposta
 // può venire dalla cache: l'ora va nell'intestazione X-Server-Time) e senza i contatori interni
+// Gruppo 5, lotto A (punto 54): stream = la diretta /api/stream è accesa (STREAM_MAX > 0); un server vecchio o con la diretta
+// spenta non lo dice e la pagina non la apre mai
 const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, error: status.error, vessels: positions.size,
-  compression: status.compression, limits: LIMITS });
+  compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0 });
 
 // Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
 // gli MMSI da togliere (uscite dalla vista o dal filtro, scadute, tolte dalla pulizia: removedLog). null se la vista
@@ -706,6 +709,69 @@ function deltaLocations({ box, limit, filter, dim, since }, now) {
   deltaStats.rows += body.rows.length; deltaStats.removed += body.removed.length;
   return body;
 }
+
+// --- Diretta con Server-Sent Events (gruppo 5, lotto A, punto 54; stream.js) -------------------------------------------
+// /api/stream?<parametri della vista fmt=2>&since=T&boot=B: primo evento il delta da since (come /api/locations), poi ogni
+// STREAM_PUSH_MS (5 s) il delta del gruppo di connessioni con la stessa vista (un calcolo per gruppo), ping ogni
+// STREAM_PING_MS (25 s) senza altri eventi, bye dopo STREAM_MAX_MS (30 min), sampled se la vista diventa un campione.
+// STREAM_MAX connessioni al massimo (200; 0 = diretta spenta: 503 e status.stream falso; Render: 0 in render.yaml), oltre:
+// 503 con Retry-After 60 e la pagina resta al polling. include, fmt diverso da 2, since o boot non validi, vista campionata
+// → 409. Gzip a stream per connessione (windowBits 13, memLevel 6: ~64 KB l'una) con un flush a ogni evento; la
+// connessione con più di STREAM_SLOW_BYTES in coda (lenta) si chiude. Byte scritti (prima e dopo il gzip) in stream di
+// /api/status.
+const STREAM_MAX = Math.floor(envNumber('STREAM_MAX', STREAM_DEFAULTS.max));
+const STREAM_PUSH_MS = envPositive('STREAM_PUSH_MS', STREAM_DEFAULTS.pushMs);
+const STREAM_PING_MS = envPositive('STREAM_PING_MS', STREAM_DEFAULTS.pingMs);
+const STREAM_MAX_MS = envPositive('STREAM_MAX_MS', STREAM_DEFAULTS.maxMs);
+const STREAM_SLOW_BYTES = 256 * 1024;
+const hub = new StreamHub({ max: STREAM_MAX, pushMs: STREAM_PUSH_MS, pingMs: STREAM_PING_MS, maxMs: STREAM_MAX_MS });
+const streamStats = { opened: 0, wireBytes: 0, rejected: { off: 0, full: 0, invalid: 0, sampled: 0 }, pushMs: { last: 0, max: 0 } };
+const streamStatus = () => ({ ...hub.stats(), max: STREAM_MAX, pushEveryMs: STREAM_PUSH_MS, opened: streamStats.opened,
+  wireBytes: streamStats.wireBytes, rejected: { ...streamStats.rejected }, tickMs: { ...streamStats.pushMs } });
+function sendStream(req, res, query) {
+  if (STREAM_MAX <= 0) { streamStats.rejected.off++; return json(req, res, { error: 'diretta spenta' }, timeHeaders(), 503); }
+  const params = locationsParams(query), t = Date.now();
+  if (params.include || params.fmt !== 2 || params.since == null || params.boot !== BOOT || t - params.since > DELTA_MAX_MS
+    || params.since > t + DELTA_FUTURE_MS) {
+    streamStats.rejected.invalid++;
+    return json(req, res, { error: 'parametri della diretta non validi' }, timeHeaders(), 409);
+  }
+  if (hub.conns.size >= STREAM_MAX) {
+    streamStats.rejected.full++;
+    return json(req, res, { error: 'diretta piena' }, { ...timeHeaders(), 'Retry-After': '60' }, 503);
+  }
+  const first = deltaLocations(params, t);
+  if (!first) { streamStats.rejected.sampled++; return json(req, res, { error: 'campione' }, timeHeaders(), 409); }
+  const gzip = acceptsGzip(req);
+  const headers = { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform',
+    'X-Accel-Buffering': 'no', 'Access-Control-Allow-Origin': CORS_ORIGIN, Vary: CORS_ORIGIN === '*' ? 'Accept-Encoding' : 'Origin, Accept-Encoding',
+    ...timeHeaders(), ...(gzip && { 'Content-Encoding': 'gzip' }) };
+  res.writeHead(200, headers);
+  const gz = gzip ? zlib.createGzip({ windowBits: 13, memLevel: 6 }) : null;
+  if (gz) { gz.on('data', c => { streamStats.wireBytes += c.length; }); gz.pipe(res); gz.on('error', () => res.destroy()); }
+  let open = true;
+  const conn = {
+    write(text) {
+      if (!open) return;
+      if (gz) { gz.write(text); gz.flush(zlib.constants.Z_SYNC_FLUSH); } else { streamStats.wireBytes += Buffer.byteLength(text); res.write(text); }
+    },
+    end() { if (!open) return; open = false; if (gz) gz.end(); else res.end(); },
+    slow: () => res.writableLength + (gz ? gz.writableLength : 0) > STREAM_SLOW_BYTES,
+  };
+  conn.write('retry: 60000\n\n' + sseFrame('delta', first, first.time));
+  streamStats.opened++;
+  hub.add(params.key, params, conn, t);
+  res.on('close', () => { hub.remove(conn); conn.end(); });
+}
+// un giro della diretta: push dei gruppi (deltaLocations, che conta già in deltaStats), ping e bye; tempo in tickMs
+setInterval(() => {
+  if (!hub.conns.size) return;
+  const t0 = performance.now();
+  hub.tick(Date.now(), (params, since, now) => deltaLocations({ ...params, since }, now), statusBody);
+  const ms = performance.now() - t0;
+  streamStats.pushMs.last = Math.round(ms * 100) / 100;
+  if (ms > streamStats.pushMs.max) streamStats.pushMs.max = Math.round(ms * 100) / 100;
+}, Math.min(1000, STREAM_PUSH_MS, STREAM_PING_MS)).unref();
 
 function sendLocations(req, res, query) {
   const params = locationsParams(query);
@@ -1020,6 +1086,7 @@ http.createServer((req, res) => {
   if (url === '/api/ghosts') return sendGhosts(req, res, query); // lotto A, punto 45
   if (url === '/api/objects') return sendObjects(req, res, query); // lotto A media-4, punto 17
   if (url === '/api/coverage') return sendCoverage(req, res, query); // lotto A media-4, punto 19
+  if (url === '/api/stream') return sendStream(req, res, query);     // gruppo 5, lotto A, punto 54
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
@@ -1028,6 +1095,7 @@ http.createServer((req, res) => {
     // revisione 8: ms di connessione con aisstream nell'ultima ora completa (sotto 55 min cov.h è null)
     coverage: coverage ? { ...coverage.stats(), connectedLastHourMs: uptime.msIn(Math.floor(Date.now() / 3600e3) - 1, Date.now()) } : null,
     health: healthBody(Date.now()),   // punto 34
+    stream: streamStatus(),           // punto 54
     serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server

@@ -6,7 +6,7 @@ name: Deploy backend
 on:
   push:
     branches: [main]
-    paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, objects.js, health.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, deploy/**, .github/workflows/deploy-backend.yml]
+    paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, objects.js, health.js, stream.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, deploy/**, .github/workflows/deploy-backend.yml]
   workflow_dispatch:
 
 permissions:
@@ -44,7 +44,9 @@ jobs:
           [ -n "$API_HOST" ] || API_HOST="$APP.${VM_HOST//./-}.sslip.io"
           umask 077
           printf 'AISSTREAM_KEY=%s\nCORS_ORIGIN=%s\n' "$AISSTREAM_KEY" "${CORS_ORIGIN:-*}" > deploy/.env
-          printf '%s {\n\treverse_proxy %s:%s\n}\n' "$API_HOST" "$APP" "$PORT" > deploy/site.caddy
+          # gruppo 5, lotto A (punto 54): la diretta (text/event-stream) passa subito da Caddy (nessun intervallo di flush da impostare); un
+          # caddy reload (deploy di qualunque app della VM) aspetta fino a 5 min prima di chiudere le connessioni aperte
+          printf '%s {\n\treverse_proxy %s:%s {\n\t\tstream_close_delay 5m\n\t}\n}\n' "$API_HOST" "$APP" "$PORT" > deploy/site.caddy
           echo "Indirizzo del server: https://$API_HOST"
       - name: Copia sulla VM e avvia
         run: |
