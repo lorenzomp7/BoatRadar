@@ -525,6 +525,32 @@ funzionante: la richiesta della vista riesce (senza navi). La pagina resta su qu
 il Baltico, senza passare all'altro.
 In quel caso sistema la chiave di quel server, oppure toglilo come sopra.
 
+## Servizi esterni della scheda (Open-Meteo, OpenSeaMap, Natural Earth)
+
+Gruppo 5, lotto C. Nessuno passa dal server (né dalla VM né da Render) e nessuno vuole una chiave: costi 0 €.
+
+- **Open-Meteo** (meteo e onde, punto 51): `api.open-meteo.com/v1/forecast` e `marine-api.open-meteo.com/v1/marine`
+  chiesti dal browser di chi apre la scheda. API gratuita solo per uso **non commerciale** (BoatRadar lo è: niente
+  abbonamenti né pubblicità; se diventasse commerciale servirebbe il loro abbonamento), limiti per indirizzo IP: meno di
+  10.000 chiamate al giorno, 5.000 all'ora, 600 al minuto (avvertono che dagli IP condivisi di piattaforme come Render si
+  viene limitati prima: per questo non passa dal server). Dati CC BY 4.0: la scheda mostra «Dati meteo: Open-Meteo.com (CC
+  BY 4.0)» con il link accanto ai dati. Cosa ricevono: solo il centro della cella di 0,25° della nave (circa 28 × 20 km),
+  mai la posizione esatta né l'MMSI. Quanto: 2 chiamate per cella ogni 30 min al più, solo con la scheda aperta e
+  visibile, 600 ms dopo la scelta (una persona che apre 30 navi in un minuto fa 60 chiamate, un decimo del limite al
+  minuto). Un errore o un esito parziale non si riprova per 5 min; dopo un 429 la pagina non chiede più niente a
+  Open-Meteo per 10 min. Con il risparmio dati il meteo resta: parte solo aprendo una scheda.
+- **OpenSeaMap** (segnali nautici, punto 53): tile `tiles.openseamap.org/seamark/{z}/{x}/{y}.png`, dati CC BY-SA 2.0
+  («© OpenSeaMap contributors» nell'attribuzione della mappa). Solo con l'interruttore acceso (spento di default) e da zoom
+  9, dal browser dell'utente, senza scaricamenti in blocco. La loro politica d'uso delle tile non è nel sorgente e il wiki
+  (`wiki.openseamap.org`) non era raggiungibile: uso prudente come la politica delle tile di OpenStreetMap; **da rileggere**
+  quando il wiki è raggiungibile.
+- **Natural Earth** (mari e porti, punto 50): pubblico dominio, file nella repo (`vendor/naturalearth/`, provenienza e
+  SHA-256 nel suo README). Servito da Pages e dalla VM (con un giorno di cache e `?v=` dallo SHA-256 nella pagina); su
+  Render solo se la pagina è aperta da Render. Banda di Pages: ~70 KB con gzip alla prima scheda di ogni visitatore
+  (poi dalla cache del browser), molto sotto il limite morbido di 100 GB al mese. Dalla VM (o da Render) arriva senza
+  gzip, 175 KB: `server.js` serve i file di `ASSETS` così come sono; la pagina normale sta su Pages. Una VM non ancora aggiornata risponde
+  404 a `mari.json`: «Dove si trova» dice «non disponibile» finché non arriva il deploy (da Pages c'è sempre).
+
 ## Comandi utili sulla VM
 
 ```bash

@@ -484,6 +484,23 @@
   @media (max-width: 640px) {
     #label-fields summary, #label-fields label { min-height:44px; }
   }
+  /* gruppo 5, lotto C (punti 57, 52, 50, 51, 53): sezione «Intorno» della scheda (#around, dopo la tabella #facts) */
+  #around h4 { margin:12px 0 4px; font-size:12.5px; font-weight:600; color:var(--text); }
+  #around p { color:var(--text); font-size:13px; margin:2px 0; }
+  #around .src, #around .note { color:var(--muted); font-size:12px; }
+  #around .src a { color:inherit; text-decoration:underline; }
+  #near-list { list-style:none; margin:4px 0 0; padding:0; }
+  #near-list .row { display:block; width:100%; min-height:36px; margin:0 0 4px; padding:5px 10px; text-align:left; cursor:pointer;
+    background:#0f1720; border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; font-size:13px; }
+  #near-list .row:hover { background:#1f2c3b; }
+  #near-list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #near-list .row:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
+  #near-list .empty { color:var(--muted); font-size:12.5px; padding:4px 2px; }
+  /* punto 53: segnali nautici di OpenSeaMap mai invertiti come la mappa di base (.tiles): i colori di boe e fari contano */
+  .seamarks { filter:none; }
+  @media (max-width: 640px) {
+    #near-list .row { min-height:44px; }
+  }
   /* lotto C (media-3, punti 73, 74): nastro dei filtri rapidi nell'header, su una riga sua sotto la riga di stato (order
      dopo #status e «Mostra tutte», che su telefono hanno 5 e 6). Scorre in orizzontale (col dito; la rotella verticale la
      gira lo script) e non allarga l'header: contain:inline-size toglie le pillole dalla larghezza intrinseca, e il
@@ -686,6 +703,10 @@
   <label class="smooth"><input type="checkbox" id="smooth"> Movimento fluido e posizione stimata</label>
   <!-- punto 14: vettori di rotta di tutte le navi da zoom 12 (la selezionata lo ha sempre), localStorage['boatradar:vettori'] -->
   <label class="smooth"><input type="checkbox" id="vectors"> Vettori di rotta di tutte le navi (zoom ≥ 12)</label>
+  <!-- gruppo 5, lotto C (punto 53): segnali nautici di OpenSeaMap sopra la mappa di base (mai invertiti: i colori di boe e
+       fari sono informazione), spento di default, da zoom 9; localStorage['boatradar:segnali'] -->
+  <label class="smooth"><input type="checkbox" id="seamarks" aria-describedby="seamarks-note"> Segnali nautici (OpenSeaMap, zoom ≥ 9)</label>
+  <p class="tnote sr-only" id="seamarks-note" aria-live="polite"></p>
   <!-- lotto C (media-4, punti 30, 60, 77): nomi accanto alle navi senza sovrapposizioni (da zoom 13; selezionata e mie
        navi da zoom 8, le navi grandi da 12), disegnati da ShipMarker; localStorage['boatradar:etichette'] -->
   <label class="smooth"><input type="checkbox" id="labels"> Nomi delle navi (zoom ≥ 13)</label>
@@ -2224,6 +2245,7 @@ function deselect() {
   selected = null;
   selectedProps = null;
   trailClear();   // lotto A (punto 20)
+  aroundClear();   // gruppo 5, lotto C: «Intorno» (richieste del meteo annullate)
   requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
   requestStacks();   // gruppo 5, punto 78: la nave torna nelle pile
 }
@@ -2563,7 +2585,7 @@ function render(mmsi) {
   if ($('content').dataset.mmsi === String(mmsi) && $('facts')) {
     // se nel frattempo sono arrivati IMO o tipo (sottotitolo, carico pericoloso, registri) rifaccio la scheda,
     // conservando il nome annotato; altrimenti solo titolo (se cambia) e tabella
-    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); return; }
+    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); renderAround(mmsi); return; }
   }
   const imo = v.imo && v.imo > 0 ? v.imo : null;
   const ids = { IMO: imo, MMSI: mmsi, Nome: v.name };
@@ -2578,6 +2600,7 @@ function render(mmsi) {
   writeHead(mmsi, v);
   $('content').innerHTML = `
     <table id="facts">${fillLive(factsHtml = facts(mmsi), liveHtml = liveParts(mmsi))}</table>
+    <section id="around" aria-labelledby="around-title"></section>
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
       <small>Dati che il segnale AIS non trasmette: scheda completa su VesselFinder</small></a>
 
@@ -2607,6 +2630,7 @@ function render(mmsi) {
     ${group('Servizi a pagamento (armatore e gruppo già pronti)', ['seaweb', 'clarksons', 'kpler', 'vfpro', 'datalastic'])}
     ${!italian ? group('Barche da diporto in Italia', ['sted', 'guardiacostiera']) : ''}`;
   $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
+  renderAround(mmsi);   // gruppo 5, lotto C: sezione «Intorno» nuova (#around appena scritto)
 }
 
 // Pagina con tutti i registri, apribile dal pulsante in alto anche senza aver scelto una nave
@@ -4638,6 +4662,229 @@ $('label-fields').addEventListener('change', e => {
   labels.fields = LABEL_FIELDS.map(f => f.key).filter(k => k === 'name' || on.has(k));
   saveLabels();
   requestLabels();
+});
+
+// --- Intorno della nave (gruppo 5, lotto C, punti 57, 52, 50, 51) -----------------------------------------------------
+// Sezione #around della scheda, dopo la tabella #facts: «Dove si trova», «Ora», «Meteo e mare», «Navi vicine». La scrive
+// renderAround(mmsi) da render() (a ogni scelta e a ogni giro): la struttura una volta per scheda (around.el: l'elemento
+// #around appena creato da render), poi solo le parti il cui HTML cambia (around.html), così focus, lettori di schermo e
+// scorrimento non si perdono. Testi esterni sempre con esc(). Test in test/pagina-intorno.test.js.
+const { C_FMT, nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime, decodeSeas, placeWords,
+  wxCell, weatherWords } = AisLogic;
+const NEAR_M = 9260, NEAR_MAX = 10;   // punto 57: entro 5 NM, al più 10 righe
+// unità di misura: il formattatore di ripiego C_FMT finché il lotto B (unitFmt) non è unito
+const aroundFmt = () => C_FMT;
+// wx: cella del meteo chiesta o in attesa ({ key }), wxTimer e wxAt: attesa di WX_WAIT_MS dopo la scelta, ctl: richieste
+// del meteo in corso (annullate da aroundClear), sea: ultima risposta marine mostrata
+const around = { mmsi: null, el: null, seq: 0, ctl: null, wx: null, wxTimer: null, wxAt: 0, sea: null, near: null, html: {} };
+// posizione dell'ultimo segnale (lastFix, non quella animata) o del risultato di ricerca
+function aroundPos(mmsi) {
+  const m = markers.get(mmsi), f = m?.track?.length ? lastFix(m) : null;   // le navi senza scia (finte dei test) no
+  if (f && Number.isFinite(f.lat) && Number.isFinite(f.lon)) return { lat: f.lat, lon: f.lon };
+  const ll = found.get(mmsi);
+  return ll ? { lat: ll[0], lon: ll[1] } : null;
+}
+// riferimento per il lato delle vicine: la prua; senza, la rotta se la nave è in moto (detto nella riga); altrimenti null
+function aroundRef(p) {
+  const h = validHeading(p.heading);
+  if (h != null) return { ref: h, kind: 'prua' };
+  return validSog(p.sog) && p.sog > 0.5 && Number.isFinite(p.cog) && p.cog >= 0 && p.cog < 360 ? { ref: p.cog, kind: 'rotta' } : { ref: null, kind: null };
+}
+const AROUND_HTML = `<h3 id="around-title">Intorno</h3>
+  <h4>Dove si trova</h4><p id="around-where"></p>
+  <p class="src">Mari e porti: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> (pubblico dominio)</p>
+  <h4>Ora</h4><p id="around-time"></p>
+  <h4>Meteo e mare</h4><div id="wx"></div>
+  <h4 id="near-title">Navi vicine</h4><p class="note" id="near-note"></p><ul id="near-list" aria-labelledby="near-title"></ul>`;
+function aroundPart(id, html) {
+  if (around.html[id] === html) return false;
+  around.html[id] = html;
+  const el = $(id);
+  if (el) el.innerHTML = html;
+  return true;
+}
+// Punto 57: fra le navi in mappa (le caricate nella vista), entro 5 NM, dalla più vicina; righe = pulsanti che aprono la
+// scheda di quella nave; focus tenuto sulla stessa nave quando le righe cambiano (come renderFavs)
+function renderNear(mmsi, pos, fmt) {
+  const p = propsOf(mmsi), { ref, kind } = aroundRef(p);
+  const list = [];
+  for (const [k, m] of markers) { const f = m.track?.length ? lastFix(m) : null; if (f) list.push({ mmsi: k, lat: f.lat, lon: f.lon }); }
+  // revisione 3: le navi in mappa sono quelle che passano i filtri e, lontano, il campione del server; senza vista chiesta
+  // (nessun tipo o stato acceso, solo le mie navi: lastAsked null) non c'è una zona caricata e niente elenco
+  const loaded = !!lastAsked, filtered = activeFilterKey() !== '';
+  const sampled = worldShown < worldTotal && worldKey === activeFilterKey();
+  const near = pos && loaded ? nearShips({ mmsi, ...pos, ref }, list, { radiusM: NEAR_M, max: NEAR_MAX }) : null;
+  around.near = near;
+  const within = 'entro ' + String(fmt.dist(NEAR_M)).replace(/,0 /, ' ');
+  aroundPart('near-title', esc(`Navi vicine (${within})`));
+  const edge = near && !circleInBox(pos, NEAR_M, lastAsked);
+  aroundPart('near-note', esc([filtered && near ? 'Solo le navi con i filtri di adesso.' : '',
+    sampled && near ? 'La mappa ha un campione delle navi: avvicina la mappa per vederle tutte.' : '',
+    edge ? 'Solo le navi della zona caricata: la nave è vicina al bordo della mappa.' : ''].filter(Boolean).join(' ')));
+  const html = !pos ? '<li class="empty">Posizione della nave non nota.</li>'
+    : !near ? '<li class="empty">Nessuna zona caricata intorno alla nave (con «nessun tipo», «nessuno stato» o «solo le mie navi» la mappa non chiede le altre navi).</li>'
+    : !near.rows.length ? `<li class="empty">${esc(`Nessuna nave ${within} fra quelle in mappa${filtered ? ' con i filtri di adesso' : ''}.`)}</li>`
+    : near.rows.map(r => {
+      const v = meta.get(r.mmsi) || {}, type = typeName(v.shipType) || typeOf(v.shipType).label;
+      return `<li><button type="button" class="row" data-near="${r.mmsi}" data-mmsi="${r.mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
+        + `<small>${esc(`${type} · ${fmt.dist(r.d)} · ${nearWords(r, kind)}`)}</small></button></li>`;
+    }).join('') + (near.total > near.rows.length ? `<li class="empty">e altre ${near.total - near.rows.length}</li>` : '');
+  const a = document.activeElement, keep = a && a !== $('near-list') && $('near-list').contains(a) ? a.dataset?.mmsi : null;
+  if (aroundPart('near-list', html) && keep) {
+    const again = $('near-list').querySelector(`[data-mmsi="${keep}"]`)
+      || (near?.rows[0] && $('near-list').querySelector(`[data-mmsi="${near.rows[0].mmsi}"]`));
+    (again || $('close')).focus();
+  }
+}
+// Punto 50: mari e porti di Natural Earth (vendor/naturalearth/mari.json, ~70 KB con gzip), chiesti alla prima scheda
+// aperta e poi tenuti; con un errore di nuovo solo dopo SEAS_RETRY_MS. ?v= = primi 12 caratteri dello SHA-256 del file
+// (test/mari.test.js): la VM lo tiene un giorno in cache (VENDOR_CACHE) e Pages non mette ?v= ai file di vendor/naturalearth.
+// Peso: ~70 KB da Pages (gzip); dalla VM 175 KB, perché server.js serve i file di ASSETS senza gzip (revisione 8)
+const MARI_V = 'fef2389873cf', SEAS_RETRY_MS = 5 * 60000;
+const seaData = { data: null, state: 'idle', at: 0 };
+function loadSeas() {
+  if (seaData.state === 'loading' || seaData.state === 'done' || (seaData.state === 'failed' && clock.now() - seaData.at < SEAS_RETRY_MS)) return;
+  seaData.state = 'loading';
+  fetchApi(`vendor/naturalearth/mari.json?v=${MARI_V}`, 20000)
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('mari.json ' + r.status))))
+    .then(json => { const d = decodeSeas(json); if (!d) throw new Error('mari.json non valido'); seaData.data = d; seaData.state = 'done'; })
+    .catch(() => { seaData.state = 'failed'; seaData.at = clock.now(); })
+    .finally(() => { if (selected != null) renderAround(selected); });
+}
+function renderWhere(pos, fmt) {
+  if (seaData.state !== 'done') loadSeas();
+  const text = !pos ? 'Posizione della nave non nota.'
+    : seaData.state === 'done' ? placeWords(pos.lat, pos.lon, seaData.data, fmt) || 'Lontano da mari e porti noti.'
+    : seaData.state === 'failed' ? 'Non disponibile ora: mari e porti non scaricati.' : null;
+  aroundPart('around-where', text == null ? SK_HTML : esc(text));
+}
+// Punto 51: meteo e onde di Open-Meteo (decisione 12 del piano: dal browser, così i limiti per IP sono di ogni utente e il
+// server non fa niente). Solo con la scheda aperta e la scheda del browser visibile, WX_WAIT_MS dopo la scelta (scorrendo
+// l'elenco non parte niente), per il centro della cella di 0,25° della nave (wxCell). Cache in memoria per cella: dati per
+// WX_MS, un errore per WX_FAIL_MS (nessun nuovo tentativo prima), al più WX_MAX celle. Con la scheda aperta si richiede solo
+// se la nave cambia cella o la voce scade. Una scelta nuova o la chiusura annullano (aroundClear); around.seq scarta le
+// risposte di una scelta superata.
+const WX_MS = 30 * 60000, WX_FAIL_MS = 5 * 60000, WX_WAIT_MS = 600, WX_TIMEOUT_MS = 8000, WX_MAX = 50;
+const WX_FORECAST = 'https://api.open-meteo.com/v1/forecast?', WX_MARINE = 'https://marine-api.open-meteo.com/v1/marine?';
+const WX_SRC = '<p class="src">Dati meteo: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)</p>';
+const wxCache = new Map();   // cella → { at, f, m, failed, partial }
+const wxStats = { requests: 0, cached: 0 };
+// revisione 5: un esito parziale (una delle due risposte mancante: tempo scaduto, errore) vale quanto un errore, WX_FAIL_MS
+const wxFresh = c => !!c && clock.now() - c.at < (c.failed || c.partial ? WX_FAIL_MS : WX_MS);
+// dopo un 429 di Open-Meteo nessuna richiesta, per nessuna cella, per WX_PAUSE_MS (stato di tutta la pagina)
+const WX_PAUSE_MS = 10 * 60000;
+let wxPauseUntil = 0;
+function renderWx(mmsi, pos, fmt) {
+  const cell = pos && wxCell(pos.lat, pos.lon);
+  if (!cell) { aroundPart('wx', '<p>Meteo non disponibile: posizione della nave non nota.</p>'); return; }
+  const c = wxCache.get(cell.key), paused = clock.now() < wxPauseUntil;
+  if (!wxFresh(c)) {
+    if (!paused) scheduleWx(mmsi, cell);
+    if (!c) { aroundPart('wx', paused ? '<p>Meteo non disponibile ora.</p>' : `<p>${SK_HTML}</p>`); return; }
+  }
+  const lines = c.failed ? [] : weatherWords(c.f, c.m, fmt, pos.lon);
+  aroundPart('wx', c.failed ? '<p>Meteo non disponibile ora.</p>'
+    : lines.length ? `<p>${lines.map(esc).join('<br>')}</p>${WX_SRC}` : `<p>Nessun dato meteo per questo punto.</p>${WX_SRC}`);
+}
+function scheduleWx(mmsi, cell) {
+  if (around.wx?.key === cell.key || document.hidden) return;   // già in attesa o in corso per questa cella
+  clearTimeout(around.wxTimer);
+  around.ctl?.abort();
+  around.wx = { key: cell.key };
+  around.wxAt = clock.now();
+  const seq = around.seq;
+  around.wxTimer = setTimeout(() => fetchWx(mmsi, cell, seq), WX_WAIT_MS);
+}
+async function fetchWx(mmsi, cell, seq) {
+  around.wxTimer = null;
+  // scheda chiusa, nave cambiata o scheda del browser nascosta nel frattempo: niente (tornando visibile si riprova)
+  if (seq !== around.seq || selected !== mmsi || $('panel').style.display !== 'block' || document.hidden) { if (seq === around.seq) around.wx = null; return; }
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  around.ctl = ctl;
+  const q = `latitude=${cell.lat.toFixed(3)}&longitude=${cell.lon.toFixed(3)}`;
+  const get = url => fetchApi(url, WX_TIMEOUT_MS, ctl?.signal).then(r => (r.ok ? r.json()
+    : Promise.reject(Object.assign(new Error('meteo ' + r.status), { status: r.status }))));
+  wxStats.requests++;
+  const [f, m] = await Promise.allSettled([
+    get(`${WX_FORECAST}${q}&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility`
+      + '&daily=sunrise,sunset&forecast_days=1&wind_speed_unit=kn&timezone=GMT'),
+    get(`${WX_MARINE}${q}&current=wave_height,wave_direction,wave_period,swell_wave_height,sea_surface_temperature&cell_selection=sea`)]);
+  if (ctl?.signal.aborted) return;   // annullata da una scelta nuova o dalla chiusura: la sua risposta non conta
+  const entry = { at: clock.now(), f: f.status === 'fulfilled' ? f.value : null, m: m.status === 'fulfilled' ? m.value : null };
+  entry.failed = !entry.f && !entry.m;
+  entry.partial = !entry.failed && (!entry.f || !entry.m);
+  if ([f, m].some(x => x.status === 'rejected' && x.reason?.status === 429)) wxPauseUntil = clock.now() + WX_PAUSE_MS;
+  wxCache.delete(cell.key);
+  wxCache.set(cell.key, entry);
+  while (wxCache.size > WX_MAX) wxCache.delete(wxCache.keys().next().value);
+  if (seq !== around.seq) return;
+  around.ctl = null; around.wx = null; around.sea = entry.m;
+  renderAround(mmsi);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && selected != null && around.mmsi === selected) renderAround(selected); });
+// Punto 52: ora a bordo nel fuso nautico (dalla longitudine dell'ultimo segnale) e, se la destinazione dichiarata è un
+// UN/LOCODE di un paese con un solo fuso, l'ETA nell'ora del porto (con l'ora legale); a ogni giro
+function renderTime(mmsi, pos) {
+  const now = clock.now(), v = meta.get(mmsi) || {};
+  const ship = pos ? shipTimeWords(now, pos.lon) : null, z = locodeZone(v.destination);
+  const port = z ? portTimeWords(etaTime(v.eta, now), z) : null;
+  aroundPart('around-time', [ship || 'Ora a bordo non disponibile: posizione non nota.', port].filter(Boolean).map(esc).join('<br>'));
+}
+function renderAround(mmsi) {
+  const box = $('around');
+  if (!box || mmsi == null) return;
+  if (around.mmsi !== mmsi) { aroundClear(); around.mmsi = mmsi; }
+  if (around.el !== box) { box.innerHTML = AROUND_HTML; around.el = box; around.html = {}; }
+  const fmt = aroundFmt(), pos = aroundPos(mmsi);
+  renderWhere(pos, fmt);
+  renderTime(mmsi, pos);
+  renderWx(mmsi, pos, fmt);
+  renderNear(mmsi, pos, fmt);
+}
+function aroundClear() {
+  around.ctl?.abort();
+  clearTimeout(around.wxTimer);
+  Object.assign(around, { mmsi: null, el: null, ctl: null, wx: null, wxTimer: null, sea: null, near: null, html: {} });
+  around.seq++;
+}
+// Punto 53: segnali nautici di OpenSeaMap (decisione 11 del piano). Strato di tile nel tilePane sopra la mappa di base
+// (zIndex 2), con la classe seamarks e non tiles (il filtro che inverte la mappa di base non tocca i colori delle boe),
+// creato alla prima accensione e tolto spegnendo; Leaflet non chiede tile sotto minZoom 9. Uso prudente come la politica
+// delle tile di OpenStreetMap: solo con lo strato acceso, dal browser dell'utente, nessuno scaricamento in blocco.
+const SEAMARKS_KEY = 'boatradar:segnali', SEAMARKS_ZOOM = 9;
+const SEAMARKS_URL = 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png';
+const seamarks = { on: (() => { try { return localStorage.getItem(SEAMARKS_KEY) === '1'; } catch { return false; } })(), layer: null };
+function syncSeamarksNote() {
+  const note = seamarks.on && map.getZoom() < SEAMARKS_ZOOM ? 'Si vedono da zoom 9: avvicina la mappa.' : '';
+  // revisione 7: la regione aria-live resta sempre nel documento (sr-only se vuota), altrimenti passando da nascosta a
+  // visibile insieme al testo spesso non si annuncia; il testo si scrive solo quando cambia
+  if ($('seamarks-note').textContent !== note) $('seamarks-note').textContent = note;
+  $('seamarks-note').className = note ? 'tnote' : 'tnote sr-only';
+}
+function setSeamarks(on) {
+  seamarks.on = !!on;
+  try { localStorage.setItem(SEAMARKS_KEY, seamarks.on ? '1' : '0'); } catch { /* vale solo in memoria */ }
+  syncSeamarks();
+}
+function syncSeamarks() {
+  if (seamarks.on && !seamarks.layer) seamarks.layer = L.tileLayer(SEAMARKS_URL, { minZoom: SEAMARKS_ZOOM, maxZoom: 18,
+    className: 'seamarks', zIndex: 2, attribution: '© <a href="https://www.openseamap.org">OpenSeaMap</a> contributors (CC BY-SA 2.0)' });
+  if (seamarks.on) seamarks.layer.addTo(map); else seamarks.layer?.remove();
+  $('seamarks').checked = seamarks.on;
+  syncSeamarksNote();
+}
+$('seamarks').addEventListener('change', () => setSeamarks($('seamarks').checked));
+map.on('zoomend', syncSeamarksNote);
+syncSeamarks();
+// riga di una vicina → la sua scheda (select la tiene in vista con keepVisible)
+$('content').addEventListener('click', e => {
+  const b = e.target?.closest?.('[data-near]'), mmsi = Number(b?.dataset?.near);
+  if (!b || !validMmsi(mmsi)) return;
+  select(mmsi);
+  // revisione 2: la riga premuta non c'è più (scheda riscritta) e a scheda già aperta openPanel non sposta il focus: va
+  // sul titolo della scheda nuova, così tastiera e lettori di schermo non restano sul body
+  const h = document.querySelector('#panel-head h2');
+  if (h) { h.tabIndex = -1; h.focus(); }
 });
 
 // --- Ricerca (punto 12) ---------------------------------------------------------------------------------------------

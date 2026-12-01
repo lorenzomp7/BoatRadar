@@ -302,6 +302,13 @@ Lavora su `main_claude` salvo indicazione diversa.
   Per aggiornare Leaflet: stessi passi con la nuova versione, nuovi SHA-256 in `test/leaflet-locale.test.js` e, dato che
   la VM serve `vendor/` con un giorno di cache (`max-age=86400`, senza `?v=`), chi apre la pagina dalla VM può tenere i
   file vecchi fino a un giorno dopo il deploy (Pages no: `?v=<commit>`).
+- `vendor/naturalearth/` (gruppo 5, lotto C, punto 50): `mari.json` (289 mari con nome e 1.081 porti di Natural Earth
+  v5.1.2, pubblico dominio, 175 KB, 70 KB gzip da Pages; la VM lo serve senza gzip, 175 KB), generato da `tools/mari-ne.js` (scarica i due GeoJSON dal tag o li legge
+  con `--da`, controlla i loro SHA-256, Douglas-Peucker a 0,05°, centesimi di grado, anelli aperti a differenze;
+  deterministico), `LICENSE` (copia di `LICENSE.md` del tag) e `README.md` (fonte, SHA-256 d'origine, comando). SHA-256
+  di `mari.json` fissato in `test/mari.test.js`; la pagina lo chiede con `?v=` = primi 12 caratteri (`MARI_V`):
+  rigenerandolo vanno cambiati tutti e due. `ASSETS` con `VENDOR_CACHE` (README e LICENSE 404), `COPY` del `Dockerfile`
+  con `LICENSE`, copiati da `pages.yml` in `_site/vendor/naturalearth/`; `vendor/**` è già nei `paths` e nel `buildFilter`.
 - Scheda nave (lotto B, punti 27, 44, 46, 23; funzioni pure dopo `filterCount` in `public/ais-logic.js`, test in
   `test/scheda-logica.test.js` e `test/pagina-scheda.test.js`). Punto 27: `mmsiKind` (ITU-R M.585: nave, stazione
   costiera `00`, gruppo `0`, SAR `111`, AtoN `99`, ausiliaria `98`, portatile `8`, SART/MOB/EPIRB `970`/`972`/`974`, MID
@@ -765,6 +772,71 @@ Lavora su `main_claude` salvo indicazione diversa.
   `test/etichette-logica.test.js` e `test/pagina-etichette.test.js` (`marker.front` di `test/pagina-helpers.js` = ordine
   dell'ultimo `bringToFront`; canvas finti con `measureText`). Smoke:
   `labels_check` di `tools/smoke-browser.sh`.
+- Intorno della nave (gruppo 5, lotto C, punti 57, 52, 50, 51, 53; funzioni pure nella sezione «Lotto C (gruppo 5…)» in
+  fondo a `public/ais-logic.js`, sezione della pagina «Intorno della nave» dopo le etichette; test in
+  `test/intorno-logica.test.js` e `test/pagina-intorno.test.js`). Sezione `<section id="around">` della scheda subito dopo la
+  tabella `#facts`, scritta da `renderAround(mmsi)` (da `render()`, quindi a ogni scelta e a ogni giro): la struttura una
+  volta per scheda (`around.el` = l'elemento `#around` appena scritto da `render`), poi solo le parti il cui HTML cambia
+  (`aroundPart`, `around.html`); `aroundClear()` da `deselect` (annulla le richieste, `around.seq++`). Unità con
+  `aroundFmt()` (oggi `C_FMT`: NM e kn con la virgola, forma `{ speed, dist, coord }` di `unitFmt()` del lotto B, che la
+  sostituirà al riallineamento). Punto 57: `distanceM`, `bearingDeg` (via corta anche attraverso ±180), `relativeSide`
+  (sull'angolo arrotondato, revisione 6: fino a 5° «prua», oltre 175° «poppa», altrimenti dritta/sinistra), `sideWords`, `compassWords` (8 punti,
+  N NE E SE S SO O NO), `bearingText`, `nearWords` («a dritta 40°», «… della rotta» se manca la prua e la nave è in moto,
+  senza riferimento «a NE, rilevamento 045°»), `nearShips(c, list, { radiusM: 9260, max: 10 })` (riquadro in gradi, poi
+  la sfera; dalla più vicina; `{ total, rows: [{ mmsi, d, b, rel }] }`) e `circleInBox`; nella pagina «Navi vicine (entro
+  5 NM)» `#near-list` fra le navi in mappa (posizioni `lastFix`, non quelle animate), righe `<button data-near data-mmsi>`
+  (≥ 44 px su telefono) che aprono la scheda di quella nave (clic delegato su `#content`; poi il focus va al titolo `h2`
+  della scheda con `tabIndex = -1`, revisione 2: la riga premuta non c'è più), focus tenuto sulla stessa nave come
+  `renderFavs`; `#near-note` (revisione 3) «Solo le navi con i filtri di adesso.» con `activeFilterKey()` non vuota (anche
+  «Solo le mie navi»), «La mappa ha un campione…» con `worldShown < worldTotal` per il filtro di adesso, «Solo le navi della
+  zona caricata…» quando i 5 NM escono da `lastAsked`; senza `lastAsked` (nessuna vista chiesta) niente elenco ma «Nessuna
+  zona caricata intorno alla nave…». Navi senza scia (`m.track` vuota o assente) ignorate.
+  Punto 52: `nauticalZone(lon)` (segno × ⌊(|lon| + 7,5) / 15⌋, da −12 a +12), `offsetText` («UTC+1», «UTC−1», «UTC»),
+  `shipTimeWords` («Ora a bordo 14:20 (UTC+1, fuso nautico)»: sempre detto fuso nautico, in porto l'ora legale può essere
+  diversa), `COUNTRY_TZ` (216 paesi con un solo fuso, generata da `tools/fusi-paesi.js` su `zone.tab` di tzdata 2026f,
+  pubblico dominio; il test la confronta con `test/fixtures/zone-2026f.tab`: per aggiornarla `node tools/fusi-paesi.js
+  zone.tab <tag>` e la copia di `zone.tab` in `test/fixtures/`), `locodeZone(dest)` («IT LIV», «IT-LIV» → `{ code, cc,
+  zone, compact: false }`; la forma compatta «ITLIV» → `compact: true` solo se non è in `NOT_LOCODE`; testo senza accenti;
+  nomi liberi e paesi con più fusi → null), `NOT_LOCODE` (revisione 1: 61 parole di 5 lettere che sembrano un codice,
+  «CORFU» = Colombia, «ZADAR», «VARNA», «AT SEA»…, generate da `tools/locode-parole.js` dai porti di `mari.json` più i nomi
+  di isole e porti del suo `EXTRA`, mai a mano: il test le confronta; aggiungendo un nome a `EXTRA` si rigenera con `node
+  tools/locode-parole.js`) e `portTimeWords(etaMs, z)` («ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)»; con la
+  forma compatta «ETA 15 lug 09:00 ora del porto, se ITLIV è un codice UN/LOCODE (Italia, UTC+2)»; `Intl.DateTimeFormat` e
+  `Intl.DisplayNames`; null se il browser non conosce il fuso); parte «Ora» `#around-time` a ogni giro.
+  Punto 50 (versione ridotta con Natural Earth: Marine Regions non era verificabile): `decodeSeas(json)` (anelli a
+  differenze → `Int32Array` assoluti, mari dal riquadro più piccolo, testi `cleanText`, null se il file non è valido, mai
+  eccezioni), `seaAt(lat, lon, data)` (il mare più specifico che contiene il punto, pari-dispari con i buchi, longitudine
+  riportata in ±180; 1.000 punti in pochi ms), `nearestPort(lat, lon, ports, maxM = 60 NM)` (`{ n, d, b }`, `b` dal porto
+  alla nave) e `placeWords` («mar Ligure · 14 NM a SO di Savona»; senza mare «vicino a Rotterdam» solo entro
+  `PORT_NEAR_M` 5 NM, oltre «19 NM a NE di Savona», revisione 4; solo il mare senza porti entro 60 NM). Nomi dei mari con le
+  maiuscole uniformi da `seaName` di `tools/mari-ne.js` (revisione 9: «mar Ligure», «mare di Bering», «oceano Antartico»);
+  i porti restano col nome inglese di Natural Earth. Pagina: `seaData` (`{ data, state, at }`), `loadSeas` alla prima scheda aperta
+  (`vendor/naturalearth/mari.json?v=${MARI_V}`, una volta; in errore di nuovo dopo `SEAS_RETRY_MS`, 5 min), parte «Dove si
+  trova» `#around-where` (barra grigia mentre arriva) con la fonte «Mari e porti: Natural Earth (pubblico dominio)». Limiti:
+  confini dei mari non IHO (Livorno nel Tirreno), porti mancanti (Genova), niente ZEE né acque territoriali.
+  Punto 51: `WX_CELL` (0,25°), `wxCell(lat, lon)` (`{ key, lat, lon }` del centro della cella, longitudini in ±180),
+  `WMO_IT` (codici WMO di Open-Meteo in italiano) e `weatherWords(f, m, fmt, lon)` («Vento 13,6 kn da NO, raffiche 19,8
+  kn», «Onde 1,2 m da O, periodo 6 s», «Mare lungo 0,8 m», «Acqua 18 °C», «Cielo: poco nuvoloso · aria 15 °C · visibilità
+  13 NM», «Alba 07:42 · tramonto 17:05 (ora a bordo)» nel fuso nautico; ogni dato mancante o non numerico saltato, mai
+  eccezioni). Pagina (decisione 12 del piano: dal browser, non dal server, perché i limiti di Open-Meteo sono per IP):
+  `renderWx`/`scheduleWx`/`fetchWx`, solo con la scheda aperta e la scheda del browser visibile, `WX_WAIT_MS` (600 ms)
+  dopo la scelta (una scelta nuova riparte da capo: 5 navi di fila = 2 richieste), due `fetchApi` in parallelo
+  (`WX_TIMEOUT_MS` 8 s; forecast con `wind_speed_unit=kn`, `timezone=GMT`, `daily=sunrise,sunset`; marine con
+  `cell_selection=sea`) per il centro della cella (mai la posizione esatta); `wxCache` per cella (dati `WX_MS` 30 min,
+  errore ed esito parziale, una sola delle due risposte, `WX_FAIL_MS` 5 min senza nuovi tentativi, revisione 5; al più
+  `WX_MAX` 50), richiesta solo se la nave cambia cella o la voce scade; dopo un 429 `wxPauseUntil`: nessuna richiesta a
+  Open-Meteo per `WX_PAUSE_MS` (10 min) per nessuna cella; con il risparmio dati del lotto B il meteo resta (decisione del
+  coordinatore: parte solo aprendo la scheda, due richieste per cella); `aroundClear` annulla (`around.ctl`) e `around.seq` scarta le risposte di una scelta superata; tornando visibile
+  `renderAround`. Parte «Meteo e mare» `#wx`: barre grigie, i dati con «Dati meteo: Open-Meteo.com (CC BY 4.0)» con link
+  `rel="noopener"`, «Meteo non disponibile ora.». Vento con `fmt.speed`, visibilità con `fmt.dist`.
+  Punto 53: interruttore `#seamarks` «Segnali nautici (OpenSeaMap, zoom ≥ 9)» in legenda dopo `#vectors` (`.smooth`, 44 px
+  su telefono; `localStorage['boatradar:segnali']` '1'/'0', spento di default), `seamarks` (`{ on, layer }`),
+  `setSeamarks`/`syncSeamarks`: `L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { minZoom: 9, maxZoom:
+  18, className: 'seamarks', zIndex: 2, attribution: '© OpenSeaMap contributors (CC BY-SA 2.0)' })` nel `tilePane` sopra la
+  mappa di base, creato alla prima accensione e tolto spegnendo, mai con il filtro di `.tiles`; sotto zoom 9 la nota
+  `#seamarks-note` «Si vedono da zoom 9…» (`aria-live`, sempre nel documento, `sr-only` quando è vuota, revisione 7;
+  scritta solo quando cambia, da `zoomend`). Test in
+  `test/pagina-segnali.test.js` (`L.tileLayer` finto di `test/pagina-helpers.js`: kind `'tile'`, l'URL in `latlngs`).
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
@@ -1187,6 +1259,17 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   `<dim>-etichette-affollate.png`); clic vero sulla seconda GEMELLA nel popup → scheda e la sua etichetta (sempre
   visibile, screenshot `<dim>-etichette-scelta.png`); a zoom 12 nessuna facoltativa; clic vero sulla riga «Nomi delle
   navi» (≥ 44 px a 390) → nessuna etichetta e scelta salvata, un secondo clic le riaccende; `localStorage` pulito.
+- Intorno della nave e segnali nautici (gruppo 5, lotto C, punti 57, 52, 50, 51, 53; `around_check` e `seamarks_check`,
+  solo server locale, a 1280 e 390, dopo `trail_check`): in ogni sessione `block_external` (chiamata da `block_unpkg`)
+  risponde a `api.open-meteo.com/**` e `marine-api.open-meteo.com/**` con dati finti (`network route … --body …
+  --allow-origin`) e annulla `tiles.openseamap.org/**`: nessuna richiesta vera ai servizi esterni. Scheda di VELA BLU (a
+  Genova, con le due GEMELLA vicine; LAGUNA PRIMA non ha vicine nella fixture) → «Dove si trova», «Ora a bordo … fuso
+  nautico», vento e onde finti con «Open-Meteo.com (CC BY 4.0)» e `rel="noopener"`, «Navi vicine» con il lato; 2
+  richieste a Open-Meteo, 0 riaprendo la stessa nave (`window.fetch` avvolto); × libera a scheda in cima e «Intorno»
+  visibile scorrendo (screenshot `<dim>-intorno.png`); clic vero su una vicina (≥ 44 px a 390) → la sua scheda; i recenti
+  tornano com'erano e il focus è sul titolo della vicina. Clic vero sulla riga «Segnali nautici» (≥ 44 px a 390): a Genova zoom 8 nessuna `img` in `.seamarks`
+  e la nota, zoom 10 tile `tiles.openseamap.org/seamark/10/…`, `filter: none`, zIndex 2, «OpenSeaMap» nell'attribuzione
+  (screenshot `<dim>-segnali.png`); secondo clic → strato tolto; `localStorage` pulito.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 
 ## Prestazioni (flameox)

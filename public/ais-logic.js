@@ -2905,6 +2905,318 @@
     return { v: 1, on: v.on !== false, fields: LABEL_FIELDS.map(f => f.key).filter(k => k === 'name' || want.has(k)) };
   }
 
+  // Lotto C (gruppo 5, punti 57, 52, 50, 51): «Intorno» nella scheda della nave. Test in test/intorno-logica.test.js,
+  // test/mari.test.js e test/pagina-intorno.test.js.
+  // Formattatore di ripiego con la forma di unitFmt() del lotto B ({ speed, dist, coord }): nodi e miglia nautiche con la
+  // virgola (sotto 0,1 NM metri interi, sotto 10 NM un decimale, poi interi), coordinate decimali.
+  const NM = 1852;
+  const C_FMT = Object.freeze({
+    speed: kn => (finite(kn) ? knots(kn) : null),
+    dist: m => (!finite(m) ? null : m < 0.1 * NM ? Math.round(m) + ' m' : m / NM < 9.95 ? oneDecimal(m / NM) + ' NM' : Math.round(m / NM) + ' NM'),
+    coord: (lat, lon) => (finite(lat) && finite(lon)
+      ? `${Math.abs(lat).toFixed(5).replace('.', ',')}° ${lat < 0 ? 'S' : 'N'} ${Math.abs(lon).toFixed(5).replace('.', ',')}° ${lon < 0 ? 'O' : 'E'}` : null),
+  });
+  const okLatLon = p => !!p && finite(p.lat) && finite(p.lon) && Math.abs(p.lat) <= 90;
+  // Punto 57: distanza sulla sfera (m) e rilevamento vero iniziale da a verso b (0-360; le longitudini fanno la via corta,
+  // anche attraverso ±180); null con coordinate non valide
+  function distanceM(a, b) {
+    if (!okLatLon(a) || !okLatLon(b)) return null;
+    return havM(a.lat, a.lon, b.lat, b.lon);
+  }
+  function bearingDeg(a, b) {
+    if (!okLatLon(a) || !okLatLon(b)) return null;
+    const p1 = a.lat * RAD, p2 = b.lat * RAD, dl = (b.lon - a.lon) * RAD;
+    const y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return ((Math.atan2(y, x) / RAD) % 360 + 360) % 360;
+  }
+  // Lato di un rilevamento rispetto al riferimento ref (prua o rotta, 0-360): entro 5° «prua», oltre 175° «poppa»,
+  // altrimenti dritta (a destra) o sinistra con l'angolo intero. null se uno dei due non vale.
+  function relativeSide(bearing, ref) {
+    if (!finite(bearing) || !finite(ref) || ref < 0 || ref >= 360) return null;
+    const diff = ((bearing - ref) % 360 + 540) % 360 - 180, deg = Math.round(Math.abs(diff));
+    // confronto sull'angolo arrotondato, quello che si legge (revisione 6: 5,4° non diventa «a dritta 5°»)
+    if (deg <= 5) return { side: 'prua', deg };
+    if (deg > 175) return { side: 'poppa', deg };
+    return { side: diff > 0 ? 'dritta' : 'sinistra', deg };
+  }
+  const sideWords = r => !r ? null : r.side === 'prua' || r.side === 'poppa' ? 'a ' + r.side : `a ${r.side} ${r.deg}°`;
+  const COMPASS8 = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+  const compassWords = b => (finite(b) ? COMPASS8[Math.round((((b % 360) + 360) % 360) / 45) % 8] : null);
+  const bearingText = b => (finite(b) ? String(Math.round((((b % 360) + 360) % 360)) % 360).padStart(3, '0') + '°' : null);
+  // Riga del lato di una vicina r ({ b, rel }): rispetto alla prua («a dritta 40°»), alla rotta (detto) o, senza nessuna
+  // delle due, la direzione e il rilevamento vero («a NE, rilevamento 045°»)
+  function nearWords(r, refKind) {
+    if (r?.rel) return sideWords(r.rel) + (refKind === 'rotta' ? ' della rotta' : '');
+    return finite(r?.b) ? `a ${compassWords(r.b)}, rilevamento ${bearingText(r.b)}` : null;
+  }
+  // Navi entro radiusM (5 NM) dal centro c = { mmsi, lat, lon, ref } fra quelle di list ({ mmsi, lat, lon }): riquadro in
+  // gradi prima (longitudini dalla via corta), poi la distanza sulla sfera; la più vicina prima (a pari distanza l'MMSI),
+  // al più max righe { mmsi, d, b, rel } (rel = lato rispetto a c.ref, null senza). Mai eccezioni.
+  function nearShips(c, list, { radiusM = 5 * NM, max = 10 } = {}) {
+    if (!okLatLon(c) || !Array.isArray(list)) return { total: 0, rows: [] };
+    const dLat = radiusM / R_EARTH / RAD, cos = Math.cos(c.lat * RAD), dLon = cos > 1e-6 ? Math.min(180, dLat / cos) : 180;
+    const found = [];
+    for (const s of list) {
+      if (!okLatLon(s) || s.mmsi === c.mmsi || Math.abs(s.lat - c.lat) > dLat) continue;
+      if (Math.abs(((s.lon - c.lon) % 360 + 540) % 360 - 180) > dLon) continue;
+      const d = havM(c.lat, c.lon, s.lat, s.lon);
+      if (d <= radiusM) found.push({ s, mmsi: s.mmsi, d });
+    }
+    found.sort((a, b) => a.d - b.d || a.mmsi - b.mmsi);
+    const ref = finite(c.ref) ? c.ref : null;
+    const rows = found.slice(0, Math.max(0, max)).map(r => {
+      const b = bearingDeg(c, r.s);
+      return { mmsi: r.mmsi, d: r.d, b, rel: ref == null ? null : relativeSide(b, ref) };
+    });
+    return { total: found.length, rows };
+  }
+  // Il cerchio di raggio radiusM attorno a p sta tutto nel riquadro box { w, s, e, n } (gradi; w > e o lati oltre ±180
+  // attraverso l'antimeridiano)? Per dire «solo le navi della zona caricata» quando la nave è sul bordo.
+  function circleInBox(p, radiusM, box) {
+    if (!okLatLon(p) || !box || ![box.w, box.s, box.e, box.n].every(finite)) return false;
+    const dLat = radiusM / R_EARTH / RAD, cos = Math.cos(p.lat * RAD), dLon = cos > 1e-6 ? dLat / cos : 360;
+    if (p.lat - dLat < box.s || p.lat + dLat > box.n) return false;
+    const e = box.e < box.w ? box.e + 360 : box.e;
+    return [p.lon, p.lon + 360, p.lon - 360].some(x => x - dLon >= box.w && x + dLon <= e);
+  }
+
+  // Punto 52: ora a bordo nel fuso nautico (dalla longitudine: segno × ⌊(|lon| + 7,5) / 15⌋, da −12 a +12; in porto l'ora
+  // legale può essere diversa, per questo si dice sempre «fuso nautico») e ETA nell'ora del porto quando la destinazione è
+  // un UN/LOCODE di un paese con un solo fuso (COUNTRY_TZ).
+  function nauticalZone(lon) {
+    if (!finite(lon) || Math.abs(lon) > 180) return null;
+    const z = Math.sign(lon) * Math.floor((Math.abs(lon) + 7.5) / 15);
+    return Math.max(-12, Math.min(12, z)) || 0;
+  }
+  const offsetText = h => (!finite(h) ? null : h === 0 ? 'UTC' : `UTC${h > 0 ? '+' : '−'}${Math.abs(h)}`);
+  const hhmmUTC = t => { const d = new Date(t); return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`; };
+  // «Ora a bordo 14:20 (UTC+1, fuso nautico)»
+  function shipTimeWords(t, lon) {
+    const z = nauticalZone(lon);
+    if (z == null || !finite(t)) return null;
+    return `Ora a bordo ${hhmmUTC(t + z * HOUR_MS)} (${offsetText(z)}, fuso nautico)`;
+  }
+  // 216 paesi con un solo fuso, da zone.tab di tzdata 2026f (pubblico dominio), generata da
+  // tools/fusi-paesi.js: non modificare a mano
+  const COUNTRY_TZ = Object.freeze({
+    AD: 'Europe/Andorra', AE: 'Asia/Dubai', AF: 'Asia/Kabul', AG: 'America/Antigua', AI: 'America/Anguilla',
+    AL: 'Europe/Tirane', AM: 'Asia/Yerevan', AO: 'Africa/Luanda', AS: 'Pacific/Pago_Pago', AT: 'Europe/Vienna',
+    AW: 'America/Aruba', AX: 'Europe/Mariehamn', AZ: 'Asia/Baku', BA: 'Europe/Sarajevo', BB: 'America/Barbados',
+    BD: 'Asia/Dhaka', BE: 'Europe/Brussels', BF: 'Africa/Ouagadougou', BG: 'Europe/Sofia', BH: 'Asia/Bahrain',
+    BI: 'Africa/Bujumbura', BJ: 'Africa/Porto-Novo', BL: 'America/St_Barthelemy', BM: 'Atlantic/Bermuda',
+    BN: 'Asia/Brunei', BO: 'America/La_Paz', BQ: 'America/Kralendijk', BS: 'America/Nassau', BT: 'Asia/Thimphu',
+    BW: 'Africa/Gaborone', BY: 'Europe/Minsk', BZ: 'America/Belize', CC: 'Indian/Cocos', CF: 'Africa/Bangui',
+    CG: 'Africa/Brazzaville', CH: 'Europe/Zurich', CI: 'Africa/Abidjan', CK: 'Pacific/Rarotonga', CM: 'Africa/Douala',
+    CO: 'America/Bogota', CR: 'America/Costa_Rica', CU: 'America/Havana', CV: 'Atlantic/Cape_Verde',
+    CW: 'America/Curacao', CX: 'Indian/Christmas', CZ: 'Europe/Prague', DJ: 'Africa/Djibouti', DK: 'Europe/Copenhagen',
+    DM: 'America/Dominica', DO: 'America/Santo_Domingo', DZ: 'Africa/Algiers', EE: 'Europe/Tallinn', EG: 'Africa/Cairo',
+    EH: 'Africa/El_Aaiun', ER: 'Africa/Asmara', ET: 'Africa/Addis_Ababa', FI: 'Europe/Helsinki', FJ: 'Pacific/Fiji',
+    FK: 'Atlantic/Stanley', FO: 'Atlantic/Faroe', FR: 'Europe/Paris', GA: 'Africa/Libreville', GB: 'Europe/London',
+    GD: 'America/Grenada', GE: 'Asia/Tbilisi', GF: 'America/Cayenne', GG: 'Europe/Guernsey', GH: 'Africa/Accra',
+    GI: 'Europe/Gibraltar', GM: 'Africa/Banjul', GN: 'Africa/Conakry', GP: 'America/Guadeloupe', GQ: 'Africa/Malabo',
+    GR: 'Europe/Athens', GS: 'Atlantic/South_Georgia', GT: 'America/Guatemala', GU: 'Pacific/Guam', GW: 'Africa/Bissau',
+    GY: 'America/Guyana', HK: 'Asia/Hong_Kong', HN: 'America/Tegucigalpa', HR: 'Europe/Zagreb',
+    HT: 'America/Port-au-Prince', HU: 'Europe/Budapest', IE: 'Europe/Dublin', IL: 'Asia/Jerusalem',
+    IM: 'Europe/Isle_of_Man', IN: 'Asia/Kolkata', IO: 'Indian/Chagos', IQ: 'Asia/Baghdad', IR: 'Asia/Tehran',
+    IS: 'Atlantic/Reykjavik', IT: 'Europe/Rome', JE: 'Europe/Jersey', JM: 'America/Jamaica', JO: 'Asia/Amman',
+    JP: 'Asia/Tokyo', KE: 'Africa/Nairobi', KG: 'Asia/Bishkek', KH: 'Asia/Phnom_Penh', KM: 'Indian/Comoro',
+    KN: 'America/St_Kitts', KP: 'Asia/Pyongyang', KR: 'Asia/Seoul', KW: 'Asia/Kuwait', KY: 'America/Cayman',
+    LA: 'Asia/Vientiane', LB: 'Asia/Beirut', LC: 'America/St_Lucia', LI: 'Europe/Vaduz', LK: 'Asia/Colombo',
+    LR: 'Africa/Monrovia', LS: 'Africa/Maseru', LT: 'Europe/Vilnius', LU: 'Europe/Luxembourg', LV: 'Europe/Riga',
+    LY: 'Africa/Tripoli', MA: 'Africa/Casablanca', MC: 'Europe/Monaco', MD: 'Europe/Chisinau', ME: 'Europe/Podgorica',
+    MF: 'America/Marigot', MG: 'Indian/Antananarivo', MK: 'Europe/Skopje', ML: 'Africa/Bamako', MM: 'Asia/Yangon',
+    MO: 'Asia/Macau', MP: 'Pacific/Saipan', MQ: 'America/Martinique', MR: 'Africa/Nouakchott', MS: 'America/Montserrat',
+    MT: 'Europe/Malta', MU: 'Indian/Mauritius', MV: 'Indian/Maldives', MW: 'Africa/Blantyre', MZ: 'Africa/Maputo',
+    NA: 'Africa/Windhoek', NC: 'Pacific/Noumea', NE: 'Africa/Niamey', NF: 'Pacific/Norfolk', NG: 'Africa/Lagos',
+    NI: 'America/Managua', NL: 'Europe/Amsterdam', NO: 'Europe/Oslo', NP: 'Asia/Kathmandu', NR: 'Pacific/Nauru',
+    NU: 'Pacific/Niue', OM: 'Asia/Muscat', PA: 'America/Panama', PE: 'America/Lima', PH: 'Asia/Manila',
+    PK: 'Asia/Karachi', PL: 'Europe/Warsaw', PM: 'America/Miquelon', PN: 'Pacific/Pitcairn', PR: 'America/Puerto_Rico',
+    PW: 'Pacific/Palau', PY: 'America/Asuncion', QA: 'Asia/Qatar', RE: 'Indian/Reunion', RO: 'Europe/Bucharest',
+    RS: 'Europe/Belgrade', RW: 'Africa/Kigali', SA: 'Asia/Riyadh', SB: 'Pacific/Guadalcanal', SC: 'Indian/Mahe',
+    SD: 'Africa/Khartoum', SE: 'Europe/Stockholm', SG: 'Asia/Singapore', SH: 'Atlantic/St_Helena',
+    SI: 'Europe/Ljubljana', SJ: 'Arctic/Longyearbyen', SK: 'Europe/Bratislava', SL: 'Africa/Freetown',
+    SM: 'Europe/San_Marino', SN: 'Africa/Dakar', SO: 'Africa/Mogadishu', SR: 'America/Paramaribo', SS: 'Africa/Juba',
+    ST: 'Africa/Sao_Tome', SV: 'America/El_Salvador', SX: 'America/Lower_Princes', SY: 'Asia/Damascus',
+    SZ: 'Africa/Mbabane', TC: 'America/Grand_Turk', TD: 'Africa/Ndjamena', TF: 'Indian/Kerguelen', TG: 'Africa/Lome',
+    TH: 'Asia/Bangkok', TJ: 'Asia/Dushanbe', TK: 'Pacific/Fakaofo', TL: 'Asia/Dili', TM: 'Asia/Ashgabat',
+    TN: 'Africa/Tunis', TO: 'Pacific/Tongatapu', TR: 'Europe/Istanbul', TT: 'America/Port_of_Spain',
+    TV: 'Pacific/Funafuti', TW: 'Asia/Taipei', TZ: 'Africa/Dar_es_Salaam', UG: 'Africa/Kampala',
+    UY: 'America/Montevideo', VA: 'Europe/Vatican', VC: 'America/St_Vincent', VE: 'America/Caracas',
+    VG: 'America/Tortola', VI: 'America/St_Thomas', VN: 'Asia/Ho_Chi_Minh', VU: 'Pacific/Efate', WF: 'Pacific/Wallis',
+    WS: 'Pacific/Apia', YE: 'Asia/Aden', YT: 'Indian/Mayotte', ZA: 'Africa/Johannesburg', ZM: 'Africa/Lusaka',
+    ZW: 'Africa/Harare',
+  });
+  // 61 parole di 5 lettere (porti di Natural Earth v5.1.2 e nomi comuni di tools/locode-parole.js) che
+  // sembrerebbero un UN/LOCODE compatto: generato da tools/locode-parole.js, non modificare a mano
+  const NOT_LOCODE = new Set([
+    'ALGER', 'ASSAB', 'ATSEA', 'BAKAR', 'BANES', 'BEIRA', 'BELEM', 'BOWEN', 'CHIOS', 'COLON', 'COMOX', 'CORFU', 'COWES',
+    'CRETE', 'DOVER', 'GAETA', 'GALLE', 'GASPE', 'GAVLE', 'GENOA', 'GIJON', 'KERCH', 'LAGOS', 'LAPAZ', 'LULEA', 'MALMO',
+    'MALTA', 'MANTA', 'MOLDE', 'NADOR', 'NATAL', 'NAXOS', 'OMURA', 'PALMA', 'PARNU', 'PAROS', 'PEMBA', 'PERTH', 'PEVEK',
+    'PLOCE', 'PRAIA', 'RONNE', 'SAMOS', 'SANYA', 'SINES', 'SINOP', 'SITKA', 'SLIGO', 'SOCHI', 'SOHAR', 'SOREL', 'STORD',
+    'SYROS', 'TOKYO', 'VAASA', 'VADSO', 'VARDO', 'VARNA', 'VEJLE', 'VISBY', 'ZADAR',
+  ]);
+  // Destinazione dichiarata come UN/LOCODE di un paese con un solo fuso → { code, cc, zone, compact }, altrimenti null
+  // (nomi liberi come «LIVORNO», paesi con più fusi come gli Stati Uniti: il punto 37 non c'è). «IT LIV» e «IT-LIV» si
+  // leggono sempre come codici; la forma compatta «ITLIV» (compact: la pagina dice «se ITLIV è un codice UN/LOCODE») solo
+  // se non è una parola di NOT_LOCODE (revisione 1: «CORFU» non è Colombia); NOT_LOCODE vale anche per «AT SEA».
+  // Testo senza accenti (come tools/locode-parole.js: «corfù» = CORFU).
+  function locodeZone(dest) {
+    if (typeof dest !== 'string') return null;
+    const m = /^([A-Z]{2})([ -]?)([A-Z2-9]{3})$/.exec(dest.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase());
+    if (!m || NOT_LOCODE.has(m[1] + m[3])) return null;
+    const zone = Object.hasOwn(COUNTRY_TZ, m[1]) ? COUNTRY_TZ[m[1]] : null;
+    return zone ? { code: m[1] + m[3], cc: m[1], zone, compact: !m[2] } : null;
+  }
+  // Nome del paese in italiano (Intl.DisplayNames), o il codice
+  function countryName(cc) {
+    try { return new Intl.DisplayNames(['it'], { type: 'region' }).of(cc) || cc; } catch { return cc; }
+  }
+  // «ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)»: ora del porto con l'ora legale (Intl); null senza ETA, senza
+  // porto o se il browser non conosce il fuso
+  function portTimeWords(etaMs, z) {
+    if (!finite(etaMs) || !z?.zone) return null;
+    try {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: z.zone, day: 'numeric', month: 'numeric',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset' }).formatToParts(new Date(etaMs)).map(p => [p.type, p.value]));
+      const off = String(parts.timeZoneName || '').replace(/^GMT/, 'UTC').replace('-', '−').replace(/^UTC[+−]?0?$/, 'UTC');
+      const when = `ETA ${Number(parts.day)} ${MONTHS[Number(parts.month) - 1]} ${parts.hour}:${parts.minute}`;
+      return z.compact ? `${when} ora del porto, se ${z.code} è un codice UN/LOCODE (${countryName(z.cc)}, ${off})`
+        : `${when} ora del porto ${z.code}, ${countryName(z.cc)} (${off})`;
+    } catch { return null; }
+  }
+
+  // Punto 50: in che mare e a parole, dai mari e porti di Natural Earth v5.1.2 (vendor/naturalearth/mari.json, generato
+  // da tools/mari-ne.js: coordinate in centesimi di grado, anelli a differenze). decodeSeas → { seas, ports } con i mari
+  // dal riquadro più piccolo (il più specifico: «mar Ligure» prima di «mar Mediterraneo») e gli anelli in coordinate
+  // assolute (Int32Array); null se il file non è valido. Mai eccezioni.
+  const SEA_RING_MAX = 200000;
+  function decodeRing(r) {
+    if (!Array.isArray(r) || r.length < 6 || r.length % 2 || r.length > SEA_RING_MAX) return null;
+    const out = new Int32Array(r.length);
+    for (let k = 0; k < r.length; k++) {
+      if (!Number.isInteger(r[k]) || Math.abs(r[k]) > 72000) return null;
+      out[k] = k < 2 ? r[k] : out[k - 2] + r[k];
+    }
+    return out;
+  }
+  function decodeSeas(json) {
+    try {
+      if (!json || json.v !== 1 || !Array.isArray(json.seas) || !Array.isArray(json.ports)) return null;
+      const seas = [];
+      for (const s of json.seas) {
+        const n = cleanText(s?.n);
+        if (!n || !Array.isArray(s.b) || s.b.length !== 4 || !s.b.every(Number.isInteger) || !Array.isArray(s.p)) return null;
+        const polys = [];
+        for (const poly of s.p) {
+          const rings = Array.isArray(poly) ? poly.map(decodeRing) : [];
+          if (!rings.length || rings.some(r => !r)) return null;
+          let w = Infinity, so = Infinity, e = -Infinity, no = -Infinity;
+          for (let k = 0; k < rings[0].length; k += 2) {
+            w = Math.min(w, rings[0][k]); e = Math.max(e, rings[0][k]); so = Math.min(so, rings[0][k + 1]); no = Math.max(no, rings[0][k + 1]);
+          }
+          polys.push({ b: [w, so, e, no], rings });
+        }
+        const [w, so, e, no] = s.b;
+        seas.push({ n, r: Number.isInteger(s.r) ? s.r : null, b: s.b, area: (e - w) * (no - so), polys });
+      }
+      seas.sort((a, b) => a.area - b.area);
+      const ports = [];
+      for (const p of json.ports) {
+        const n = cleanText(Array.isArray(p) ? p[0] : null);
+        if (n && Number.isInteger(p[1]) && Number.isInteger(p[2]) && Math.abs(p[1]) <= 18000 && Math.abs(p[2]) <= 9000)
+          ports.push({ n, lon: p[1] / 100, lat: p[2] / 100 });
+      }
+      return { seas, ports };
+    } catch { return null; }
+  }
+  // punto (x, y) dentro gli anelli (pari-dispari: l'esterno e i buchi)
+  function inRings(rings, x, y) {
+    let inside = false;
+    for (const r of rings) {
+      for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+        const yi = r[i + 1], yj = r[j + 1];
+        if ((yi > y) !== (yj > y) && x < (r[j] - r[i]) * (y - yi) / (yj - yi) + r[i]) inside = !inside;
+      }
+    }
+    return inside;
+  }
+  // Nome del mare del punto (il più specifico fra quelli che lo contengono), o null (a terra, in porto, fuori dai mari)
+  function seaAt(lat, lon, data) {
+    const seas = data?.seas;
+    if (!Array.isArray(seas) || !finite(lat) || !finite(lon) || Math.abs(lat) > 90) return null;
+    const x = normLon(lon) * 100, y = lat * 100;
+    for (const s of seas) {
+      if (x < s.b[0] || x > s.b[2] || y < s.b[1] || y > s.b[3]) continue;
+      for (const p of s.polys) if (x >= p.b[0] && x <= p.b[2] && y >= p.b[1] && y <= p.b[3] && inRings(p.rings, x, y)) return s.n;
+    }
+    return null;
+  }
+  // Porto più vicino entro maxM: { n, d (m), b (rilevamento dal porto alla nave) }, o null
+  function nearestPort(lat, lon, ports, maxM = 60 * NM) {
+    if (!Array.isArray(ports) || !finite(lat) || !finite(lon)) return null;
+    const dLat = maxM / R_EARTH / RAD;
+    let best = null;
+    for (const p of ports) {
+      if (Math.abs(p.lat - lat) > dLat) continue;
+      const d = havM(p.lat, p.lon, lat, lon);
+      if (d <= maxM && (!best || d < best.d)) best = { n: p.n, d, lat: p.lat, lon: p.lon };
+    }
+    return best && { n: best.n, d: best.d, b: bearingDeg(best, { lat, lon }) };
+  }
+  // «mar Ligure · 8,0 NM a SO di Savona»; senza mare (in porto, in un canale, sotto costa fuori dai poligoni) «vicino a
+  // Rotterdam» entro PORT_NEAR_M, oltre «19 NM a NE di Savona» (revisione 4); «oceano Atlantico» senza porti entro 60 NM;
+  // null senza dati, senza posizione o lontano da tutto
+  const PORT_NEAR_M = 5 * NM;
+  function placeWords(lat, lon, data, fmt = C_FMT) {
+    if (!data) return null;
+    const sea = seaAt(lat, lon, data), port = nearestPort(lat, lon, data.ports);
+    const from = port && `${fmt.dist(port.d)} a ${compassWords(port.b)} di ${port.n}`;
+    if (sea && port) return `${sea} · ${from}`;
+    if (port) return port.d <= PORT_NEAR_M ? `vicino a ${port.n}` : from;
+    return sea;
+  }
+
+  // Punto 51: meteo e onde di Open-Meteo (API gratuita per uso non commerciale, senza chiave, dati CC BY 4.0), chiesti dal
+  // browser per il centro della cella di WX_CELL gradi della nave: nessuna posizione esatta esce dalla pagina e le navi
+  // vicine condividono la cache. wxCell → { key, lat, lon } (longitudini riportate in ±180, latitudine entro ±89,875).
+  const WX_CELL = 0.25;
+  function wxCell(lat, lon) {
+    if (!finite(lat) || !finite(lon) || Math.abs(lat) > 90) return null;
+    const i = Math.min(Math.floor(lat / WX_CELL), Math.round(90 / WX_CELL) - 1), j = Math.floor(normLon(lon) / WX_CELL);
+    return { key: `${i}:${j}`, lat: (i + 0.5) * WX_CELL, lon: (j + 0.5) * WX_CELL };
+  }
+  // Codici WMO del tempo presente usati da Open-Meteo (weather_code), in italiano
+  const WMO_IT = Object.freeze({ 0: 'sereno', 1: 'prevalentemente sereno', 2: 'poco nuvoloso', 3: 'coperto', 45: 'nebbia',
+    48: 'nebbia con brina', 51: 'pioviggine debole', 53: 'pioviggine', 55: 'pioviggine intensa', 56: 'pioviggine gelata',
+    57: 'pioviggine gelata intensa', 61: 'pioggia debole', 63: 'pioggia', 65: 'pioggia forte', 66: 'pioggia gelata',
+    67: 'pioggia gelata forte', 71: 'neve debole', 73: 'neve', 75: 'neve forte', 77: 'granuli di neve', 80: 'rovesci deboli',
+    81: 'rovesci', 82: 'rovesci violenti', 85: 'rovesci di neve', 86: 'rovesci di neve forti', 95: 'temporale',
+    96: 'temporale con grandine', 99: 'temporale con grandine forte' });
+  const objOf = x => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+  // ora GMT di Open-Meteo («2026-12-01T06:42», timezone=GMT) → ms, o null
+  const gmtMs = s => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s) ? Date.parse(s + ':00Z') : null);
+  // Righe del meteo da f (forecast) e m (marine): vento, onde, mare lungo, acqua, cielo e aria, alba e tramonto nell'ora a
+  // bordo (fuso nautico di lon; senza, in UTC). Ogni dato mancante o non numerico è saltato; mai eccezioni.
+  function weatherWords(f, m, fmt = C_FMT, lon = null) {
+    const fc = objOf(objOf(f).current), mc = objOf(objOf(m).current), daily = objOf(objOf(f).daily), out = [];
+    const from = d => (finite(d) ? ' da ' + compassWords(d) : '');
+    if (finite(fc.wind_speed_10m)) out.push(`Vento ${fmt.speed(fc.wind_speed_10m)}${from(fc.wind_direction_10m)}`
+      + (finite(fc.wind_gusts_10m) ? `, raffiche ${fmt.speed(fc.wind_gusts_10m)}` : ''));
+    if (finite(mc.wave_height)) out.push(`Onde ${oneDecimal(mc.wave_height)} m${from(mc.wave_direction)}`
+      + (finite(mc.wave_period) ? `, periodo ${Math.round(mc.wave_period)} s` : ''));
+    if (finite(mc.swell_wave_height)) out.push(`Mare lungo ${oneDecimal(mc.swell_wave_height)} m`);
+    if (finite(mc.sea_surface_temperature)) out.push(`Acqua ${Math.round(mc.sea_surface_temperature)} °C`);
+    const sky = [Object.hasOwn(WMO_IT, fc.weather_code) ? 'Cielo: ' + WMO_IT[fc.weather_code] : null,
+      finite(fc.temperature_2m) ? `aria ${Math.round(fc.temperature_2m)} °C` : null,
+      finite(fc.visibility) && fc.visibility >= 0 ? `visibilità ${fmt.dist(fc.visibility)}` : null].filter(Boolean);
+    if (sky.length) { const t = sky.join(' · '); out.push(t[0] === 'C' ? t : t[0].toUpperCase() + t.slice(1)); }
+    const z = nauticalZone(lon), shift = (z ?? 0) * HOUR_MS, first = a => (Array.isArray(a) ? gmtMs(a[0]) : null);
+    const rise = first(daily.sunrise), set = first(daily.sunset);
+    const sun = [rise != null ? 'Alba ' + hhmmUTC(rise + shift) : null, set != null ? 'tramonto ' + hhmmUTC(set + shift) : null].filter(Boolean);
+    if (sun.length) { const t = sun.join(' · '); out.push((t[0] === 't' ? 'T' + t.slice(1) : t) + (z == null ? ' (UTC)' : ' (ora a bordo)')); }
+    return out;
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -2931,5 +3243,8 @@
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
-    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore };
+    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
+    C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox,
+    nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, NOT_LOCODE, locodeZone, portTimeWords,
+    decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords };
 });

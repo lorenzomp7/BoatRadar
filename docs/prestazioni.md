@@ -896,3 +896,22 @@ in media 6 px a zoom 9): con le pastiglie separate sono 52, circa il 3 % della v
 
 Risparmio dati: nessun costo di calcolo; con il risparmio acceso `periodicTick` aggiorna solo l'avviso (`viewStats.saver`)
 e la sola richiesta della vista è quella di «Aggiorna quest'area» (smoke: `saver_check`).
+
+### Intorno della nave (gruppo 5, lotto C, punti 57, 52, 50, 51, 53)
+
+Misure in Node 22.23 su questa macchina (`node -e` con le funzioni di `public/ais-logic.js`; i casi sono anche in
+`test/mari.test.js` con le soglie del piano). Tutto gira solo all'apertura della scheda e a ogni giro, per una nave.
+
+| Cosa | Misura | Soglia |
+|---|---|---|
+| `vendor/naturalearth/mari.json` | 175.396 byte, 69.465 con gzip -9 da Pages, 175 KB dalla VM senza gzip (scaricato una volta, alla prima scheda) | ≤ 250 KB, ≤ 100 KB gzip |
+| `JSON.parse` + `decodeSeas` | 14 ms, una volta per pagina | — |
+| `seaAt` di 1.000 punti a caso nel mondo | mediana 3,4 ms su 5 giri (≈ 3 µs a punto) | ≤ 50 ms |
+| `placeWords` (mare + porto più vicino fra 1.081) | 0,07 ms | — |
+| `nearShips` fra 6.000 navi in mappa (Rotterdam) | mediana 0,85 ms su 20 | ≤ 20 ms nel test |
+
+Codifica di `mari.json`: con le coordinate assolute in centesimi di grado il file era 258 KB e 111 KB gzip, oltre le soglie;
+con gli anelli a differenze (il primo punto assoluto, gli altri come differenza) 175 KB e 69 KB gzip, stessi vertici
+(19.261). Meteo: due richieste a Open-Meteo per cella di 0,25° ogni 30 min al più, solo a scheda aperta e visibile
+(dati sul traffico e sui limiti in `deploy/README.md`, «Servizi esterni della scheda»). Nessun lavoro in più ai fotogrammi
+dell'animatore: «Intorno» si riscrive solo da `render()` e solo nelle parti cambiate.
