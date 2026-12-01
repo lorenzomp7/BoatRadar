@@ -93,3 +93,20 @@ test('punto 57: nave sul bordo della zona caricata → «solo le navi della zona
   await opened(page);
   assert.match(page.el('near-list').innerHTML + page.el('near-note').innerHTML, /solo le navi della zona caricata/i);
 });
+
+test('punto 52: «Ora a bordo» nel fuso nautico e, con un UN/LOCODE di destinazione, l\'ETA nell\'ora del porto', async () => {
+  shift = 0;
+  const page = startPage({ routes, manualTime: Date.UTC(2026, 11, 1, 13, 20) });
+  await opened(page);
+  assert.match(page.el('around-time').innerHTML, /Ora a bordo 14:20 \(UTC\+1, fuso nautico\)/);
+  assert.doesNotMatch(page.el('around-time').innerHTML, /ora del porto/);
+  page.get(`meta.set(${MAIN}, { ...meta.get(${MAIN}), destination: 'IT LIV', eta: { month: 12, day: 2, hour: 8, minute: 0 }, staticTs: 1 })`);
+  page.get('render(selected)');
+  assert.match(page.el('around-time').innerHTML, /ETA 2 dic 09:00 ora del porto ITLIV, Italia \(UTC\+1\)/);
+  // destinazione scritta per nome: nessuna ora del porto
+  page.get(`meta.set(${MAIN}, { ...meta.get(${MAIN}), destination: 'LIVORNO' })`);
+  page.get('render(selected)');
+  assert.doesNotMatch(page.el('around-time').innerHTML, /ora del porto/);
+  // il testo esterno passa da esc(): nessun tag dalla destinazione
+  assert.doesNotMatch(page.el('around-time').innerHTML, /<script/);
+});

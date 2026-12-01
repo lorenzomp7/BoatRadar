@@ -4293,7 +4293,7 @@ $('label-fields').addEventListener('change', e => {
 // renderAround(mmsi) da render() (a ogni scelta e a ogni giro): la struttura una volta per scheda (around.el: l'elemento
 // #around appena creato da render), poi solo le parti il cui HTML cambia (around.html), così focus, lettori di schermo e
 // scorrimento non si perdono. Testi esterni sempre con esc(). Test in test/pagina-intorno.test.js.
-const { C_FMT, nearShips, nearWords, circleInBox } = AisLogic;
+const { C_FMT, nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime } = AisLogic;
 const NEAR_M = 9260, NEAR_MAX = 10;   // punto 57: entro 5 NM, al più 10 righe
 // unità di misura: il formattatore di ripiego C_FMT finché il lotto B (unitFmt) non è unito
 const aroundFmt = () => C_FMT;
@@ -4312,6 +4312,7 @@ function aroundRef(p) {
   return validSog(p.sog) && p.sog > 0.5 && Number.isFinite(p.cog) && p.cog >= 0 && p.cog < 360 ? { ref: p.cog, kind: 'rotta' } : { ref: null, kind: null };
 }
 const AROUND_HTML = `<h3 id="around-title">Intorno</h3>
+  <h4>Ora</h4><p id="around-time"></p>
   <h4 id="near-title">Navi vicine</h4><p class="note" id="near-note"></p><ul id="near-list" aria-labelledby="near-title"></ul>`;
 function aroundPart(id, html) {
   if (around.html[id] === html) return false;
@@ -4346,12 +4347,21 @@ function renderNear(mmsi, pos, fmt) {
     (again || $('close')).focus();
   }
 }
+// Punto 52: ora a bordo nel fuso nautico (dalla longitudine dell'ultimo segnale) e, se la destinazione dichiarata è un
+// UN/LOCODE di un paese con un solo fuso, l'ETA nell'ora del porto (con l'ora legale); a ogni giro
+function renderTime(mmsi, pos) {
+  const now = clock.now(), v = meta.get(mmsi) || {};
+  const ship = pos ? shipTimeWords(now, pos.lon) : null, z = locodeZone(v.destination);
+  const port = z ? portTimeWords(etaTime(v.eta, now), z) : null;
+  aroundPart('around-time', [ship || 'Ora a bordo non disponibile: posizione non nota.', port].filter(Boolean).map(esc).join('<br>'));
+}
 function renderAround(mmsi) {
   const box = $('around');
   if (!box || mmsi == null) return;
   if (around.mmsi !== mmsi) { aroundClear(); around.mmsi = mmsi; }
   if (around.el !== box) { box.innerHTML = AROUND_HTML; around.el = box; around.html = {}; }
   const fmt = aroundFmt(), pos = aroundPos(mmsi);
+  renderTime(mmsi, pos);
   renderNear(mmsi, pos, fmt);
 }
 function aroundClear() {

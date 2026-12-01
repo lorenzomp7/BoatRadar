@@ -2694,6 +2694,100 @@
     return [p.lon, p.lon + 360, p.lon - 360].some(x => x - dLon >= box.w && x + dLon <= e);
   }
 
+  // Punto 52: ora a bordo nel fuso nautico (dalla longitudine: segno × ⌊(|lon| + 7,5) / 15⌋, da −12 a +12; in porto l'ora
+  // legale può essere diversa, per questo si dice sempre «fuso nautico») e ETA nell'ora del porto quando la destinazione è
+  // un UN/LOCODE di un paese con un solo fuso (COUNTRY_TZ).
+  function nauticalZone(lon) {
+    if (!finite(lon) || Math.abs(lon) > 180) return null;
+    const z = Math.sign(lon) * Math.floor((Math.abs(lon) + 7.5) / 15);
+    return Math.max(-12, Math.min(12, z)) || 0;
+  }
+  const offsetText = h => (!finite(h) ? null : h === 0 ? 'UTC' : `UTC${h > 0 ? '+' : '−'}${Math.abs(h)}`);
+  const hhmmUTC = t => { const d = new Date(t); return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`; };
+  // «Ora a bordo 14:20 (UTC+1, fuso nautico)»
+  function shipTimeWords(t, lon) {
+    const z = nauticalZone(lon);
+    if (z == null || !finite(t)) return null;
+    return `Ora a bordo ${hhmmUTC(t + z * HOUR_MS)} (${offsetText(z)}, fuso nautico)`;
+  }
+  // 216 paesi con un solo fuso, da zone.tab di tzdata 2026f (pubblico dominio), generata da
+  // tools/fusi-paesi.js: non modificare a mano
+  const COUNTRY_TZ = Object.freeze({
+    AD: 'Europe/Andorra', AE: 'Asia/Dubai', AF: 'Asia/Kabul', AG: 'America/Antigua', AI: 'America/Anguilla',
+    AL: 'Europe/Tirane', AM: 'Asia/Yerevan', AO: 'Africa/Luanda', AS: 'Pacific/Pago_Pago', AT: 'Europe/Vienna',
+    AW: 'America/Aruba', AX: 'Europe/Mariehamn', AZ: 'Asia/Baku', BA: 'Europe/Sarajevo', BB: 'America/Barbados',
+    BD: 'Asia/Dhaka', BE: 'Europe/Brussels', BF: 'Africa/Ouagadougou', BG: 'Europe/Sofia', BH: 'Asia/Bahrain',
+    BI: 'Africa/Bujumbura', BJ: 'Africa/Porto-Novo', BL: 'America/St_Barthelemy', BM: 'Atlantic/Bermuda',
+    BN: 'Asia/Brunei', BO: 'America/La_Paz', BQ: 'America/Kralendijk', BS: 'America/Nassau', BT: 'Asia/Thimphu',
+    BW: 'Africa/Gaborone', BY: 'Europe/Minsk', BZ: 'America/Belize', CC: 'Indian/Cocos', CF: 'Africa/Bangui',
+    CG: 'Africa/Brazzaville', CH: 'Europe/Zurich', CI: 'Africa/Abidjan', CK: 'Pacific/Rarotonga', CM: 'Africa/Douala',
+    CO: 'America/Bogota', CR: 'America/Costa_Rica', CU: 'America/Havana', CV: 'Atlantic/Cape_Verde',
+    CW: 'America/Curacao', CX: 'Indian/Christmas', CZ: 'Europe/Prague', DJ: 'Africa/Djibouti', DK: 'Europe/Copenhagen',
+    DM: 'America/Dominica', DO: 'America/Santo_Domingo', DZ: 'Africa/Algiers', EE: 'Europe/Tallinn', EG: 'Africa/Cairo',
+    EH: 'Africa/El_Aaiun', ER: 'Africa/Asmara', ET: 'Africa/Addis_Ababa', FI: 'Europe/Helsinki', FJ: 'Pacific/Fiji',
+    FK: 'Atlantic/Stanley', FO: 'Atlantic/Faroe', FR: 'Europe/Paris', GA: 'Africa/Libreville', GB: 'Europe/London',
+    GD: 'America/Grenada', GE: 'Asia/Tbilisi', GF: 'America/Cayenne', GG: 'Europe/Guernsey', GH: 'Africa/Accra',
+    GI: 'Europe/Gibraltar', GM: 'Africa/Banjul', GN: 'Africa/Conakry', GP: 'America/Guadeloupe', GQ: 'Africa/Malabo',
+    GR: 'Europe/Athens', GS: 'Atlantic/South_Georgia', GT: 'America/Guatemala', GU: 'Pacific/Guam', GW: 'Africa/Bissau',
+    GY: 'America/Guyana', HK: 'Asia/Hong_Kong', HN: 'America/Tegucigalpa', HR: 'Europe/Zagreb',
+    HT: 'America/Port-au-Prince', HU: 'Europe/Budapest', IE: 'Europe/Dublin', IL: 'Asia/Jerusalem',
+    IM: 'Europe/Isle_of_Man', IN: 'Asia/Kolkata', IO: 'Indian/Chagos', IQ: 'Asia/Baghdad', IR: 'Asia/Tehran',
+    IS: 'Atlantic/Reykjavik', IT: 'Europe/Rome', JE: 'Europe/Jersey', JM: 'America/Jamaica', JO: 'Asia/Amman',
+    JP: 'Asia/Tokyo', KE: 'Africa/Nairobi', KG: 'Asia/Bishkek', KH: 'Asia/Phnom_Penh', KM: 'Indian/Comoro',
+    KN: 'America/St_Kitts', KP: 'Asia/Pyongyang', KR: 'Asia/Seoul', KW: 'Asia/Kuwait', KY: 'America/Cayman',
+    LA: 'Asia/Vientiane', LB: 'Asia/Beirut', LC: 'America/St_Lucia', LI: 'Europe/Vaduz', LK: 'Asia/Colombo',
+    LR: 'Africa/Monrovia', LS: 'Africa/Maseru', LT: 'Europe/Vilnius', LU: 'Europe/Luxembourg', LV: 'Europe/Riga',
+    LY: 'Africa/Tripoli', MA: 'Africa/Casablanca', MC: 'Europe/Monaco', MD: 'Europe/Chisinau', ME: 'Europe/Podgorica',
+    MF: 'America/Marigot', MG: 'Indian/Antananarivo', MK: 'Europe/Skopje', ML: 'Africa/Bamako', MM: 'Asia/Yangon',
+    MO: 'Asia/Macau', MP: 'Pacific/Saipan', MQ: 'America/Martinique', MR: 'Africa/Nouakchott', MS: 'America/Montserrat',
+    MT: 'Europe/Malta', MU: 'Indian/Mauritius', MV: 'Indian/Maldives', MW: 'Africa/Blantyre', MZ: 'Africa/Maputo',
+    NA: 'Africa/Windhoek', NC: 'Pacific/Noumea', NE: 'Africa/Niamey', NF: 'Pacific/Norfolk', NG: 'Africa/Lagos',
+    NI: 'America/Managua', NL: 'Europe/Amsterdam', NO: 'Europe/Oslo', NP: 'Asia/Kathmandu', NR: 'Pacific/Nauru',
+    NU: 'Pacific/Niue', OM: 'Asia/Muscat', PA: 'America/Panama', PE: 'America/Lima', PH: 'Asia/Manila',
+    PK: 'Asia/Karachi', PL: 'Europe/Warsaw', PM: 'America/Miquelon', PN: 'Pacific/Pitcairn', PR: 'America/Puerto_Rico',
+    PW: 'Pacific/Palau', PY: 'America/Asuncion', QA: 'Asia/Qatar', RE: 'Indian/Reunion', RO: 'Europe/Bucharest',
+    RS: 'Europe/Belgrade', RW: 'Africa/Kigali', SA: 'Asia/Riyadh', SB: 'Pacific/Guadalcanal', SC: 'Indian/Mahe',
+    SD: 'Africa/Khartoum', SE: 'Europe/Stockholm', SG: 'Asia/Singapore', SH: 'Atlantic/St_Helena',
+    SI: 'Europe/Ljubljana', SJ: 'Arctic/Longyearbyen', SK: 'Europe/Bratislava', SL: 'Africa/Freetown',
+    SM: 'Europe/San_Marino', SN: 'Africa/Dakar', SO: 'Africa/Mogadishu', SR: 'America/Paramaribo', SS: 'Africa/Juba',
+    ST: 'Africa/Sao_Tome', SV: 'America/El_Salvador', SX: 'America/Lower_Princes', SY: 'Asia/Damascus',
+    SZ: 'Africa/Mbabane', TC: 'America/Grand_Turk', TD: 'Africa/Ndjamena', TF: 'Indian/Kerguelen', TG: 'Africa/Lome',
+    TH: 'Asia/Bangkok', TJ: 'Asia/Dushanbe', TK: 'Pacific/Fakaofo', TL: 'Asia/Dili', TM: 'Asia/Ashgabat',
+    TN: 'Africa/Tunis', TO: 'Pacific/Tongatapu', TR: 'Europe/Istanbul', TT: 'America/Port_of_Spain',
+    TV: 'Pacific/Funafuti', TW: 'Asia/Taipei', TZ: 'Africa/Dar_es_Salaam', UG: 'Africa/Kampala',
+    UY: 'America/Montevideo', VA: 'Europe/Vatican', VC: 'America/St_Vincent', VE: 'America/Caracas',
+    VG: 'America/Tortola', VI: 'America/St_Thomas', VN: 'Asia/Ho_Chi_Minh', VU: 'Pacific/Efate', WF: 'Pacific/Wallis',
+    WS: 'Pacific/Apia', YE: 'Asia/Aden', YT: 'Indian/Mayotte', ZA: 'Africa/Johannesburg', ZM: 'Africa/Lusaka',
+    ZW: 'Africa/Harare',
+  });
+  // Parole che sembrano un UN/LOCODE (2 lettere di un paese con un fuso + 3) ma sono destinazioni comuni scritte per nome
+  // (AT = Austria, GE = Georgia, MA = Marocco…): mai un porto
+  const NOT_LOCODE = new Set(['ATSEA', 'GENOA', 'MALTA', 'MALMO', 'DOVER', 'PALMA', 'LAGOS', 'SINES', 'BELEM', 'GAETA']);
+  // Destinazione dichiarata come UN/LOCODE («ITLIV», «IT LIV», «IT-LIV») di un paese con un solo fuso → { code, cc, zone },
+  // altrimenti null (nomi liberi come «LIVORNO», paesi con più fusi come gli Stati Uniti: il punto 37 non c'è)
+  function locodeZone(dest) {
+    if (typeof dest !== 'string') return null;
+    const m = /^([A-Z]{2})[ -]?([A-Z2-9]{3})$/.exec(dest.trim().toUpperCase());
+    if (!m || NOT_LOCODE.has(m[1] + m[2])) return null;
+    const zone = Object.hasOwn(COUNTRY_TZ, m[1]) ? COUNTRY_TZ[m[1]] : null;
+    return zone ? { code: m[1] + m[2], cc: m[1], zone } : null;
+  }
+  // Nome del paese in italiano (Intl.DisplayNames), o il codice
+  function countryName(cc) {
+    try { return new Intl.DisplayNames(['it'], { type: 'region' }).of(cc) || cc; } catch { return cc; }
+  }
+  // «ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)»: ora del porto con l'ora legale (Intl); null senza ETA, senza
+  // porto o se il browser non conosce il fuso
+  function portTimeWords(etaMs, z) {
+    if (!finite(etaMs) || !z?.zone) return null;
+    try {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: z.zone, day: 'numeric', month: 'numeric',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset' }).formatToParts(new Date(etaMs)).map(p => [p.type, p.value]));
+      const off = String(parts.timeZoneName || '').replace(/^GMT/, 'UTC').replace('-', '−').replace(/^UTC[+−]?0?$/, 'UTC');
+      return `ETA ${Number(parts.day)} ${MONTHS[Number(parts.month) - 1]} ${parts.hour}:${parts.minute} ora del porto ${z.code}, ${countryName(z.cc)} (${off})`;
+    } catch { return null; }
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -2719,5 +2813,6 @@
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
     LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
-    C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox };
+    C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox,
+    nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, locodeZone, portTimeWords };
 });

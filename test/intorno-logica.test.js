@@ -126,3 +126,61 @@ test('punto 57: circleInBox (vicine «solo nella zona caricata» con la nave sul
   assert.equal(L.circleInBox({ lat: 0, lon: 179.9 }, 9260, { w: 170, s: -5, e: -170, n: 5 }), true);
   assert.equal(L.circleInBox({ lat: 0, lon: -169.95 }, 9260, { w: 170, s: -5, e: -170, n: 5 }), false);
 });
+
+// --- Punto 52: ora a bordo e del porto ----------------------------------------------------------------------------------
+
+test('punto 52: longitudine 12° → UTC+1; −7,6° → UTC−1; 172° → UTC+11 (casi del Piano), ±7,5°, ±180°, 0', () => {
+  assert.equal(L.nauticalZone(12), 1);
+  assert.equal(L.nauticalZone(-7.6), -1);
+  assert.equal(L.nauticalZone(172), 11);
+  assert.equal(L.nauticalZone(7.5), 1);
+  assert.equal(L.nauticalZone(-7.5), -1);
+  assert.equal(L.nauticalZone(7.49), 0);
+  assert.equal(L.nauticalZone(180), 12);
+  assert.equal(L.nauticalZone(-180), -12);
+  assert.ok(Object.is(L.nauticalZone(0), 0) && Object.is(L.nauticalZone(-0.1), 0));
+  assert.equal(L.nauticalZone(NaN), null);
+  assert.equal(L.nauticalZone(200), null);
+  assert.equal(L.offsetText(1), 'UTC+1');
+  assert.equal(L.offsetText(-1), 'UTC−1');
+  assert.equal(L.offsetText(0), 'UTC');
+});
+
+test('punto 52: shipTimeWords «Ora a bordo 14:20 (UTC+1, fuso nautico)», anche oltre la mezzanotte', () => {
+  assert.equal(L.shipTimeWords(Date.UTC(2026, 11, 1, 13, 20), 12), 'Ora a bordo 14:20 (UTC+1, fuso nautico)');
+  assert.equal(L.shipTimeWords(Date.UTC(2026, 11, 1, 23, 5), 172), 'Ora a bordo 10:05 (UTC+11, fuso nautico)');
+  assert.equal(L.shipTimeWords(Date.UTC(2026, 11, 1, 2, 0), -70), 'Ora a bordo 21:00 (UTC−5, fuso nautico)');
+  assert.equal(L.shipTimeWords(Date.UTC(2026, 11, 1, 2, 0), NaN), null);
+  assert.equal(L.shipTimeWords(NaN, 12), null);
+});
+
+test('punto 52: COUNTRY_TZ è la tabella di tools/fusi-paesi.js su zone.tab di tzdata 2026f (216 paesi)', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { countryTz } = require('../tools/fusi-paesi.js');
+  const want = countryTz(fs.readFileSync(path.join(__dirname, 'fixtures/zone-2026f.tab'), 'utf8'));
+  assert.deepEqual({ ...L.COUNTRY_TZ }, want);
+  assert.equal(Object.keys(L.COUNTRY_TZ).length, 216);
+  assert.equal(L.COUNTRY_TZ.IT, 'Europe/Rome');
+  assert.equal(L.COUNTRY_TZ.US, undefined, 'più fusi: niente');
+});
+
+test('punto 52: locodeZone («ITLIV», «IT LIV», «it-liv» → Europe/Rome; nomi liberi e paesi con più fusi → null)', () => {
+  for (const d of ['ITLIV', 'IT LIV', 'it-liv', ' ITLIV ']) assert.deepEqual(L.locodeZone(d), { code: 'ITLIV', cc: 'IT', zone: 'Europe/Rome' }, d);
+  assert.deepEqual(L.locodeZone('NLRTM'), { code: 'NLRTM', cc: 'NL', zone: 'Europe/Amsterdam' });
+  for (const d of ['LIVORNO', 'USNYC', 'US NYC', 'XXABC', '', null, 42, 'IT LIVORNO', 'ITLI'])
+    assert.equal(L.locodeZone(d), null, String(d));
+  // destinazioni comuni che sembrano un codice ma sono parole (AT = Austria, GE = Georgia, MA = Marocco…)
+  for (const d of ['AT SEA', 'GENOA', 'MALTA', 'MALMO', 'DOVER', 'PALMA', 'LAGOS', 'SINES', 'BELEM', 'GAETA'])
+    assert.equal(L.locodeZone(d), null, d);
+});
+
+test('punto 52: portTimeWords con l\'ora legale (ETA di luglio a Roma → UTC+2, di dicembre UTC+1)', () => {
+  const z = L.locodeZone('ITLIV');
+  const july = L.portTimeWords(Date.UTC(2027, 6, 15, 7, 0), z);
+  assert.equal(july, 'ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)');
+  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2, 8, 0), z), 'ETA 2 dic 09:00 ora del porto ITLIV, Italia (UTC+1)');
+  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2, 8, 0), L.locodeZone('ISREY')), 'ETA 2 dic 08:00 ora del porto ISREY, Islanda (UTC)');
+  assert.equal(L.portTimeWords(NaN, z), null);
+  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2), null), null);
+  assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2), { code: 'XXABC', cc: 'XX', zone: 'Non/Esiste' }), null);
+});

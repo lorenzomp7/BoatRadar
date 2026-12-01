@@ -663,6 +663,14 @@ Lavora su `main_claude` salvo indicazione diversa.
   5 NM)» `#near-list` fra le navi in mappa (posizioni `lastFix`, non quelle animate), righe `<button data-near data-mmsi>`
   (≥ 44 px su telefono) che aprono la scheda di quella nave (clic delegato su `#content`), focus tenuto sulla stessa nave
   come `renderFavs`; `#near-note` «Solo le navi della zona caricata…» quando i 5 NM escono da `lastAsked`.
+  Punto 52: `nauticalZone(lon)` (segno × ⌊(|lon| + 7,5) / 15⌋, da −12 a +12), `offsetText` («UTC+1», «UTC−1», «UTC»),
+  `shipTimeWords` («Ora a bordo 14:20 (UTC+1, fuso nautico)»: sempre detto fuso nautico, in porto l'ora legale può essere
+  diversa), `COUNTRY_TZ` (216 paesi con un solo fuso, generata da `tools/fusi-paesi.js` su `zone.tab` di tzdata 2026f,
+  pubblico dominio; il test la confronta con `test/fixtures/zone-2026f.tab`: per aggiornarla `node tools/fusi-paesi.js
+  zone.tab <tag>` e la copia di `zone.tab` in `test/fixtures/`), `locodeZone(dest)` («ITLIV», «IT LIV», «IT-LIV» →
+  `{ code, cc, zone }`; nomi liberi, paesi con più fusi e le parole di `NOT_LOCODE` come «AT SEA», «GENOA», «MALTA» → null)
+  e `portTimeWords(etaMs, z)` («ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)», con `Intl.DateTimeFormat` e
+  `Intl.DisplayNames`; null se il browser non conosce il fuso); parte «Ora» `#around-time` a ogni giro.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
