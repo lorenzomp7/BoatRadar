@@ -1032,8 +1032,14 @@ stack_check() {
   "${AB[@]}" screenshot "$OUT/$name-pila-popup.png" >/dev/null
   ok "$name: 30 navi nello stesso punto → pila da 30 (screenshot $name-pila.png); clic vero sulla pastiglia → «30 navi qui» con 15 righe col simbolo"
   "${AB[@]}" press Escape >/dev/null
+  # l'autoPan del popup (header più alto dopo l'unione del gruppo 5: riga di stato su due righe) può essere ancora in
+  # corso: computeStacks non calcola con la mappa in movimento
+  "${AB[@]}" wait --fn "!mapMoving" >/dev/null || fail "$name: pila: la mappa non smette di muoversi dopo il popup"
   # revisione 11: una nave della pila scelta → la pastiglia (29) si sposta di STACK.clearPx: la selezionata resta scoperta
-  geo=$(js "(() => { select(990000203); computeStacks();
+  # su telefono select sposta la mappa (keepVisible, animato) e computeStacks aspetta la fine dello spostamento
+  js "(select(990000203), true)" >/dev/null
+  "${AB[@]}" wait --fn "!mapMoving" >/dev/null || fail "$name: pila: la mappa non smette di muoversi dopo la scelta"
+  geo=$(js "(() => { computeStacks();
     const s = stacks.items.find(x => x.n === 29), c = map.latLngToContainerPoint(markers.get(990000203).marker.getLatLng());
     if (!s) return 'nessuna pila da 29: ' + JSON.stringify(stacks.items.map(x => x.n));
     const pill = stacks.layer.getLayers().find(l => l.options.n === 29), p = pill && map.latLngToContainerPoint(pill.getLatLng());

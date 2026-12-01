@@ -588,14 +588,19 @@ Lavora su `main_claude` salvo indicazione diversa.
   `syncNotice()` (non `retryNow`), niente dati statici del Baltico (`balticMetaTick` ogni 10 min, mai neanche a scheda
   nascosta; revisione 2); restano il primo giro, `alertTick` e le tile.
   Proposta «Rete lenta: vuoi il risparmio dati?» [Attiva] una volta per sessione (`sessionStorage['boatradar:risparmio-proposto']`).
-  Dopo l'unione del lotto A: `streamWanted()` con `if (saver.on) return false;` in testa, `syncStream()` accendendolo e
-  `saver: saver.on` alla chiamata di `statusNote`.
+  Con la diretta del lotto A (integrazione, fatta): `streamWanted()` con `if (saver.on) return false;` in testa (nessun
+  `EventSource` col risparmio, neanche dopo «Aggiorna quest'area»), `setSaver` chiama `syncStream()` accendendolo (la
+  diretta si chiude subito) e spegnendolo la riapre solo `syncStream` alla fine del primo giro; `saver: saver.on` alla
+  chiamata di `statusNote` e, senza un giro, `syncStatusNote()` (da `setSaver`) ricalcola la coda della riga di stato
+  dall'ultimo giro riuscito (`statusLast`; solo se la riga è ancora quella, mai dopo una vista fallita): via « · in
+  diretta», sì « · risparmio dati: aggiorna a mano», e viceversa. Test in `test/pagina-integrazione-g5.test.js`.
   Punto 80 (tastiera e lettore di schermo): `moveWords(from, to, units, viewWidthM)` («Mappa spostata di 3,0 km a nord»;
   sotto 1/20 della larghezza della vista solo «Mappa spostata») e `zoomWords` («Zoom 11 di 18»). `#map` con `role="region"`,
   `aria-roledescription="mappa"`, `aria-label`, `aria-describedby="map-help"` (sr-only); `#map-live` (sr-only, polite):
   annuncio 500 ms dopo l'ultimo `moveend` partito da frecce, + o − con il focus sulla mappa stessa o dai pulsanti di zoom
   (`mapKeysArm`, armato per 2 s), con le navi in vista (subito se la vista chiesta copre la mappa, altrimenti a fine giro,
-  `mapLiveRound`, anche nel `catch` di `tick`: revisione 10); mai per «Segui», trascinamenti o giri. `#map-cross` (mirino
+  `mapLiveRound`, anche nel `catch` di `tick`: revisione 10; e a ogni evento della diretta, `streamRound`, solo se la
+  diretta è della vista di adesso, `live.query === viewQuery()`, e la copre); mai per «Segui», trascinamenti o giri. `#map-cross` (mirino
   giallo, solo con `#map:focus-visible`, al centro dell'area libera, `mapCrossPoint`); Invio o Spazio sulla mappa = `pick`
   lì col raggio del dito e senza vibrazione. `pick(point, touch, finger)` dice com'è andata (revisione 5): 'select',
   'popup', 'other' (radiofari, oggetti, navi sparite), 'busy' (zoom in corso, disegno di una zona) o null; con null
@@ -615,7 +620,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   `shifted`, e la pastiglia si disegna lì con `containerPointToLatLng`: revisione 11); `stacks` (`{ items, layer, renderer,
   timer, drawnKey, stats }`), `StackMarker` (pastiglia `#e6edf3`, numero `#0b1118`, bordo scuro) nel pane `stacks` (620,
   non interattivo, creato alla prima pila; niente senza `CAN_OBJECTS`), `requestStacks` (50 ms) a `moveend`, a fine giro
-  (riga dopo `requestLabels()` di `loadLocations`), in `select`, `deselect` e `setFilter` (anche «Solo le mie navi»,
+  (riga dopo `requestLabels()` di `loadLocations`), a ogni evento della diretta (`streamRound`), in `select`, `deselect` e `setFilter` (anche «Solo le mie navi»,
   revisione 9), mai con la mappa in movimento o a scheda nascosta; misure in `docs/prestazioni.md`, «Pile e risparmio
   dati» (`tools/misura-pagina.sh` scrive `pile N (navi, calcolo ultimo/max ms)` a ogni misura);
   `stackAt` in `pick` (entro 14 px o il raggio del dito: popup con tutte le navi della pila); `pickSymbol` (SVG col colore
@@ -778,8 +783,12 @@ Lavora su `main_claude` salvo indicazione diversa.
   tabella `#facts`, scritta da `renderAround(mmsi)` (da `render()`, quindi a ogni scelta e a ogni giro): la struttura una
   volta per scheda (`around.el` = l'elemento `#around` appena scritto da `render`), poi solo le parti il cui HTML cambia
   (`aroundPart`, `around.html`); `aroundClear()` da `deselect` (annulla le richieste, `around.seq++`). Unità con
-  `aroundFmt()` (oggi `C_FMT`: NM e kn con la virgola, forma `{ speed, dist, coord }` di `unitFmt()` del lotto B, che la
-  sostituirà al riallineamento). Punto 57: `distanceM`, `bearingDeg` (via corta anche attraverso ±180), `relativeSide`
+  `aroundFmt()` = `unitFmt()` del lotto B (integrazione, fatta: le unità scelte in legenda; `C_FMT`, NM e kn con la
+  virgola, resta solo come valore di default di `placeWords` e `weatherWords`), listener di `boatradar:unita` su
+  `document` → `renderAround(selected)`; «Navi vicine (entro 5 NM)» nell'unità scelta («entro 9,3 km», «entro 5,8 mi») e
+  distanze delle vicine con `radiusWords` come il raggio delle zone (sotto 1 unità metri, o piedi con le miglia
+  terrestri: «464 m», «1.521 ft»). Anche a ogni evento della diretta, con la scheda aperta (`streamRound`, integrazione
+  A + C: misura nel vm 4,5 ms con 6.000 navi in mappa, il massimo di una vista senza campione, 10 ms con 15.000). Punto 57: `distanceM`, `bearingDeg` (via corta anche attraverso ±180), `relativeSide`
   (sull'angolo arrotondato, revisione 6: fino a 5° «prua», oltre 175° «poppa», altrimenti dritta/sinistra), `sideWords`, `compassWords` (8 punti,
   N NE E SE S SO O NO), `bearingText`, `nearWords` («a dritta 40°», «… della rotta» se manca la prua e la nave è in moto,
   senza riferimento «a NE, rilevamento 045°»), `nearShips(c, list, { radiusM: 9260, max: 10 })` (riquadro in gradi, poi
@@ -988,7 +997,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   riceve pochi segnali: navi assenti o posizioni vecchie.» [Mostra la copertura] (`coverage`) [Ho capito]
   (`dismiss-signal`). Pagina: `#lay-cov` (chiave `cov` di `boatradar:strati`), legenda `#cov-legend` con i quattro gradini e
   la nota `#cov-note` (visibili solo a strato acceso, `syncCovLegend`; la legenda su computer è alta al più fino a
-  `--header-b`, così non finisce sotto l'header con nastro e filtri attivi); `coverage` (`{ on, rows, stations, step, key, server, fetchedAt, unavailable, busy, seq, version,
+  `--header-b`, così non finisce sotto l'header con nastro e filtri attivi, e, dopo l'unione del gruppo 5, fino al fondo
+  dell'avviso visibile, `--notice-b` scritto da un `ResizeObserver` su `#notice` e da quello dell'header: con «Stato del
+  server» e «Segnali nautici» la legenda aperta copriva «Aggiorna quest'area»); `coverage` (`{ on, rows, stations, step, key, server, fetchedAt, unavailable, busy, seq, version,
   drawnKey, layer, renderer, stationLayer, stats }`), `syncCoverage` (passo dallo zoom, richiesta quando cambiano riquadro
   chiesto, passo o server, o dopo 10 min; mai a scheda nascosta; 404 = nota), `drawCoverage` (`L.rectangle` senza bordo,
   `interactive: false`, opacità 0,35 nel pane `coverage` zIndex 300; stazioni base come quadrati vuoti nel pane `objects`,
@@ -1038,18 +1049,21 @@ Lavora su `main_claude` salvo indicazione diversa.
   `placeShip(mmsi, f, now, T, hidden)` (spostato senza cambiarlo); `live` (`{ es, server, query, boot, state: 'off' |
   'opening' | 'on', lastAt, fails, retryAt, blockedQuery, status, last, total, stats }`), `liveOffer` (server →
   `status.stream` della sua ultima vista, scritto da `takeView`), `streamWanted()` (pura lettura: `EventSource`, scheda
-  visibile, filtri che chiedono la vista, `worldView` fmt=2 senza campione del server attivo che non ha `sleeps` e offre la
+  visibile, risparmio dati spento (lotto B), filtri che chiedono la vista, `worldView` fmt=2 senza campione del server attivo che non ha `sleeps` e offre la
   diretta, stessa `viewQuery()` e nessuna vista nuova da chiedere, `retryAt` passato, vista diversa da `blockedQuery`),
   `syncStream()` (fine di `loadLocations` e `visibilitychange`: chiude dopo `STREAM_SILENT_MS` (60 s) senza eventi, apre o
   chiude); eventi `delta` → `decodeLocations`, stesso `boot` e stessa vista → `applyLocations(worldView.store)`,
   `worldView.time`, `streamRound` (righe con `placeShip` e `source: 'aisstream'`, tolte del server solo se sue, mai la
-  selezionata né le mie navi, stile delle toccate, legenda, elenco, etichette, animatore, `syncLive`; niente riga di stato né
-  annunci); `ping` → `worldView.time`; `sampled` → `blockedQuery`; `bye` → subito di nuovo; errore → `streamFailed`
+  selezionata né le mie navi, stile delle toccate, legenda, elenco, etichette, animatore, `syncLive`; integrazione con B e C:
+  pile `requestStacks()`, l'annuncio di `#map-live` in attesa (`mapLiveRound`, solo con la diretta della vista di adesso
+  che la copre) e «Intorno» della scheda aperta `renderAround(selected)`; niente riga di stato né annunci propri); `ping` → `worldView.time`; `sampled` → `blockedQuery`; `bye` → subito di nuovo; errore → `streamFailed`
   (`retryAt` 30 s × 2^(fails−1) fino a 10 min; revisione 6: risposta rifiutata, `readyState` 2 dopo un 503 con
   `Retry-After: 60` o un 409, almeno `STREAM_REFUSED_MS` 60 s, `live.stats.refused`). Con la diretta attiva per la vista del giro `worldRequests` dà `liveView()`
   (`applied: true`, nessuna richiesta) e `takeView` non la riapplica. Ritardo: `anim.delay` (`delayTarget` `liveDelayMs(streamEveryMs)`, 12 s con il push di 10 s, con la
   diretta `on`, 15 s senza) in `playNow` con `delayStep`; «in differita di N s» col valore di adesso.
-  `test/pagina-helpers.js`: `eventSource` di `startPage` (EventSource finto, `page.sources`, `source.emit`, `source.fail`).
+  `test/pagina-helpers.js`: `eventSource` di `startPage` (EventSource finto, `page.sources`, `source.emit`, `source.fail`);
+  `document.dispatchEvent` ed `Event` nel contesto per gli eventi su `document` (`boatradar:unita`). Punti di contatto
+  fra i lotti A, B e C in `test/pagina-integrazione-g5.test.js`.
   Misure: `tools/carico.js --stream C [--durata S] [--viste V]` e `--salute` (`docs/prestazioni.md`, «Diretta e salute»);
   `tools/smoke-server.js --stream-ms N` (default 2000). Variabili, Caddy e come spegnerla in `deploy/README.md`, «Diretta
   (SSE) e salute del flusso».
