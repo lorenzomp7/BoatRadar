@@ -2940,8 +2940,8 @@
     return { side: diff > 0 ? 'dritta' : 'sinistra', deg };
   }
   const sideWords = r => !r ? null : r.side === 'prua' || r.side === 'poppa' ? 'a ' + r.side : `a ${r.side} ${r.deg}°`;
-  const COMPASS8 = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
-  const compassWords = b => (finite(b) ? COMPASS8[Math.round((((b % 360) + 360) % 360) / 45) % 8] : null);
+  const COMPASS8_SIGLE = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+  const compassWords = b => (finite(b) ? COMPASS8_SIGLE[Math.round((((b % 360) + 360) % 360) / 45) % 8] : null);
   const bearingText = b => (finite(b) ? String(Math.round((((b % 360) + 360) % 360)) % 360).padStart(3, '0') + '°' : null);
   // Riga del lato di una vicina r ({ b, rel }): rispetto alla prua («a dritta 40°»), alla rotta (detto) o, senza nessuna
   // delle due, la direzione e il rilevamento vero («a NE, rilevamento 045°»)
