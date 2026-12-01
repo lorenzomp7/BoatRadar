@@ -2299,6 +2299,36 @@
     return { word, abbr };
   }
 
+  // Punto 39: viste salvate, localStorage['boatradar:viste'] = { v: 1, views: [{ id, name, h, created }] }; h = viewHash del
+  // punto 25 (validato con parseLink e riscritto normalizzato), nome cleanText ≤ 32 (vuoto «Vista N», N = posizione), id
+  // /^v[a-z0-9]{1,24}$/ senza doppioni, al più VIEW_MAX. Mai eccezioni. parseLink e viewHash sono più avanti nel modulo:
+  // queste funzioni li chiamano solo dopo il caricamento.
+  const VIEW_MAX = 20, VIEW_NAME_MAX = 32, VIEW_ID = /^v[a-z0-9]{1,24}$/;
+  function normView(x, i) {
+    if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !VIEW_ID.test(x.id) || typeof x.h !== 'string') return null;
+    const view = parseLink('', x.h).view;
+    if (!view) return null;
+    const name = [...cleanText(x.name)].slice(0, VIEW_NAME_MAX).join('').trim() || `Vista ${i + 1}`;
+    return { id: x.id, name, h: viewHash(view), created: finite(x.created) ? x.created : null };
+  }
+  function normViews(list) {
+    const out = [], ids = new Set();
+    for (const x of Array.isArray(list) ? list : []) {
+      if (out.length >= VIEW_MAX) break;
+      const v = normView(x, out.length);
+      if (!v || ids.has(v.id)) continue;
+      ids.add(v.id); out.push(v);
+    }
+    return out;
+  }
+  function parseViews(raw) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      return d && typeof d === 'object' && d.v === 1 && Array.isArray(d.views) ? normViews(d.views) : [];
+    } catch { return []; }
+  }
+  const saveViews = list => JSON.stringify({ v: 1, views: normViews(list) });
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -2727,7 +2757,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
-    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8,
+    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,

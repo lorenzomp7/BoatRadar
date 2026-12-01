@@ -401,8 +401,23 @@
   #units-box legend { padding:0; font-size:12px; color:var(--muted); margin-top:4px; }
   #units-box label { display:flex; align-items:center; gap:6px; min-height:24px; cursor:pointer; }
   #units-box summary:focus-visible, #units-box input:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* punto 39: scheda «Viste», righe come quelle delle zone */
+  #sheet-views[hidden] { display:none; }
+  #view-name { flex:1 1 140px; min-width:0; min-height:32px; background:#0f1720; border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:4px 8px; font:inherit; }
+  #view-list { list-style:none; margin:8px 0 0; padding:0; }
+  #view-list li.zrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 4px; padding:6px 10px; background:#0f1720;
+    border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:8px; font-size:13px; }
+  #view-list .zinfo { flex:1 1 140px; min-width:0; overflow-wrap:anywhere; }
+  #view-list .zinfo small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #view-list .zbtns { display:flex; gap:4px; }
+  #view-list .hbtn, #view-new { min-height:32px; }
+  #view-list .empty { color:var(--muted); font-size:12.5px; padding:6px 2px; margin:0; line-height:1.4; }
+  #view-list .hbtn:focus-visible, #view-new:focus-visible, #view-name:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
   @media (max-width: 640px) {
     #units-box summary, #units-box label { min-height:44px; }
+    #view-list .hbtn, #view-new, #view-name { min-height:44px; }
+    #view-list .hbtn { min-width:44px; }
   }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
@@ -735,6 +750,8 @@
       <button type="button" role="tab" id="tab-favs" aria-selected="false" aria-controls="sheet-favs" tabindex="-1">Le mie navi (<span id="fav-count">0</span>)</button>
       <!-- lotto B (media-4, punto 47): zone disegnate e i loro avvisi -->
       <button type="button" role="tab" id="tab-zones" aria-selected="false" aria-controls="sheet-zones" tabindex="-1">Zone (<span id="zone-count">0</span>)</button>
+      <!-- gruppo 5, lotto B, punto 39: viste salvate (centro e zoom), solo in questo browser -->
+      <button type="button" role="tab" id="tab-views" aria-selected="false" aria-controls="sheet-views" tabindex="-1">Viste (<span id="view-count">0</span>)</button>
     </div>
     <div id="sheet-area" role="tabpanel" aria-labelledby="tab-area">
     <p id="list-count"></p>
@@ -761,6 +778,13 @@
       <div class="sheet-tools"><button type="button" id="zone-new" class="hbtn"><span aria-hidden="true">＋</span> Nuova zona</button>
         <label class="zshow"><input type="checkbox" id="zone-show"> Mostra le zone sulla mappa</label></div>
       <ul id="zone-list" aria-label="Zone"></ul>
+    </div>
+    <!-- gruppo 5, lotto B, punto 39: viste salvate; «Vai» porta la mappa lì, «Link» copia l'indirizzo, «Elimina» con «Annulla» -->
+    <div id="sheet-views" role="tabpanel" aria-labelledby="tab-views" hidden>
+      <div class="sheet-tools vtools"><label for="view-name">Nome</label>
+        <input id="view-name" maxlength="32" autocomplete="off" placeholder="Es. Porto di Genova">
+        <button type="button" id="view-new" class="hbtn">Salva questa vista</button></div>
+      <ul id="view-list" aria-label="Viste salvate"></ul>
     </div>
   </div>
 </section>
@@ -2893,7 +2917,7 @@ function renderList() {
     : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
     + (sampled ? ` · ${worldShown} di ${worldTotal} nei dintorni: avvicina per vederle tutte` : '');
   if ($('sheet-count').textContent !== text) { $('sheet-count').textContent = text; $('list-count').textContent = text; }
-  if (!visible || sheet.tab === 'favs') return;   // lotto B (punto 26): righe solo con la scheda «In quest'area»
+  if (!visible || sheet.tab !== 'area') return;   // lotto B (punto 26): righe solo con la scheda «In quest'area» (anche zone e viste)
   if (sheet.press) { sheet.stale = true; return; }
   const items = inView.map(([mmsi, m]) => {
     const v = meta.get(mmsi);
@@ -4831,7 +4855,7 @@ $('fav-emoji').addEventListener('change', e => {
 // Schede dell'elenco: «In quest'area» (punto 71) e «Le mie navi»; le righe dell'area solo con la sua scheda (renderList)
 // Lotto B (media-4, punto 47): terza scheda «Zone» (renderZones solo con lei: prima dell'avvio la sezione delle zone non
 // c'è ancora); frecce a giro sulle tre schede, Home e Fine
-const SHEET_TABS = ['area', 'favs', 'zones'];
+const SHEET_TABS = ['area', 'favs', 'zones', 'views'];   // gruppo 5, lotto B, punto 39: quarta scheda «Viste»
 function setSheetTab(key, focus = false) {
   sheet.tab = SHEET_TABS.includes(key) ? key : 'area';
   for (const k of SHEET_TABS) {
@@ -4841,10 +4865,12 @@ function setSheetTab(key, focus = false) {
   $('sheet-area').hidden = sheet.tab !== 'area';
   $('sheet-favs').hidden = sheet.tab !== 'favs';
   $('sheet-zones').hidden = sheet.tab !== 'zones';
+  $('sheet-views').hidden = sheet.tab !== 'views';
   if (focus) $('tab-' + sheet.tab).focus();
   renderList();
   renderFavs();
   if (sheet.tab === 'zones') renderZones();
+  if (sheet.tab === 'views') renderViews();
 }
 $('sheet-tabs').addEventListener('click', e => {
   const t = e.target?.closest?.('[role="tab"]');
@@ -5684,7 +5710,99 @@ renderZones();
 
 // --- Mappa e uso (gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78, 82) ------------------------------------------------------
 // Punto 81: restoreAt (public/ais-logic.js) per «Annulla» di preferite e regole (usata dai gestori qui sopra, dopo l'avvio).
-const { restoreAt } = AisLogic;
+const { restoreAt, VIEW_MAX, parseViews, saveViews } = AisLogic;
+
+// Punto 39: viste salvate in localStorage['boatradar:viste'] (parseViews/saveViews: hash del punto 25, nome ≤ 32 sempre
+// passato da esc(), al più VIEW_MAX). Ogni modifica rilegge le viste salvate (due schede del browser non si cancellano),
+// come le zone. Scheda «Viste (N)» di #sheet: «Nome» e «Salva questa vista» (anche Invio nel campo); righe con «Vai»
+// (setView senza animazione con prefers-reduced-motion, focus sulla mappa), «Link» (indirizzo della vista senza nave:
+// appunti o il campo da copiare, come «Condividi») ed «Elimina» (punto 81: «Vista eliminata.» [Annulla]).
+const VIEWS_KEY = 'boatradar:viste';
+const views = { list: [], html: null, seq: 0 };
+const storedViews = () => parseViews((() => { try { return localStorage.getItem(VIEWS_KEY); } catch { return null; } })());
+function writeViews(list) {
+  views.list = parseViews(saveViews(list));
+  try { views.list.length ? localStorage.setItem(VIEWS_KEY, saveViews(views.list)) : localStorage.removeItem(VIEWS_KEY); }
+  catch { /* valgono solo in memoria */ }
+  renderViews();
+}
+const viewOf = v => parseLink('', v.h).view;
+// riga sotto il nome (il lotto C aggiunge il mare)
+const viewLine = v => `zoom ${viewOf(v)?.zoom ?? 'n.d.'}`;
+function renderViews() {
+  $('view-count').textContent = String(views.list.length);
+  const html = !views.list.length
+    ? '<li class="empty">Nessuna vista. Porta la mappa su un porto o una zona, dai un nome e tocca «Salva questa vista».</li>'
+    : views.list.map(v => {
+      const name = esc(v.name), id = esc(v.id);
+      return `<li class="zrow"><div class="zinfo"><b>${name}</b><small>${esc(viewLine(v))}</small></div>`
+        + `<div class="zbtns"><button type="button" class="hbtn" data-vgo="${id}">Vai<span class="sr-only"> ${name}</span></button>`
+        + `<button type="button" class="hbtn" data-vlink="${id}">Link<span class="sr-only"> di ${name}</span></button>`
+        + `<button type="button" class="hbtn" data-vdel="${id}">Elimina<span class="sr-only"> ${name}</span></button></div></li>`;
+    }).join('');
+  if (html === views.html) return;
+  const a = document.activeElement, inList = a && a !== $('view-list') && $('view-list').contains(a);
+  const keep = inList ? Object.entries(a.dataset || {}).find(([k]) => k.startsWith('v')) : null;
+  $('view-list').innerHTML = views.html = html;
+  if (inList) {
+    const again = keep && $('view-list').querySelector?.(`[data-${keep[0]}="${keep[1]}"]`);
+    (focusable(again) ? again : $('view-new')).focus();
+  }
+}
+function saveView() {
+  const base = storedViews();
+  if (base.length >= VIEW_MAX) { toast(`Al massimo ${VIEW_MAX} viste: eliminane una.`); return; }
+  const c = map.getCenter(), h = viewHash({ lat: c.lat, lon: c.lng, zoom: map.getZoom() });
+  if (!h) return;
+  const id = 'v' + clock.now().toString(36) + (views.seq++).toString(36);
+  writeViews([...base, { id, name: $('view-name').value, h, created: clock.now() }]);
+  $('view-name').value = '';
+}
+$('view-new').addEventListener('click', saveView);
+$('view-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveView(); } });
+function goView(id) {
+  const v = views.list.find(x => x.id === id), to = v && viewOf(v);
+  if (!to) return;
+  map.setView([to.lat, to.lon], to.zoom, { animate: !reducedMotion() });
+  $('map').focus();
+}
+async function copyViewLink(id) {
+  const v = views.list.find(x => x.id === id), to = v && viewOf(v);
+  if (!to) return;
+  const url = linkUrl(LOC ? LOC.href.split(/[?#]/)[0] : '', { view: to });
+  try {
+    if (typeof navigator.clipboard?.writeText !== 'function') throw new Error('appunti non disponibili');
+    await navigator.clipboard.writeText(url);
+    toast(`Link della vista «${esc(v.name)}» copiato`);
+  } catch {
+    const back = $('view-list').querySelector?.(`[data-vlink="${id}"]`) || $('view-new');
+    toast(`Copia il link: <input id="share-url" readonly aria-label="Link della vista da copiare" value="${esc(url)}">`, { back });
+    const input = $('share-url');
+    input?.focus?.();
+    input?.select?.();
+    input?.setSelectionRange?.(0, url.length);
+  }
+}
+function deleteView(id) {
+  const base = storedViews(), index = base.findIndex(v => v.id === id);
+  if (index < 0) return;
+  const view = base[index];
+  writeViews(base.filter(v => v.id !== id));
+  toast('Vista eliminata.', { action: { id: 'view-undo-del', label: 'Annulla', undo: 'view', run: () => {
+    const now = storedViews();
+    if (now.length >= VIEW_MAX) { toast(`Al massimo ${VIEW_MAX} viste: eliminane una.`); return; }
+    writeViews(restoreAt(now, view, index, (a, b) => a.id === b.id));
+  } } });
+  $('view-undo-del').focus();   // la riga sparisce: il focus su «Annulla» (l'avviso resta finché è lì)
+}
+$('view-list').addEventListener('click', e => {
+  const t = e.target, go = t?.closest?.('[data-vgo]'), ln = t?.closest?.('[data-vlink]'), del = t?.closest?.('[data-vdel]');
+  if (go) goView(go.dataset.vgo);
+  else if (ln) return copyViewLink(ln.dataset.vlink);
+  else if (del) deleteView(del.dataset.vdel);
+});
+views.list = storedViews();
+renderViews();
 
 async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)
