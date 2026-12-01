@@ -2320,6 +2320,47 @@
   }
   const zoomWords = (z, max = 18) => (finite(z) && finite(max) ? `Zoom ${Math.round(z)} di ${Math.round(max)}` : null);
 
+  // Punto 78: pile di navi sovrapposte. points = [{ x, y, mmsi }] in px; gruppi (a catena) di punti entro nearPx l'uno
+  // dall'altro, di almeno min, cercati in una griglia di celle da cellPx (≥ nearPx: i vicini stanno nelle 9 celle attorno),
+  // con lo stesso risultato del confronto a coppie. → [{ x, y, n, mmsi }] con x, y la media dei punti.
+  function stackGroups(points, { cellPx = 12, nearPx = 6, min = 3 } = {}) {
+    const pts = (Array.isArray(points) ? points : []).filter(p => p && finite(p.x) && finite(p.y)), n = pts.length;
+    const cell = Math.max(cellPx, nearPx), near2 = nearPx * nearPx;
+    // celle come liste concatenate in array tipizzati (head: chiave della cella → primo punto; next: punto seguente)
+    const cx = new Int32Array(n), cy = new Int32Array(n), next = new Int32Array(n).fill(-1), parent = new Int32Array(n), head = new Map();
+    const xs = new Float64Array(n), ys = new Float64Array(n), key = (x, y) => x * 65536 + y;
+    for (let i = 0; i < n; i++) {
+      xs[i] = pts[i].x; ys[i] = pts[i].y;
+      cx[i] = Math.floor(xs[i] / cell); cy[i] = Math.floor(ys[i] / cell); parent[i] = i;
+      const k = key(cx[i], cy[i]), h = head.get(k);
+      next[i] = h === undefined ? -1 : h;
+      head.set(k, i);
+    }
+    const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    for (let i = 0; i < n; i++) {
+      const xi = xs[i], yi = ys[i];
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const h = head.get(key(cx[i] + dx, cy[i] + dy));
+        for (let j = h === undefined ? -1 : h; j >= 0; j = next[j]) {
+          if (j <= i) continue;
+          const ex = xi - xs[j], ey = yi - ys[j];
+          if (ex * ex + ey * ey <= near2) { const a = find(i), b = find(j); if (a !== b) parent[a] = b; }
+        }
+      }
+    }
+    const size = new Int32Array(n);
+    for (let i = 0; i < n; i++) size[find(i)]++;
+    const groups = new Map();
+    for (let i = 0; i < n; i++) {
+      const r = find(i);
+      if (size[r] < min) continue;
+      let g = groups.get(r);
+      if (!g) groups.set(r, g = { x: 0, y: 0, n: 0, mmsi: [] });
+      g.x += pts[i].x; g.y += pts[i].y; g.n++; g.mmsi.push(pts[i].mmsi);
+    }
+    return [...groups.values()].map(g => ({ x: g.x / g.n, y: g.y / g.n, n: g.n, mmsi: g.mmsi }));
+  }
+
   // Punto 79: risparmio dati proposto (una volta per sessione) con navigator.connection: saveData o rete 2G (solo Chrome e
   // Android lo danno; altrove niente)
   const saverSuggested = c => !!c && typeof c === 'object' && (c.saveData === true || c.effectiveType === '2g' || c.effectiveType === 'slow-2g');
@@ -2782,7 +2823,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
-    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested, moveWords, zoomWords,
+    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested, moveWords, zoomWords, stackGroups,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,

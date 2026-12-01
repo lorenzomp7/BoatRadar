@@ -422,6 +422,7 @@
     filter:drop-shadow(0 0 1px #0b1118) drop-shadow(0 0 1px #0b1118); }
   #map:focus-visible ~ #map-cross { display:block; }
   #map:focus-visible { outline:3px solid #7cc4ff; outline-offset:-3px; }
+  .pick .pickrow .psym { vertical-align:-3px; margin-right:6px; }   /* punto 78: simbolo della nave nella riga del popup */
   #panel-head:focus { outline:none; }
   #panel-head:focus-visible { outline:2px solid #7cc4ff; outline-offset:2px; border-radius:4px; }
   @media (max-width: 640px) {
@@ -2146,7 +2147,7 @@ async function loadLocations() {
   if (fp.open) fpCount();   // lotto C (media-3, punto 74): numero del pannello dei filtri aperto
   syncNotice();   // punto 75: avviso sotto l'header
   requestLabels();   // lotto C (media-4, punto 30): etichette dopo il giro
-  mapLiveRound();    // gruppo 5, lotto B: annuncio della mappa che aspettava il giro (punto 80)
+  requestStacks(); mapLiveRound();   // gruppo 5, lotto B: pile (punto 78) e annuncio della mappa che aspettava il giro (punto 80)
   // dati statici della nave aperta non ancora arrivati: li richiedo a ogni aggiornamento finché ci sono
   if (askSelected() && !meta.get(selected)?.staticTs) await loadDetail(selected);
   // scheda aggiornata a ogni giro (età), anche senza marker: con le ultime properties dice «posizione scaduta»
@@ -2165,6 +2166,7 @@ function deselect() {
   selectedProps = null;
   trailClear();   // lotto A (punto 20)
   requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
+  requestStacks();   // gruppo 5, punto 78: la nave torna nelle pile
 }
 
 // Scheda aperta e chiusa. La classe panel-open tiene l'header fuori dalla scheda su desktop (CSS). Alla chiusura il
@@ -2229,6 +2231,7 @@ function select(mmsi, props) {
   rememberShip(mmsi);   // punto 72: navi aperte di recente
   trailOpen(mmsi);      // lotto A (punto 20): scia della nave, una richiesta
   requestLabels();      // lotto C (media-4, punto 77): etichetta sempre visibile della nave scelta
+  requestStacks();      // gruppo 5, punto 78: la selezionata esce dalla pila
   detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
   syncFavButton(true);   // lotto B (punto 26): ☆/★, nome personale e simbolo della nave scelta
@@ -2258,6 +2261,9 @@ function pick(point, touch = TOUCH) {
     items.push(sp?.shape === 'hull' ? { mmsi, x: c.x, y: c.y, poly: sp.poly } : { mmsi, x: p.x, y: p.y, r: mr });
   }
   const near = nearbyMarkers(point, items, r);
+  // gruppo 5, punto 78: un tocco su una pila apre il popup con tutte le sue navi (le più vicine al punto per prime)
+  const st = stackAt(point, r);
+  if (st) { openPick(point, [...new Set([...near.map(n => n.mmsi), ...st.mmsi])]); return; }
   if (!near.length && pickObject(point, r)) return;   // lotto A (media-4, punto 17): oggetti degli strati accesi
   if (!near.length && pickGhost(point, r)) return;   // lotto A (punto 45): navi sparite, dopo le vive
   if (near.length === 1) select(near[0].mmsi);
@@ -2271,7 +2277,7 @@ function pickRow(mmsi) {
   const v = meta.get(mmsi) || {}, p = propsOf(mmsi);
   const type = v.shipType != null ? typeName(v.shipType) || typeOf(v.shipType).label : 'tipo n.d.';
   const sog = validSog(p.sog) ? fmtSpeed(p.sog, unitPrefs) : 'velocità n.d.';   // gruppo 5, punto 59: unità scelta
-  return `<button type="button" class="pickrow" data-pick="${mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
+  return `<button type="button" class="pickrow" data-pick="${mmsi}">${pickSymbol(v, p)}<b>${esc(v.name || 'Senza nome')}</b>`
     + `<small>${esc(`${type} · ${sog} · MMSI ${mmsi}`)}</small></button>`;
 }
 
@@ -5929,6 +5935,93 @@ $('map').addEventListener('keydown', e => {
   }
   if (MAP_MOVE_KEY.test(e.key)) mapKeysArm();
 });
+
+// Punto 78: pile di navi sovrapposte. Navi della vista (senza la selezionata) i cui simboli cadono entro STACK.nearPx l'una
+// dall'altra, almeno STACK.min (stackGroups, griglia di celle da 12 px): una pastiglia #e6edf3 col numero #0b1118 (16,3:1)
+// e il bordo scuro nel pane «stacks» (620, sopra navi ed etichette, non interattivo, canvas suo creato alla prima pila).
+// Ricalcolate a moveend, a fine giro e dopo una scelta (requestStacks, 50 ms di coda), mai con la mappa in movimento o a
+// scheda nascosta. La pastiglia è decorativa: le navi restano nell'elenco e nel popup; un tocco entro STACK.hitPx dal suo
+// centro (o il raggio del dito) apre «N navi qui» con tutte quelle della pila (pick, stackAt).
+const { stackGroups } = AisLogic;
+const STACK = { cellPx: 12, nearPx: 6, min: 3, hitPx: 14 };
+const stacks = { items: [], layer: null, renderer: null, timer: null, drawnKey: '', stats: { runs: 0, ms: 0, maxMs: 0 } };
+const StackMarker = (CAN_OBJECTS ? L.CircleMarker : { extend: () => null }).extend({
+  _updateBounds() {
+    const w = 8 + 4 * String(this.options.n).length + 2;
+    this._pxBounds = L.bounds(this._point.subtract([w + 14, 13]), this._point.add([w + 14, 13]));
+  },
+  _updatePath() {
+    const r = this._renderer;
+    if (!r._drawing || this._empty()) return;
+    drawStackPill(r._ctx, this._point, this.options.n);
+  },
+});
+function drawStackPill(ctx, p, n) {
+  const t = String(n);
+  ctx.save();
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  const w = Math.max(18, Math.ceil(ctx.measureText ? ctx.measureText(t).width : t.length * 7) + 10), h = 18;
+  const x = Math.round(p.x - w / 2), y = Math.round(p.y - h / 2), rr = h / 2;
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y); ctx.lineTo(x + w - rr, y); ctx.arc(x + w - rr, y + rr, rr, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(x + rr, y + h); ctx.arc(x + rr, y + rr, rr, Math.PI / 2, Math.PI * 3 / 2); ctx.closePath();
+  ctx.fillStyle = '#e6edf3'; ctx.fill();
+  if (ctx.setLineDash) ctx.setLineDash([]);
+  ctx.lineWidth = 2; ctx.strokeStyle = '#0b1118'; ctx.stroke();
+  ctx.fillStyle = '#0b1118'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(t, p.x, p.y + 0.5);
+  ctx.restore();
+}
+function requestStacks() { clearTimeout(stacks.timer); stacks.timer = setTimeout(() => { stacks.timer = null; computeStacks(); }, 50); }
+function computeStacks() {
+  if ((mapMoving && perfNow() - moveAt < MOVE_STUCK_MS) || document.hidden) return;
+  const t0 = perfNow(), size = map.getSize(), pts = [], pad = 20;
+  for (const [mmsi, m] of markers) {
+    if (mmsi === selected) continue;
+    const c = map.latLngToContainerPoint(m.marker.getLatLng());
+    if (c.x < -pad || c.y < -pad || c.x > size.x + pad || c.y > size.y + pad) continue;
+    pts.push({ x: c.x, y: c.y, mmsi });
+  }
+  stacks.items = stackGroups(pts, STACK);
+  const ms = perfNow() - t0;
+  stacks.stats.runs++;
+  Object.assign(stacks.stats, { ms, maxMs: Math.max(stacks.stats.maxMs, ms) });
+  drawStacks();
+}
+function drawStacks() {
+  if (!CAN_OBJECTS || (!stacks.items.length && !stacks.layer)) return;   // senza pane e canvas (contesti di test) niente
+  if (!stacks.layer) Object.assign(stacks, objectPane('stacks', 620));
+  // la pastiglia al centro delle sue navi: la media delle loro posizioni (pochi px: nessun problema all'antimeridiano)
+  const pills = stacks.items.map(s => {
+    const lls = s.mmsi.map(k => markers.get(k)?.marker.getLatLng()).filter(Boolean);
+    return { n: s.n, lat: lls.reduce((a, l) => a + l.lat, 0) / lls.length, lng: lls.reduce((a, l) => a + l.lng, 0) / lls.length };
+  });
+  const key = pills.map(p => `${p.n}@${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join('|');
+  if (key === stacks.drawnKey) return;
+  stacks.drawnKey = key;
+  stacks.layer.clearLayers();
+  for (const p of pills) stacks.layer.addLayer(new StackMarker([p.lat, p.lng], { renderer: stacks.renderer, pane: 'stacks', interactive: false,
+    radius: 9, stroke: false, fill: false, n: p.n }));
+}
+// pila sotto il punto (px del contenitore), entro STACK.hitPx o il raggio r del dito o del mouse
+function stackAt(point, r = 0) {
+  const lim = Math.max(STACK.hitPx, r);
+  let best = null, bd = Infinity;
+  for (const s of stacks.items) {
+    const d = Math.hypot(s.x - point.x, s.y - point.y);
+    if (d <= lim && d < bd) { best = s; bd = d; }
+  }
+  return best;
+}
+map.on('moveend', requestStacks);
+// simbolo della nave nella riga del popup (punto 78): colore del tipo e freccia ruotata sulla prua o la rotta, punto
+// senza direzione; decorativo (il tipo è scritto nella riga)
+function pickSymbol(v, p) {
+  const color = typeOf(v.shipType ?? null)?.color || '#c9d4e0', h = AisLogic.heading(p || {});
+  const shape = h == null ? `<circle r="4" fill="${color}" stroke="#0b1118"/>`
+    : `<path d="M0,-7 L5,6 L0,3 L-5,6 Z" fill="${color}" stroke="#0b1118" transform="rotate(${Math.round(h)})"/>`;
+  return `<svg class="psym" aria-hidden="true" focusable="false" width="16" height="16" viewBox="-8 -8 16 16">${shape}</svg>`;
+}
 $('map').addEventListener('focus', syncMapCross);
 map.on('moveend resize', syncMapCross);
 // pulsanti di zoom di Leaflet: un clic arma l'annuncio come la tastiera (delegato sul loro contenitore)

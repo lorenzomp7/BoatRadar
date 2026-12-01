@@ -86,7 +86,7 @@ test('«Elimina» → tolta subito, avviso «Vista eliminata.» [Annulla] la rim
 
 test('«Link» copia l\'indirizzo della vista (senza nave): appunti o il campo da copiare', async () => {
   const writes = [];
-  const page = await ready({ href: 'https://example.org/boatradar.html?mmsi=1#5,5,5', nav: { clipboard: { writeText: async t => { writes.push(t); } } },
+  const page = await ready({ href: 'https://example.org/boatradar.html?tipi=cargo#5,5,5', nav: { clipboard: { writeText: async t => { writes.push(t); } } },
     local: { [KEY]: JSON.stringify({ v: 1, views: [{ id: 'va', name: 'A', h: '#44.4,8.9,11' }] }) } });
   page.get('setSheetTab("views")');
   await click(page, 'data-vlink', 'va');
