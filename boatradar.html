@@ -1441,6 +1441,7 @@ function setFilter(f, none = {}) {
   syncLegendCounts();   // punto 18
   syncRibbon(); syncUrl();   // lotto C (media-3, punto 73): pillole del nastro e indirizzo (tipi=, moto=)
   syncNotice();   // punto 75: via subito un avviso del filtro di prima («con questi filtri», «vuota»); il giro dirà il nuovo
+  requestStacks();   // gruppo 5, punto 78: le pile senza le navi tolte dal filtro (anche «Solo le mie navi»)
   scheduleTick();
 }
 
@@ -1787,6 +1788,8 @@ function boxParam(a) {
 }
 function viewBox() { return boxParam(askedBox()); }
 
+// gruppo 5, punto 79: dati statici del Baltico ogni 10 min, mai a scheda nascosta né col risparmio dati
+function balticMetaTick() { if (!document.hidden && !saver.on) loadBalticMeta().catch(() => {}); }
 async function loadBalticMeta() {
   const res = await fetch(`${BALTIC}/vessels`);
   if (!res.ok) throw new Error('vessels ' + res.status);
@@ -1889,7 +1892,8 @@ document.addEventListener('visibilitychange', () => {
 
 // Rete tornata (evento online): dopo errori della rete dell'utente, che non contano e aspettano sempre di più (fino a
 // 60 s), la pagina riprova subito invece di aspettare il tentativo programmato (retryNow, come [Riprova] dell'avviso)
-window.addEventListener('online', () => retryNow());
+// gruppo 5, punto 79: con il risparmio dati la rete tornata aggiorna solo l'avviso (nessun giro senza un tocco)
+window.addEventListener('online', () => (saver.on ? syncNotice() : retryNow()));
 
 // --- Lotto C (punti 21, 66, 56): formato compatto, stato nella risposta, richieste della vista -------------------------
 // La vista si chiede con fmt=2 (decodeLocations accetta anche il GeoJSON di un server vecchio). Lo stato del server arriva
@@ -2187,6 +2191,18 @@ function deselect() {
 // (data-mmsi). Aprendo la scheda si chiudono il popup «N navi qui» e, su telefono, la legenda (coprirebbe la nave).
 let opener = null;
 const focusable = x => !!x && x !== document.body && x.isConnected && x.getClientRects().length > 0;
+// Gruppo 5, revisione 3: la scheda che si apre prende il focus solo per un gesto dell'utente (tasto o puntatore nell'ultimo
+// secondo, gestureAt) e mai da un campo di testo (si continua a scrivere): non all'avvio con ?mmsi=, non dal clic su una
+// notifica, non quando la ricerca finisce dopo che l'utente ha ripreso a scrivere in #q
+const GESTURE_MS = 1000;
+let gestureAt = -Infinity;
+const markGesture = () => { gestureAt = perfNow(); };
+for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, markGesture, true);
+function panelFocusOk() {
+  const a = document.activeElement, tag = String(a?.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a?.isContentEditable || a === $('q')) return false;
+  return perfNow() - gestureAt < GESTURE_MS;
+}
 function openPanel() {
   if (pickPopup) map.closePopup();
   if (isPhone()) $('legend').open = false;
@@ -2198,7 +2214,7 @@ function openPanel() {
   // aperta da una riga dell'elenco, che ora sta sotto la scheda (inert): il focus passa alla × della scheda
   // gruppo 5, punto 80: aperta (non già aperta) il focus va al titolo: tastiera e lettori di schermo partono dal nome della
   // nave (prima andava sulla × solo se aperta da una riga dell'elenco, che ora sta sotto la scheda)
-  if (!shown) $('panel-head').focus();
+  if (!shown && panelFocusOk()) $('panel-head').focus();
 }
 function closePanel() {
   setFollow(false);   // punto 24
@@ -2255,11 +2271,14 @@ function select(mmsi, props) {
 // selezionata ha raggio 8: la punta della freccia è a 16 px dal centro). Durante l'animazione dello zoom i marker non
 // sono dove le proiezioni li mettono: niente scelta.
 let pickPopup = null, pickOpener = null, pickCenter = null, pickSeq = 0, pickHtml = '';
-function pick(point, touch = TOUCH) {
-  if (map._animatingZoom) return;
-  if (zoneDrawing()) return;   // lotto B (media-4, punto 47): durante il disegno di una zona un tocco è un punto, non una scelta
+// Gruppo 5, revisione 5 e 6: pick restituisce l'esito ('select' con la nave, 'popup', 'other' per radiofari, oggetti e navi
+// sparite, 'busy' senza scelta durante lo zoom o il disegno di una zona, null per niente); touch è il raggio del dito,
+// finger la vibrazione (solo un tocco vero col dito, mai la tastiera)
+function pick(point, touch = TOUCH, finger = false) {
+  if (map._animatingZoom) return 'busy';
+  if (zoneDrawing()) return 'busy';   // lotto B (media-4, punto 47): durante il disegno di una zona un tocco è un punto, non una scelta
   const r = pickRadius(touch), size = map.getSize(), items = [];
-  if (pickAlarm(point, r)) return;   // lotto A (media-4, punto 17): un radiofaro di emergenza attivo prima delle navi
+  if (pickAlarm(point, r)) return 'other';   // lotto A (media-4, punto 17): un radiofaro di emergenza attivo prima delle navi
   for (const [mmsi, m] of markers) {
     // lotto A: simbolo già calcolato dal marker (_spec, ricalcolato da _project a ogni zoom e ridisegno). Freccia e
     // punto: cerchio di raggio hit attorno al centro; sagoma: il poligono (poly, px dall'antenna) più il raggio r
@@ -2272,14 +2291,15 @@ function pick(point, touch = TOUCH) {
   const near = nearbyMarkers(point, items, r);
   // gruppo 5, punto 78: un tocco su una pila apre il popup con tutte le sue navi (le più vicine al punto per prime)
   const st = stackAt(point, r);
-  if (st) { openPick(point, [...new Set([...near.map(n => n.mmsi), ...st.mmsi])]); return; }
-  if (!near.length && pickObject(point, r)) return;   // lotto A (media-4, punto 17): oggetti degli strati accesi
-  if (!near.length && pickGhost(point, r)) return;   // lotto A (punto 45): navi sparite, dopo le vive
-  if (near.length === 1) { select(near[0].mmsi); haptic(touch); }   // gruppo 5, punto 82: vibrazione per una scelta col dito
-  else if (near.length > 1) openPick(point, near.map(n => n.mmsi));
+  if (st) { openPick(point, [...new Set([...near.map(n => n.mmsi), ...st.mmsi])]); return 'popup'; }
+  if (!near.length && pickObject(point, r)) return 'other';   // lotto A (media-4, punto 17): oggetti degli strati accesi
+  if (!near.length && pickGhost(point, r)) return 'other';   // lotto A (punto 45): navi sparite, dopo le vive
+  if (near.length === 1) { select(near[0].mmsi); haptic(finger); return 'select'; }   // gruppo 5, punto 82: vibrazione col dito
+  if (near.length > 1) { openPick(point, near.map(n => n.mmsi)); return 'popup'; }
+  return null;
 }
 map.on('click', e => pick(e.originalEvent ? map.mouseEventToContainerPoint(e.originalEvent) : e.containerPoint,
-  pickTouch(e.originalEvent, TOUCH)));
+  pickTouch(e.originalEvent, TOUCH), e.originalEvent?.pointerType === 'touch'));
 
 // Riga del popup: NOME, poi «tipo · 12,3 kn · MMSI …» (n.d. per i dati mancanti; l'MMSI distingue le navi omonime)
 function pickRow(mmsi) {
@@ -2336,7 +2356,7 @@ map.on('popupopen', e => {
   const el = e.popup.getElement();
   el.addEventListener('click', ev => {
     const row = ev.target.closest('[data-pick]');
-    if (row) { map.closePopup(); select(Number(row.dataset.pick)); haptic(pickTouch(ev, TOUCH)); return; }   // gruppo 5, punto 82
+    if (row) { map.closePopup(); select(Number(row.dataset.pick)); haptic(ev.pointerType === 'touch'); return; }   // gruppo 5, punto 82
     if (!ev.target.closest('[data-more]')) return;
     const center = pickCenter;
     map.closePopup();
@@ -2419,7 +2439,7 @@ function facts(mmsi) {
       ${group('Movimento', `
       ${html('Velocità / Rotta', sog || cog ? `${orNdHtml(sog)} / ${orNdHtml(cog)}` : ND_HTML)}
       ${row('Prua', hdg != null ? hdg + '°' : null)}
-      ${row('Stato', statusWords(p.navStat, p.sog))}
+      ${row('Stato', statusWords(p.navStat, p.sog, unitPrefs))}
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
       <tr><td>Coordinate</td><td id="coords"></td></tr>
       <tr id="last-seen"></tr>
@@ -2999,7 +3019,7 @@ $('list').addEventListener('click', e => {
   if (!m) return;
   if (isPhone() && map.getZoom() < 11) map.setView(m.marker.getLatLng(), 11, { animate: false });
   select(mmsi);
-  haptic(pickTouch(e, TOUCH));   // gruppo 5, punto 82: riga toccata col dito
+  haptic(e.pointerType === 'touch');   // gruppo 5, punto 82: riga toccata col dito (mai un clic da tastiera)
 });
 // «Legenda e filtri»: apre la legenda con il focus sul titolo (da aperto il pannello scende a metà: la legenda è sopra)
 $('list-legend').addEventListener('click', () => {
@@ -3844,7 +3864,7 @@ for (const k of [...Object.keys(LAYER_ZOOM), 'cov']) {
   box.addEventListener('change', () => setLayer(k, !!box.checked));
 }
 map.on('moveend', () => { if (!saver.on) { syncObjects(); syncCoverage(); } });   // gruppo 5, punto 79
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncObjects(); syncCoverage(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !saver.on) { syncObjects(); syncCoverage(); } });   // gruppo 5, punto 79
 
 // --- Avviso sotto l'header (punto 75)-------------------------------------------------------------------------------
 // #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora
@@ -4827,17 +4847,26 @@ function syncFavButton(fresh = false) {
 // Gruppo 5, lotto B, punto 81: togliere senza conferma. ★ toglie subito (con le regole «Questa nave») e l'avviso «Tolta da
 // Le mie navi.» [Annulla] la rimette al suo posto (restoreAt: stesso indice, alias, emoji, data) con le sue regole, finché
 // l'avviso c'è; ☆ aggiunge e l'avviso «Salvata in Le mie navi.» [Apri] apre la scheda «Le mie navi» dell'elenco. Il focus
-// resta su ☆ (back: dopo «Annulla» ci torna).
+// resta su ☆ (back: dopo «Annulla» ci torna). Revisione 4: ☆ di nuovo sulla stessa nave con quell'avviso ancora aperto è
+// «Annulla» (torna con alias, emoji, posto e regole, non un'aggiunta in fondo); il testo per i lettori di schermo lo dice.
 $('fav').addEventListener('click', () => {
   if (selected == null) return;
   const mmsi = selected;
+  const undo = toastAction?.id === 'fav-undo' && toastAction.mmsi === mmsi ? toastAction : null;
+  if (undo && !favs.has(mmsi)) {
+    hideToast();
+    undo.run();
+    if (favs.has(mmsi) && !toastAction) toast('Rimessa in Le mie navi.', { back: $('fav') });
+    return;
+  }
   if (favs.has(mmsi)) {
     const index = favList.findIndex(f => f.mmsi === mmsi), entry = favList[index];
     const rules = alertRules.filter(r => r.scope === 'ship' && r.mmsi === mmsi);
     favList = removeFav(favList, mmsi);
     removeRules(r => r.scope === 'ship' && r.mmsi === mmsi);   // punto 28: i suoi avvisi non valgono più
     favsChanged(mmsi);
-    toast('Tolta da Le mie navi.', { back: $('fav'), action: { id: 'fav-undo', label: 'Annulla', undo: 'fav', run: () => undoRemoveFav(entry, index, rules) } });
+    toast('Tolta da Le mie navi.<span class="sr-only"> Premi di nuovo «Tra le mie navi» per annullare.</span>',
+      { back: $('fav'), action: { id: 'fav-undo', label: 'Annulla', undo: 'fav', mmsi, run: () => undoRemoveFav(entry, index, rules) } });
     return;
   }
   const next = setFav(favList, { mmsi, added: clock.now() });
@@ -5413,7 +5442,11 @@ function drawZones() {
 }
 // Righe della scheda «Zone» (al più 20: scritte solo se cambiano; il focus resta sullo stesso pulsante della stessa zona)
 const zoneShape = z => (z.kind === 'circle' ? `cerchio, raggio ${radiusWords(z.r)}` : `poligono, ${z.pts.length} punti`);
-const radiusWords = r => fmtDist(r, unitPrefs);   // gruppo 5, punto 59: nell'unità di distanza scelta
+// gruppo 5, punto 59: nell'unità di distanza scelta; sotto 1 NM o 1 km in metri (sotto 1 mi in piedi): «250 m», non «0,1 NM»
+const radiusWords = r => {
+  const d = UNITS.dist.find(x => x.key === unitPrefs.dist) || UNITS.dist[0];
+  return r < d.m ? `${AisLogic.dotThousands(r / d.smallM)} ${d.small}` : fmtDist(r, unitPrefs);
+};
 function renderZones() {
   $('zone-count').textContent = String(zones.list.length);
   $('zone-show').checked = zones.show;
@@ -5938,9 +5971,12 @@ $('map').addEventListener('keydown', e => {
   if (e.target !== $('map')) return;   // i pulsanti e i popup dentro la mappa hanno i loro tasti
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
-    const before = selected, p = mapCrossPoint();
-    pick({ x: p.x, y: p.y }, true);
-    if (selected === before && !pickPopup) mapLiveSay('Nessuna nave sotto il mirino');
+    markGesture();
+    // revisione 5: con la scheda già aperta il cambio (o la stessa nave) si annuncia col nome; niente → lo dice
+    const wasOpen = $('panel').style.display === 'block', p = mapCrossPoint();
+    const res = pick({ x: p.x, y: p.y }, true, false);   // raggio del dito, mai la vibrazione (revisione 6)
+    if (!res) mapLiveSay('Nessuna nave sotto il mirino');
+    else if (res === 'select' && wasOpen) mapLiveSay('Scheda di ' + (shipName(selected) || 'MMSI ' + selected));
     return;
   }
   if (MAP_MOVE_KEY.test(e.key)) mapKeysArm();
@@ -5952,8 +5988,8 @@ $('map').addEventListener('keydown', e => {
 // Ricalcolate a moveend, a fine giro e dopo una scelta (requestStacks, 50 ms di coda), mai con la mappa in movimento o a
 // scheda nascosta. La pastiglia è decorativa: le navi restano nell'elenco e nel popup; un tocco entro STACK.hitPx dal suo
 // centro (o il raggio del dito) apre «N navi qui» con tutte quelle della pila (pick, stackAt).
-const { stackGroups } = AisLogic;
-const STACK = { cellPx: 12, nearPx: 6, min: 3, hitPx: 14 };
+const { stackGroups, stackSpread } = AisLogic;
+const STACK = { cellPx: 12, nearPx: 6, min: 3, hitPx: 14, minZoom: 8, clearPx: 28, pillW: 28, pillH: 20 };
 const stacks = { items: [], layer: null, renderer: null, timer: null, drawnKey: '', stats: { runs: 0, ms: 0, maxMs: 0 } };
 const StackMarker = (CAN_OBJECTS ? L.CircleMarker : { extend: () => null }).extend({
   _updateBounds() {
@@ -5986,13 +6022,26 @@ function requestStacks() { clearTimeout(stacks.timer); stacks.timer = setTimeout
 function computeStacks() {
   if ((mapMoving && perfNow() - moveAt < MOVE_STUCK_MS) || document.hidden) return;
   const t0 = perfNow(), size = map.getSize(), pts = [], pad = 20;
-  for (const [mmsi, m] of markers) {
-    if (mmsi === selected) continue;
-    const c = map.latLngToContainerPoint(m.marker.getLatLng());
-    if (c.x < -pad || c.y < -pad || c.x > size.x + pad || c.y > size.y + pad) continue;
-    pts.push({ x: c.x, y: c.y, mmsi });
+  // revisione 1: pile solo da STACK.minZoom (più lontano le navi vicine sono tante e diverse: la pila non dice niente)
+  if (map.getZoom() >= STACK.minZoom) {
+    for (const [mmsi, m] of markers) {
+      if (mmsi === selected) continue;
+      const c = map.latLngToContainerPoint(m.marker.getLatLng());
+      if (c.x < -pad || c.y < -pad || c.x > size.x + pad || c.y > size.y + pad) continue;
+      pts.push({ x: c.x, y: c.y, mmsi });
+    }
   }
-  stacks.items = stackGroups(pts, STACK);
+  // revisione 11: nessuna pastiglia sopra la selezionata (il pane delle pile sta sopra le navi): una pila che la tocca si
+  // sposta a STACK.clearPx da lei, dalla sua parte (in su se coincidono); tocco e disegno usano la posizione spostata
+  const sel = selected != null && markers.get(selected), sp = sel && map.latLngToContainerPoint(sel.marker.getLatLng());
+  // revisione 1: pastiglie mai sovrapposte (stackSpread, dalla pila più grande): con le navi fittissime di un porto a zoom 8-9
+  // le pastiglie non coprono la vista
+  stacks.items = stackSpread(stackGroups(pts, STACK).map(s => {
+    const d = sp ? Math.hypot(s.x - sp.x, s.y - sp.y) : Infinity;
+    if (d > STACK.clearPx) return s;
+    const ux = d > 0.5 ? (s.x - sp.x) / d : 0, uy = d > 0.5 ? (s.y - sp.y) / d : -1;
+    return { ...s, x: sp.x + ux * STACK.clearPx, y: sp.y + uy * STACK.clearPx, shifted: true };
+  }), { w: STACK.pillW, h: STACK.pillH });
   const ms = perfNow() - t0;
   stacks.stats.runs++;
   Object.assign(stacks.stats, { ms, maxMs: Math.max(stacks.stats.maxMs, ms) });
@@ -6003,6 +6052,8 @@ function drawStacks() {
   if (!stacks.layer) Object.assign(stacks, objectPane('stacks', 620));
   // la pastiglia al centro delle sue navi: la media delle loro posizioni (pochi px: nessun problema all'antimeridiano)
   const pills = stacks.items.map(s => {
+    const at = s.shifted ? map.containerPointToLatLng([s.x, s.y]) : null;
+    if (Number.isFinite(at?.lat) && Number.isFinite(at?.lng)) return { n: s.n, lat: at.lat, lng: at.lng };
     const lls = s.mmsi.map(k => markers.get(k)?.marker.getLatLng()).filter(Boolean);
     return { n: s.n, lat: lls.reduce((a, l) => a + l.lat, 0) / lls.length, lng: lls.reduce((a, l) => a + l.lng, 0) / lls.length };
   });
@@ -6020,7 +6071,7 @@ function drawStacks() {
 const PULSE_MS = 240, PULSE_GROW = 3;
 const pulse = { mmsi: null, t0: 0, raf: 0, stats: { started: 0 } };
 function haptic(touch) {
-  if (!touch || reducedMotion() || typeof navigator.vibrate !== 'function') return;
+  if (touch !== true || reducedMotion() || typeof navigator.vibrate !== 'function') return;
   try { navigator.vibrate(10); } catch { /* niente */ }
 }
 function pulseMarker(m, mmsi) {
@@ -6114,6 +6165,7 @@ async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)
   try { await loadLocations(); }
   catch (err) {
+    mapLiveRound();   // gruppo 5, punto 80: l'annuncio della mappa non resta in attesa di un giro fallito
     $('status').textContent = 'Errore dati AIS: ' + err.message;
     renderList();   // punto 76: niente più righe grigie (roundDone è già passato), «Nessun dato» nell'elenco
     syncNotice();   // punto 75: il testo tecnico resta nella riga di stato, l'avviso dice «nessun dato» o «offline»
@@ -6144,7 +6196,7 @@ function scheduleTick() { clearTimeout(moveTimer); moveTimer = setTimeout(tick, 
     else if (lastAsked && !viewWanted()) viewStats.skipped++;
     else if (!saver.on) scheduleTick();   // gruppo 5, punto 79: con il risparmio dati solo l'avviso (syncNotice a moveend)
   });
-  setInterval(() => loadBalticMeta().catch(() => {}), 10 * 60 * 1000);
+  setInterval(balticMetaTick, 10 * 60 * 1000);
 })();
 </script>
 </body>

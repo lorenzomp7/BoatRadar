@@ -290,7 +290,6 @@ test('pagina: Esc chiude la scheda (non dalla ricerca con i risultati aperti); f
   // nave scelta dalla ricerca: il focus è nel campo
   page.el('q').focus();
   page.ctx.select(A);
-  page.el('q').focus();   // gruppo 5, punto 80: aprendosi la scheda prende il focus; qui si torna a scrivere nel campo
   page.el('results').style.display = 'block';
   page.press('Escape');
   assert.equal(page.el('results').style.display, 'none', 'Esc chiude i risultati della ricerca');

@@ -71,6 +71,20 @@ test('freccia destra sulla mappa → «Mappa spostata di … a est · 3 navi in 
   assert.equal(live(page), 'Zoom 7 di 18 · 3 navi in vista');
 });
 
+test('revisione 10: l\'annuncio che aspetta il giro arriva anche se il giro fallisce (vista e Baltico in errore)', async () => {
+  let down = false;
+  const page = await ready({ zoom: 6, routes: (url, now) => (down && (url.startsWith('/api/locations?') || url.includes('digitraffic'))
+    ? { status: 500, body: { error: 'giù' } } : routes(url, now)) });
+  down = true;
+  // annuncio pronto che aspetta il giro (la vista nuova non era ancora stata chiesta quando la mappa si è fermata)
+  page.get('mapKeys.words = "Mappa spostata di 10 NM a est"; mapKeys.waitRound = true');
+  await page.tick();
+  assert.match(page.el('status').textContent, /^Errore dati AIS/, 'il giro è fallito');
+  await until(() => live(page) !== '', 'annuncio dopo il giro fallito', 2000);
+  assert.equal(live(page), 'Mappa spostata di 10 NM a est · 3 navi in vista');
+  assert.equal(page.get('mapKeys.waitRound'), false);
+});
+
 test('pulsanti di zoom → annuncio; moveend da «Segui», trascinamenti o giri → nessun annuncio', async () => {
   const page = await ready({ zoom: 6 });
   page.map.fire('moveend');
@@ -111,6 +125,58 @@ test('Invio senza navi sotto il mirino → «Nessuna nave sotto il mirino»', as
   page.dispatch('map', 'keydown', { key: 'Enter', target: page.el('map') });
   assert.equal(page.get('selected'), null);
   await until(() => live(page) === 'Nessuna nave sotto il mirino', 'annuncio');
+});
+
+test('revisione 5 e 6: Invio sulla nave già aperta → «Scheda di …», mai «Nessuna nave»; Invio sulla mappa non vibra', async () => {
+  const vib = [];
+  const far = await ready({ zoom: 14, nav: { vibrate: ms => { vib.push(ms); return true; } },
+    project: ll => ({ x: 500 + (ll.lng - 11.002) * 1e5, y: 400 - (ll.lat - 44.002) * 1e5 }) });
+  far.el('map').focus();
+  far.dispatch('map', 'keydown', { key: 'Enter', target: far.el('map') });
+  assert.equal(far.get('selected'), C);
+  far.el('map').focus();
+  far.dispatch('map', 'keydown', { key: 'Enter', target: far.el('map') });   // la stessa nave, scheda già aperta
+  assert.equal(far.get('selected'), C);
+  await until(() => live(far) !== '', 'annuncio');
+  assert.equal(live(far), 'Scheda di CHARLIE');
+  assert.deepEqual(vib, [], 'Invio non è un dito: nessuna vibrazione (il raggio del dito sì)');
+  assert.equal(far.get('pick({ x: 500, y: 400 }, true, false)'), 'select', 'pick dice com\'è andata');
+  assert.equal(far.get('pick({ x: 4000, y: 4000 }, true, false)'), null);
+});
+
+test('revisione 3: aprire la scheda non ruba il focus a un campo di testo né senza un gesto (?mmsi= all\'avvio, notifica)', async () => {
+  // ?mmsi= all'avvio: la scheda si apre, il focus resta dov'era (nessun gesto)
+  const link = await ready({ zoom: 14, href: `http://localhost:8765/?mmsi=${A}` });
+  assert.equal(link.get('selected'), A);
+  assert.equal(link.el('panel').style.display, 'block');
+  assert.notEqual(link.document.activeElement, link.el('panel-head'), 'all\'avvio il focus non si sposta');
+  // scelta da codice senza un gesto recente (clic su una notifica, risultato arrivato dopo un await): niente focus
+  const page = await ready({ zoom: 14, manualTime: Date.UTC(2026, 11, 1, 10, 0, 0), raf: false });
+  page.el('list').focus();
+  page.advance(5000);
+  page.get(`select(${C})`);
+  assert.equal(page.document.activeElement, page.el('list'), 'senza gesto il focus resta');
+  page.get('closePanel()');
+  // con un gesto appena fatto (tasto) il focus va al titolo
+  page.el('list').focus();
+  page.keydown('Enter');
+  page.get(`select(${C})`);
+  assert.equal(page.document.activeElement, page.el('panel-head'));
+  page.get('closePanel()');
+  // con il focus nel campo di ricerca (o un altro campo di testo) mai, anche dopo un gesto
+  const q = page.el('q');
+  q.tagName = 'INPUT';
+  q.focus();
+  page.keydown('Enter');
+  page.get(`select(${B})`);
+  assert.equal(page.document.activeElement, q, 'il campo di ricerca tiene il focus');
+  page.get('closePanel()');
+  const alias = page.el('fav-alias');
+  alias.tagName = 'INPUT';
+  alias.focus();
+  page.keydown('a');
+  page.get(`select(${A})`);
+  assert.equal(page.document.activeElement, alias);
 });
 
 test('frecce su e giù, Home e Fine fra le righe dell\'elenco; nelle zone e nelle viste la stessa colonna', async () => {

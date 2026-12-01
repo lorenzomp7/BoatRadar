@@ -342,8 +342,9 @@ avvisi stanno solo nel browser e non aggiungono traffico: le navi di una zona so
 
 Gruppo 5, lotto B (punti 79, 39, 59): con il **risparmio dati** acceso (`localStorage['boatradar:risparmio']`, spento di
 default; proposto una volta per sessione se il browser dice `saveData` o una rete 2G) la pagina non chiede niente senza un
-tocco: niente giri periodici, niente giro spostando la mappa o tornando sulla scheda, niente navi sparite, oggetti e
-copertura a ogni spostamento; un tocco su «Aggiorna quest'area» fa un giro. Restano solo il primo giro all'apertura,
+tocco: niente giri periodici, niente giro spostando la mappa, tornando sulla scheda o al ritorno della rete, niente navi
+sparite, oggetti e copertura a ogni spostamento o tornando sulla scheda, niente dati statici del Baltico ogni 10 min (mai
+neanche a scheda nascosta, col risparmio spento); un tocco su «Aggiorna quest'area» fa un giro. Restano solo il primo giro all'apertura,
 `alertTick` delle regole di avviso scelte dall'utente (~0,2 MB all'ora, solo alla VM) e le tile della mappa (scaricate da
 Leaflet, dalla cache del browser quando può): meno traffico anche sulla quota di Render. Viste salvate e unità di misura
 stanno solo nel browser (`localStorage['boatradar:viste']`, `['boatradar:unita']`): nessuna richiesta e niente sul server.

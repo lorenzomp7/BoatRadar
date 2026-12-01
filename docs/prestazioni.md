@@ -786,19 +786,38 @@ Worker aggiungerebbe un passaggio dei dati e una risposta asincrona senza toglie
 
 ### Pile e risparmio dati (gruppo 5, lotto B, punti 78, 79)
 
-`stackGroups` (pile di navi sovrapposte: griglia di celle da 12 px con liste in array tipizzati e union-find) misurato in
-node il 1/12/2026 su questa macchina di lavoro (condivisa, tempi rumorosi), 50 ripetizioni dopo 5 di riscaldamento:
+`stackGroups` (pile di navi sovrapposte, revisione 1: niente catene, una pila è un seme e le navi libere entro 6 px da lui;
+griglia di celle da 12 px con liste in array tipizzati) più `stackSpread` (pastiglie che non si toccano, riquadri di
+28 × 20 px dalla pila più grande) misurati in node il 1/12/2026 su questa macchina di lavoro (condivisa, tempi rumorosi),
+50 ripetizioni dopo 5 di riscaldamento, due serie:
 
-| Caso | p50 | p95 | Pile |
-|---|---|---|---|
-| 6.000 navi sparse su 1280 × 800 px | 3,8 ms | 6,4-7,6 ms | 404 |
-| 6.000 navi in un porto (400 × 300 px) | 6,7-7,0 ms | 7,3-8,6 ms | 29 |
+| Caso (6.000 navi su 1280 × 800 px) | p50 | p95 | Pile | Pastiglie disegnate |
+|---|---|---|---|---|
+| sparse su tutta la vista | 4,5-4,8 ms | 7,0-7,3 ms | 362 | 268 |
+| in un porto (400 × 300 px) | 10,3-10,5 ms | 11,4-15,1 ms | 882 | 109 |
+| realistica (40 porti, 20 rotte; `test/pila-logica.test.js`) | 9,6-9,8 ms | 10,3-10,7 ms | 617 | 168 |
 
-Il calcolo parte solo a `moveend`, a fine giro (ogni 15 s) e dopo una scelta, con 50 ms di coda (`requestStacks`), mai
-nei fotogrammi dell'animatore: anche il caso del porto resta sotto un long task (50 ms). Il test `test/pila-logica.test.js`
-tiene 6.000 navi sparse sotto 5 ms (migliore di 10 dopo 3 giri di riscaldamento). La pastiglia si ridisegna solo quando
-cambiano le pile (`stacks.drawnKey`). La misura nel browser con `tools/misura-pagina.sh` (Rotterdam z9 con le pile, ridisegno
-dati p95 entro il 10 % di prima) non è stata fatta in questo lotto: resta da fare.
+Il calcolo parte solo a `moveend`, a fine giro (ogni 15 s), dopo una scelta e a un cambio di filtro, con 50 ms di coda
+(`requestStacks`), mai nei fotogrammi dell'animatore e mai sotto zoom 8 (`STACK.minZoom`): anche il caso del porto resta
+lontano da un long task (50 ms). Il test tiene la distribuzione realistica entro 25 ms (migliore di 10 dopo 3 di
+riscaldamento: soglia larga per le macchine di CI). La pastiglia si ridisegna solo quando cambiano le pile
+(`stacks.drawnKey`).
+
+Nel browser, `MISURA_SOLO_FANTASMI=1 bash tools/misura-pagina.sh` (30.000 navi di `tools/carico.js`, 1.437 marker a
+Rotterdam z9 e 1.527 a Genova z9; righe con `pile N (navi, calcolo ultimo/max ms)`), prima (`MISURA_DIR` con la pagina di
+6f1e8d8, senza pile) e dopo (questo lotto con la revisione), 1/12/2026, mediana delle due misure per stato:
+
+| Scenario | Animazione | Ridisegno dati p95 prima → dopo | Ridisegno animatore p95 prima → dopo | loadLocations prima → dopo | fps | Pile (navi) | Calcolo delle pile max |
+|---|---|---|---|---|---|---|---|
+| Rotterdam z9 | spenta | 8,6 → 5,9 ms | – | 15,3 → 16,6 ms | 60,1 → 60,1 | 54 (≈ 292) | 9,1 ms |
+| Rotterdam z9 | accesa | 5,7 → 5,5 ms | 7 → 7,6 ms | 13,9 → 15,3 ms | 60,1 → 59,9 | 54-56 (≈ 295) | 9,1 ms |
+| Genova z9 fantasmi | spenta | 3,4 → 3,8 ms | – | 14,3 → 11,6 ms | 60,2 → 60,1 | 52 (≈ 315) | 10,9 ms |
+| Genova z9 fantasmi | accesa | 5,8 → 5,7 ms | 5,9 → 6,7 ms | 18,6 → 12,6 ms | 60,1 → 59,9 | 52-53 (≈ 308) | 10,9 ms |
+
+Le differenze stanno nel rumore della macchina (il p95 dei ridisegni dati «prima» di Rotterdam spenta, 8,6 ms, è sopra
+quello «dopo»); nessun long task fuori dai dati, soglie rispettate. Con i soli semi, senza `stackSpread`, la stessa misura
+dava a Genova z9 248 pastiglie su 1.139 navi, sovrapposte fra loro (le navi sintetiche dei porti di `carico.js` distano
+in media 6 px a zoom 9): con le pastiglie separate sono 52, circa il 3 % della vista.
 
 Risparmio dati: nessun costo di calcolo; con il risparmio acceso `periodicTick` aggiorna solo l'avviso (`viewStats.saver`)
 e la sola richiesta della vista è quella di «Aggiorna quest'area» (smoke: `saver_check`).

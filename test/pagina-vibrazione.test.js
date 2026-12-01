@@ -43,6 +43,22 @@ test('tocco col dito su una nave → vibrate(10) una volta; col mouse → nessun
   assert.deepEqual(vib, [10]);
 });
 
+test('revisione 6: su uno schermo touch il raggio del dito vale anche senza dito, la vibrazione solo con pointerType touch', async () => {
+  const { page, vib } = await ready({ media: { '(pointer: coarse)': true } });
+  page.map.fire('click', { containerPoint: { x: 500, y: 400 } });   // clic senza evento del puntatore (tastiera, script)
+  assert.equal(page.get('selected'), A);
+  page.get('closePanel()');
+  tap(page, 'pen');
+  assert.equal(page.get('selected'), A);
+  page.get('closePanel()');
+  page.fireEl('list', 'click', { pointerType: 'mouse', target: { closest: () => ({ dataset: { mmsi: String(A) } }) } });
+  assert.equal(page.get('selected'), A);
+  assert.deepEqual(vib, [], 'nessuna vibrazione senza un dito');
+  page.get('closePanel()');
+  tap(page, 'touch');
+  assert.deepEqual(vib, [10]);
+});
+
 test('riga dell\'elenco toccata col dito → vibrate(10)', async () => {
   const { page, vib } = await ready();
   page.fireEl('list', 'click', { pointerType: 'touch', target: { closest: () => ({ dataset: { mmsi: String(A) } }) } });

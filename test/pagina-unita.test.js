@@ -79,7 +79,10 @@ test('filtri e avvisi restano in nodi; il raggio delle zone segue le distanze', 
   assert.match(page.el('f-min').innerHTML, /5 kn/);
   assert.doesNotMatch(page.el('f-min').innerHTML, /km\/h/);
   assert.match(page.get('ruleWords({ scope: "favs", types: ["speed"], speedKn: 12 })'), /oltre 12 kn/);
-  assert.match(page.el('zone-radius').innerHTML, /<option value="1000">1,0 km<\/option>/);
+  // revisione 8: sotto 1 km (o 1 NM) in metri: «250 m», non «0,3 km»
+  assert.match(page.el('zone-radius').innerHTML, /<option value="250">250 m<\/option>.*<option value="1000">1,0 km<\/option>/);
   choose(page, 'un-dist-nm');
-  assert.match(page.el('zone-radius').innerHTML, /<option value="1000">0,5 NM<\/option>/);
+  assert.match(page.el('zone-radius').innerHTML, /<option value="1000">1\.000 m<\/option><option value="2000">1,1 NM<\/option>/);
+  choose(page, 'un-dist-mi');
+  assert.match(page.el('zone-radius').innerHTML, /<option value="250">820 ft<\/option>.*<option value="2000">1,2 mi<\/option>/);
 });

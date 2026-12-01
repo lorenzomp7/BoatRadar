@@ -871,7 +871,12 @@ undo_check() {
 units_check() {
   local name="$1" fav=247123450 got
   b5_reset
-  b5_legend units-box
+  js "(document.getElementById('legend').open = true, document.getElementById('units-box').open = false, true)" >/dev/null
+  "${AB[@]}" wait 200 >/dev/null
+  # revisione 13: il titolo «Unità di misura» si apre con un clic vero ed è ≥ 44 px a 390
+  click_el "$name" "#units-box > summary" 44 || fail "$name: unità: «Unità di misura» $CLICK_WHY"
+  local sum="$CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('units-box').open" >/dev/null || fail "$name: unità: il clic su «Unità di misura» non apre il riquadro"
   click_el "$name" "label:has(#un-speed-kmh)" 44 || fail "$name: unità: «km/h» $CLICK_WHY"
   click_el "$name" "label:has(#un-coord-dm)" 44 || fail "$name: unità: «gradi e primi» $CLICK_WHY"
   "${AB[@]}" wait --fn "unitPrefs.speed === 'kmh' && unitPrefs.coord === 'dm' && JSON.parse(localStorage.getItem('boatradar:unita')).speed === 'kmh'" >/dev/null \
@@ -881,7 +886,7 @@ units_check() {
     || fail "$name: unità: scheda senza km/h o coordinate in gradi e primi («$(js "document.getElementById('coords')?.textContent")»)"
   got=$(js "document.getElementById('facts').textContent.match(/\\d+,\\d km\\/h/)[0] + ' · ' + document.querySelector('#coords [aria-hidden]').textContent" | tr -d '"')
   "${AB[@]}" screenshot "$OUT/$name-unita.png" >/dev/null
-  ok "$name: clic veri su «km/h» e «gradi e primi» → scheda «$got» (screenshot $name-unita.png)"
+  ok "$name: clic veri su «Unità di misura» ($sum), «km/h» e «gradi e primi» → scheda «$got» (screenshot $name-unita.png)"
   js "(setUnits('speed', 'kn'), setUnits('coord', 'dec'), localStorage.removeItem('boatradar:unita'), document.getElementById('units-box').open = false,
     matchMedia('(max-width: 640px)').matches && (document.getElementById('legend').open = false), true)" >/dev/null
   b5_reset
@@ -1003,6 +1008,18 @@ stack_check() {
   "${AB[@]}" screenshot "$OUT/$name-pila-popup.png" >/dev/null
   ok "$name: 30 navi nello stesso punto → pila da 30 (screenshot $name-pila.png); clic vero sulla pastiglia → «30 navi qui» con 15 righe col simbolo"
   "${AB[@]}" press Escape >/dev/null
+  # revisione 11: una nave della pila scelta → la pastiglia (29) si sposta di STACK.clearPx: la selezionata resta scoperta
+  geo=$(js "(() => { select(990000203); computeStacks();
+    const s = stacks.items.find(x => x.n === 29), c = map.latLngToContainerPoint(markers.get(990000203).marker.getLatLng());
+    if (!s) return 'nessuna pila da 29: ' + JSON.stringify(stacks.items.map(x => x.n));
+    const pill = stacks.layer.getLayers().find(l => l.options.n === 29), p = pill && map.latLngToContainerPoint(pill.getLatLng());
+    const d = p ? Math.hypot(p.x - c.x, p.y - c.y) : -1;
+    return d >= STACK.clearPx - 1 ? 'ok ' + Math.round(d) : 'pastiglia a ' + Math.round(d) + ' px dalla selezionata'; })()" | tr -d '"')
+  case "$geo" in ok*) ;; *) fail "$name: pila: $geo" ;; esac
+  "${AB[@]}" wait 200 >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-pila-scelta.png" >/dev/null
+  ok "$name: nave della pila scelta → pastiglia «29» a ${geo#ok } px dalla selezionata, che resta scoperta (screenshot $name-pila-scelta.png)"
+  js "(closePanel(), true)" >/dev/null
   js "(() => { for (let i = 0; i < 30; i++) { const m = markers.get(990000200 + i); if (m) { m.marker.remove(); markers.delete(990000200 + i); } } map.closePopup(); computeStacks(); return true; })()" >/dev/null
   b5_reset
 }

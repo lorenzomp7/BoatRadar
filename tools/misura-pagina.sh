@@ -179,7 +179,9 @@ MEASURE="new Promise(done => {
       steps: st.steps - s0.steps, moves: st.moved - s0.moved, animFrames: st.frames - s0.frames, wakes: st.wakes - s0.wakes,
       stepP95: r2(pct(steps, 0.95)), pickMs: r2(st.pickMs), interval: Math.round(anim.interval),
       labelMs: lab ? lab.times.slice(-Math.min(lab.times.length, lab.runs - lr0)).map(r2) : [], labelsShown: lab ? lab.shown : 0,
-      labelsOn: lab ? !!document.getElementById('labels')?.checked : false });
+      labelsOn: lab ? !!document.getElementById('labels')?.checked : false,
+      stacks: typeof stacks === 'object' && stacks?.stats ? { n: stacks.items.length, ships: stacks.items.reduce((a, s) => a + s.n, 0),
+        runs: stacks.stats.runs, ms: r2(stacks.stats.ms), maxMs: r2(stacks.stats.maxMs) } : null });
   }
   requestAnimationFrame(loop);
 })"
@@ -240,7 +242,8 @@ run() {   # nome, lat, lon, zoom, vettori di tutte (true/false), acceso (true/fa
     "$name" "$on" "$load" "$res" >> "$RUNS"
   echo "✓ $name, animazione $([ "$on" = true ] && echo accesa || echo spenta): $(node -e '
     const r = JSON.parse(process.argv[1]); console.log(`${r.fps} fps, ridisegni dati/animatore/altri ${r.red.dati.length}/${r.red.animatore.length}/${r.red.altri.length}, ` +
-      `long task fuori dai dati ${r.longOutside.length}, fotogrammi del ciclo ${r.animFrames}, risvegli ${r.wakes}`);' "$res") · loadLocations $load ms"
+      `long task fuori dai dati ${r.longOutside.length}, fotogrammi del ciclo ${r.animFrames}, risvegli ${r.wakes}` +
+      (r.stacks ? `, pile ${r.stacks.n} (${r.stacks.ships} navi, calcolo ultimo/max ${r.stacks.ms}/${r.stacks.maxMs} ms)` : ""));' "$res") · loadLocations $load ms"
 }
 # ordine alternato (spenta, accesa, accesa, spenta): la deriva della macchina durante la misura pesa uguale sui due casi
 scenario() { local on; for on in false true true false; do run "$@" "$on"; done; }

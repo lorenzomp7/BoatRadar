@@ -1066,11 +1066,14 @@
   const knots = n => oneDecimal(n) + ' kn';
   const lowerFirst = t => t.charAt(0).toLowerCase() + t.slice(1);
   // Riga «Stato»: il dichiarato; se contrasta «Dichiara: ormeggiata · in realtà in moto a 8,0 kn» (o «ferma (0,0 kn)»)
-  function statusWords(navStat, sog) {
+  // gruppo 5, lotto B, punto 59 (emendamento del coordinatore): units in coda, la velocità nell'unità scelta (fmtSpeed);
+  // senza, come prima (nodi)
+  function statusWords(navStat, sog, units) {
     const { declared, mismatch } = effectiveStatus(navStat, sog);
     if (!declared) return null;
     if (!mismatch) return declared;
-    return `Dichiara: ${lowerFirst(declared)} · in realtà ${mismatch === 'moving' ? 'in moto a ' + knots(sog) : `ferma (${knots(sog)})`}`;
+    const v = units ? fmtSpeed(sog, units) : knots(sog);
+    return `Dichiara: ${lowerFirst(declared)} · in realtà ${mismatch === 'moving' ? 'in moto a ' + v : `ferma (${v})`}`;
   }
 
   // Punto 46: categoria del carico pericoloso o inquinante dal tipo di nave AIS (IMO: X, Y, Z, OS = unità 1-4 delle decine
@@ -2320,45 +2323,74 @@
   }
   const zoomWords = (z, max = 18) => (finite(z) && finite(max) ? `Zoom ${Math.round(z)} di ${Math.round(max)}` : null);
 
-  // Punto 78: pile di navi sovrapposte. points = [{ x, y, mmsi }] in px; gruppi (a catena) di punti entro nearPx l'uno
-  // dall'altro, di almeno min, cercati in una griglia di celle da cellPx (≥ nearPx: i vicini stanno nelle 9 celle attorno),
-  // con lo stesso risultato del confronto a coppie. → [{ x, y, n, mmsi }] con x, y la media dei punti.
+  // Punto 78: pile di navi sovrapposte. points = [{ x, y, mmsi }] in px. Niente catene (revisione 1: a catena una vista
+  // mondo diventava pile da centinaia di navi su 100 px): una pila è un seme e le navi ancora libere entro nearPx da lui,
+  // cioè sta in un cerchio di raggio nearPx; semi dalla nave con più vicine (a pari numero l'ordine d'ingresso), ogni nave
+  // in una pila sola, pile di almeno min. Vicine cercate in una griglia di celle da cellPx (≥ nearPx: le 9 celle attorno),
+  // con lo stesso risultato del calcolo a coppie. → [{ x, y, n, mmsi }] con x, y la media dei punti.
   function stackGroups(points, { cellPx = 12, nearPx = 6, min = 3 } = {}) {
     const pts = (Array.isArray(points) ? points : []).filter(p => p && finite(p.x) && finite(p.y)), n = pts.length;
     const cell = Math.max(cellPx, nearPx), near2 = nearPx * nearPx;
     // celle come liste concatenate in array tipizzati (head: chiave della cella → primo punto; next: punto seguente)
-    const cx = new Int32Array(n), cy = new Int32Array(n), next = new Int32Array(n).fill(-1), parent = new Int32Array(n), head = new Map();
+    const cx = new Int32Array(n), cy = new Int32Array(n), next = new Int32Array(n).fill(-1), head = new Map();
     const xs = new Float64Array(n), ys = new Float64Array(n), key = (x, y) => x * 65536 + y;
     for (let i = 0; i < n; i++) {
       xs[i] = pts[i].x; ys[i] = pts[i].y;
-      cx[i] = Math.floor(xs[i] / cell); cy[i] = Math.floor(ys[i] / cell); parent[i] = i;
+      cx[i] = Math.floor(xs[i] / cell); cy[i] = Math.floor(ys[i] / cell);
       const k = key(cx[i], cy[i]), h = head.get(k);
       next[i] = h === undefined ? -1 : h;
       head.set(k, i);
     }
-    const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-    for (let i = 0; i < n; i++) {
-      const xi = xs[i], yi = ys[i];
+    // ogni vicino entro nearPx (escluso il punto stesso) → visit(j)
+    const around = (i, visit) => {
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
         const h = head.get(key(cx[i] + dx, cy[i] + dy));
         for (let j = h === undefined ? -1 : h; j >= 0; j = next[j]) {
-          if (j <= i) continue;
-          const ex = xi - xs[j], ey = yi - ys[j];
-          if (ex * ex + ey * ey <= near2) { const a = find(i), b = find(j); if (a !== b) parent[a] = b; }
+          if (j === i) continue;
+          const ex = xs[i] - xs[j], ey = ys[i] - ys[j];
+          if (ex * ex + ey * ey <= near2) visit(j);
         }
       }
+    };
+    const nb = new Int32Array(n);
+    for (let i = 0; i < n; i++) around(i, () => { nb[i]++; });
+    const order = [];
+    for (let i = 0; i < n; i++) if (nb[i] + 1 >= min) order.push(i);
+    order.sort((a, b) => nb[b] - nb[a] || a - b);
+    const used = new Uint8Array(n), out = [];
+    for (const s of order) {
+      if (used[s]) continue;
+      const g = [s];
+      around(s, j => { if (!used[j]) g.push(j); });
+      if (g.length < min) continue;
+      let sx = 0, sy = 0;
+      for (const j of g) { used[j] = 1; sx += xs[j]; sy += ys[j]; }
+      out.push({ x: sx / g.length, y: sy / g.length, n: g.length, mmsi: g.map(j => pts[j].mmsi) });
     }
-    const size = new Int32Array(n);
-    for (let i = 0; i < n; i++) size[find(i)]++;
-    const groups = new Map();
-    for (let i = 0; i < n; i++) {
-      const r = find(i);
-      if (size[r] < min) continue;
-      let g = groups.get(r);
-      if (!g) groups.set(r, g = { x: 0, y: 0, n: 0, mmsi: [] });
-      g.x += pts[i].x; g.y += pts[i].y; g.n++; g.mmsi.push(pts[i].mmsi);
+    return out;
+  }
+  // Revisione 1: pastiglie che non si toccano. Riquadri di w × h px attorno al centro di ogni pila, tenuti dalla pila più
+  // grande (a pari numero l'ordine d'ingresso) se non toccano uno già tenuto; le pile tolte non finiscono in altre (niente
+  // catene) e le loro navi restano senza pastiglia. Griglia di celle w × h: un riquadro tocca solo quelli delle 9 attorno.
+  // → le pile tenute nell'ordine d'ingresso.
+  function stackSpread(items, { w = 28, h = 20 } = {}) {
+    const list = (Array.isArray(items) ? items : []).filter(s => s && finite(s.x) && finite(s.y));
+    const order = list.map((s, i) => i).sort((a, b) => (list[b].n || 0) - (list[a].n || 0) || a - b);
+    const cells = new Map(), keep = new Uint8Array(list.length), key = (x, y) => x * 65536 + y;
+    for (const i of order) {
+      const s = list[i], cx = Math.floor(s.x / w), cy = Math.floor(s.y / h);
+      let free = true;
+      for (let dx = -1; dx <= 1 && free; dx++) for (let dy = -1; dy <= 1 && free; dy++) {
+        for (const k of cells.get(key(cx + dx, cy + dy)) || []) {
+          if (Math.abs(k.x - s.x) < w && Math.abs(k.y - s.y) < h) { free = false; break; }
+        }
+      }
+      if (!free) continue;
+      keep[i] = 1;
+      const c = key(cx, cy);
+      if (cells.has(c)) cells.get(c).push(s); else cells.set(c, [s]);
     }
-    return [...groups.values()].map(g => ({ x: g.x / g.n, y: g.y / g.n, n: g.n, mmsi: g.mmsi }));
+    return list.filter((s, i) => keep[i]);
   }
 
   // Punto 79: risparmio dati proposto (una volta per sessione) con navigator.connection: saveData o rete 2G (solo Chrome e
@@ -2823,7 +2855,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
-    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested, moveWords, zoomWords, stackGroups,
+    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested, moveWords, zoomWords, stackGroups, stackSpread,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,

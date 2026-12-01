@@ -59,7 +59,7 @@ test('togli una preferita e tocca «Annulla» mentre l\'avviso c\'è → torna a
   assert.equal(page.el('fav').attributes['aria-pressed'], 'false');
   assert.equal(page.el('fav-icon').textContent, '☆');
   assert.equal(page.el('toast').style.display, 'block');
-  assert.match(page.el('toast').innerHTML, /^Tolta da Le mie navi\. <button type="button" class="tbtn" id="fav-undo" data-undo="fav">Annulla<\/button>$/);
+  assert.match(page.el('toast').innerHTML, /^Tolta da Le mie navi\.<span class="sr-only"> Premi di nuovo «Tra le mie navi» per annullare\.<\/span> <button type="button" class="tbtn" id="fav-undo" data-undo="fav">Annulla<\/button>$/);
   assert.equal(page.document.activeElement, page.el('fav'), 'il focus resta su ☆');
   clickAction(page);
   assert.equal(page.el('toast').style.display, 'none');
@@ -79,6 +79,39 @@ test('avviso chiuso (15 s) → la rimozione resta e «Annulla» non c\'è più',
   clickAction(page);   // un clic arrivato tardi (o su un avviso di prima) non fa niente
   assert.equal(page.local.has(FAV), false, 'la rimozione resta');
   assert.equal(page.get('favs.size'), 0);
+});
+
+test('revisione 4: ☆ di nuovo sulla stessa nave con l\'avviso aperto = «Annulla» (alias, emoji, posto e regole tornano)', async () => {
+  const ships = [{ mmsi: C, added: 1 }, { mmsi: A, alias: 'Barca di Marco', emoji: '⛵', added: 1700000000000 }, { mmsi: B, added: 2 }];
+  const rule = { id: 'r1', scope: 'ship', mmsi: A, types: ['departure'], created: 1 };
+  const page = await ready({ local: { [FAV]: favsOf(...ships), [RULES]: rulesOf(rule) } });
+  const before = JSON.parse(page.get('JSON.stringify(favList)'));
+  page.get(`select(${A})`);
+  page.dispatch('fav', 'click');
+  assert.deepEqual(saved(page).ships.map(s => s.mmsi), [C, B]);
+  await until(() => page.el('toast-live').textContent !== '', 'annuncio dell\'avviso');
+  assert.match(page.el('toast-live').textContent, /Premi di nuovo «Tra le mie navi» per annullare/);
+  page.dispatch('fav', 'click');   // il lettore di schermo resta su ☆: premerlo di nuovo annulla
+  assert.deepEqual(saved(page).ships, before, 'stesso posto, alias, emoji e data: non un\'aggiunta nuova in fondo');
+  assert.deepEqual(savedRules(page).map(r => r.id), ['r1'], 'la regola torna');
+  assert.equal(page.el('fav').attributes['aria-pressed'], 'true');
+  assert.doesNotMatch(page.el('toast').innerHTML, /Salvata in Le mie navi/);
+  assert.match(page.el('toast').innerHTML, /^Rimessa in Le mie navi\./);
+  // avviso chiuso: ☆ è di nuovo un'aggiunta normale (in fondo, senza alias)
+  page.dispatch('fav', 'click');
+  page.get('hideToast()');
+  page.dispatch('fav', 'click');
+  assert.deepEqual(saved(page).ships.map(s => s.mmsi), [C, B, A]);
+  assert.ok(!saved(page).ships[2].alias, 'senza alias: un\'aggiunta nuova');
+  // l'avviso di un'altra nave non vale: ☆ su B dopo aver tolto A aggiunge B
+  page.get(`select(${A})`);
+  page.dispatch('fav', 'click');
+  page.get(`select(${C})`);
+  page.dispatch('fav', 'click');   // toglie C
+  page.get(`select(${A})`);
+  page.dispatch('fav', 'click');   // l'avviso aperto è di C: A si aggiunge
+  assert.equal(page.get(`favs.has(${A})`), true);
+  assert.equal(page.get(`favs.has(${C})`), false);
 });
 
 test('due rimozioni di fila: «Annulla» riporta solo l\'ultima', async () => {

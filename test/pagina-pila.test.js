@@ -26,8 +26,8 @@ const routes = (url, now) => {
   if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 31, features: world(now) }) };
 };
 const settled = page => until(() => !page.get('stacks.timer'), 'calcolo delle pile');
-async function ready() {
-  const page = startPage({ routes, zoom: 10 });
+async function ready(opts = {}) {
+  const page = startPage({ routes, zoom: 10, ...opts });
   await until(() => page.markers().size === 31, 'navi');
   await settled(page);
   return page;
@@ -75,4 +75,50 @@ test('la nave sola resta fuori dalle pile; senza pile nessun pane creato', async
   await sleep(20);
   assert.deepEqual([...page.get('stacks.items')], []);
   assert.equal(page.map.panes.has('stacks'), false);
+});
+
+test('revisione 11: la pastiglia non copre la selezionata: spostata di clearPx da lei (in su se coincidono)', async () => {
+  const page = await ready({ unproject: p => ({ lat: 44 - (p.y - 400) / 1e5, lng: 11 + (p.x - 500) / 1e5 }) });
+  page.get(`select(${BASE + 3})`);
+  await settled(page);
+  const [s] = page.get('stacks.items');
+  assert.equal(s.n, 29);
+  assert.equal(s.shifted, true);
+  const clear = page.get('STACK.clearPx');
+  assert.ok(Math.abs(Math.hypot(s.x - 500, s.y - 400) - clear) < 0.01, `a ${clear} px dalla selezionata: ${s.x},${s.y}`);
+  assert.ok(s.y < 400, 'in su');
+  // la pastiglia disegnata sta lì, e toccandola si apre ancora la pila
+  const ll = page.get('stacks.layer.getLayers()[0].getLatLng()');
+  const pt = page.map.latLngToContainerPoint(ll);
+  assert.ok(Math.hypot(pt.x - 500, pt.y - 400) >= clear - 0.5);
+  page.map.fire('click', { containerPoint: { x: s.x, y: s.y } });
+  assert.match(page.map._popup.content, /navi qui/);
+});
+
+test('revisione 1 e 9: niente pile sotto zoom 8 (vista del mondo); un cambio di filtro le ricalcola', async () => {
+  const far = startPage({ routes, zoom: 7 });
+  await until(() => far.markers().size === 31, 'navi');
+  await settled(far);
+  await sleep(20);
+  assert.deepEqual([...far.get('stacks.items')], [], 'zoom 7: nessuna pila');
+  const page = await ready();
+  const runs = page.get('stacks.stats.runs');
+  page.get('setFilter(parseFilter("types=tanker"))');
+  assert.ok(page.get('stacks.timer'), 'ricalcolo chiesto subito da setFilter');
+  await settled(page);
+  assert.ok(page.get('stacks.stats.runs') > runs);
+  page.get('setFavOnly(true)');
+  assert.ok(page.get('stacks.timer'), 'anche da setFavOnly');
+});
+
+test('revisione 1: due pile a 10 px → una sola pastiglia (la più grande): le pastiglie non si sovrappongono', async () => {
+  const two = now => [
+    ...[0, 1, 2].map(i => ship(247210000 + i, 44, 11, { name: 'TRE ' + i, shipType: 70, sog: 0, timestampExternal: now() - 1000 })),
+    ...[0, 1, 2, 3, 4].map(i => ship(247220000 + i, 44, 11.0001, { name: 'CINQUE ' + i, shipType: 70, sog: 0, timestampExternal: now() - 1000 })),
+  ];
+  const page = startPage({ zoom: 10, routes: (url, now) => (url.startsWith('/api/locations?')
+    ? { body: () => ({ type: 'FeatureCollection', total: 8, features: two(now) }) } : routes(url, now)) });
+  await until(() => page.markers().size === 8, 'navi');
+  await settled(page);
+  assert.deepEqual([...page.get('stacks.items').map(s => s.n)], [5]);
 });

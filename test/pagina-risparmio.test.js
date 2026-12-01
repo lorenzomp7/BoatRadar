@@ -118,3 +118,31 @@ test('nessuna richiesta di navi sparite, oggetti e copertura a moveend con il ri
   await sleep(60);
   assert.equal(extra(page).length, n, extra(page).slice(n).map(r => r.url).join(' '));
 });
+
+test('revisione 2: il risparmio ferma tutto: scheda di nuovo visibile, rete tornata e dati del Baltico ogni 10 min', async () => {
+  const page = startPage({ routes, zoom: 10, manualTime: Date.UTC(2026, 11, 1, 10, 0, 0), raf: false,
+    local: { [LAYERS]: 'aton,cov', [GHOSTS]: '1', [KEY]: '1' } });
+  await until(() => page.markers().size === 1, 'nave');
+  await sleep(40);
+  const n = page.requests.length;
+  page.advance(11 * 60 * 1000);   // oggetti e copertura scaduti: senza risparmio tornando visibili li richiederebbe
+  page.setHidden(true);
+  page.setHidden(false);   // oggetti e copertura non ripartono tornando visibili
+  page.fire('offline');
+  page.fire('online');     // rete tornata: solo l'avviso, nessun giro
+  page.get('balticMetaTick()');   // i dati statici del Baltico (ogni 10 min) neanche
+  await sleep(80);
+  assert.equal(page.requests.length, n, 'nessuna richiesta: ' + page.requests.slice(n).map(r => r.url).join(' '));
+  assert.match(page.el('notice').innerHTML, /Risparmio dati/);
+  // senza risparmio i dati del Baltico al loro giro, mai a scheda nascosta
+  toggle(page, false);
+  await sleep(60);
+  const m = page.requests.length;
+  page.setHidden(true);
+  page.get('balticMetaTick()');
+  await sleep(30);
+  assert.equal(page.requests.slice(m).filter(r => r.url.endsWith('/vessels')).length, 0, 'scheda nascosta: niente Baltico');
+  page.setHidden(false);
+  page.get('balticMetaTick()');
+  await until(() => page.requests.slice(m).some(r => r.url.endsWith('/vessels')), 'dati statici del Baltico');
+});

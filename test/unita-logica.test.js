@@ -106,3 +106,10 @@ test('objectWords con units: la velocità dell\'aereo nell\'unità scelta; la qu
   assert.equal(speed(objectWords(o, 0, KMH)), '222,2 km/h · rotta 45°');
   assert.equal(objectWords(o, 0, KMH).find(r => r[0] === 'Quota')[1], '300 m');
 });
+
+test('statusWords con units (revisione 7): «in realtà in moto a …» nell\'unità scelta; senza units come prima', () => {
+  assert.equal(AL.statusWords(5, 8), 'Dichiara: ormeggiata · in realtà in moto a 8,0 kn');
+  assert.equal(AL.statusWords(5, 8, KMH), 'Dichiara: ormeggiata · in realtà in moto a 14,8 km/h');
+  assert.equal(AL.statusWords(0, 0.2, MPH), 'Dichiara: in navigazione a motore · in realtà ferma (0,2 mph)');
+  assert.equal(AL.statusWords(0, 12, KMH), 'In navigazione a motore');
+});
