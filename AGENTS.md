@@ -700,6 +700,13 @@ Lavora su `main_claude` salvo indicazione diversa.
   scade; `aroundClear` annulla (`around.ctl`) e `around.seq` scarta le risposte di una scelta superata; tornando visibile
   `renderAround`. Parte «Meteo e mare» `#wx`: barre grigie, i dati con «Dati meteo: Open-Meteo.com (CC BY 4.0)» con link
   `rel="noopener"`, «Meteo non disponibile ora.». Vento con `fmt.speed`, visibilità con `fmt.dist`.
+  Punto 53: interruttore `#seamarks` «Segnali nautici (OpenSeaMap, zoom ≥ 9)» in legenda dopo `#vectors` (`.smooth`, 44 px
+  su telefono; `localStorage['boatradar:segnali']` '1'/'0', spento di default), `seamarks` (`{ on, layer }`),
+  `setSeamarks`/`syncSeamarks`: `L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { minZoom: 9, maxZoom:
+  18, className: 'seamarks', zIndex: 2, attribution: '© OpenSeaMap contributors (CC BY-SA 2.0)' })` nel `tilePane` sopra la
+  mappa di base, creato alla prima accensione e tolto spegnendo, mai con il filtro di `.tiles`; sotto zoom 9 la nota
+  `#seamarks-note` «Si vedono da zoom 9…» (`aria-live`, scritta solo quando cambia, da `zoomend`). Test in
+  `test/pagina-segnali.test.js` (`L.tileLayer` finto di `test/pagina-helpers.js`: kind `'tile'`, l'URL in `latlngs`).
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di

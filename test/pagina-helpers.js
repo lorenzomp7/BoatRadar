@@ -227,7 +227,7 @@ function startPage({ notification = null, routes, config = {}, session = {}, loc
   }
   // opzioni passate a L.map e a L.control.zoom (titoli dei pulsanti di zoom)
   const mapOptions = [], zoomOptions = [];
-  const L = { map: (id, o) => { mapOptions.push(o); return map; }, tileLayer: () => ({ addTo() {} }),
+  const L = { map: (id, o) => { mapOptions.push(o); return map; }, tileLayer: (url, o) => newLayer('tile', url, o),
     canvas: o => { canvasOptions.push(o); return canvas(); },
     control: { zoom: o => { zoomOptions.push(o); return { addTo() { return this; } }; } },
     popup: o => new FakePopup(o), Util: { wrapNum: x => x },

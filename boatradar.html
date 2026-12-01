@@ -438,6 +438,8 @@
   #near-list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
   #near-list .row:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
   #near-list .empty { color:var(--muted); font-size:12.5px; padding:4px 2px; }
+  /* punto 53: segnali nautici di OpenSeaMap mai invertiti come la mappa di base (.tiles): i colori di boe e fari contano */
+  .seamarks { filter:none; }
   @media (max-width: 640px) {
     #near-list .row { min-height:44px; }
   }
@@ -635,6 +637,10 @@
   <label class="smooth"><input type="checkbox" id="smooth"> Movimento fluido e posizione stimata</label>
   <!-- punto 14: vettori di rotta di tutte le navi da zoom 12 (la selezionata lo ha sempre), localStorage['boatradar:vettori'] -->
   <label class="smooth"><input type="checkbox" id="vectors"> Vettori di rotta di tutte le navi (zoom ≥ 12)</label>
+  <!-- gruppo 5, lotto C (punto 53): segnali nautici di OpenSeaMap sopra la mappa di base (mai invertiti: i colori di boe e
+       fari sono informazione), spento di default, da zoom 9; localStorage['boatradar:segnali'] -->
+  <label class="smooth"><input type="checkbox" id="seamarks" aria-describedby="seamarks-note"> Segnali nautici (OpenSeaMap, zoom ≥ 9)</label>
+  <p class="tnote" id="seamarks-note" aria-live="polite" hidden></p>
   <!-- lotto C (media-4, punti 30, 60, 77): nomi accanto alle navi senza sovrapposizioni (da zoom 13; selezionata e mie
        navi da zoom 8, le navi grandi da 12), disegnati da ShipMarker; localStorage['boatradar:etichette'] -->
   <label class="smooth"><input type="checkbox" id="labels"> Nomi delle navi (zoom ≥ 13)</label>
@@ -4453,6 +4459,33 @@ function aroundClear() {
   Object.assign(around, { mmsi: null, el: null, ctl: null, wx: null, wxTimer: null, sea: null, near: null, html: {} });
   around.seq++;
 }
+// Punto 53: segnali nautici di OpenSeaMap (decisione 11 del piano). Strato di tile nel tilePane sopra la mappa di base
+// (zIndex 2), con la classe seamarks e non tiles (il filtro che inverte la mappa di base non tocca i colori delle boe),
+// creato alla prima accensione e tolto spegnendo; Leaflet non chiede tile sotto minZoom 9. Uso prudente come la politica
+// delle tile di OpenStreetMap: solo con lo strato acceso, dal browser dell'utente, nessuno scaricamento in blocco.
+const SEAMARKS_KEY = 'boatradar:segnali', SEAMARKS_ZOOM = 9;
+const SEAMARKS_URL = 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png';
+const seamarks = { on: (() => { try { return localStorage.getItem(SEAMARKS_KEY) === '1'; } catch { return false; } })(), layer: null };
+function syncSeamarksNote() {
+  const note = seamarks.on && map.getZoom() < SEAMARKS_ZOOM ? 'Si vedono da zoom 9: avvicina la mappa.' : '';
+  if ($('seamarks-note').textContent !== note) $('seamarks-note').textContent = note;   // annunciata solo quando cambia
+  $('seamarks-note').hidden = !note;
+}
+function setSeamarks(on) {
+  seamarks.on = !!on;
+  try { localStorage.setItem(SEAMARKS_KEY, seamarks.on ? '1' : '0'); } catch { /* vale solo in memoria */ }
+  syncSeamarks();
+}
+function syncSeamarks() {
+  if (seamarks.on && !seamarks.layer) seamarks.layer = L.tileLayer(SEAMARKS_URL, { minZoom: SEAMARKS_ZOOM, maxZoom: 18,
+    className: 'seamarks', zIndex: 2, attribution: '© <a href="https://www.openseamap.org">OpenSeaMap</a> contributors (CC BY-SA 2.0)' });
+  if (seamarks.on) seamarks.layer.addTo(map); else seamarks.layer?.remove();
+  $('seamarks').checked = seamarks.on;
+  syncSeamarksNote();
+}
+$('seamarks').addEventListener('change', () => setSeamarks($('seamarks').checked));
+map.on('zoomend', syncSeamarksNote);
+syncSeamarks();
 // riga di una vicina → la sua scheda (select la tiene in vista con keepVisible)
 $('content').addEventListener('click', e => {
   const b = e.target?.closest?.('[data-near]'), mmsi = Number(b?.dataset?.near);
