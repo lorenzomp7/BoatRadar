@@ -2306,6 +2306,20 @@
     return { word, abbr };
   }
 
+  // Punto 80: annunci della mappa per chi usa tastiera e lettore di schermo. moveWords: dal centro di prima a quello di
+  // adesso, distanza (fmtDist) e direzione (compass8 della rotta iniziale sul cerchio massimo, longitudini dal lato corto);
+  // sotto 1/20 della larghezza della vista (viewWidthM) solo «Mappa spostata». zoomWords: «Zoom 11 di 18».
+  function moveWords(from, to, units, viewWidthM) {
+    if (!from || !to || ![from.lat, from.lon, to.lat, to.lon].every(finite)) return null;
+    const p1 = from.lat * RAD, p2 = to.lat * RAD, dl = ((((to.lon - from.lon) % 360) + 540) % 360 - 180) * RAD;
+    const a = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    const d = 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(a)));
+    if (!(d >= (finite(viewWidthM) ? viewWidthM / 20 : 0)) || d === 0) return 'Mappa spostata';
+    const brg = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / RAD;
+    return `Mappa spostata di ${fmtDist(d, units)} a ${compass8(brg).word}`;
+  }
+  const zoomWords = (z, max = 18) => (finite(z) && finite(max) ? `Zoom ${Math.round(z)} di ${Math.round(max)}` : null);
+
   // Punto 79: risparmio dati proposto (una volta per sessione) con navigator.connection: saveData o rete 2G (solo Chrome e
   // Android lo danno; altrove niente)
   const saverSuggested = c => !!c && typeof c === 'object' && (c.saveData === true || c.effectiveType === '2g' || c.effectiveType === 'slow-2g');
@@ -2768,7 +2782,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
-    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested,
+    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested, moveWords, zoomWords,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,

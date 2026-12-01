@@ -414,6 +414,16 @@
   #view-list .hbtn, #view-new { min-height:32px; }
   #view-list .empty { color:var(--muted); font-size:12.5px; padding:6px 2px; margin:0; line-height:1.4; }
   #view-list .hbtn:focus-visible, #view-new:focus-visible, #view-name:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* punto 80: mirino della tastiera (come #zone-cross), solo con il focus da tastiera sulla mappa; contorno della mappa e
+     del titolo della scheda col focus */
+  #map-cross { display:none; position:fixed; z-index:400; width:28px; height:28px; margin:-14px 0 0 -14px; pointer-events:none;
+    background:linear-gradient(#ffc83d, #ffc83d) center / 2px 100% no-repeat, linear-gradient(#ffc83d, #ffc83d) center / 100% 2px no-repeat;
+    -webkit-mask:radial-gradient(circle, transparent 4px, #000 5px); mask:radial-gradient(circle, transparent 4px, #000 5px);
+    filter:drop-shadow(0 0 1px #0b1118) drop-shadow(0 0 1px #0b1118); }
+  #map:focus-visible ~ #map-cross { display:block; }
+  #map:focus-visible { outline:3px solid #7cc4ff; outline-offset:-3px; }
+  #panel-head:focus { outline:none; }
+  #panel-head:focus-visible { outline:2px solid #7cc4ff; outline-offset:2px; border-radius:4px; }
   @media (max-width: 640px) {
     #units-box summary, #units-box label { min-height:44px; }
     #view-list .hbtn, #view-new, #view-name { min-height:44px; }
@@ -564,7 +574,11 @@
 </style>
 </head>
 <body>
-<div id="map"></div>
+<div id="map" role="region" aria-roledescription="mappa" aria-label="Mappa delle navi" aria-describedby="map-help"></div>
+<!-- gruppo 5, lotto B, punto 80: mirino al centro dell'area libera, visibile solo col focus da tastiera sulla mappa (Invio o
+     Spazio = navi sotto il mirino), e guida per i lettori di schermo -->
+<div id="map-cross" aria-hidden="true"></div>
+<p id="map-help" class="sr-only">Frecce: sposta la mappa. + e −: zoom. Invio: navi sotto il mirino.</p>
 <header>
   <b>⚓ BoatRadar</b>
   <!-- punto 12: combobox con elenco dei risultati (frecce, Invio, Esc); aria-activedescendant = riga attiva -->
@@ -592,6 +606,8 @@
 <div id="notice-live" class="sr-only" role="status" aria-live="polite"></div>
 <!-- lotto A (media-4, punto 17): un annuncio per ogni radiofaro di emergenza attivo nuovo nella vista (syncAlarms) -->
 <div id="alarm-live" class="sr-only" role="alert"></div>
+<!-- gruppo 5, punto 80: annunci della mappa mossa da tastiera o dai pulsanti di zoom -->
+<div id="map-live" class="sr-only" aria-live="polite"></div>
 <iframe id="vf" title="Mappa VesselFinder"></iframe>
 <div id="toast"></div>
 <div id="toast-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -811,7 +827,7 @@
 </section>
 <div id="zone-cross" aria-hidden="true" hidden></div>
 <div id="zone-live" class="sr-only" aria-live="polite"></div>
-<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span><span class="plabel"> Tra le mie navi</span></button><button type="button" id="alerts-btn" class="pbtn" hidden><span aria-hidden="true">🔔</span><span class="plabel"> Avvisi</span></button><button type="button" id="fav-edit-btn" class="pbtn" aria-expanded="false" aria-controls="fav-edit" hidden><span aria-hidden="true">✎</span><span class="plabel"> Nome e simbolo</span></button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
+<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head" tabindex="-1"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span><span class="plabel"> Tra le mie navi</span></button><button type="button" id="alerts-btn" class="pbtn" hidden><span aria-hidden="true">🔔</span><span class="plabel"> Avvisi</span></button><button type="button" id="fav-edit-btn" class="pbtn" aria-expanded="false" aria-controls="fav-edit" hidden><span aria-hidden="true">✎</span><span class="plabel"> Nome e simbolo</span></button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
 <!-- lotto B (media-3, punti 28, 48): regole degli avvisi. showModal (top layer, il resto della pagina inerte; dove manca
      hidden = false); Esc o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto -->
 <dialog id="alerts-dialog" aria-labelledby="alerts-title" aria-describedby="alerts-desc" hidden>
@@ -2130,6 +2146,7 @@ async function loadLocations() {
   if (fp.open) fpCount();   // lotto C (media-3, punto 74): numero del pannello dei filtri aperto
   syncNotice();   // punto 75: avviso sotto l'header
   requestLabels();   // lotto C (media-4, punto 30): etichette dopo il giro
+  mapLiveRound();    // gruppo 5, lotto B: annuncio della mappa che aspettava il giro (punto 80)
   // dati statici della nave aperta non ancora arrivati: li richiedo a ogni aggiornamento finché ci sono
   if (askSelected() && !meta.get(selected)?.staticTs) await loadDetail(selected);
   // scheda aggiornata a ogni giro (età), anche senza marker: con le ultime properties dice «posizione scaduta»
@@ -2168,7 +2185,9 @@ function openPanel() {
   document.body.classList.add('panel-open');
   if (!shown && isPhone()) setStop(1); else applySheet();
   // aperta da una riga dell'elenco, che ora sta sotto la scheda (inert): il focus passa alla × della scheda
-  if (!shown && $('sheet').contains(opener)) $('close').focus();
+  // gruppo 5, punto 80: aperta (non già aperta) il focus va al titolo: tastiera e lettori di schermo partono dal nome della
+  // nave (prima andava sulla × solo se aperta da una riga dell'elenco, che ora sta sotto la scheda)
+  if (!shown) $('panel-head').focus();
 }
 function closePanel() {
   setFollow(false);   // punto 24
@@ -5834,6 +5853,117 @@ function setSaver(on) {
   if (saver.on) { clearTimeout(moveTimer); syncNotice(); } else tick();
 }
 $('saver').addEventListener('change', () => setSaver(!!$('saver').checked));
+// (proposta del risparmio dati: in fondo a questo blocco)
+
+// Punto 80: mappa con lettore di schermo e tastiera. #map è una regione «mappa» con la guida #map-help; Leaflet le dà il
+// focus (tabindex 0) e sposta la mappa con frecce, + e −. Dopo uno spostamento partito da lì (keydown sulla mappa stessa,
+// non sui pulsanti dentro) o dai pulsanti di zoom, 500 ms dopo l'ultimo moveend #map-live dice «Mappa spostata di 3 km a
+// nord · 120 navi in vista» o «Zoom 11 di 18 · 40 navi in vista» (moveWords/zoomWords, unità scelte); le navi contate
+// subito se la vista chiesta copre la mappa, altrimenti alla fine del giro (mapLiveRound). Mai per «Segui», animazioni,
+// trascinamenti o giri: senza un tasto o un pulsante nei 2 s prima nessun annuncio. Invio o Spazio sulla mappa = pick al
+// centro dell'area libera (#map-cross) col raggio del dito: una nave → scheda (focus sul titolo), più navi → popup (focus
+// sulla prima riga), nessuna → «Nessuna nave sotto il mirino». Liste dell'elenco: frecce su/giù, Home e Fine (listKeys).
+const { moveWords, zoomWords } = AisLogic;
+const MAP_LIVE_QUIET_MS = 500, MAP_KEYS_MS = 2000;
+const mapKeys = { from: null, zoom: null, at: -Infinity, moved: false, timer: null, waitRound: false, words: '', stats: { said: 0 } };
+const MAP_MOVE_KEY = /^(Arrow(Up|Down|Left|Right)|\+|-|=|_|Add|Subtract)$/;
+function mapKeysArm() {
+  if (perfNow() - mapKeys.at > MAP_KEYS_MS || !mapKeys.from) {
+    const c = map.getCenter();
+    mapKeys.from = { lat: c.lat, lon: c.lng };
+    mapKeys.zoom = map.getZoom();
+  }
+  mapKeys.at = perfNow();
+}
+function mapLiveSay(text) {
+  $('map-live').textContent = '';
+  setTimeout(() => { $('map-live').textContent = text; mapKeys.stats.said++; }, 0);
+}
+const shipsInView = () => {
+  const b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
+  let n = 0;
+  for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) n++; }
+  return n;
+};
+function mapLiveFinish() {
+  const n = shipsInView();
+  mapLiveSay(`${mapKeys.words} · ${n} ${n === 1 ? 'nave' : 'navi'} in vista`);
+  mapKeys.words = '';
+  mapKeys.waitRound = false;
+}
+// la vista nuova arriva col giro: l'annuncio con le navi lo fa la fine del giro (loadLocations)
+function mapLiveRound() { if (mapKeys.waitRound) mapLiveFinish(); }
+map.on('moveend', () => {
+  if (perfNow() - mapKeys.at > MAP_KEYS_MS || !mapKeys.from) return;
+  mapKeys.at = perfNow();
+  clearTimeout(mapKeys.timer);
+  mapKeys.timer = setTimeout(() => {
+    const c = map.getCenter(), z = map.getZoom(), from = mapKeys.from, b = map.getBounds();
+    mapKeys.from = null;
+    mapKeys.at = -Infinity;
+    const widthM = Math.abs(b.getEast() - b.getWest()) * 111195 * Math.cos(c.lat * Math.PI / 180);
+    mapKeys.words = z !== mapKeys.zoom ? zoomWords(z, map.getMaxZoom?.() ?? 18) : moveWords(from, { lat: c.lat, lon: c.lng }, unitPrefs, widthM);
+    if (!mapKeys.words) return;
+    if (lastAsked && !saver.on && viewWanted()) mapKeys.waitRound = true;
+    else mapLiveFinish();
+  }, MAP_LIVE_QUIET_MS);
+});
+// mirino al centro dell'area libera (in coordinate del contenitore della mappa e della pagina)
+function mapCrossPoint() {
+  const { size, top, bottom, right } = freeArea(), m = $('map').getBoundingClientRect();
+  return { x: (size.x - right) / 2, y: (top + size.y - bottom) / 2, left: m.left || 0, top: m.top || 0 };
+}
+function syncMapCross() {
+  const p = mapCrossPoint();
+  $('map-cross').style.left = p.left + p.x + 'px';
+  $('map-cross').style.top = p.top + p.y + 'px';
+}
+$('map').addEventListener('keydown', e => {
+  if (e.target !== $('map')) return;   // i pulsanti e i popup dentro la mappa hanno i loro tasti
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    const before = selected, p = mapCrossPoint();
+    pick({ x: p.x, y: p.y }, true);
+    if (selected === before && !pickPopup) mapLiveSay('Nessuna nave sotto il mirino');
+    return;
+  }
+  if (MAP_MOVE_KEY.test(e.key)) mapKeysArm();
+});
+$('map').addEventListener('focus', syncMapCross);
+map.on('moveend resize', syncMapCross);
+// pulsanti di zoom di Leaflet: un clic arma l'annuncio come la tastiera (delegato sul loro contenitore)
+document.querySelector('.leaflet-control-zoom')?.addEventListener('click', e => {
+  if (e.target?.closest?.('.leaflet-control-zoom-in, .leaflet-control-zoom-out')) mapKeysArm();
+});
+// Liste dell'elenco: frecce su e giù, Home e Fine fra le righe. #list e «Le mie navi» (una riga = un pulsante) con il
+// tabindex mobile (un solo Tab entra nella lista, focusin e dopo ogni ridisegno); zone e viste (più pulsanti per riga) alla
+// riga sopra o sotto, nella stessa colonna.
+function listKeys(id, rowSel, roving) {
+  const box = $(id);
+  const rows = () => [...(box.querySelectorAll?.(rowSel) || [])];
+  const rove = cur => { const r = rows(); const c = r.includes(cur) ? cur : r[0]; for (const x of r) x.tabIndex = x === c ? 0 : -1; };
+  box.addEventListener('keydown', e => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const r = rows(), i = r.findIndex(x => x === e.target || x.contains?.(e.target));
+    if (i < 0) return;
+    e.preventDefault();
+    const j = e.key === 'Home' ? 0 : e.key === 'End' ? r.length - 1 : Math.max(0, Math.min(r.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    let t = r[j];
+    if (!roving) {
+      const col = [...(r[i].querySelectorAll?.('button') || [])].indexOf(e.target), bs = [...(t.querySelectorAll?.('button') || [])];
+      t = bs[col] || bs[0] || t;
+    }
+    t.focus();
+  });
+  if (!roving) return;
+  box.addEventListener('focusin', e => rove(e.target));
+  if (typeof MutationObserver === 'function') new MutationObserver(() => rove(document.activeElement)).observe(box, { childList: true });
+}
+listKeys('list', 'button.row', true);
+listKeys('fav-list', 'button.row', true);
+listKeys('zone-list', 'li.zrow', false);
+listKeys('view-list', 'li.zrow', false);
+
 if (!saver.on && saverSuggested(navigator.connection)) {
   let asked = true;
   try { asked = sessionStorage.getItem(SAVER_ASKED) === '1'; sessionStorage.setItem(SAVER_ASKED, '1'); } catch { asked = true; }

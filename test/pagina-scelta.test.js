@@ -97,8 +97,9 @@ test('pagina (touch): clic sulla seconda riga → popup chiuso, scheda della sec
   assert.equal(page.get('selected'), 247555002);
   assert.ok(panelOpen(page));
   assert.equal(String(page.el('content').dataset.mmsi), '247555002', 'scheda della seconda nave');
-  // il focus era sulla riga (sparita): torna dove era prima del popup, e la × della scheda lo riporta lì
-  assert.equal(page.document.activeElement, page.el('map'));
+  // gruppo 5, punto 80: la scheda aperta prende il focus sul titolo (#panel-head); il popup l'aveva rimesso sulla mappa
+  // (la riga è sparita), quindi chiudendo la scheda il focus torna lì
+  assert.equal(page.document.activeElement, page.el('panel-head'));
   page.get('closePanel()');
   assert.equal(page.document.activeElement, page.el('map'));
 });
@@ -107,7 +108,8 @@ test('pagina: Esc chiude prima il popup (la scheda resta aperta), poi la scheda'
   const page = await ready({ media: { '(pointer: coarse)': true } });
   page.document.activeElement = page.el('map');
   click(page, 500, 400);
-  popup(page).clickRow(247555001);        // scheda aperta sulla prima
+  popup(page).clickRow(247555001);        // scheda aperta sulla prima (gruppo 5, punto 80: focus sul titolo)
+  page.document.activeElement = page.el('map');   // il clic sulla mappa le dà il focus, come Leaflet a mousedown
   click(page, 500, 400);                   // di nuovo il popup, con la scheda aperta
   assert.ok(popup(page) && panelOpen(page));
   const first = page.keydown('Escape');
