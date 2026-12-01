@@ -27,7 +27,7 @@ In **Settings → Secrets and variables → Actions**:
 
 | Tipo | Nome | Valore |
 |---|---|---|
-| Variable | `VM_HOST` | IP pubblico della VM, es. `130.61.10.20` (con un nome al posto dell'IP serve anche `API_HOST`: sslip.io funziona solo con un IP). Impostala solo quando la VM esiste e risponde (vedi «Due backend») |
+| Variable | `VM_HOST` | facoltativa per BoatRadar (*Deploy backend* usa `IP-DELLA-VM`, la VM creata il 01/12/2026, se manca). IP pubblico della VM, es. `130.61.10.20` (con un nome al posto dell'IP serve anche `API_HOST`: sslip.io funziona solo con un IP). Impostala solo quando la VM esiste e risponde (vedi «Due backend») |
 | Variable | `VM_USER` | facoltativa, di base `ubuntu` |
 | Secret | `VM_SSH_KEY` | contenuto della chiave privata scaricata al punto 2 |
 | Variable | `API_HOST` | facoltativa: tuo dominio per il server, es. `api.miosito.it` |
@@ -299,7 +299,8 @@ nome nuovo (`boatradar-xxxx`) e `RENDER_HOST` va aggiornata, poi si rilancia il 
 (`.github/workflows/chiave-render.yml`) copia il secret `AISSTREAM_KEY` del repo nella variabile `AISSTREAM_KEY` del
 servizio e lo rideploya. Serve il secret `RENDER_API_KEY` (Render → Account Settings → API Keys; dopo si può cancellare).
 È la **stessa** chiave che *Deploy backend* manda alla VM: va bene finché la VM non esiste (`VM_HOST` vuota); quando la VM
-parte, togliere `AISSTREAM_KEY` dall'Environment di Render, altrimenti aisstream chiude una delle due connessioni. Con la
+parte, togliere `AISSTREAM_KEY` dall'Environment di Render, altrimenti aisstream chiude una delle due connessioni: lo fa il
+workflow *Togli chiave aisstream da Render* (`.github/workflows/togli-chiave-render.yml`, stesso secret `RENDER_API_KEY`). Con la
 chiave Render riceve tutto il mondo da aisstream (fino al 31/12/2026) e Open Waters resta acceso per le zone viste.
 
 **Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
