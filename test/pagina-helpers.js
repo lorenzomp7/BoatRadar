@@ -71,6 +71,7 @@ function startPage({ notification = null, routes, config = {}, session = {}, loc
   let manual = manualTime;
   const pageNow = () => (manual != null ? manual : realStart + (Date.now() - realStart) * timeScale);
   let moves = 0;   // setLatLng dei marker (page.moves)
+  let fronts = 0;  // bringToFront dei marker: marker.front = numero d'ordine dell'ultimo (più alto = disegnato sopra)
   const elements = new Map();
   const listeners = new Map();   // eventi di document (per visibilitychange)
   const winListeners = new Map();   // eventi di window (per online)
@@ -131,7 +132,7 @@ function startPage({ notification = null, routes, config = {}, session = {}, loc
   const reproject = m => { if (typeof m.computeSpec === 'function') m._spec = m.computeSpec(); return m; };
   class FakeMarker {
     constructor(latlng, options) { this.latlng = latlng; this.options = { ...options }; }
-    on() { return this; } addTo() { return this; } bringToFront() { return this; } redraw() { return reproject(this); }
+    on() { return this; } addTo() { return this; } bringToFront() { this.front = ++fronts; return this; } redraw() { return reproject(this); }
     bindTooltip() { return this; } closeTooltip() { return this; } setLatLng(ll) { moves++; this.latlng = ll; return reproject(this); }
     setStyle(s) { Object.assign(this.options, s); return reproject(this); }
     getLatLng() { return { lat: this.latlng[0], lng: this.latlng[1] }; } remove() {}

@@ -500,6 +500,36 @@ versioni sulla stessa macchina.
 | 2026-11-29 | revisione lotto A (media-3) (e10e85a+modifiche) | Rotterdam z9 | accesa | 1437 | 500 / 839 | 60.1 | 0 · 1.1 · 0 | 4.5 / 6.2 / 6.4 (22) | 4.8 | 0 (max 0) · 0 (max 0), 3 risposte | 2.1 / 1 | 0.9 / 26.9 | 1 | 2.15 | 11.55 (IQR 5.1, 10 giri) |
 | 2026-11-29 | revisione lotto A (media-3) (e10e85a+modifiche) | Genova z9 fantasmi | spenta | 1527 | 0 / 0 | 60.1 | 0.1 · 0 · 0 | – (0) | 4.9 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 2.75 | 13.6 (IQR 4.4, 10 giri) |
 | 2026-11-29 | revisione lotto A (media-3) (e10e85a+modifiche) | Genova z9 fantasmi | accesa | 1527 | 500 / 917 | 60.1 | 0.1 · 1 · 0 | 4.1 / 6.1 / 6.1 (20) | 5 | 0 (max 0) · 0 (max 0), 4 risposte | 2.4 / 1 | 0.9 / 25 | 1.2 | 2.45 | 10.15 (IQR 2.5, 10 giri) |
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z13 etichette spente | accesa | 319.5 | 57.5 / 57.5 | 60.2 | 0.1 · 1.2 · 0 | 0.3 / 0.5 / 0.6 (24) | 1.1 | 0 (max 0) · 0 (max 0), 3 risposte | 2.4 / 2.2 | 1.9 / 25.4 | 0.5 | 0.35 | 3.5 (IQR 1.8, 10 giri) |
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z13 etichette accese | accesa | 319 | 57 / 57 | 59.7 | 0.1 · 1.8 · 0 | 0.4 / 0.6 / 0.6 (36) | 1.4 | 0 (max 0) · 0 (max 0), 4 risposte | 2.3 / 2.1 | 1.8 / 39.4 | 0.35 | 0.25 | 3.3 (IQR 2.6, 10 giri) |
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z15 etichette spente | accesa | 33.5 | 3 / 3 | 60.2 | 0.1 · 4.3 · 0 | 0.1 / 0.2 / 0.3 (87) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 6.3 / 5.1 | 5.1 / 6.8 | 0.15 | 0.05 | 1.1 (IQR 2.1, 10 giri) |
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z15 etichette accese | accesa | 35 | 3.5 / 3.5 | 60 | 0.1 · 5.5 · 0 | 0.1 / 0.2 / 0.2 (110) | 0.1 | 0 (max 0) · 0 (max 0), 4 risposte | 6.8 / 5.4 | 5.5 / 9.5 | 0.15 | 0.05 | 1.2 (IQR 0.9, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | mondo z3 | spenta | 6000 | 0 / 0 | 59.6 | 0.1 · 0 · 0 | – (0) | 10 | 0 (max 0) · 2 (max 71), 4 risposte | 0 / 0 | 0 / 0 | 0 | 3.5 | 54.75 (IQR 26, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | mondo z3 | accesa | 6000 | 500 / 3578 | 59.9 | 0.1 · 0 · 0 | – (0) | 5.4 | 0 (max 0) · 1 (max 58), 4 risposte | 2.1 / 1.2 | 1 / 0 | 0.85 | 3.3 | 43.85 (IQR 8.8, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z9 | spenta | 1437 | 0 / 0 | 59.9 | 0.1 · 0 · 0 | – (0) | 4.9 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 1.85 | 9.9 (IQR 6, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z9 | accesa | 1437 | 500 / 853 | 59.9 | 0.1 · 1.1 · 0 | 4.6 / 8.2 / 9.1 (21) | 5.8 | 0 (max 0) · 0 (max 0), 4 risposte | 1.9 / 1.2 | 1 / 29.5 | 2.45 | 2.45 | 11.9 (IQR 5.5, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z13 | spenta | 320 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 1.8 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.65 | 4.45 (IQR 1.2, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z13 | accesa | 319.5 | 57.5 / 57.5 | 60.2 | 0.1 · 1.8 · 0.4 | 0.8 / 1.2 / 1.2 (37) | 1.2 | 0 (max 0) · 0 (max 0), 4 risposte | 2.4 / 2.1 | 1.8 / 40.7 | 0.45 | 0.25 | 3.75 (IQR 2.2, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 | spenta | 34.5 | 0 / 0 | 60.2 | 0.1 · 0 · 0 | – (0) | 0.3 | 0 (max 0) · 0 (max 0), 4 risposte | 0 / 0 | 0 / 0 | 0 | 0.15 | 1 (IQR 1, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 | accesa | 34.5 | 2 / 2 | 60.1 | 0.1 · 4.5 · 0 | 0.1 / 0.2 / 0.6 (91) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 9.3 / 7.2 | 7.5 / 5.3 | 0.15 | 0.05 | 0.8 (IQR 0.6, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z13 etichette spente | accesa | 318 | 57.5 / 57.5 | 60.1 | 0.1 · 1.5 · 0 | 0.4 / 0.8 / 0.8 (31) | 1.1 | 0 (max 0) · 0 (max 0), 4 risposte | 2.2 / 2 | 1.8 / 33.1 | 0.4 | 0.2 | 4.95 (IQR 0.8, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z13 etichette accese | accesa | 316.5 | 57.5 / 57.5 | 60.2 | 0.1 · 1.9 · 0.3 | 1 / 1.6 / 1.8 (38) | 1.5 | 0 (max 0) · 0 (max 0), 4 risposte | 2.5 / 2.1 | 1.9 / 40.9 | 0.45 | 0.2 | 3.35 (IQR 0.8, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 etichette spente | accesa | 30 | 3 / 3 | 59.9 | 0.1 · 6 · 0 | 0.1 / 0.2 / 0.2 (121) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 7.7 / 6.6 | 6.7 / 8.9 | 0.2 | 0 | 1.15 (IQR 1.3, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 etichette accese | accesa | 29.5 | 3 / 3 | 60.1 | 0.1 · 7.2 · 0 | 0.1 / 0.2 / 0.3 (144) | 0.1 | 0 (max 0) · 0 (max 0), 4 risposte | 9.6 / 6.9 | 7.2 / 10.4 | 0.2 | 0.1 | 0.7 (IQR 0.3, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Genova z9 fantasmi | spenta | 1527 | 0 / 0 | 60.2 | 0 · 0 · 0 | – (0) | – | 0 (max 0) · 0 (max 0), 0 risposte | 0 / 0 | 0 / 0 | 0 | 1.85 | 16.45 (IQR 5.8, 10 giri) |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Genova z9 fantasmi | accesa | 1527 | 500 / 907 | 60.2 | 0 · 1.2 · 0 | 3.3 / 6.3 / 6.6 (24) | – | 0 (max 0) · 0 (max 0), 0 risposte | 2.1 / 1 | 0.9 / 25.7 | 1.05 | 2.3 | 10.25 (IQR 4.4, 10 giri) |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z13 etichette spente | accesa | 319.5 | 57 / 57 | 60.1 | 0 · 1.1 · 0 | 0.4 / 0.6 / 0.7 (23) | 0.8 | 0 (max 0) · 0 (max 0), 3 risposte | 2.3 / 2 | 1.8 / 23.3 | 0.55 | 0.35 | 5.05 (IQR 2.3, 10 giri) |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z13 etichette accese | accesa | 319 | 57 / 57 | 60.2 | 0.1 · 1.9 · 0.4 | 0.8 / 1.2 / 1.3 (38) | 2.6 | 0 (max 0) · 0 (max 0), 4 risposte | 3.4 / 2 | 1.9 / 40.8 | 0.45 | 0.3 | 3.4 (IQR 0.9, 10 giri) |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z15 etichette spente | accesa | 33.5 | 3 / 3 | 60.2 | 0 · 3.6 · 0 | 0.1 / 0.2 / 2.2 (72) | 0.1 | 0 (max 0) · 0 (max 0), 3 risposte | 6.6 / 4.9 | 5 / 6.7 | 0.2 | 0.1 | 1.15 (IQR 0.9, 10 giri) |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z15 etichette accese | accesa | 35 | 4 / 4 | 60.1 | 0.1 · 4 · 0 | 0.1 / 0.2 / 0.3 (80) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 7.2 / 5.3 | 5.4 / 9.4 | 0.2 | 0.05 | 1.1 (IQR 0.7, 10 giri) |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z10 selezionata etichette spente | accesa | 1428 | 500 / 845 | 60.1 | 0.1 · 1.1 · 0 | 3.2 / 7.8 / 13.4 (23) | 5.3 | 0 (max 0) · 0 (max 0), 6 risposte | 1.3 / 1.3 | 0.9 / 32 | 1.1 | 2 | 13.7 (IQR 10, 10 giri) |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z10 selezionata etichette accese | accesa | 1428 | 500 / 852 | 60.1 | 0.1 · 1.3 · 0 | 3.7 / 6.4 / 7 (25) | 5.6 | 0 (max 0) · 0 (max 0), 6 risposte | 2 / 1.1 | 1 / 56.2 | 1.3 | 2.7 | 12 (IQR 5, 10 giri) |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z13 etichette spente | accesa | 319.5 | 57.5 / 57.5 | 60.2 | 0.1 · 1.1 · 0 | 0.4 / 0.8 / 3.7 (22) | 1.3 | 0 (max 0) · 0 (max 0), 4 risposte | 2.6 / 2 | 1.8 / 23.2 | 0.5 | 0.85 | 4.6 (IQR 4, 10 giri) |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z13 etichette accese | accesa | 319 | 57 / 57 | 60.2 | 0.1 · 1.9 · 0.5 | 0.9 / 1.3 / 1.6 (38) | 2.1 | 0 (max 0) · 0 (max 0), 4 risposte | 3.2 / 2.1 | 1.9 / 40.6 | 0.4 | 0.15 | 3.3 (IQR 3, 10 giri) |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z15 etichette spente | accesa | 33.5 | 3 / 3 | 60.1 | 0.1 · 2.9 · 0 | 0.1 / 0.2 / 0.2 (58) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 6.2 / 5 | 5 / 6.8 | 0.2 | 0.05 | 1.1 (IQR 0.8, 10 giri) |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z15 etichette accese | accesa | 35 | 4 / 4 | 60.1 | 0.1 · 2.7 · 0 | 0.1 / 0.2 / 0.3 (54) | 0.2 | 0 (max 0) · 0 (max 0), 4 risposte | 7.2 / 5.4 | 5.5 / 9.6 | 0.15 | 0.05 | 0.85 (IQR 0.4, 10 giri) |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z10 selezionata etichette spente | accesa | 1428 | 500 / 845 | 60.2 | 0.1 · 1.2 · 0 | 2.7 / 5.9 / 5.9 (25) | 3.5 | 0 (max 0) · 0 (max 0), 6 risposte | 1.3 / 1.3 | 1 / 29.3 | 1.05 | 1.85 | 17.2 (IQR 12.5, 10 giri) |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z10 selezionata etichette accese | accesa | 1428 | 500 / 845 | 60.2 | 0.1 · 1.2 · 0 | 3.7 / 5.8 / 5.9 (25) | 5.4 | 0 (max 0) · 0 (max 0), 6 risposte | 1.3 / 1.1 | 0.9 / 55.7 | 3.5 | 2.55 | 14.4 (IQR 6.9, 10 giri) |
 <!-- nuove righe della pagina (misura alternata) sopra questa linea -->
 
 Nota (2026-11-27, dopo le correzioni della revisione): soglie rispettate con il codice corretto, senza toccare
@@ -568,6 +598,9 @@ Quindi il punto 55 resta non necessario.
 | 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | mondo z3 | 6000 (0 sagome) | 40 | 5.5 / 13.1 / 15.4 |
 | 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | Rotterdam z9 | 1437 (0 sagome) | 40 | 3.7 / 4.3 / 4.3 |
 | 2026-11-29 | lotto A con correzioni della revisione, ripetizione 2 (f0460ce+modifiche) | Rotterdam z15 | 31 (31 sagome) | 40 | 0.1 / 0.4 / 0.4 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | mondo z3 | 6000 (0 sagome) | 40 | 5.1 / 7.4 / 7.7 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z9 | 1437 (0 sagome) | 40 | 4 / 6.9 / 8.3 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 | 31 (31 sagome) | 40 | 0.1 / 0.2 / 0.2 |
 <!-- nuove righe dei ridisegni completi sopra questa linea -->
 
 ### Misura precedente (una misura per stato, tutti i ridisegni)
@@ -643,3 +676,110 @@ agent-browser (Leaflet locale come in `tools/smoke-browser.sh`), vista mondo a z
 | 2026-11-27 | punto 71 (51cac37+modifiche) | elenco per tipo | invariato 3,4 / 4,5 ms · riscritto 2,7 / 3,2 / max 3,4 ms |
 | 2026-11-27 | punto 71 (51cac37+modifiche) | trascinamento 1,5 s a 390×844, 6000 marker | 59 fps, fotogramma p95 16,8 / max 16,8 ms, nessun long task (tre prove) |
 | 2026-11-27 | punto 71 (51cac37+modifiche) | smoke, tre trascinamenti veri (3,2 s) | nessun long task |
+
+### Etichette (lotto C, media-4, punti 30, 60, 77)
+
+I nomi accanto alle navi li disegna `ShipMarker` nel canvas delle navi (`_drawLabel`, rettangolo in `_updateBounds`);
+il calcolo (`computeLabels` con `declutter` di `public/ais-logic.js`) parte dopo 50 ms di quiete, mai con la mappa in
+movimento, a fine giro, a ogni scelta dell'animatore (3 s), a `moveend`, scelta e mie navi cambiate. Misura con
+`tools/misura-pagina.sh` e `MISURA_ETICHETTE=1` (o `MISURA_SOLO_ETICHETTE=1`): «Rotterdam z13 etichette» e «Rotterdam z15
+etichette» con l'animazione accesa, etichette spente, accese, accese, spente; le righe «… spente» e «… accese» vanno
+anche nella tabella della misura alternata qui sopra.
+
+```
+MISURA_ETICHETTE=1 bash tools/misura-pagina.sh --registra "etichette (media-4)"
+git clone -q --no-checkout . /tmp/prima && git -C /tmp/prima checkout -q main_claude && ln -s "$PWD/node_modules" /tmp/prima/
+MISURA_DIR=/tmp/prima MISURA_SOLO_ETICHETTE=1 bash tools/misura-pagina.sh   # la versione di prima (niente #labels)
+```
+
+Soglie (piano media-4, lotto C): tempo di `computeLabels` (che contiene `declutter`; `labels.stats.times`, gli ultimi 200)
+p95 ≤ 8 ms; con le etichette accese «Ridisegno dati p95» al massimo il 30 % più che spente (più 0,5 ms: sotto il
+millisecondo il 30 % è rumore); ridisegni dell'animatore a zoom 13 e 15 p95 ≤ 6 ms; fps ≥ 55; nessun long task > 50 ms
+fuori dalle finestre dei dati. Se il disegno del testo non regge: etichette facoltative solo da zoom 14. Web Worker per il
+calcolo solo se il p95 del calcolo supera 8 ms o se un long task > 50 ms viene dal calcolo (il Worker aiuta il calcolo,
+non il disegno).
+
+| Data | Versione | Scenario | Marker | Calcoli | Calcolo etichette mediana / p95 / max ms | Etichette mostrate | Ridisegno dati p95 ms | Ridisegno animatore p95 ms (campioni) | fps |
+|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z13 etichette spente | 319.5 | 0 | – | 0 | 1.1 | 0.5 (24) | 60.2 |
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z13 etichette accese | 319 | 0 | – | 0 | 1.4 | 0.6 (36) | 59.7 |
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z15 etichette spente | 33.5 | 0 | – | 0 | 0.2 | 0.2 (87) | 60.2 |
+| 2026-11-30 | prima delle etichette (a39d57b) | Rotterdam z15 etichette accese | 35 | 0 | – | 0 | 0.1 | 0.2 (110) | 60 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z13 etichette spente | 318 | 9 | 0 / 0.1 / 0.1 | 0 | 1.1 | 0.8 (31) | 60.1 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z13 etichette accese | 316.5 | 10 | 1.1 / 1.8 / 1.8 | 94.5 | 1.5 | 1.6 (38) | 60.2 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 etichette spente | 30 | 9 | 0 / 0.1 / 0.1 | 0 | 0.2 | 0.2 (121) | 59.9 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 etichette accese | 29.5 | 9 | 0.2 / 0.3 / 0.3 | 4 | 0.1 | 0.2 (144) | 60.1 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z13 etichette spente | 319.5 | 7 | 0 / 0 / 0 | 0 | 0.8 | 0.6 (23) | 60.1 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z13 etichette accese | 319 | 9 | 0.7 / 1.7 / 1.7 | 94.5 | 2.6 | 1.2 (38) | 60.2 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z15 etichette spente | 33.5 | 8 | 0 / 0.1 / 0.1 | 0 | 0.1 | 0.2 (72) | 60.2 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z15 etichette accese | 35 | 10 | 0.2 / 0.2 / 0.2 | 4 | 0.2 | 0.2 (80) | 60.1 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z10 selezionata etichette spente | 1428 | 9 | 0 / 0.1 / 0.1 | 0 | 5.3 | 7.8 (23) | 60.1 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z10 selezionata etichette accese | 1428 | 10 | 1.7 / 6 / 6 | 1 | 5.6 | 6.4 (25) | 60.1 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z13 etichette spente | 319.5 | 9 | 0 / 0 / 0 | 0 | 1.3 | 0.8 (22) | 60.2 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z13 etichette accese | 319 | 14 | 0.8 / 2.7 / 2.7 | 93 | 2.1 | 1.3 (38) | 60.2 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z15 etichette spente | 33.5 | 9 | 0 / 0.1 / 0.1 | 0 | 0.2 | 0.2 (58) | 60.1 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z15 etichette accese | 35 | 10 | 0.1 / 0.3 / 0.3 | 4 | 0.2 | 0.2 (54) | 60.1 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z10 selezionata etichette spente | 1428 | 9 | 0 / 0 / 0 | 0 | 3.5 | 5.9 (25) | 60.2 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z10 selezionata etichette accese | 1428 | 9 | 1.9 / 3.3 / 3.3 | 1 | 5.4 | 5.8 (25) | 60.2 |
+<!-- nuove righe delle etichette sopra questa linea -->
+
+Ridisegni completi del canvas delle navi con le etichette spente e accese (5 coppie alternate di 40, animazione spenta,
+dopo due giri; soglia: mediana e p95 accese al massimo il 30 % più di spente, più 0,5 ms):
+
+| Data | Versione | Scenario | Nomi | Ridisegni spente + accese | Ridisegno completo spente mediana / p95 / max ms | Accese mediana / p95 / max ms |
+|---|---|---|---|---|---|---|
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z13 etichette | 97 | 200 + 200 | 0.7 / 1.4 / 4.7 | 1 / 1.7 / 6.9 |
+| 2026-11-30 | etichette (media-4) (74102e7, pagina di a460aba) | Rotterdam z15 etichette | 3 | 200 + 200 | 0 / 0.1 / 0.2 | 0 / 0.2 / 1.5 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z13 etichette | 94 | 200 + 200 | 0.6 / 1 / 4.9 | 1.5 / 1.8 / 5.5 |
+| 2026-12-01 | prima della revisione (665b1a8) | Rotterdam z15 etichette | 4 | 200 + 200 | 0.1 / 0.2 / 0.8 | 0.1 / 0.2 / 4.2 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z13 etichette | 94 | 200 + 200 | 0.7 / 1.2 / 1.7 | 1.2 / 1.8 / 7.7 |
+| 2026-12-01 | revisione etichette (media-4) (665b1a8+modifiche) | Rotterdam z15 etichette | 4 | 200 + 200 | 0.1 / 0.2 / 2.7 | 0.1 / 0.2 / 0.4 |
+<!-- nuove righe dei ridisegni con le etichette sopra questa linea -->
+
+Nota (2026-11-30, punti 30, 60, 77). Righe qui sopra e nella tabella della misura alternata: la stessa macchina (2 CPU)
+nella stessa sessione, prima la pagina di `main_claude` (a39d57b, `MISURA_DIR` su un clone a quel commit,
+`MISURA_SOLO_ETICHETTE=1`: senza `#labels` i due stati sono uguali, fanno da riferimento) e poi la misura completa con
+`MISURA_ETICHETTE=1` sulla pagina del lotto (a460aba; 74102e7 aggiunge solo gli strumenti). Tutte le soglie rispettate:
+- calcolo (`computeLabels`, con `declutter`): Rotterdam z13 accese mediana 1,1 ms, p95 1,8 ms con ~95 etichette su ~317
+  navi, z15 0,3 ms; da spente 0,1 ms (solo il controllo). In Node `declutter` da solo su 1500 navi a caso in 1280 × 800 px
+  (`maxItems`) mediana 1,2 ms, p95 2,3 ms;
+- ridisegno dati p95: z13 1,5 ms accese contro 1,1 spente (prima 1,1-1,4), z15 0,1 contro 0,2; con 4 risposte per stato è
+  il massimo, quindi decidono i ridisegni completi alternati: z13 mediana 1,0 contro 0,7 ms e p95 1,7 contro 1,4 (entro
+  + 30 % + 0,5 ms), z15 0 / 0,2 contro 0 / 0,1;
+- animatore p95: z13 1,6 ms accese contro 0,8 spente (prima 0,5-0,6), z15 0,2 contro 0,2 (≤ 6); fps ≥ 59,9; nessun long
+  task, né fuori né dentro le finestre dei dati, negli scenari delle etichette;
+- sotto zoom 8 la pagina non calcola né disegna etichette: mondo z3 resta nelle soglie (ridisegno completo mediana 5,1
+  ms, p95 7,4 ms; i due long task sono nelle finestre dei dati, come prima). Rotterdam z9 (mediana 4,0, p95 6,9 ms) è
+  sopra zoom 8: lì non si calcolava niente solo perché mancavano selezionata e mie navi (correzione della revisione: il
+  caso da 8 a 11 con una nave «sempre visibile» è lo scenario «Rotterdam z10 selezionata etichette» qui sotto).
+
+Nota (2026-12-01, revisione del lotto C). Righe «prima della revisione (665b1a8)» (pagina del lotto prima delle
+correzioni, `MISURA_DIR` su un clone a quel commit) e «revisione etichette (media-4) (665b1a8+modifiche)» (la pagina con
+le correzioni, prima del commit), stessa macchina e stessa sessione, `MISURA_SOLO_ETICHETTE=1`. Scenario nuovo
+«Rotterdam z10 selezionata etichette»: a zoom 10 la nave più vicina al centro selezionata, dove si calcola la sola sua
+etichetta ma, prima, con tutte le navi della vista come ostacoli.
+- Correzione 6: sotto zoom 12 gli ostacoli sono solo le navi entro `LABEL.near` (300 px) dalle «sempre visibili» (un
+  riquadro in gradi dalla scala locale della proiezione, controllato prima di proiettare la nave). In Node (`vm`, 6000
+  navi in ± 1000 px, selezionata, 300 chiamate dirette a `computeLabels`): prima mediana 5,9 ms, p95 10,0 ms con 6000
+  ostacoli; dopo 1,05 / 1,3 ms con 144. Nel browser a Rotterdam z10 le 1428 navi sintetiche di `carico.js` stanno tutte
+  entro 300 px dalla selezionata (controllato: 1427), quindi lo scenario non mostra il guadagno: calcolo mediana 1,7 →
+  1,9 ms, p95 6,0 → 3,3 ms (10 calcoli per stato); 200 chiamate dirette 0,8 / 1,7 ms prima, 0,8-0,9 / 1,8-3,1 ms dopo,
+  cioè rumore. Il guadagno c'è dove le navi della vista sono sparse, come in una vista vera a zoom 8-11.
+- Correzione 4 (larghezza misurata con `measureText` una volta per testo e carattere, poi usata per il rettangolo): a
+  Rotterdam z13 accese 93 etichette contro 94,5 (rettangoli più stretti o più larghi del vero di qualche px), calcolo
+  mediana 0,8 ms, p95 2,7 ms (prima 0,7 / 1,7; 14 calcoli contro 9: dopo le prime immagini un calcolo in più con le
+  misure); soglia di 8 ms rispettata. Ridisegni completi alternati z13 spente 0,7 / 1,2 ms, accese 1,2 / 1,8 ms (entro
+  + 30 % + 0,5 ms); z15 uguali. «✓ soglie rispettate» con la pagina nuova; la pagina di prima, nella stessa sessione,
+  ha superato la soglia dei ridisegni completi a z13 (mediana 1,5 contro 0,6 ms, p95 1,8 contro 1,0): con lo stesso
+  codice il 30-11 era entro, quindi è rumore della macchina, non un effetto delle correzioni.
+- Animatore e fps invariati (z13 accese p95 1,3 ms, z10 5,8 ms come spente 5,9; fps ≥ 60,1); nessun long task.
+
+Storia: la prima versione disegnava il testo con `strokeText` e `fillText` a ogni ridisegno; in una misura non registrata
+il «Ridisegno dati p95» a Rotterdam z13 saliva a 7,2 ms e l'animatore a 4,3-4,8 ms p95 (max 11,4): il costo era il disegno
+del testo, non il calcolo. Da allora il testo si disegna una volta in un'immagine per etichetta (`labelSprite`) e ogni
+ridisegno fa `drawImage` a coordinate intere.
+
+**Web Worker: non serve.** Il piano lo vuole solo con il calcolo p95 > 8 ms o un long task > 50 ms dovuto al calcolo: il
+p95 misurato è 1,8 ms (4 volte sotto; 2,7 ms dopo la revisione), anche il caso peggiore di 1500 navi resta sotto 3 ms, e nessun long task. Un
+Worker aggiungerebbe un passaggio dei dati e una risposta asincrona senza togliere niente di misurabile; si riconsidera
+(decisione 9 del piano, worker da un `Blob`) se una misura su un porto vero supera la soglia.

@@ -21,16 +21,31 @@ function recorder() {
   const at = (x, y) => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] });
   const ctx = {
     points, strokes, lineWidth: 1, globalAlpha: 1, strokeStyle: '#000000',
-    save() { stack.push({ m: [...m], lineWidth: ctx.lineWidth, strokeStyle: ctx.strokeStyle }); },
-    restore() { const s = stack.pop(); m = s.m; ctx.lineWidth = s.lineWidth; ctx.strokeStyle = s.strokeStyle; },
+    save() { stack.push({ m: [...m], lineWidth: ctx.lineWidth, strokeStyle: ctx.strokeStyle, textBaseline: ctx.textBaseline, font: ctx.font }); },
+    restore() { const s = stack.pop(); m = s.m; ctx.lineWidth = s.lineWidth; ctx.strokeStyle = s.strokeStyle; ctx.textBaseline = s.textBaseline; ctx.font = s.font; },
     translate(x, y) { m = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; },
     rotate(r) { const c = Math.cos(r), s = Math.sin(r); m = [m[0] * c + m[2] * s, m[1] * c + m[3] * s, -m[0] * s + m[2] * c, -m[1] * s + m[3] * c, m[4], m[5]]; },
     beginPath() { ctx.path = []; }, closePath() {},
     moveTo(x, y) { ctx.path.push(at(x, y)); }, lineTo(x, y) { ctx.path.push(at(x, y)); },
     arc(x, y, r) { const c = at(x, y); for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) ctx.path.push({ x: c.x + dx, y: c.y + dy }); },
     fill() {}, setLineDash() {},
+    // lotto C (media-4): etichetta già pronta come immagine, il riquadro dove va
+    drawImage(_img, x, y, w, h) { for (const [dx, dy] of [[0, 0], [w, 0], [0, h], [w, h]]) { const c = at(x + dx, y + dy); points.push({ ...c, w: 0, img: true }); } },
     // lotto B (punto 26): testo del distintivo, un riquadro di 1,3 em per lato attorno al punto (emoji larghe comprese)
-    fillText(_t, x, y) { const c = at(x, y), h = 0.65 * (parseFloat(ctx.font) || 10); for (const [dx, dy] of [[h, h], [-h, -h], [h, -h], [-h, h]]) points.push({ x: c.x + dx, y: c.y + dy, w: 0 }); },
+    // lotto C (media-4, punto 30): testo delle etichette (textBaseline 'top', maxWidth): il riquadro da (x, y) largo
+    // maxWidth e alto quanto il carattere; con strokeText (l'alone) più metà dello spessore
+    fillText(t, x, y, maxW) { ctx.text(t, x, y, maxW, 0); },
+    strokeText(t, x, y, maxW) { ctx.text(t, x, y, maxW, ctx.lineWidth); },
+    text(_t, x, y, maxW, w) {
+      const c = at(x, y), size = parseFloat(String(ctx.font).replace(/^bold /, '')) || 10;
+      if (ctx.textBaseline === 'top') {
+        assert.ok(maxW > 0, 'il testo delle etichette ha sempre maxWidth');
+        for (const [dx, dy] of [[0, 0], [maxW, 0], [0, size], [maxW, size]]) points.push({ x: c.x + dx, y: c.y + dy, w });
+        return;
+      }
+      const h = 0.65 * size;
+      for (const [dx, dy] of [[h, h], [-h, -h], [h, -h], [-h, h]]) points.push({ x: c.x + dx, y: c.y + dy, w });
+    },
     // il tratto vale per i punti del percorso con lo spessore di adesso
     stroke() { for (const p of ctx.path) points.push({ ...p, w: ctx.lineWidth }); strokes.push({ style: ctx.strokeStyle, w: ctx.lineWidth, n: ctx.path.length }); },
   };
@@ -180,4 +195,50 @@ test('lotto B, punto 26: il distintivo delle mie navi sta dentro _pxBounds (ogni
     for (const z of [8, 14, 17]) { page.setZoom(z); assertInside(page, mmsi, `distintivo della selezionata ${mmsi} a zoom ${z}`); }
     page.get('closePanel()');
   }
+});
+
+// Lotto C (media-4, punto 30): il nome accanto alla nave (options.label, testo con l'alone) sta dentro _pxBounds, per
+// ogni simbolo, a zoom 13-17, selezionata (grassetto) o no, con più righe (punto 60) e il distintivo delle mie navi
+test('lotto C (media-4), punto 30: il rettangolo dell\'etichetta sta dentro _pxBounds', async () => {
+  const favs = JSON.stringify({ v: 1, ships: [{ mmsi: S.ARROW, emoji: '⛵', alias: 'Prova' }, { mmsi: S.HULL }] });
+  const page = startPage({ routes, zoom: 14, bounds: { w: 8, s: 44, e: 10, n: 45 },
+    local: { 'boatradar:preferite': favs, 'boatradar:etichette': JSON.stringify({ v: 1, on: true, fields: ['name', 'speed', 'dims'] }) } });
+  await until(() => page.markers().size === ALL.length, 'otto navi');
+  for (const z of [13, 14, 16, 17]) {
+    page.setZoom(z);
+    page.map.fire('moveend');
+    await until(() => !page.get("labels.timer") && ALL.every(mmsi => page.get(`!!markers.get(${mmsi}).marker.options.label`)), `etichette a zoom ${z}`);
+    for (const mmsi of ALL) {
+      const { ctx } = assertInside(page, mmsi, `etichetta di ${mmsi} a zoom ${z}`);
+      assert.ok(ctx.points.some(p => p.w === 3), 'l\'alone è disegnato');
+    }
+  }
+  page.get(`select(${S.TURN})`);
+  page.map.fire('moveend');
+  await until(() => !page.get('labels.timer'), 'calcolo');
+  assertInside(page, S.TURN, 'etichetta della selezionata');
+});
+
+// Nel browser il testo delle etichette si disegna una volta in un'immagine (labelSprite) e il marker fa drawImage a
+// coordinate intere: anche quel riquadro, con l'alone, sta dentro _pxBounds
+test('lotto C (media-4), punto 30: l\'etichetta come immagine (drawImage) sta dentro _pxBounds', async () => {
+  const page = startPage({ routes, zoom: 14, bounds: { w: 8, s: 44, e: 10, n: 45 },
+    local: { 'boatradar:etichette': JSON.stringify({ v: 1, on: true, fields: ['name', 'speed', 'dest'] }) } });
+  const made = [];
+  page.document.createElement = tag => {
+    const g = { scale() {}, setLineDash() {}, strokeText() {}, fillText() {} }, c = { tag, width: 0, height: 0, getContext: () => g };
+    made.push(c);
+    return c;
+  };
+  await until(() => page.markers().size === ALL.length, 'otto navi');
+  for (const z of [13, 15, 17]) {
+    page.setZoom(z);
+    page.map.fire('moveend');
+    await until(() => !page.get('labels.timer') && ALL.every(mmsi => page.get(`!!markers.get(${mmsi}).marker.options.label`)), `etichette a zoom ${z}`);
+    for (const mmsi of ALL) {
+      const { ctx } = assertInside(page, mmsi, `immagine dell'etichetta di ${mmsi} a zoom ${z}`);
+      assert.ok(ctx.points.some(p => p.img), 'drawImage');
+    }
+  }
+  assert.ok(made.length >= ALL.length && made.every(c => c.tag === 'canvas' && c.width > 0 && c.height > 0));
 });

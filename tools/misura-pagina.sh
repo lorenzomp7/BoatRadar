@@ -34,6 +34,20 @@
 # richiesta /api/ghosts bloccata durante la misura (ghost.busy); in più MISURA_RIDISEGNI ridisegni completi del canvas
 # dei fantasmi. Soglia: «Ridisegno dati p95» ≤ 8 ms come Rotterdam z9 (docs/prestazioni.md, «Storico»).
 # MISURA_SOLO_FANTASMI=1: solo Rotterdam z9 (riferimento) e Genova z9 fantasmi, senza i ridisegni completi delle navi.
+# Etichette (lotto C, media-4, punti 30, 60, 77): con MISURA_ETICHETTE=1 gli scenari «Rotterdam z13 etichette» e
+# «Rotterdam z15 etichette» con l'animazione accesa e le etichette (#labels) spente, accese, accese, spente (righe
+# «… spente» e «… accese» della tabella), più una tabella dei calcoli (labels.stats: calcoli fatti durante la misura,
+# tempo di computeLabels mediana / p95 / massimo, etichette mostrate); con --registra anche in docs/prestazioni.md
+# («Etichette»). Soglie (docs/prestazioni.md, «Etichette»): calcolo p95 ≤ 8 ms; «Ridisegno dati p95» accese al massimo il
+# 30 % più di spente (più 0,5 ms: sotto il millisecondo il 30 % è rumore); ridisegni dell'animatore p95 ≤ 6 ms, fps ≥ 55
+# e nessun long task fuori dai dati come gli altri scenari. MISURA_SOLO_ETICHETTE=1: solo questi due scenari, senza i
+# ridisegni completi. Su una pagina senza #labels (es. MISURA_DIR della versione di prima) i due stati sono uguali.
+# In più «Rotterdam z10 selezionata etichette» (revisione 6): a zoom 10 con la nave più vicina al centro selezionata
+# (select), dove si calcola solo la sua etichetta ma, prima della revisione, con tutte le navi della vista come ostacoli.
+# Poi, con MISURA_RIDISEGNI > 0 e una pagina con #labels, 5 coppie alternate (spente, accese) di MISURA_RIDISEGNI
+# ridisegni completi del canvas delle navi a z13 e z15 (animazione spenta): mediana e p95 accese al massimo il 30 % più
+# di spente (+ 0,5 ms). Il confronto del «Ridisegno dati p95» vale solo con almeno 20 ridisegni dei dati per stato (in
+# 10 s di solito 4-6: il p95 è il massimo, cioè rumore).
 # Variabili: MISURA_PORT (8930), MISURA_NAVI (30000), MISURA_SECONDI (10), MISURA_CPU (es. 4: CPU rallentata 4 volte
 # con Emulation.setCPUThrottlingRate via CDP; facoltativo), MISURA_RIDISEGNI (40; 0 = niente ridisegni completi),
 # MISURA_SOLO_RIDISEGNI, MISURA_DIR (.), AGENT_BROWSER_EXECUTABLE_PATH. Leaflet viene da
@@ -51,6 +65,8 @@ while [ $# -gt 0 ]; do
 done
 PORT="${MISURA_PORT:-8930}" NAVI="${MISURA_NAVI:-30000}" SECS="${MISURA_SECONDI:-10}" CPU="${MISURA_CPU:-}"
 REDRAWS="${MISURA_RIDISEGNI:-40}" ONLY_REDRAWS="${MISURA_SOLO_RIDISEGNI:-}" DIR="${MISURA_DIR:-.}"
+ONLY_LABELS="${MISURA_SOLO_ETICHETTE:-}" WITH_LABELS="${MISURA_ETICHETTE:-}"
+[ -n "$ONLY_LABELS" ] && WITH_LABELS=1
 [ -f "$DIR/boatradar.html" ] && [ -f "$DIR/tools/smoke-server.js" ] || { echo "MISURA_DIR=$DIR: non è una cartella di BoatRadar" >&2; exit 2; }
 SESSION="boatradar-misura-$$"
 AB=(agent-browser --session "$SESSION")
@@ -126,6 +142,7 @@ fi
 # 'boatradar:load'), cioè lettura del JSON, aggiornamento dei marker e il ridisegno che segue.
 MEASURE="new Promise(done => {
   const SEC = $SECS, st = anim.stats, s0 = { steps: st.steps, moved: st.moved, frames: st.frames, wakes: st.wakes },
+    lab = typeof labels === 'object' ? labels.stats : null, lr0 = lab ? lab.runs : 0,
     longs = [], resp = [], loads = [], red = { dati: [], animatore: [], altri: [] }, steps = [];
   const lt = new PerformanceObserver(l => { for (const e of l.getEntries()) longs.push({ at: e.startTime, end: e.startTime + e.duration, ms: e.duration }); });
   try { lt.observe({ type: 'longtask', buffered: false }); } catch { /* browser senza long task */ }
@@ -160,7 +177,9 @@ MEASURE="new Promise(done => {
       secs: r2(secs), fps: r1(frames / secs), red: { dati: red.dati.map(r2), animatore: red.animatore.map(r2), altri: red.altri.map(r2) },
       longOutside: outside.map(l => r1(l.ms)), longAll: longs.filter(l => l.ms > 50).map(l => r1(l.ms)), loads: loads.length, arrivals: resp.length,
       steps: st.steps - s0.steps, moves: st.moved - s0.moved, animFrames: st.frames - s0.frames, wakes: st.wakes - s0.wakes,
-      stepP95: r2(pct(steps, 0.95)), pickMs: r2(st.pickMs), interval: Math.round(anim.interval) });
+      stepP95: r2(pct(steps, 0.95)), pickMs: r2(st.pickMs), interval: Math.round(anim.interval),
+      labelMs: lab ? lab.times.slice(-Math.min(lab.times.length, lab.runs - lr0)).map(r2) : [], labelsShown: lab ? lab.shown : 0,
+      labelsOn: lab ? !!document.getElementById('labels')?.checked : false });
   }
   requestAnimationFrame(loop);
 })"
@@ -183,7 +202,7 @@ redraws() {   # nome, lat, lon, zoom
   node -e 'const [n, r] = process.argv.slice(1); console.log(JSON.stringify({ scenario: n, ...JSON.parse(r) }));' "$name" "$res" >> "$REDRAW_RUNS"
   echo "✓ ridisegno completo, $name: $(node -e 'const r = JSON.parse(process.argv[1]); console.log(`${r.markers} marker (${r.hulls} sagome), ${r.n} ridisegni: mediana ${r.p50} ms, p95 ${r.p95} ms, max ${r.max} ms`);' "$res")"
 }
-if [ "$REDRAWS" -gt 0 ] && [ -z "${MISURA_SOLO_FANTASMI:-}" ]; then
+if [ "$REDRAWS" -gt 0 ] && [ -z "${MISURA_SOLO_FANTASMI:-}" ] && [ -z "$ONLY_LABELS" ]; then
   redraws "mondo z3" 30 10 3
   redraws "Rotterdam z9" 51.95 4.05 9
   redraws "Rotterdam z15" 51.95 4.05 15
@@ -193,9 +212,14 @@ RUNS="$TMP/runs.jsonl"
 : > "$RUNS"
 # Una misura: vista, interruttore, cinque giri per loadLocations (dati di questa vista, i 5 tempi), 3,5 s per la scelta
 # delle navi animate, poi MISURA_SECONDI secondi
-run() {   # nome, lat, lon, zoom, acceso (true/false), vettori di tutte (true/false, facoltativo)
-  local name="$1" lat="$2" lon="$3" zoom="$4" on="$6" vec="${5:-false}"
+run() {   # nome, lat, lon, zoom, vettori di tutte (true/false), acceso (true/false), etichette (true/false, facoltativo)
+  local name="$1" lat="$2" lon="$3" zoom="$4" on="$6" vec="${5:-false}" lab="${7:-}"
   js "map.setView([$lat, $lon], $zoom, { animate: false }), true" >/dev/null
+  # lotto C (media-4): etichette spente o accese (#labels), se la pagina le ha; il nome della riga dice lo stato
+  if [ -n "$lab" ]; then
+    js "(() => { const l = document.getElementById('labels'); if (l && l.checked !== $lab) l.click(); return true; })()" >/dev/null
+    name="$name $([ "$lab" = true ] && echo accese || echo spente)"
+  fi
   # punto 14: interruttore dei vettori di rotta di tutte le navi, se la pagina lo ha
   js "(() => { const v = document.getElementById('vectors'); if (v && v.checked !== $vec) v.click(); return true; })()" >/dev/null
   # punto 15: a zoom 15 le sagome. Finché la vista non porta dim (dim=1, lotto C) le dimensioni delle navi di carico.js
@@ -220,6 +244,8 @@ run() {   # nome, lat, lon, zoom, acceso (true/false), vettori di tutte (true/fa
 }
 # ordine alternato (spenta, accesa, accesa, spenta): la deriva della macchina durante la misura pesa uguale sui due casi
 scenario() { local on; for on in false true true false; do run "$@" "$on"; done; }
+# lotto C (media-4): animazione accesa, etichette spente, accese, accese, spente
+scenario_labels() { local lab; for lab in false true true false; do run "$@" false true "$lab"; done; }
 VERSION="$(git -C "$DIR" rev-parse --short HEAD 2>/dev/null || echo '?')$(git -C "$DIR" diff --quiet 2>/dev/null || echo '+modifiche')"
 # tabella dei ridisegni completi; con --registra anche in docs/prestazioni.md («Punto 55»)
 report_redraws() {
@@ -261,7 +287,52 @@ ghosts_on() {
     return ghost.shown.length + ' pallini, ' + t.length + ' ridisegni completi del canvas dei fantasmi: mediana ' + r2(at(0.5)) + ' ms, p95 ' + r2(at(0.95)) + ' ms, max ' + r2(t[t.length - 1]) + ' ms'; })()" | tr -d '"')
   echo "✓ Genova z9 fantasmi: $res"
 }
-if [ -n "${MISURA_SOLO_FANTASMI:-}" ]; then
+# lotto C (media-4): ridisegni completi del canvas delle navi con le etichette spente e accese, alternati (5 coppie da
+# MISURA_RIDISEGNI, animazione spenta, dopo due giri): il costo del disegno dei nomi senza il rumore dei pochi ridisegni
+# dei dati di una misura di 10 s (4-6 risposte per stato: il loro p95 è il massimo)
+LABEL_REDRAWS="$TMP/label-redraws.jsonl"
+: > "$LABEL_REDRAWS"
+label_redraws() {   # nome, lat, lon, zoom
+  local name="$1" lat="$2" lon="$3" zoom="$4" lab k res
+  [ "$(js "!!document.getElementById('labels')")" = true ] || return 0
+  js "map.setView([$lat, $lon], $zoom, { animate: false }), true" >/dev/null
+  js "(() => { const s = document.getElementById('smooth'); if (s && s.checked) s.click(); return true; })()" >/dev/null
+  if [ "$zoom" -ge 15 ]; then
+    js "(() => { for (const m of markers.keys()) meta.set(m, { ...meta.get(m), dim: [100, 20, 10, 10] }); return true; })()" >/dev/null
+  fi
+  js "(async () => { await tick(); await tick(); return true; })()" >/dev/null
+  for k in 1 2 3 4 5; do for lab in false true; do
+    js "(() => { const l = document.getElementById('labels'); if (l.checked !== $lab) l.click(); return true; })()" >/dev/null
+    "${AB[@]}" wait --fn "!labels.timer" >/dev/null
+    res=$(js "(() => { const t = []; for (let i = 0; i < Math.max(1, $REDRAWS); i++) { renderer._redrawBounds = null; const a = performance.now(); renderer._redraw(); t.push(performance.now() - a); }
+      return { shown: [...markers.values()].filter(m => m.marker.options.label).length, t }; })()")
+    node -e 'const [n, lab, r] = process.argv.slice(1); console.log(JSON.stringify({ scenario: n, on: lab === "true", ...JSON.parse(r) }));' "$name" "$lab" "$res" >> "$LABEL_REDRAWS"
+  done; done
+  echo "✓ ridisegni completi con e senza etichette, $name: $(node -e '
+    const [file, n] = process.argv.slice(1), runs = require("fs").readFileSync(file, "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(r => r.scenario === n);
+    const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; }, r2 = x => Math.round(x * 100) / 100;
+    console.log([false, true].map(on => { const g = runs.filter(r => r.on === on), t = g.flatMap(r => r.t);
+      return `${on ? "accese" : "spente"} (${Math.max(...g.map(r => r.shown))} nomi) mediana ${r2(pct(t, 0.5))} / p95 ${r2(pct(t, 0.95))} ms`; }).join(", "));' "$LABEL_REDRAWS" "$name")"
+}
+# lotto C (media-4): etichette spente/accese, prima dei fantasmi (che lasciano lo strato acceso e ghost.busy)
+labels_scenarios() {
+  scenario_labels "Rotterdam z13 etichette" 51.95 4.05 13
+  scenario_labels "Rotterdam z15 etichette" 51.95 4.05 15
+  # revisione 6: zoom 8-11 con la selezionata (solo «sempre visibili»); la scheda si chiude alla fine
+  js "map.setView([51.95, 4.05], 10, { animate: false }), true" >/dev/null
+  js "(() => { const c = map.getCenter(); let best = null, d = Infinity;
+    for (const [k, m] of markers) { const ll = m.marker.getLatLng(), e = (ll.lat - c.lat) ** 2 + (ll.lng - c.lng) ** 2; if (e < d) { d = e; best = k; } }
+    if (best != null && typeof select === 'function') select(best); return best; })()" >/dev/null
+  scenario_labels "Rotterdam z10 selezionata etichette" 51.95 4.05 10
+  js "(typeof closePanel === 'function' && closePanel(), true)" >/dev/null
+  if [ "$REDRAWS" -gt 0 ]; then
+    label_redraws "Rotterdam z13 etichette" 51.95 4.05 13
+    label_redraws "Rotterdam z15 etichette" 51.95 4.05 15
+  fi
+}
+if [ -n "$ONLY_LABELS" ]; then
+  labels_scenarios
+elif [ -n "${MISURA_SOLO_FANTASMI:-}" ]; then
   scenario "Rotterdam z9" 51.95 4.05 9 false
   if ghosts_on; then scenario "Genova z9 fantasmi" 44.40 8.92 9 false; else echo "· la pagina non ha le navi sparite: scenario saltato"; fi
 else
@@ -269,6 +340,7 @@ scenario "mondo z3" 30 10 3 false
 scenario "Rotterdam z9" 51.95 4.05 9 false
 scenario "Rotterdam z13" 51.95 4.05 13 false
 scenario "Rotterdam z15" 51.95 4.05 15 false
+[ -n "$WITH_LABELS" ] && labels_scenarios
 if ghosts_on; then scenario "Genova z9 fantasmi" 44.40 8.92 9 false; else echo "· la pagina non ha le navi sparite: scenario saltato"; fi
 fi
 if [ "${MISURA_VETTORI:-}" = 1 ]; then
@@ -278,7 +350,7 @@ fi
 
 report_redraws
 node -e '
-  const fs = require("fs"), [file, label, version, cpu] = process.argv.slice(1);
+  const fs = require("fs"), [file, label, version, cpu, labelFile] = process.argv.slice(1);
   const runs = fs.readFileSync(file, "utf8").trim().split("\n").map(l => JSON.parse(l));
   const med = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const pct = (a, p) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
@@ -297,7 +369,8 @@ node -e '
       stepsPerS: r1(g.reduce((t, x) => t + x.steps, 0) / secs), movesPerS: r1(g.reduce((t, x) => t + x.moves, 0) / secs),
       framesPerS: r1(g.reduce((t, x) => t + x.animFrames, 0) / secs), wakesPerS: r1(g.reduce((t, x) => t + x.wakes, 0) / secs),
       stepP95: r2(med(g.map(x => x.stepP95))), pickMs: r2(med(g.map(x => x.pickMs))),
-      loadMs: r2(med(loadMs)), loadIqr: r2(iqr(loadMs)), loadN: loadMs.length });
+      loadMs: r2(med(loadMs)), loadIqr: r2(iqr(loadMs)), loadN: loadMs.length,
+      labelMs: g.flatMap(x => x.labelMs || []), labelsShown: med(g.map(x => x.labelsShown || 0)), labelsOn: g.some(x => x.labelsOn) });
   }
   const bad = [];
   const MIN_SAMPLES = 20;
@@ -326,7 +399,35 @@ node -e '
     const lim = 2 + (r.loadIqr + off.loadIqr) / 2;
     if (r.loadMs > off.loadMs + lim) bad.push(`${r.scenario}: loadLocations ${r.loadMs} ms acceso contro ${off.loadMs} spento (+${(r.loadMs - off.loadMs).toFixed(2)} > ${lim.toFixed(2)} ms)`);
   }
+  // lotto C (media-4): etichette, calcolo p95 ≤ 8 ms; ridisegno dei dati accese al massimo il 30 % più di spente (+ 0,5 ms)
+  const LABEL_RE = / etichette (accese|spente)$/;
+  for (const r of rows.filter(x => / etichette accese$/.test(x.scenario) && !cpu)) {
+    const off = rows.find(x => x.scenario === r.scenario.replace(/accese$/, "spente"));
+    if (r.labelsOn && r.labelMs.length) {
+      const p = pct(r.labelMs, 0.95);
+      if (p > 8) bad.push(`${r.scenario}: calcolo delle etichette p95 ${r2(p)} ms > 8`);
+    }
+    // con almeno MIN_SAMPLES ridisegni dei dati per stato; con meno (di solito 4-6 in una misura) decidono i ridisegni
+    // completi alternati qui sotto
+    if (off && r.dati.length >= MIN_SAMPLES && off.dati.length >= MIN_SAMPLES) {
+      const a = pct(r.dati, 0.95), b = pct(off.dati, 0.95);
+      if (a > b * 1.3 + 0.5) bad.push(`${r.scenario}: ridisegno dati p95 ${r2(a)} ms contro ${r2(b)} spente (> +30 %)`);
+    }
+  }
+  // ridisegni completi alternati con le etichette spente e accese: mediana e p95 accese al massimo il 30 % più di spente
+  // (+ 0,5 ms)
+  const lr = fs.existsSync(labelFile) && fs.statSync(labelFile).size ? fs.readFileSync(labelFile, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
+  const fullRows = [...new Set(lr.map(r => r.scenario))].map(n => {
+    const st = on => { const g = lr.filter(r => r.scenario === n && r.on === on), t = g.flatMap(r => r.t);
+      return { n: t.length, shown: Math.max(0, ...g.map(r => r.shown)), p50: pct(t, 0.5), p95: pct(t, 0.95), max: Math.max(...t) }; };
+    return { scenario: n, off: st(false), on: st(true) };
+  });
+  for (const f of fullRows) for (const k of ["p50", "p95"]) if (!cpu && f.on[k] > f.off[k] * 1.3 + 0.5)
+    bad.push(`${f.scenario}: ridisegno completo ${k} ${r2(f.on[k])} ms accese contro ${r2(f.off[k])} spente (> +30 % + 0,5 ms)`);
   const day = new Date().toISOString().slice(0, 10), ver = label ? `${label} (${version})` : version;
+  const labelRows = rows.filter(r => LABEL_RE.test(r.scenario)).map(r => `| ${day} | ${ver}${cpu ? ` · CPU ${cpu}×` : ""} | ${r.scenario} | ${r.markers} | ` +
+    `${r.labelMs.length} | ${r.labelMs.length ? `${r2(pct(r.labelMs, 0.5))} / ${r2(pct(r.labelMs, 0.95))} / ${r2(Math.max(...r.labelMs))}` : "–"} | ${r.labelsShown} | ` +
+    `${r.dati.length ? r2(pct(r.dati, 0.95)) : "–"} | ${r.animatore.length ? `${r2(pct(r.animatore, 0.95))} (${r.animatore.length})` : "– (0)"} | ${r.fps} |`);
   const fmtRed = (a, secs) => `${r1(a.length / secs)}`;
   const lines = rows.map(r => `| ${day} | ${ver}${cpu ? ` · CPU ${cpu}×` : ""} | ${r.scenario} | ${r.anim ? "accesa" : "spenta"} | ${r.markers} | ${r.animated} / ${r.candidates} | ` +
     `${r.fps} | ${fmtRed(r.dati, r.secs)} · ${fmtRed(r.animatore, r.secs)} · ${fmtRed(r.altri, r.secs)} | ` +
@@ -336,10 +437,33 @@ node -e '
   console.log("\n| Data | Versione | Scenario | Animazione | Marker | Animate / in moto | fps | Ridisegni/s: dati · animatore · altri | Ridisegno animatore p50 / p95 / max ms (campioni) | Ridisegno dati p95 ms | Long task > 50 ms fuori dai dati (max ms) · in tutto, risposte | Fotogrammi / risvegli del ciclo al s | Passi/s / setLatLng/s | Passo p95 ms | Scelta ms | loadLocations ms |");
   console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   console.log(lines.join("\n"));
+  const fullLines = fullRows.map(f => `| ${day} | ${ver}${cpu ? ` · CPU ${cpu}×` : ""} | ${f.scenario} | ${f.on.shown} | ${f.off.n} + ${f.on.n} | ` +
+    `${r2(f.off.p50)} / ${r2(f.off.p95)} / ${r2(f.off.max)} | ${r2(f.on.p50)} / ${r2(f.on.p95)} / ${r2(f.on.max)} |`);
+  if (fullLines.length) {
+    console.log("\n| Data | Versione | Scenario | Nomi | Ridisegni spente + accese | Ridisegno completo spente mediana / p95 / max ms | Accese mediana / p95 / max ms |");
+    console.log("|---|---|---|---|---|---|---|");
+    console.log(fullLines.join("\n"));
+  }
+  if (labelRows.length) {
+    console.log("\n| Data | Versione | Scenario | Marker | Calcoli | Calcolo etichette mediana / p95 / max ms | Etichette mostrate | Ridisegno dati p95 ms | Ridisegno animatore p95 ms (campioni) | fps |");
+    console.log("|---|---|---|---|---|---|---|---|---|---|");
+    console.log(labelRows.join("\n"));
+  }
   if (label) {
     const doc = "docs/prestazioni.md", marker = "<!-- nuove righe della pagina (misura alternata) sopra questa linea -->", text = fs.readFileSync(doc, "utf8");
     if (!text.includes(marker)) { console.error(`manca la riga «${marker}» in ${doc}`); process.exit(1); }
-    fs.writeFileSync(doc, text.replace(marker, lines.join("\n") + "\n" + marker));
+    let out = text.replace(marker, lines.join("\n") + "\n" + marker);
+    if (labelRows.length) {
+      const lm = "<!-- nuove righe delle etichette sopra questa linea -->";
+      if (!out.includes(lm)) { console.error(`manca la riga «${lm}» in ${doc}`); process.exit(1); }
+      out = out.replace(lm, labelRows.join("\n") + "\n" + lm);
+    }
+    if (fullLines.length) {
+      const fm = "<!-- nuove righe dei ridisegni con le etichette sopra questa linea -->";
+      if (!out.includes(fm)) { console.error(`manca la riga «${fm}» in ${doc}`); process.exit(1); }
+      out = out.replace(fm, fullLines.join("\n") + "\n" + fm);
+    }
+    fs.writeFileSync(doc, out);
     console.log(`\nRighe aggiunte a ${doc}`);
   }
   // punto 55: serve l atlante dei simboli? (soglie del piano: ridisegno dati p95 e soglie dell animatore)
@@ -352,4 +476,4 @@ node -e '
   if (!cpu) console.log(why55.length ? `\n· punto 55 (atlante): SERVE (${why55.join("; ")})` : "\n· punto 55 (atlante): non serve (soglie rispettate)");
   if (bad.length) { console.log("\n✗ soglie non rispettate:\n  " + bad.join("\n  ")); process.exit(1); }
   console.log("\n✓ soglie rispettate");
-' "$RUNS" "$LABEL" "$VERSION" "$CPU"
+' "$RUNS" "$LABEL" "$VERSION" "$CPU" "$LABEL_REDRAWS"

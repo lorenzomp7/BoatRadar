@@ -2455,6 +2455,171 @@
     return { q, none: n };
   }
 
+  // Lotto C (media-4, punti 30, 60, 77): etichette con i nomi delle navi, disegnate da ShipMarker nel canvas delle navi.
+  // Qui solo il calcolo (test in test/etichette-logica.test.js): dimensione stimata senza misurare il testo (righe × lineH
+  // + 4, caratteri della riga più lunga, al più maxChars, × charW + 2 × pad), rettangolo accanto al simbolo e declutter:
+  // le etichette in ordine di importanza, ognuna al primo posto libero da etichette già messe e da simboli di altre navi.
+  // Coordinate in px dello schermo (contenitore della mappa). Colori: testo e testo della selezionata ≥ 4,5:1 sull'alone.
+  // charW 7,2 (revisione 4: i nomi AIS sono tutti maiuscoli, ≈ 7-7,5 px a 11 px): la pagina la usa solo la prima volta,
+  // prima di aver misurato il testo (measureText quando crea l'immagine dell'etichetta), poi la larghezza vera.
+  // near: sotto zoomRequired (solo «sempre visibili») gli ostacoli sono le navi entro near px da loro (revisione 6)
+  const LABEL = { zoomOptional: 13, zoomRequired: 12, zoomAlways: 8, charW: 7.2, lineH: 13, pad: 3, gap: 3, maxChars: 24,
+    cell: { w: 80, h: 20 }, pairwiseMax: 200, maxItems: 1500, margin: 1, font: 11, halo: '#0b1118', haloW: 3,
+    text: '#e6edf3', selText: '#ffc83d', near: 300 };
+  const chars = s => [...String(s ?? '')].length;
+  // una riga al più maxChars caratteri (codepoint): oltre, tagliata con «…»
+  const labelLine = s => { const a = [...String(s ?? '')]; return a.length > LABEL.maxChars ? a.slice(0, LABEL.maxChars - 1).join('') + '…' : a.join(''); };
+  function estimateLabelSize(lines) {
+    if (!Array.isArray(lines) || !lines.length) return { w: 0, h: 0 };
+    const n = Math.min(LABEL.maxChars, Math.max(...lines.map(chars)));
+    return { w: Math.ceil(n * LABEL.charW + 2 * LABEL.pad), h: lines.length * LABEL.lineH + 4 };
+  }
+  // Rettangolo { x, y, w, h } dell'etichetta in posizione pos ('tr', 'tl', 'bl', 'br': in alto/basso a destra/sinistra)
+  // accanto al simbolo anchor = { x, y, r } (centro e raggio in px): l'angolo vicino al simbolo sulla diagonale, fuori
+  // dal cerchio di raggio r più gap
+  function labelRect(pos, anchor, size) {
+    const d = (finite(anchor?.r) ? anchor.r : 0) * Math.SQRT1_2 + LABEL.gap, w = size?.w || 0, h = size?.h || 0;
+    const right = pos === 'tr' || pos === 'br', top = pos === 'tr' || pos === 'tl';
+    return { x: right ? anchor.x + d : anchor.x - d - w, y: top ? anchor.y - d - h : anchor.y + d, w, h };
+  }
+  // due rettangoli si sovrappongono (o stanno a meno di margin px): bordo contro bordo no
+  const rectsOverlap = (a, b, margin = 0) =>
+    a.x < b.x + b.w + margin && b.x < a.x + a.w + margin && a.y < b.y + b.h + margin && b.y < a.y + a.h + margin;
+  // Declutter: items = [{ mmsi, x, y, r, size: { w, h }, score, cls, candidates }] (centro e raggio del simbolo,
+  // dimensione dell'etichetta, classe del punto 77, posizioni da provare in ordine; senza, 'tr'); obstacles = [{ x, y, w,
+  // h, mmsi }] (simboli: quello della stessa nave non conta per la sua etichetta). Punto 77: prima le «sempre visibili»
+  // ('always'), poi le obbligatorie ('required'), poi le facoltative ('optional', anche senza cls); dentro la classe per
+  // score decrescente poi MMSI crescente; con zoom solo le classi che a quello zoom si mostrano (LABEL.zoomAlways,
+  // zoomRequired, zoomOptional). Ogni etichetta va nella prima posizione che non tocca (margin) etichette già messe né
+  // simboli di altre navi; se nessuna è libera resta nascosta, salvo le «sempre visibili» che vanno comunque al primo
+  // candidato (e possono sovrapporsi fra loro). Navi una sopra l'altra (il simbolo tocca quello di una nave che ha già
+  // il nome): nessun nome, salvo le «sempre visibili» (due nomi uguali attorno allo stesso punto non dicono di chi sono).
+  // strategy 'pairs' (ogni rettangolo contro tutti), 'grid' (indice a celle di
+  // LABEL.cell) o 'auto' (a coppie fino a pairwiseMax fra etichette e ostacoli): stesso risultato. Al più maxItems
+  // etichette candidate. prev = Map mmsi → posizione del calcolo prima (revisione 2): se è fra i candidati e ancora
+  // libera si prova per prima, così un vicino spostato di 1 px non fa saltare le etichette a ogni calcolo.
+  // → Map mmsi → { pos, rect, z } (z = ordine di disegno, tutti diversi: le «sempre visibili» per ultime, sopra le altre,
+  // e fra loro la più importante più in alto, quindi la selezionata in cima). Mai eccezioni.
+  const LABEL_RANK = { always: 0, required: 1, optional: 2 };
+  const rankOf = it => LABEL_RANK[it.cls] ?? 2;
+  const zoomOf = r => [LABEL.zoomAlways, LABEL.zoomRequired, LABEL.zoomOptional][r];
+  function declutter(items, { obstacles = [], strategy = 'auto', zoom, prev } = {}) {
+    const out = new Map(), before = prev instanceof Map ? prev : null;
+    const ok = it => it && Number.isFinite(it.x) && Number.isFinite(it.y) && it.size?.w > 0 && it.size?.h > 0
+      && (!Number.isFinite(zoom) || zoom >= zoomOf(rankOf(it)));
+    const list = (Array.isArray(items) ? items.filter(ok) : [])
+      .sort((a, b) => rankOf(a) - rankOf(b) || (b.score || 0) - (a.score || 0) || a.mmsi - b.mmsi).slice(0, LABEL.maxItems);
+    const obs = (Array.isArray(obstacles) ? obstacles : []).filter(o => o && [o.x, o.y, o.w, o.h].every(Number.isFinite));
+    const m = LABEL.margin, grid = strategy === 'grid' || (strategy === 'auto' && list.length + obs.length > LABEL.pairwiseMax);
+    // indice di rettangoli: un elenco (a coppie) o celle di LABEL.cell (griglia); hits(r, bad) = qualcuno vicino a r per
+    // cui bad è vero (la griglia guarda solo le celle che r, allargato del margine, tocca: stesso risultato)
+    const CW = LABEL.cell.w, CH = LABEL.cell.h;
+    const span = r => [Math.floor((r.x - m) / CW), Math.floor((r.y - m) / CH), Math.floor((r.x + r.w + m) / CW), Math.floor((r.y + r.h + m) / CH)];
+    function index() {
+      const all = [], cells = new Map();
+      return {
+        add(r) {
+          if (!grid) return void all.push(r);
+          const [x0, y0, x1, y1] = span(r);
+          for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+            const k = cx * 65536 + cy;   // celle in un numero (schermi ben sotto 65.536 × 80 px)
+            const c = cells.get(k);
+            if (c) c.push(r); else cells.set(k, [r]);
+          }
+        },
+        hits(r, bad) {
+          if (!grid) return all.some(bad);
+          const [x0, y0, x1, y1] = span(r);
+          for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) if (cells.get(cx * 65536 + cy)?.some(bad)) return true;
+          return false;
+        },
+      };
+    }
+    const taken = index();   // simboli (con mmsi) ed etichette già messe (senza)
+    const named = index();   // simboli delle navi che hanno già il nome
+    const symOf = new Map();
+    for (const o of obs) {
+      const r = { x: o.x, y: o.y, w: o.w, h: o.h, mmsi: o.mmsi, sym: true };
+      taken.add(r);
+      if (o.mmsi != null && !symOf.has(o.mmsi)) symOf.set(o.mmsi, r);
+    }
+    const always = list.filter(it => rankOf(it) === 0).length;
+    // le altre da always a list.length - 1; le «sempre visibili» (elaborate per prime, dalla più importante) da
+    // list.length + always - 1 in giù: la più importante, la selezionata, ha lo z più alto (revisione 1)
+    let z = always, za = list.length + always - 1;
+    for (const it of list) {
+      const cand = Array.isArray(it.candidates) && it.candidates.length ? it.candidates : ['tr'], keep = rankOf(it) === 0;
+      const sym = symOf.get(it.mmsi);
+      // navi una sopra l'altra (simboli che si toccano): un solo nome, di quella che viene prima; le «sempre» comunque
+      if (!keep && sym && named.hits(sym, o => rectsOverlap(sym, o))) continue;
+      const p0 = before?.get(it.mmsi), order = p0 != null && p0 !== cand[0] && cand.includes(p0) ? [p0, ...cand.filter(p => p !== p0)] : cand;
+      let pos = order.find(p => { const r = labelRect(p, it, it.size); return !taken.hits(r, o => o.mmsi !== it.mmsi && rectsOverlap(r, o, o.sym ? 0 : m)); });
+      if (pos == null && keep) pos = cand[0];   // sempre visibile: al primo candidato anche se occupato
+      if (pos == null) continue;
+      const rect = labelRect(pos, it, it.size);
+      taken.add(rect);   // un'etichetta occupa il posto per tutte le navi (mmsi assente)
+      if (sym) named.add(sym);
+      out.set(it.mmsi, { pos, rect, z: keep ? za-- : z++ });
+    }
+    return out;
+  }
+  // Punto 77: classe dell'etichetta. Sempre visibile = selezionata e mie navi (da zoom 8); obbligatoria = navi importanti
+  // per il punto 4 (lunghezza ≥ 120 m, o passeggeri 60-69 in moto) da zoom 12; facoltativa = le altre da zoom 13
+  function labelClass(s) {
+    if (s?.selected || s?.fav) return 'always';
+    if ((finite(s?.length) && s.length >= 120) || (s?.shipType >= 60 && s?.shipType <= 69 && s?.moving)) return 'required';
+    return 'optional';
+  }
+  // Punteggio dentro la classe: come animPriority (tipo, lunghezza, età; selezionata + 1000) più 1 se in moto
+  const labelScore = (p, v, now, selected = false) => animPriority(p || {}, v, selected, now) + (moving(p || {}) ? 1 : 0);
+  // Punto 60 (come ShipXplorer): l'etichetta dalla parte opposta alla rotta, rotta 0-90° in basso a sinistra, 90-180° in
+  // alto a sinistra, 180-270° in alto a destra, 270-360° in basso a destra; poi le altre tre a giro nell'ordine
+  // bl → tl → tr → br. Rotta non valida (360 = n.d.): la prua (validHeading); senza nemmeno quella da 'tr'.
+  // Nave ferma (still, cioè isStill; revisione 2): la rotta di una nave ormeggiata è rumore (85° → 95° → 80°: l'etichetta
+  // salterebbe a ogni report), quindi solo la prua, altrimenti 'tr' fisso.
+  const LABEL_POS = ['bl', 'tl', 'tr', 'br'];
+  function labelCandidates(cog, heading, still = false) {
+    const dir = !still && typeof cog === 'number' && cog >= 0 && cog < 360 ? cog : validHeading(heading);
+    const first = dir == null ? 2 : Math.floor(dir / 90);
+    return LABEL_POS.map((_, i) => LABEL_POS[(first + i) % 4]);
+  }
+  // Righe a scelta (punto 60), sempre in quest'ordine; il nome c'è sempre
+  const LABEL_FIELDS = [{ key: 'name', label: 'Nome' }, { key: 'speed', label: 'Velocità' }, { key: 'dest', label: 'Destinazione' },
+    { key: 'age', label: 'Età del segnale' }, { key: 'mmsi', label: 'MMSI' }, { key: 'imo', label: 'IMO' }, { key: 'dims', label: 'Dimensioni' }];
+  // Righe dell'etichetta di una nave s = { mmsi, name, fav (favLabel delle mie navi), sog, destination, ts (ms), imo,
+  // length, width, always } con i campi fields accesi: nome («⛵ Prova» per le mie navi), «12,3 kn», «→ GENOVA», «5 min
+  // fa», «MMSI 247123450», «IMO 9074729», «150 × 22 m»; un campo senza dato è saltato. Senza nome nessuna etichetta ([]),
+  // salvo le «sempre visibili» (always): «MMSI …». Ogni riga al più LABEL.maxChars caratteri.
+  function labelLines(s, fields, now) {
+    if (!s || typeof s !== 'object') return [];
+    const on = new Set(Array.isArray(fields) ? fields : []), name = cleanText(s.fav) || cleanText(s.name);
+    const first = name || (s.always && validMmsiNum(s.mmsi) ? `MMSI ${s.mmsi}` : null);
+    if (!first) return [];
+    const out = [first], dest = cleanText(s.destination), age = finite(s.ts) && finite(now) ? formatAge(Math.max(0, now - s.ts)) : null;
+    const len = finite(s.length) && s.length > 0 ? Math.round(s.length) : null, wid = finite(s.width) && s.width > 0 ? Math.round(s.width) : null;
+    for (const { key } of LABEL_FIELDS) {
+      if (key === 'name' || !on.has(key)) continue;
+      const line = key === 'speed' ? (validSog(s.sog) ? knots(s.sog) : null)
+        : key === 'dest' ? (dest ? '→ ' + dest : null)
+        : key === 'age' ? age
+        : key === 'mmsi' ? (validMmsiNum(s.mmsi) && first !== `MMSI ${s.mmsi}` ? `MMSI ${s.mmsi}` : null)
+        : key === 'imo' ? (isIMO(s.imo) ? `IMO ${s.imo}` : null)
+        : key === 'dims' ? (len ? (wid ? `${len} × ${wid} m` : `${len} m`) : null) : null;
+      if (line) out.push(line);
+    }
+    return out.map(labelLine);
+  }
+  // localStorage['boatradar:etichette'] → { v: 1, on, fields } (il nome sempre e per primo, campi di LABEL_FIELDS senza
+  // doppioni, nel loro ordine); niente di valido → accese con il solo nome. Mai eccezioni.
+  function parseLabelPrefs(raw) {
+    const def = { v: 1, on: true, fields: ['name'] };
+    let v;
+    try { v = JSON.parse(raw); } catch { return def; }
+    if (!v || typeof v !== 'object' || Array.isArray(v) || v.v !== 1) return def;
+    const want = new Set(Array.isArray(v.fields) ? v.fields.filter(k => typeof k === 'string') : []);
+    return { v: 1, on: v.on !== false, fields: LABEL_FIELDS.map(f => f.key).filter(k => k === 'name' || want.has(k)) };
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -2478,5 +2643,6 @@
     segmentDepth, withoutZone,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
-    filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip };
+    filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
+    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore };
 });
