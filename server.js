@@ -724,10 +724,25 @@ const STREAM_PUSH_MS = envPositive('STREAM_PUSH_MS', STREAM_DEFAULTS.pushMs);
 const STREAM_PING_MS = envPositive('STREAM_PING_MS', STREAM_DEFAULTS.pingMs);
 const STREAM_MAX_MS = envPositive('STREAM_MAX_MS', STREAM_DEFAULTS.maxMs);
 const STREAM_SLOW_BYTES = 256 * 1024;
-const hub = new StreamHub({ max: STREAM_MAX, pushMs: STREAM_PUSH_MS, pingMs: STREAM_PING_MS, maxMs: STREAM_MAX_MS });
-const streamStats = { opened: 0, wireBytes: 0, rejected: { off: 0, full: 0, invalid: 0, sampled: 0 }, pushMs: { last: 0, max: 0 } };
-const streamStatus = () => ({ ...hub.stats(), max: STREAM_MAX, pushEveryMs: STREAM_PUSH_MS, opened: streamStats.opened,
-  wireBytes: streamStats.wireBytes, rejected: { ...streamStats.rejected }, tickMs: { ...streamStats.pushMs } });
+// STREAM_GROUPS_MAX (50): viste diverse aperte insieme, un calcolo ciascuna a ogni push (stream.js); oltre: 503 come piena
+const STREAM_GROUPS_MAX = envPositive('STREAM_GROUPS_MAX', STREAM_DEFAULTS.maxGroups);
+const hub = new StreamHub({ max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, pushMs: STREAM_PUSH_MS, pingMs: STREAM_PING_MS, maxMs: STREAM_MAX_MS });
+// computeMs: durata degli ultimi 200 calcoli di un gruppo (un deltaLocations), per p50/p95 (soglia: p95 ≤ 10 ms con 30.000
+// navi, docs/prestazioni.md); computeTotalMs: tempo di CPU del server speso nei push dall'avvio
+const streamStats = { opened: 0, wireBytes: 0, rejected: { off: 0, full: 0, invalid: 0, sampled: 0 }, pushMs: { last: 0, max: 0 },
+  compute: [], computeTotalMs: 0 };
+const pct = (xs, p) => { if (!xs.length) return null; const v = [...xs].sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.floor(p * v.length))]; };
+const streamStatus = () => ({ ...hub.stats(), max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, pushEveryMs: STREAM_PUSH_MS, opened: streamStats.opened,
+  wireBytes: streamStats.wireBytes, rejected: { ...streamStats.rejected }, tickMs: { ...streamStats.pushMs },
+  computeMs: { n: streamStats.compute.length, p50: pct(streamStats.compute, 0.5), p95: pct(streamStats.compute, 0.95),
+    total: Math.round(streamStats.computeTotalMs) } });
+function streamCompute(params, since, now) {
+  const t0 = performance.now(), body = deltaLocations({ ...params, since }, now), ms = Math.round((performance.now() - t0) * 100) / 100;
+  streamStats.compute.push(ms);
+  if (streamStats.compute.length > 200) streamStats.compute.shift();
+  streamStats.computeTotalMs += ms;
+  return body;
+}
 function sendStream(req, res, query) {
   if (STREAM_MAX <= 0) { streamStats.rejected.off++; return json(req, res, { error: 'diretta spenta' }, timeHeaders(), 503); }
   const params = locationsParams(query), t = Date.now();
@@ -736,7 +751,7 @@ function sendStream(req, res, query) {
     streamStats.rejected.invalid++;
     return json(req, res, { error: 'parametri della diretta non validi' }, timeHeaders(), 409);
   }
-  if (hub.conns.size >= STREAM_MAX) {
+  if (!hub.canAdd(params.key)) {
     streamStats.rejected.full++;
     return json(req, res, { error: 'diretta piena' }, { ...timeHeaders(), 'Retry-After': '60' }, 503);
   }
@@ -767,7 +782,7 @@ function sendStream(req, res, query) {
 setInterval(() => {
   if (!hub.conns.size) return;
   const t0 = performance.now();
-  hub.tick(Date.now(), (params, since, now) => deltaLocations({ ...params, since }, now), statusBody);
+  hub.tick(Date.now(), streamCompute, statusBody);
   const ms = performance.now() - t0;
   streamStats.pushMs.last = Math.round(ms * 100) / 100;
   if (ms > streamStats.pushMs.max) streamStats.pushMs.max = Math.round(ms * 100) / 100;

@@ -79,6 +79,11 @@ negativo) vale come il default. Lo stato della cache è in `locationsCache` di `
 | `OBJECTS_CACHE_MS` | `30000` | ms per cui una risposta di `/api/objects` si riusa (per bbox arrotondato, tipi e `limit`, al massimo 20 voci); `0` = cache spenta |
 | `COVERAGE_MAX_CELLS` | `200000` (~18 MB; Render `60000`) | punto 19: celle da 0,25° della copertura al massimo; oltre, le celle nuove si scartano (`coverage.dropped` di `/api/status`) finché la pulizia non libera quelle senza messaggi da 24 h; `0` = copertura spenta (niente `cov` nella vista, `/api/coverage` 404) |
 | `COVERAGE_CACHE_MS` | `60000` | ms per cui una risposta di `/api/coverage` si riusa (per bbox arrotondato, passo e `limit`, al massimo 20 voci); `0` = cache spenta |
+| `STREAM_MAX` | `200` (Render `0`) | gruppo 5, lotto A, punto 54: connessioni della diretta (`/api/stream`, sezione «Diretta (SSE) e salute del flusso») al massimo; oltre 503 con `Retry-After: 60` e la pagina resta al polling; `0` = diretta spenta (503, `status.stream` falso: la pagina non la apre mai) |
+| `STREAM_GROUPS_MAX` | `50` | viste diverse della diretta aperte insieme (un calcolo del delta ciascuna a ogni push); una vista nuova oltre il tetto riceve 503 come con la diretta piena |
+| `STREAM_PUSH_MS` | `5000` | ogni quanti ms la diretta manda i cambi di ogni vista; `10000` dimezza il calcolo se `stream.computeMs` di `/api/status` è alto |
+| `STREAM_PING_MS`, `STREAM_MAX_MS` | `25000`, `1800000` (30 min) | ping senza altri eventi; dopo `STREAM_MAX_MS` la connessione si chiude (`bye`) e la pagina la riapre subito |
+| `AISSTREAM_EXTRA_TYPES` (gruppo 5) | assente = i quattro tipi sopra più `LongRangeAisBroadcastMessage` | punto 32: anche il tipo 27 a lungo raggio si toglie così (es. `AidsToNavigationReport,BaseStationReport,StandardSearchAndRescueAircraftReport,SafetyBroadcastMessage`) |
 
 `vessels` di `/api/status` conta le posizioni in memoria, non le navi in mappa: comprende anche le posizioni già
 scadute che la pulizia non ha ancora tolto (al massimo `POSITIONS_CLEANUP_MS`, 60 s) e, con il punto 8, le navi ferme
@@ -210,6 +215,51 @@ quota di 5 GB di Render (sezione «Costi e quote di Render») 100 ore di scheda 
 La copertura viaggia nella vista come `cov` (`{ h, n }`, una ventina di byte); lo strato «Copertura», spento di default,
 chiede `/api/coverage` quando cambia la vista chiesta o ogni 10 min: una regione a 1° ~7 KB, il mondo a 4° ~10-33 KB
 (~0,05-0,2 MB/h).
+
+## Diretta (SSE) e salute del flusso
+
+Gruppo 5, lotto A (punti 54, 34, 32, 33; misure in `docs/prestazioni.md`, «Diretta e salute»).
+
+**Diretta (punto 54).** `/api/stream?<parametri della vista fmt=2>&since=T&boot=B` è una connessione Server-Sent Events: il
+primo evento è il delta da `since` (come `/api/locations`), poi ogni `STREAM_PUSH_MS` (5 s) un evento `delta` con i cambi
+della vista (calcolati una volta per gruppo di connessioni con la stessa vista e scritti a tutte), un `ping` ogni 25 s senza
+altri eventi, `sampled` se la vista diventa un campione e `bye` dopo 30 min. Gzip a stream per connessione con un flush a ogni
+evento (~64 KB di memoria l'una). La pagina la apre solo dalla VM (mai da un server con `sleeps`, cioè Render, che ha
+comunque `STREAM_MAX=0` in `render.yaml`: con 5 GB al mese e lo stato del piano Free non verificabile niente connessioni
+lunghe), solo per una vista senza campione e a scheda visibile; con la diretta attiva i suoi giri non chiedono la vista
+(Baltico, `include=` e il resto sì) e la riga di stato dice « · in diretta». Ritorno al polling sempre possibile: errore,
+60 s senza eventi, `sampled`, scheda nascosta o 503 → il giro dopo chiede il delta con `since=` come prima; nuovo tentativo
+dopo 30 s, 60, 120… fino a 10 min. Traffico misurato: come il polling (rapporto 0,98-1,02), 8 s di ritardo in meno nella
+mappa (riproduzione a 7 s invece di 15 s).
+
+**Caddy.** Il sito della VM (scritto da `.github/workflows/deploy-backend.yml`) è
+`reverse_proxy boatradar:8765 { stream_close_delay 5m }`: Caddy passa subito le risposte `text/event-stream` (nessun
+intervallo di flush da impostare) e, a un `caddy reload` (ogni deploy di qualunque app della VM condivisa), aspetta fino a
+5 min prima di chiudere le connessioni aperte invece di chiuderle tutte insieme. Il file arriva sulla VM al primo deploy
+dopo questo commit; per controllarlo: `cat /opt/caddy/sites/boatradar.caddy`.
+
+**Spegnerla senza codice.** `STREAM_MAX=0` in `deploy/compose.yml` (`environment:`) e `docker compose up -d`: `/api/stream`
+risponde 503, la vista dice `stream: false` e le pagine restano al polling dal giro dopo. Per alleggerirla: `STREAM_PUSH_MS=10000`
+o un `STREAM_GROUPS_MAX` più basso. Da guardare dopo il deploy, in `stream` di `/api/status`: `conns`, `groups`, `computeMs`
+(p50 / p95 degli ultimi 200 calcoli: soglia 10 ms), `bytes` e `wireBytes` (prima e dopo il gzip), `closed` (`slow`,
+`sampled`, `bye`, `client`), `rejected` (`full`, `invalid`, `sampled`, `off`). Es.
+`curl -s https://<API_HOST>/api/status | jq .stream`.
+
+**Salute del flusso (punto 34).** `health` di `/api/status`: messaggi nell'ultimo minuto completo (`lastMin`), nel minuto in
+corso (`thisMin`), media dell'ultima ora e delle 24 h, i 60 minuti e le 24 ore, navi uniche delle 24 h (`unique24h`,
+`unique24hPartial` = «almeno», se le navi sparite sono uscite per `GHOSTS_MAX`), disponibilità della connessione nelle 24 h,
+riconnessioni e scarti dell'ultima ora e gli avvisi in corso (`alerts`: `no-key`, `disconnected` e `silent` oltre 90 s,
+`low-rate` sotto metà della media dell'ultima ora, `uncompressed`, `rejects` oltre il 5 %, `reconnects` oltre 6). Sulla VM
+non ci sono gli avvisi di una piattaforma: ogni avviso che inizia o finisce scrive una riga nel log del container, da
+cercare con `docker logs boatradar 2>&1 | grep 'salute:'` (es. `salute: inizia silent: Nessun messaggio da aisstream da
+2 min`). Nella pagina il riquadro «Stato del server» in legenda (una `/api/status` al minuto solo se aperto).
+
+**Tipo 27 e ripetitori (punti 32 e 33).** `LongRangeAisBroadcastMessage` viaggia sulla stessa connessione (una per chiave);
+aisstream lo riceve dai canali a lungo raggio, che di solito le sue stazioni non ascoltano: dopo il deploy
+`msgTypes.LongRangeAisBroadcastMessage` di `/api/status` dice quanti ne arrivano davvero (probabilmente pochi o zero) e
+`longRangeIgnored` quanti non hanno spostato una nave con un fix preciso recente. `repeatIgnored` conta le copie ritrasmesse
+da un ripetitore che non hanno spostato una nave con un fix diretto di meno di 60 s. Per togliere il tipo 27:
+`AISSTREAM_EXTRA_TYPES` con gli altri quattro tipi.
 
 ## Indirizzi
 
@@ -359,6 +409,9 @@ qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = c
 | vecchia | con lo storico | proprietà in più in `include=` ignorate; `/api/track` e `/api/ghosts` mai chiesti |
 | nuova (oltre le navi, lotto A media-4) | senza `/api/objects` e `/api/coverage` | nessun `alarms` né `cov` nella vista (nessun radiofaro attivo, nessun avviso «pochi segnali»); strati accesi → 404: nota «Strati non disponibili su questo server.» nella legenda e nessun'altra richiesta a quel server. Da GitHub Pages il 404 di un server di prima della revisione del lotto A non ha CORS e arriva come errore di rete: dopo 2 errori di rete di fila sullo stesso endpoint (con la rete dell'utente presente e la vista riuscita) la pagina fa lo stesso (anche per `/api/ghosts`); i server nuovi rispondono a ogni `/api/…` sconosciuto con un 404 JSON con CORS |
 | vecchia | con gli oggetti | `alarms` e `cov` della vista ignorati, `/api/objects` e `/api/coverage` mai chiesti; i radiofari di emergenza (MMSI 970/972/974), che prima comparivano come navi, spariscono dalla mappa della pagina vecchia finché non si ricarica |
+| nuova (gruppo 5, lotto A) | senza diretta né `health` | niente `status.stream`: la pagina non apre mai la diretta (polling come prima); «Stato del server» dice «Il server non dà questi dati.»; niente `rep`/`approx`: niente puntini né «via ripetitore» |
+| vecchia | con diretta e salute | colonne `rep` e `approx` in coda a `cols` ignorate; `status.stream` e `health` ignorati, `/api/stream` mai chiesto; le copie ritrasmesse entro 60 s da un fix diretto non spostano più le navi (meglio anche per lei) |
+| nuova (gruppo 5) | Render (`STREAM_MAX=0`, `sleeps`) | mai la diretta: `/api/stream` 503 anche a mano |
 | nuova | nuovo | nessun problema: `filter` torna sempre uguale a quello mandato (la pagina scrive solo chiavi nuove, mai `service`; test in `test/filtri-logica.test.js`). Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
 
 Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisce anche la pagina vecchia, tranne il caso

@@ -115,6 +115,11 @@
 #      390) a zoom 13 → una /api/objects e BOA PROVA disegnata, clic vero sul rombo → popup «BOA PROVA» (screenshot
 #      <dim>-oltre.png); clic vero su «Copertura» a Genova → una /api/coverage, celle disegnate e il quadrato della stazione
 #      base (screenshot <dim>-copertura.png); nessun errore JavaScript; localStorage pulito.
+#  10. (solo con il server locale, gruppo 5, lotto A, punti 54, 34; vedi stream_check e health_check) a 1280 e 390, dopo
+#      l'avviso offline: diretta aperta su /api/stream dopo un giro, un evento delta che sposta LAGUNA PRIMA entro 25 s, 2 giri
+#      senza /locations?bbox e « · in diretta»; /api/stream bloccato e la connessione chiusa come un errore → il giro dopo
+#      chiede /locations?…&since=; clic vero su «Stato del server» (≥ 44 px a 390) → una /api/status, grafico role="img" e
+#      «messaggi al minuto» (screenshot <dim>-salute.png); chiuso → nessuna /api/status in 2 giri.
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -1196,6 +1201,73 @@ labels_check() {
   js "(document.getElementById('legend').open = false, localStorage.removeItem('boatradar:etichette'), true)" >/dev/null
 }
 
+# --- diretta e salute (gruppo 5, lotto A, punti 54, 34) ---------------------
+# stream_check (solo server locale, con STREAM_PUSH_MS 2000 di smoke-server.js): dopo un giro la diretta è aperta su
+# /api/stream (live.es); entro 25 s un evento delta sposta LAGUNA PRIMA (i messaggi si ripetono ogni 20 s); nei 2 giri dopo
+# nessuna /locations?bbox (window.fetch avvolto) e « · in diretta» nella riga di stato; con /api/stream bloccato
+# (network route --abort) e la connessione chiusa da script come un errore il giro dopo chiede /locations?…&since= (polling).
+stream_check() {
+  local name="$1" got
+  # notice_check ha tolto la rete (errore della diretta → nuovo tentativo fra 30 s): da qui subito
+  js "(closePanel(), live.retryAt = 0, live.fails = 0, map.setView([45.4312, 12.3355], 12, { animate: false }), true)" >/dev/null
+  js "(tick(), true)" >/dev/null
+  "${AB[@]}" wait --fn "live.state === 'on' && /\/api\/stream\?bbox=.*&since=\d+&boot=/.test(live.es?.url || '')" >/dev/null \
+    || fail "$name: diretta: non si apre ($(js "JSON.stringify({ state: live.state, stats: live.stats, offer: [...liveOffer], wv: !!worldView && worldView.format })"))"
+  ok "$name: diretta aperta: $(js "live.es.url.replace(/since=\d+/, 'since=…')" | tr -d '"')"
+  local ev0 ts0
+  ev0=$(js "live.stats.events"); ts0=$(js "lastFix(markers.get(247123450))?.ts || 0")
+  "${AB[@]}" wait --fn "live.stats.events > $ev0 && (lastFix(markers.get(247123450))?.ts || 0) > $ts0" >/dev/null \
+    || fail "$name: diretta: nessun delta con LAGUNA PRIMA in 25 s ($(js "JSON.stringify(live.stats)"))"
+  ok "$name: diretta: un evento delta sposta LAGUNA PRIMA ($(js "JSON.stringify(live.stats)"))"
+  got=$(js "(async () => { const f = window.fetch, seen = []; window.fetch = (u, o) => (seen.push(String(u)), f(u, o));
+    try { await tick(); await tick(); } finally { window.fetch = f; }
+    return seen.filter(u => u.includes('/locations?bbox')).length + ' ' + seen.length; })()" | tr -d '"')
+  [ "${got%% *}" = 0 ] || fail "$name: diretta: ${got%% *} richieste /locations?bbox in 2 giri con la diretta attiva"
+  [[ "$(js "document.getElementById('status').textContent")" == *" · in diretta"* ]] || fail "$name: diretta: niente « · in diretta» nella riga di stato"
+  ok "$name: diretta: 2 giri senza /locations?bbox (${got#* } richieste in tutto) e « · in diretta» nella riga di stato"
+  "${AB[@]}" network route "**/api/stream**" --abort >/dev/null || fail "$name: diretta: non riesco a bloccare /api/stream"
+  js "(live.es.close(), live.es.onerror?.({ type: 'error' }), true)" >/dev/null
+  [ "$(js "live.state")" = '"off"' ] || fail "$name: diretta: dopo l'errore lo stato è $(js "live.state")"
+  got=$(js "(async () => { const f = window.fetch, seen = []; window.fetch = (u, o) => (seen.push(String(u)), f(u, o));
+    try { await tick(); } finally { window.fetch = f; }
+    return seen.filter(u => u.includes('/locations?bbox')).join(' '); })()" | tr -d '"')
+  [[ "$got" == *"&since="* ]] || fail "$name: diretta: dopo l'errore il giro non chiede il delta («$got»)"
+  "${AB[@]}" network unroute "**/api/stream**" >/dev/null || true
+  ok "$name: diretta: errore → chiusa, il giro dopo chiede il delta (/locations?…&since=)"
+}
+# health_check: clic vero su «Stato del server» in legenda (summary ≥ 44 px a 390) → una /api/status (window.fetch avvolto),
+# grafico con role="img" e «messaggi al minuto»; chiuso → nessuna /api/status in 2 giri.
+health_check() {
+  local name="$1" got
+  js "(() => { if (!window.__healthFetch) { const f = window.fetch; window.__healthFetch = [];
+    window.fetch = function (i) { const u = String(i && i.url || i); if (/\/api\/status$/.test(u)) window.__healthFetch.push(u); return f.apply(this, arguments); }; }
+    window.__healthFetch.length = 0; document.getElementById('legend').open = true; return true; })()" >/dev/null
+  "${AB[@]}" wait 300 >/dev/null
+  local sx sy sh hit
+  read -r sx sy sh <<<"$(js "(() => { const b = document.getElementById('health-sum'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
+    return Math.round(r.left + Math.min(40, r.width / 2)) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
+  hit=$(js "document.elementFromPoint($sx, $sy)?.closest('summary')?.id || ''")
+  [ "$hit" = '"health-sum"' ] || fail "$name: salute: sopra «Stato del server» ($sx $sy) c'è altro ($hit)"
+  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
+    [ "$sh" -ge 44 ] || fail "$name: salute: «Stato del server» alto $sh px, meno di 44"
+  fi
+  click_at "$sx" "$sy"
+  "${AB[@]}" wait --fn "health.open && window.__healthFetch.length === 1 && /messaggi al minuto/.test(document.getElementById('health-body').textContent)
+    && document.querySelector('#health-chart[role=img]')?.getAttribute('aria-label')?.startsWith('Messaggi al minuto')" >/dev/null \
+    || fail "$name: salute: aperto senza dati ($(js "JSON.stringify({ open: health.open, n: window.__healthFetch.length, t: document.getElementById('health-body').textContent })"))"
+  "${AB[@]}" screenshot "$OUT/$name-salute.png" >/dev/null
+  ok "$name: salute: clic vero su «Stato del server» (alto $sh px) → una /api/status: $(js "document.getElementById('health-body').textContent.slice(0, 90)" | tr -d '"')…"
+  # aperto, la legenda può essere scorsa: di nuovo il punto del titolo
+  read -r sx sy sh <<<"$(js "(() => { const b = document.getElementById('health-sum'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
+    return Math.round(r.left + Math.min(40, r.width / 2)) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
+  click_at "$sx" "$sy"
+  "${AB[@]}" wait --fn "!health.open" >/dev/null || fail "$name: salute: il secondo clic non lo chiude ($sx $sy: $(js "document.elementFromPoint($sx, $sy)?.outerHTML.slice(0, 80)"))"
+  got=$(js "(async () => { window.__healthFetch.length = 0; await tick(); await tick(); return window.__healthFetch.length; })()")
+  [ "$got" = 0 ] || fail "$name: salute: chiuso, $got richieste /api/status in 2 giri"
+  ok "$name: salute: chiuso → nessuna /api/status in 2 giri (screenshot $name-salute.png)"
+  js "(document.getElementById('legend').open = false, true)" >/dev/null
+}
+
 # --- controlli per ogni dimensione ----------------------------------------
 check() {
   local name="$1" w="$2" h="$3"
@@ -1813,6 +1885,9 @@ check() {
 
   # avviso offline (punto 75): dopo il controllo degli errori (i giri senza rete scrivono errori di rete in console)
   [ -n "${SMOKE_URL:-}" ] || notice_check "$name"
+  # gruppo 5, lotto A (punti 54, 34): diretta e «Stato del server»
+  [ -n "${SMOKE_URL:-}" ] || stream_check "$name"
+  [ -n "${SMOKE_URL:-}" ] || health_check "$name"
 }
 
 block_unpkg
@@ -2039,9 +2114,12 @@ JS
   # --- traffico (lotto C, punti 21, 66, 56) ----------------------------------
   # Le richieste si contano con un init script (window.__smokeFetched, con l'ora di partenza). Il giro periodico (15 s)
   # può cadere in una finestra di misura: allora la misura si ripete, al più 3 volte.
+  # Gruppo 5, lotto A (punto 54): qui si misura il polling (vista e delta con since=), come in un browser senza EventSource;
+  # la diretta la verifica stream_check.
   cat > "$TMP/traffico.js" <<'JS'
 (function () {
   if (window.top !== window) return;
+  window.EventSource = undefined;
   window.__smokeFetched = [];
   var f = window.fetch;
   window.fetch = function (i) { window.__smokeFetched.push({ url: String(i && i.url || i), t: performance.now() }); return f.apply(this, arguments); };

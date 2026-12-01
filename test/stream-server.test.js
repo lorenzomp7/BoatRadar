@@ -135,6 +135,19 @@ test('punto 54: STREAM_MAX=1 → la seconda 503 con Retry-After 60; STREAM_MAX=0
       assert.equal((await one.getJson('/api/status')).stream.rejected.full, 1);
     } finally { a.close(); }
   } finally { await one.stop(); }
+  // STREAM_GROUPS_MAX=1: una seconda vista diversa → 503, la stessa vista sì
+  const g = await startServer({ STREAM_GROUPS_MAX: '1', STREAM_PUSH_MS: '200' });
+  try {
+    const v = await view(g), w = await view(g, '20,40,20.2,40.2');
+    const a = await sse(g, streamUrl(v)), b = await sse(g, streamUrl(v));
+    try {
+      assert.equal(a.status, 200); assert.equal(b.status, 200);
+      const c = await g.get(streamUrl(w, '20,40,20.2,40.2'), GZ);
+      assert.equal(c.status, 503);
+      assert.equal(c.headers['retry-after'], '60');
+      assert.equal((await g.getJson('/api/status')).stream.maxGroups, 1);
+    } finally { a.close(); b.close(); }
+  } finally { await g.stop(); }
   const off = await startServer({ STREAM_MAX: '0' });
   try {
     const v = await view(off);

@@ -8,7 +8,10 @@
 // conn = { write(text), end(), slow() } (server.js: gzip a stream e res; slow = troppi byte in coda, connessione chiusa).
 'use strict';
 
-const STREAM_DEFAULTS = Object.freeze({ max: 200, pushMs: 5000, pingMs: 25000, maxMs: 1800000 });
+// maxGroups (scostamento dal piano dopo la misura, docs/prestazioni.md, «Diretta e salute»): ogni gruppo è un deltaSelect su
+// tutte le navi a ogni push (~8 ms con 30.000), quindi al più 50 viste diverse insieme (~8 % di un core); le connessioni su
+// una vista già aperta entrano fino a max
+const STREAM_DEFAULTS = Object.freeze({ max: 200, maxGroups: 50, pushMs: 5000, pingMs: 25000, maxMs: 1800000 });
 
 // Un evento SSE: righe event:, id: (facoltativa) e data: con il JSON su una riga sola (JSON.stringify non scrive a capo)
 function sseFrame(event, data, id) {
@@ -24,9 +27,11 @@ class StreamHub {
     this.closed = { sampled: 0, bye: 0, slow: 0, client: 0 };
   }
 
-  // Connessione nuova con il primo delta già scritto fino a now. false = piena (oltre max) o spenta (max 0).
+  // Connessione nuova con il primo delta già scritto fino a now. false = piena (oltre max o maxGroups) o spenta (max 0).
+  // c'è posto per una connessione con questa vista (chiave)? Oltre max connessioni o, per una vista nuova, oltre maxGroups: no
+  canAdd(key) { return this.conns.size < this.o.max && (this.groups.has(key) || this.groups.size < this.o.maxGroups); }
   add(key, params, conn, now) {
-    if (this.conns.size >= this.o.max) return false;
+    if (!this.canAdd(key)) return false;
     let g = this.groups.get(key);
     if (!g) { g = { key, params, conns: new Set(), lastT: now }; this.groups.set(key, g); }
     g.conns.add(conn);

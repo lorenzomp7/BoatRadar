@@ -115,8 +115,18 @@ test('punto 54: oltre max add → false; connessione lenta chiusa; remove dal cl
   assert.equal(hub.add('k', {}, c, T), true, 'di nuovo posto');
 });
 
+test('punto 54: oltre maxGroups gruppi una vista nuova → add false; una vista già aperta entra ancora', () => {
+  const hub = new StreamHub({ max: 10, maxGroups: 2 });
+  assert.equal(hub.add('a', {}, conn(), T), true);
+  assert.equal(hub.add('b', {}, conn(), T), true);
+  assert.equal(hub.add('c', {}, conn(), T), false, 'terzo gruppo: no (un calcolo in più ogni push)');
+  assert.equal(hub.add('a', {}, conn(), T), true, 'stessa vista: sì');
+  assert.equal(hub.canAdd('c'), false);
+  assert.equal(hub.canAdd('b'), true);
+});
+
 test('punto 54: costanti di default (decisione 1) e max 0 = spenta', () => {
-  assert.deepEqual({ ...STREAM_DEFAULTS }, { max: 200, pushMs: 5000, pingMs: 25000, maxMs: 1800000 });
+  assert.deepEqual({ ...STREAM_DEFAULTS }, { max: 200, maxGroups: 50, pushMs: 5000, pingMs: 25000, maxMs: 1800000 });
   assert.equal(new StreamHub({ max: 0 }).add('k', {}, conn(), T), false);
 });
 

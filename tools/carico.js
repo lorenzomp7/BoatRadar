@@ -6,7 +6,17 @@
 //
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
-//                        [--scia R] [--fantasmi] [--oltre] [--copertura C]
+//                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S]] [--salute]
+//
+// --stream C (gruppo 5, lotto A, punto 54): diretta SSE contro polling dei delta, a tempo compresso 10 volte (STREAM_PUSH_MS
+// 500 ms e ping 2,5 s = 5 s e 25 s veri; polling ogni 1,5 s = 15 s veri). C client SSE sulla vista porto e C/5 sulla regione
+// (Europa), più un client in polling per vista con lo stesso generatore: le navi della regione trasmettono come ITU-R M.1371
+// con metà dei messaggi ricevuti (in moto un report ogni ~20 s, ferme ogni 180 s, tempo vero) per --durata S secondi (60 =
+// 10 min veri). Stampa KB per client all'ora (vera) della diretta e del polling (corpi gzip più intestazioni) e il rapporto,
+// tempo di un push per gruppo (p50 / p95, computeMs di /api/status), RSS e heap in più con le connessioni aperte (server e
+// client nello stesso processo: un limite superiore), CPU del processo e del solo calcolo dei push.
+// --salute (punto 34): costo di FlowHealth.add per messaggio (ns) e della scansione delle navi uniche delle 24 h con 30.000
+// posizioni e 100.000 navi sparite (Map sintetiche come quelle di server.js), /api/status ms mediana / p95.
 //
 // --scia R (lotto A, media-3, punto 20): dopo la prima ricezione R giri di posizioni per nave (tutte in moto, rotte che
 // cambiano a ogni giro) con TRACK_MIN_GAP_MS=0 e TRACK_MOVING_MS=0, così ogni report è un fix: con R = 61 scia piena (60
@@ -67,12 +77,12 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
-    scia: 0, fantasmi: false, oltre: false, copertura: 0 };
+    scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, salute: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
-    if (k === 'snapshot' || k === 'delta' || k === 'dim' || k === 'fantasmi' || k === 'oltre') { o[k] = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura'].includes(k) ? Number(argv[++i]) : argv[++i];
+    if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute'].includes(k)) { o[k] = true; continue; }   // senza valore
+    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -82,6 +92,8 @@ function args(argv) {
   if (o.cerca !== null && !o.cerca) throw new Error('--cerca vuole il testo da cercare, es. --cerca "NAVE 1"');
   if (!(Number.isInteger(o.scia) && o.scia >= 0 && o.scia <= 200)) throw new Error('--scia vuole il numero di giri, da 1 a 200');
   if (!(Number.isInteger(o.copertura) && o.copertura >= 0 && o.copertura <= 1000000)) throw new Error('--copertura vuole il numero di celle, da 1 a 1.000.000');
+  if (!(Number.isInteger(o.stream) && o.stream >= 0 && o.stream <= 1000)) throw new Error('--stream vuole il numero di client, da 1 a 1000');
+  if (!(o.durata >= 5 && o.durata <= 3600)) throw new Error('--durata vuole i secondi della misura, da 5 a 3600');
   return o;
 }
 
@@ -374,6 +386,140 @@ async function coperturaTimes(port, ws, o) {
       i => `/api/coverage?bbox=${-170 + (i % 10) * 0.3},-80,${170 - (i % 7) * 0.3},80&step=4&limit=4000`) };
 }
 
+// --- Gruppo 5, lotto A (punti 54 e 34) ---------------------------------------------------------------------------------
+const STREAM_SCALE = 10;   // tempo compresso: 1 s della misura = 10 s veri
+const bboxOf = text => text.split(',').map(Number);
+const inBbox = ([w, s, e, n], lat, lon) => lat >= s && lat <= n && lon >= w && lon <= e;
+// Client SSE senza decodifica: conta i byte arrivati (gzip) da quando la risposta comincia
+function sseClient(port, url) {
+  return new Promise((resolve, reject) => {
+    const c = { bytes: 0, status: 0, close: () => req.destroy() };
+    const req = http.get({ host: '127.0.0.1', port, path: url, agent: false, headers: { 'Accept-Encoding': 'gzip' } }, res => {
+      c.status = res.statusCode;
+      c.bytes += res.rawHeaders.join(': ').length + 20;
+      res.on('data', d => { c.bytes += d.length; });
+      res.on('error', () => {});
+      resolve(c);
+    });
+    req.on('error', err => (c.status ? null : reject(err)));
+  });
+}
+async function streamTimes(port, ws, list, o) {
+  const zlib = require('node:zlib');
+  const region = bboxOf(REGION_BBOX);
+  // navi della regione: una per una con la prossima ora di trasmissione (in ms della misura)
+  const r = rng(54);
+  const fleet = list.map(s => ({ msg: JSON.parse(JSON.stringify(s.position)) }))
+    .filter(f => { const p = f.msg.Message.PositionReport; return inBbox(region, p.Latitude, p.Longitude); });
+  for (const f of fleet) {
+    const p = f.msg.Message.PositionReport;
+    f.every = (p.Sog > 0 ? 20000 : 180000) / STREAM_SCALE;
+    f.due = r() * f.every;
+  }
+  const views = [['porto', PORT_BBOX, o.stream], ['regione', REGION_BBOX, Math.max(1, Math.round(o.stream / 5))]];
+  const status = async () => JSON.parse((await request(port, '/api/status', false)).body).stream;
+  const full = async bbox => JSON.parse((await request(port, `/api/locations?bbox=${bbox}&fmt=2`, false)).body.toString('utf8'));
+  global.gc?.();
+  const mem0 = process.memoryUsage();
+  const clients = {};
+  for (const [name, bbox, n] of views) {
+    clients[name] = [];
+    for (let i = 0; i < n; i++) {
+      const b = await full(bbox);
+      if (b.sampled) throw new Error(`vista ${name} con campione: niente diretta`);
+      clients[name].push(await sseClient(port, `/api/stream?bbox=${bbox}&fmt=2&since=${b.time}&boot=${b.boot}`));
+    }
+  }
+  const total = views.reduce((a, v) => a + v[2], 0);
+  for (const t0 = Date.now(); (await status()).conns < total;) {
+    if (Date.now() - t0 > 20000) throw new Error('connessioni della diretta non aperte');
+    await new Promise(res => setTimeout(res, 50));
+  }
+  global.gc?.();
+  const mem1 = process.memoryUsage(), st0 = await status();
+  for (const list2 of Object.values(clients)) for (const c of list2) c.bytes = 0;   // da qui conta il regime (intestazioni a parte)
+  // polling dei delta con lo stesso generatore, un client per vista
+  const poll = {};
+  let stop = false;
+  for (const [name, bbox] of views) {
+    const p = poll[name] = { bytes: 0, requests: 0 };
+    let b = await full(bbox);
+    (async () => {
+      while (!stop) {
+        await new Promise(res => setTimeout(res, 15000 / STREAM_SCALE));
+        if (stop) break;
+        const x = await new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port, agent: false,
+          path: `/api/locations?bbox=${bbox}&fmt=2&since=${b.time}&boot=${b.boot}`, headers: { 'Accept-Encoding': 'gzip' } }, res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => resolve({ body: Buffer.concat(chunks), head: res.rawHeaders.join(': ').length + 20, gz: res.headers['content-encoding'] === 'gzip' }));
+        }).on('error', reject));
+        p.bytes += x.body.length + x.head; p.requests++;
+        b = JSON.parse((x.gz ? zlib.gunzipSync(x.body) : x.body).toString('utf8'));
+      }
+    })();
+  }
+  const cpu0 = process.cpuUsage(), t0 = Date.now();
+  let sent = 0;
+  await new Promise(resolve => {
+    const timer = setInterval(() => {
+      const now = Date.now() - t0;
+      if (now >= o.durata * 1000) { clearInterval(timer); resolve(); return; }
+      for (const f of fleet) {
+        if (f.due > now) continue;
+        f.due += f.every;
+        if (r() < 0.5) continue;   // metà dei messaggi ricevuti (decisione 1)
+        const p = f.msg.Message.PositionReport;
+        if (p.Sog > 0) p.Longitude = Math.min(180, p.Longitude + 0.0002);
+        ws.send(JSON.stringify(f.msg)); sent++;
+      }
+    }, 50);
+  });
+  stop = true;
+  const cpu = process.cpuUsage(cpu0), st1 = await status();
+  const hours = o.durata * STREAM_SCALE / 3600;
+  const out = { durataS: o.durata, oreVere: round(hours, 3), messaggi: sent, messaggiAlSecondoVeri: round(sent / (o.durata * STREAM_SCALE), 1),
+    rssMb: round((mem1.rss - mem0.rss) / 1048576, 1), heapMb: round((mem1.heapUsed - mem0.heapUsed) / 1048576, 1),
+    connessioni: st0.conns, gruppi: st0.groups, pushMs: st1.computeMs,
+    cpuMs: round((cpu.user + cpu.system) / 1000), cpuPercento: round((cpu.user + cpu.system) / 1000 / (o.durata * 10), 1),
+    pushCpuMs: st1.computeMs.total - st0.computeMs.total, pushes: st1.pushes - st0.pushes, chiuse: st1.closed };
+  for (const [name] of views) {
+    const cs = clients[name], sse = cs.reduce((a, c) => a + c.bytes, 0) / cs.length;
+    out[name] = { client: cs.length, kbOraDiretta: round(sse / 1024 / hours), kbOraPolling: round(poll[name].bytes / 1024 / hours),
+      rapporto: round(sse / Math.max(1, poll[name].bytes), 2), richiestePolling: poll[name].requests };
+  }
+  for (const cs of Object.values(clients)) for (const c of cs) c.close();
+  await new Promise(res => setTimeout(res, 300));
+  return out;
+}
+async function saluteTimes(port) {
+  const { FlowHealth } = require(path.join(ROOT, 'health'));
+  const h = new FlowHealth({ now: Date.now() }), N = 5e6, t = Date.now();
+  let t0 = process.hrtime.bigint();
+  for (let i = 0; i < N; i++) h.add('msg', t + (i >> 10));
+  const addNs = Number(process.hrtime.bigint() - t0) / N;
+  // la scansione di unique24h di server.js su Map grandi come sulla VM
+  const positions = new Map(), ghosts = new Map(), now = Date.now();
+  for (let i = 0; i < 30000; i++) positions.set(i, { ts: now - (i % 360) * 60000 });
+  for (let i = 0; i < 100000; i++) ghosts.set(1e6 + i, { ts: now - (i % 2880) * 60000 });
+  const scans = [];
+  for (let k = 0; k < 20; k++) {
+    t0 = process.hrtime.bigint();
+    let n = 0;
+    const from = now - 24 * 3600e3;
+    for (const p of positions.values()) if (p.ts > from) n++;
+    for (const p of ghosts.values()) if (p.ts > from) n++;
+    scans.push(Number(process.hrtime.bigint() - t0) / 1e6);
+    if (!n) throw new Error('scansione vuota');
+  }
+  const times = [];
+  let gz = 0;
+  for (let i = 0; i < 50; i++) { const x = await request(port, '/api/status', true); times.push(x.ms); gz = x.body.length; }
+  const st = { kbGzip: round(gz / 1024, 2), msMediana: round(percentile(times, 0.5), 2), msP95: round(percentile(times, 0.95), 2) };
+  return { addNs: round(addNs, 3), uniqueMsMediana: round(percentile(scans, 0.5), 2), uniqueMsP95: round(percentile(scans, 0.95), 2),
+    status: st };
+}
+
 function appendRow(label, res) {
   const file = path.join(ROOT, 'docs', 'prestazioni.md');
   const text = fs.readFileSync(file, 'utf8');
@@ -403,6 +549,10 @@ async function main(argv) {
   for (const k of ['TRACK_MIN_GAP_MS', 'TRACK_MOVING_MS', 'STALE_MOVING_MS', 'STALE_STILL_MS', 'POSITIONS_CLEANUP_MS']) delete process.env[k];
   if (o.scia) Object.assign(process.env, { TRACK_MIN_GAP_MS: '0', TRACK_MOVING_MS: '0' });
   if (o.fantasmi) Object.assign(process.env, { STALE_MOVING_MS: '20000', STALE_STILL_MS: '20000', POSITIONS_CLEANUP_MS: '1000' });
+  // gruppo 5, lotto A (punto 54): diretta a tempo compresso (STREAM_SCALE), abbastanza posti per i client della misura
+  for (const k of ['STREAM_MAX', 'STREAM_PUSH_MS', 'STREAM_PING_MS', 'STREAM_MAX_MS']) delete process.env[k];
+  if (o.stream) Object.assign(process.env, { STREAM_MAX: String(Math.max(200, o.stream + Math.ceil(o.stream / 5) + 5)),
+    STREAM_PUSH_MS: String(5000 / STREAM_SCALE), STREAM_PING_MS: String(25000 / STREAM_SCALE) });
 
   const subscribed = new Promise(resolve => fake.on('connection', ws => ws.once('message', () => resolve(ws))));
   const log = console.log; console.log = () => {};      // i messaggi di server.js non servono qui
@@ -464,6 +614,8 @@ async function main(argv) {
   if (o.fantasmi) res.fantasmi = await ghostTimes(port, o);
   if (o.oltre) res.oltre = await oltreTimes(port, ws, o);
   if (o.copertura) res.copertura = await coperturaTimes(port, ws, o);
+  if (o.stream) res.stream = await streamTimes(port, ws, list, o);
+  if (o.salute) res.salute = await saluteTimes(port);
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
   }
@@ -507,6 +659,17 @@ async function main(argv) {
   if (cp) console.log(`Copertura con ${cp.celle} celle in più: ${JSON.stringify(cp.coverage)} · heap +${cp.heapMb} MB, arrayBuffers +${cp.arrayBuffersMb} MB · `
     + `vista mondo fmt=2 ${cp.mondo.kbGzip} KB gzip, ${cp.mondo.msMediana} / ${cp.mondo.msP95} ms · /api/coverage mondo senza cache ${t(cp.covMondo)}`
     + ` · mondo chiesto a 0,25° senza cache ${t(cp.covMondo025)} · quasi mondo di utenti diversi ${t(cp.covMondoUtenti)}`);
+  const sr = res.stream;
+  if (sr) {
+    const v = x => `${x.client} client: diretta ${x.kbOraDiretta} KB/h, polling ${x.kbOraPolling} KB/h (${x.richiestePolling} richieste), rapporto ${x.rapporto}`;
+    console.log(`Diretta (${sr.durataS} s = ${sr.oreVere} h vere, ${sr.messaggiAlSecondoVeri} messaggi/s veri, ${sr.connessioni} connessioni in ${sr.gruppi} gruppi):\n`
+      + `  porto ${v(sr.porto)}\n  regione ${v(sr.regione)}\n`
+      + `  push per gruppo ${sr.pushMs.p50} / ${sr.pushMs.p95} ms (p50 / p95 di ${sr.pushMs.n}), ${sr.pushes} push, CPU dei push ${sr.pushCpuMs} ms · `
+      + `CPU del processo ${sr.cpuMs} ms (${sr.cpuPercento} % di un core, generatore e client compresi) · RSS +${sr.rssMb} MB, heap +${sr.heapMb} MB`);
+  }
+  const sa = res.salute;
+  if (sa) console.log(`Salute: FlowHealth.add ${sa.addNs} ns per messaggio · navi uniche (30.000 + 100.000) ${sa.uniqueMsMediana} / ${sa.uniqueMsP95} ms · `
+    + `/api/status ${sa.status.kbGzip} KB gzip, ${sa.status.msMediana} / ${sa.status.msP95} ms`);
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);

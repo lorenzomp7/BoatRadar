@@ -258,6 +258,10 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-30 | dopo revisione punti 17, 19 (--copertura 200000, GeoJSON), --expose-gc | 30000 | 0.87 | 192.4 | 6000 | 254.8 (1626.6) | 1 / 3.1 | 1427 | 58 (384.1) | 0.7 / 1.2 | v22.23.5 |
 | 2026-11-30 | oltre, dopo revisione (--oltre; fmt=2), --expose-gc | 30000 | 0.86 | 192.3 | 6000 | 138.9 (438.7) | 0.9 / 1.9 | 1427 | 31.2 (100.6) | 0.5 / 0.8 | v22.23.5 |
 | 2026-12-01 | prima punti 54, 34, 32, 33 | 30000 | 1.94 | 198.5 | 6000 | 254.1 (1626.6) | 0.8 / 1.7 | 1427 | 57.7 (384.1) | 0.5 / 1.5 | v22.23.5 |
+| 2026-12-01 | dopo punti 54, 34, 32, 33 | 30000 | 1.96 | 200.2 | 6000 | 255 (1626.6) | 1.3 / 10.3 | 1427 | 58 (384.1) | 0.7 / 4.6 | v22.23.5 |
+| 2026-12-01 | dopo punti 54, 34, 32, 33 (ripetuta) | 30000 | 1.96 | 200.5 | 6000 | 254.6 (1626.6) | 1 / 11.7 | 1427 | 57.9 (384.1) | 0.7 / 2.3 | v22.23.5 |
+| 2026-12-01 | diretta 50 | 30000 | 0.92 | 194.6 | 6000 | 254.5 (1626.6) | 1 / 5.3 | 1427 | 57.8 (384.1) | 0.8 / 5.2 | v22.23.5 |
+| 2026-12-01 | diretta 200 | 30000 | 0.92 | 195.9 | 6000 | 254.6 (1626.6) | 0.9 / 2.7 | 1427 | 57.8 (384.1) | 0.5 / 1.5 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali
@@ -398,6 +402,48 @@ scansione 2,7 / 8,6 ms una volta all'ora. `coverage.bytes` con 200.000 celle da 
 Heap per 1000 navi da 0,82 a 0,87 MB: le celle della copertura delle navi stesse (una cella ogni ~1,5 navi sparse). La
 banda vera dei tipi nuovi (decisione 1) si misura dal PC con la propria chiave (`deploy/README.md`, «Oltre le navi:
 memoria e traffico»): da annotare qui (messaggi/s e KB/s per tipo, `msgTypes` di `/api/status`) quando c'è.
+
+## Diretta e salute
+
+Gruppo 5, lotto A (punti 54, 34, 32, 33). Righe della tabella sopra: «prima punti 54, 34, 32, 33» (6f1e8d8), «dopo punti 54,
+34, 32, 33» (e la sua ripetizione), «diretta 50» e «diretta 200» (`node --expose-gc tools/carico.js --stream C --registra …`:
+le colonne della tabella sono le viste prima della diretta, come le altre righe).
+
+**Viste di `/api/locations`** (due colonne in coda a `LOC_COLS`, `rep` e `approx`, quasi sempre vuote, e `dts` sulla posizione):
+peso uguale (mondo 254,1 → 255 KB gzip, porto 57,7 → 58 KB) e memoria uguale (1,94 → 1,96 MB ogni 1000 navi). I tempi delle
+righe singole oscillano (mondo 0,8 / 1,7 → 1,3 / 10,3 ms); tre misure alternate con 300 richieste, base (archivio di
+6f1e8d8) e lotto: mondo 0,9 / 0,7 / 0,8 ms contro 0,8 / 0,8 / 0,7 di mediana, porto 0,4-0,5 ms tutte: entro il 10 %.
+
+**Diretta contro polling** (`--stream C`, tempo compresso 10 volte: push ogni 5 s veri, polling dei delta ogni 15 s veri, 10 min
+veri; le navi della regione Europa trasmettono come ITU-R M.1371 con metà dei messaggi ricevuti, 84 messaggi/s veri; KB per
+client all'ora vera, corpi gzip più intestazioni):
+
+| Misura | Vista porto (1.427 navi): diretta / polling KB/h | Europa (5.203 navi): diretta / polling KB/h | Push per gruppo p50 / p95 | CPU dei push | RSS / heap con le connessioni |
+|---|---|---|---|---|---|
+| diretta 50 (50 + 10 client, 2 gruppi) | 2.073 / 2.054 (1,01) | 7.089 / 7.199 (0,98) | 9,5 / 26,5 ms | 2,4 s in 211 push (11 ms l'uno) | +7,8 / +2,4 MB |
+| diretta 200 (200 + 40 client, 2 gruppi) | 2.034 / 2.046 (0,99) | 7.027 / 7.172 (0,98) | 7,7 / 30,3 ms | 2,4 s in 200 push | +29,4 / +5,3 MB |
+| solo il gruppo del porto (10 client, misura di prova) | 2.067 / 2.031 (1,02) | — | 6,6 / 13,7 ms | 0,27 s in 36 push | +1,4 MB |
+
+- Byte: la diretta pesa quanto il polling (0,98-1,02, soglia 1,3): il modello della decisione 1 (~1.980 KB/h per la vista
+  porto con il polling) torna; un contesto gzip per connessione compensa le righe in più. Tenuta: **push ogni 5 s**.
+- Memoria: con 240 connessioni +29,4 MB di RSS, ma server e client stanno nello stesso processo (anche i socket dei client):
+  limite superiore; dal lato del server ~64 KB di gzip più il socket per connessione (~15-20 MB con 200). Soglia ≤ 20 MB
+  del solo server: plausibile, da confermare sulla VM con `docker stats` e `stream.conns`.
+- Calcolo: un push è un `deltaSelect` su tutte le 30.000 navi più le righe cambiate (75 % del tempo nel profilo con
+  `--cpu-prof`), 7-10 ms di mediana nella misura, con il generatore (84 messaggi/s veri × 10) e 240 client nello stesso
+  processo; isolato, `--delta` dava 2,5-4,6 ms. Il p95 oltre la soglia di 10 ms viene dalle pause del generatore e della
+  raccolta dei rifiuti nello stesso processo, ma il costo cresce con il numero di **viste diverse**, non di connessioni (200
+  client sulla stessa vista = un calcolo). Con 200 viste diverse sarebbero ~40 calcoli al secondo, 300 ms di ciclo degli
+  eventi occupato ogni secondo: per questo `STREAM_GROUPS_MAX` (50, scostamento dal piano): al più 50 viste diverse (~10
+  calcoli al secondo, ~8 % di un core), oltre la pagina resta al polling (503). Decisione: **5 s, 200 connessioni, 50 viste**.
+  Dopo il deploy: `stream.computeMs` (p50 / p95 degli ultimi 200 push) e `stream.groups` di `/api/status`; se il p95 resta
+  sopra 10 ms con molti gruppi, `STREAM_PUSH_MS=10000` o un `STREAM_GROUPS_MAX` più basso, senza deploy di codice.
+- Un indice delle navi cambiate (invece della scansione) o una sola scansione per tutti i gruppi di un giro abbasserebbero il
+  calcolo: non fatto, da riprendere se `computeMs` sulla VM lo chiede.
+
+**Salute del flusso** (`--salute`): `FlowHealth.add` 15-22 ns per messaggio (soglia 200 ns: nessun effetto sui messaggi al
+secondo); navi uniche delle 24 h con 30.000 posizioni e 100.000 navi sparite 0,4-0,7 ms di mediana (p95 21-25 ms: le prime
+scansioni e la raccolta dei rifiuti), al più una ogni 60 s; `/api/status` con `health` 0,75 KB gzip, 0,8 / 1,4 ms.
 
 ## Pagina
 
