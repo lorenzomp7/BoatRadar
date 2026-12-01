@@ -2620,6 +2620,80 @@
     return { v: 1, on: v.on !== false, fields: LABEL_FIELDS.map(f => f.key).filter(k => k === 'name' || want.has(k)) };
   }
 
+  // Lotto C (gruppo 5, punti 57, 52, 50, 51): «Intorno» nella scheda della nave. Test in test/intorno-logica.test.js,
+  // test/mari.test.js e test/pagina-intorno.test.js.
+  // Formattatore di ripiego con la forma di unitFmt() del lotto B ({ speed, dist, coord }): nodi e miglia nautiche con la
+  // virgola (sotto 0,1 NM metri interi, sotto 10 NM un decimale, poi interi), coordinate decimali.
+  const NM = 1852;
+  const C_FMT = Object.freeze({
+    speed: kn => (finite(kn) ? knots(kn) : null),
+    dist: m => (!finite(m) ? null : m < 0.1 * NM ? Math.round(m) + ' m' : m / NM < 9.95 ? oneDecimal(m / NM) + ' NM' : Math.round(m / NM) + ' NM'),
+    coord: (lat, lon) => (finite(lat) && finite(lon)
+      ? `${Math.abs(lat).toFixed(5).replace('.', ',')}° ${lat < 0 ? 'S' : 'N'} ${Math.abs(lon).toFixed(5).replace('.', ',')}° ${lon < 0 ? 'O' : 'E'}` : null),
+  });
+  const okLatLon = p => !!p && finite(p.lat) && finite(p.lon) && Math.abs(p.lat) <= 90;
+  // Punto 57: distanza sulla sfera (m) e rilevamento vero iniziale da a verso b (0-360; le longitudini fanno la via corta,
+  // anche attraverso ±180); null con coordinate non valide
+  function distanceM(a, b) {
+    if (!okLatLon(a) || !okLatLon(b)) return null;
+    return havM(a.lat, a.lon, b.lat, b.lon);
+  }
+  function bearingDeg(a, b) {
+    if (!okLatLon(a) || !okLatLon(b)) return null;
+    const p1 = a.lat * RAD, p2 = b.lat * RAD, dl = (b.lon - a.lon) * RAD;
+    const y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return ((Math.atan2(y, x) / RAD) % 360 + 360) % 360;
+  }
+  // Lato di un rilevamento rispetto al riferimento ref (prua o rotta, 0-360): entro 5° «prua», oltre 175° «poppa»,
+  // altrimenti dritta (a destra) o sinistra con l'angolo intero. null se uno dei due non vale.
+  function relativeSide(bearing, ref) {
+    if (!finite(bearing) || !finite(ref) || ref < 0 || ref >= 360) return null;
+    const diff = ((bearing - ref) % 360 + 540) % 360 - 180, deg = Math.round(Math.abs(diff));
+    if (Math.abs(diff) <= 5) return { side: 'prua', deg };
+    if (Math.abs(diff) > 175) return { side: 'poppa', deg };
+    return { side: diff > 0 ? 'dritta' : 'sinistra', deg };
+  }
+  const sideWords = r => !r ? null : r.side === 'prua' || r.side === 'poppa' ? 'a ' + r.side : `a ${r.side} ${r.deg}°`;
+  const COMPASS8 = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+  const compassWords = b => (finite(b) ? COMPASS8[Math.round((((b % 360) + 360) % 360) / 45) % 8] : null);
+  const bearingText = b => (finite(b) ? String(Math.round((((b % 360) + 360) % 360)) % 360).padStart(3, '0') + '°' : null);
+  // Riga del lato di una vicina r ({ b, rel }): rispetto alla prua («a dritta 40°»), alla rotta (detto) o, senza nessuna
+  // delle due, la direzione e il rilevamento vero («a NE, rilevamento 045°»)
+  function nearWords(r, refKind) {
+    if (r?.rel) return sideWords(r.rel) + (refKind === 'rotta' ? ' della rotta' : '');
+    return finite(r?.b) ? `a ${compassWords(r.b)}, rilevamento ${bearingText(r.b)}` : null;
+  }
+  // Navi entro radiusM (5 NM) dal centro c = { mmsi, lat, lon, ref } fra quelle di list ({ mmsi, lat, lon }): riquadro in
+  // gradi prima (longitudini dalla via corta), poi la distanza sulla sfera; la più vicina prima (a pari distanza l'MMSI),
+  // al più max righe { mmsi, d, b, rel } (rel = lato rispetto a c.ref, null senza). Mai eccezioni.
+  function nearShips(c, list, { radiusM = 5 * NM, max = 10 } = {}) {
+    if (!okLatLon(c) || !Array.isArray(list)) return { total: 0, rows: [] };
+    const dLat = radiusM / R_EARTH / RAD, cos = Math.cos(c.lat * RAD), dLon = cos > 1e-6 ? Math.min(180, dLat / cos) : 180;
+    const found = [];
+    for (const s of list) {
+      if (!okLatLon(s) || s.mmsi === c.mmsi || Math.abs(s.lat - c.lat) > dLat) continue;
+      if (Math.abs(((s.lon - c.lon) % 360 + 540) % 360 - 180) > dLon) continue;
+      const d = havM(c.lat, c.lon, s.lat, s.lon);
+      if (d <= radiusM) found.push({ s, mmsi: s.mmsi, d });
+    }
+    found.sort((a, b) => a.d - b.d || a.mmsi - b.mmsi);
+    const ref = finite(c.ref) ? c.ref : null;
+    const rows = found.slice(0, Math.max(0, max)).map(r => {
+      const b = bearingDeg(c, r.s);
+      return { mmsi: r.mmsi, d: r.d, b, rel: ref == null ? null : relativeSide(b, ref) };
+    });
+    return { total: found.length, rows };
+  }
+  // Il cerchio di raggio radiusM attorno a p sta tutto nel riquadro box { w, s, e, n } (gradi; w > e o lati oltre ±180
+  // attraverso l'antimeridiano)? Per dire «solo le navi della zona caricata» quando la nave è sul bordo.
+  function circleInBox(p, radiusM, box) {
+    if (!okLatLon(p) || !box || ![box.w, box.s, box.e, box.n].every(finite)) return false;
+    const dLat = radiusM / R_EARTH / RAD, cos = Math.cos(p.lat * RAD), dLon = cos > 1e-6 ? dLat / cos : 360;
+    if (p.lat - dLat < box.s || p.lat + dLat > box.n) return false;
+    const e = box.e < box.w ? box.e + 360 : box.e;
+    return [p.lon, p.lon + 360, p.lon - 360].some(x => x - dLon >= box.w && x + dLon <= e);
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -2644,5 +2718,6 @@
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
-    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore };
+    LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
+    C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox };
 });

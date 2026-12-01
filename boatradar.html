@@ -426,6 +426,21 @@
   @media (max-width: 640px) {
     #label-fields summary, #label-fields label { min-height:44px; }
   }
+  /* gruppo 5, lotto C (punti 57, 52, 50, 51, 53): sezione «Intorno» della scheda (#around, dopo la tabella #facts) */
+  #around h4 { margin:12px 0 4px; font-size:12.5px; font-weight:600; color:var(--text); }
+  #around p { color:var(--text); font-size:13px; margin:2px 0; }
+  #around .src, #around .note { color:var(--muted); font-size:12px; }
+  #around .src a { color:inherit; text-decoration:underline; }
+  #near-list { list-style:none; margin:4px 0 0; padding:0; }
+  #near-list .row { display:block; width:100%; min-height:36px; margin:0 0 4px; padding:5px 10px; text-align:left; cursor:pointer;
+    background:#0f1720; border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; font-size:13px; }
+  #near-list .row:hover { background:#1f2c3b; }
+  #near-list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #near-list .row:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
+  #near-list .empty { color:var(--muted); font-size:12.5px; padding:4px 2px; }
+  @media (max-width: 640px) {
+    #near-list .row { min-height:44px; }
+  }
   /* lotto C (media-3, punti 73, 74): nastro dei filtri rapidi nell'header, su una riga sua sotto la riga di stato (order
      dopo #status e «Mostra tutte», che su telefono hanno 5 e 6). Scorre in orizzontale (col dito; la rotella verticale la
      gira lo script) e non allarga l'header: contain:inline-size toglie le pillole dalla larghezza intrinseca, e il
@@ -2061,6 +2076,7 @@ function deselect() {
   selected = null;
   selectedProps = null;
   trailClear();   // lotto A (punto 20)
+  aroundClear();   // gruppo 5, lotto C: «Intorno» (richieste del meteo annullate)
   requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
 }
 
@@ -2369,7 +2385,7 @@ function render(mmsi) {
   if ($('content').dataset.mmsi === String(mmsi) && $('facts')) {
     // se nel frattempo sono arrivati IMO o tipo (sottotitolo, carico pericoloso, registri) rifaccio la scheda,
     // conservando il nome annotato; altrimenti solo titolo (se cambia) e tabella
-    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); return; }
+    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); renderAround(mmsi); return; }
   }
   const imo = v.imo && v.imo > 0 ? v.imo : null;
   const ids = { IMO: imo, MMSI: mmsi, Nome: v.name };
@@ -2384,6 +2400,7 @@ function render(mmsi) {
   writeHead(mmsi, v);
   $('content').innerHTML = `
     <table id="facts">${fillLive(factsHtml = facts(mmsi), liveHtml = liveParts(mmsi))}</table>
+    <section id="around" aria-labelledby="around-title"></section>
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
       <small>Dati che il segnale AIS non trasmette: scheda completa su VesselFinder</small></a>
 
@@ -2413,6 +2430,7 @@ function render(mmsi) {
     ${group('Servizi a pagamento (armatore e gruppo già pronti)', ['seaweb', 'clarksons', 'kpler', 'vfpro', 'datalastic'])}
     ${!italian ? group('Barche da diporto in Italia', ['sted', 'guardiacostiera']) : ''}`;
   $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
+  renderAround(mmsi);   // gruppo 5, lotto C: sezione «Intorno» nuova (#around appena scritto)
 }
 
 // Pagina con tutti i registri, apribile dal pulsante in alto anche senza aver scelto una nave
@@ -4268,6 +4286,83 @@ $('label-fields').addEventListener('change', e => {
   labels.fields = LABEL_FIELDS.map(f => f.key).filter(k => k === 'name' || on.has(k));
   saveLabels();
   requestLabels();
+});
+
+// --- Intorno della nave (gruppo 5, lotto C, punti 57, 52, 50, 51) -----------------------------------------------------
+// Sezione #around della scheda, dopo la tabella #facts: «Dove si trova», «Ora», «Meteo e mare», «Navi vicine». La scrive
+// renderAround(mmsi) da render() (a ogni scelta e a ogni giro): la struttura una volta per scheda (around.el: l'elemento
+// #around appena creato da render), poi solo le parti il cui HTML cambia (around.html), così focus, lettori di schermo e
+// scorrimento non si perdono. Testi esterni sempre con esc(). Test in test/pagina-intorno.test.js.
+const { C_FMT, nearShips, nearWords, circleInBox } = AisLogic;
+const NEAR_M = 9260, NEAR_MAX = 10;   // punto 57: entro 5 NM, al più 10 righe
+// unità di misura: il formattatore di ripiego C_FMT finché il lotto B (unitFmt) non è unito
+const aroundFmt = () => C_FMT;
+const around = { mmsi: null, el: null, seq: 0, ctl: null, wx: null, sea: null, near: null, html: {} };
+// posizione dell'ultimo segnale (lastFix, non quella animata) o del risultato di ricerca
+function aroundPos(mmsi) {
+  const m = markers.get(mmsi), f = m && lastFix(m);
+  if (f && Number.isFinite(f.lat) && Number.isFinite(f.lon)) return { lat: f.lat, lon: f.lon };
+  const ll = found.get(mmsi);
+  return ll ? { lat: ll[0], lon: ll[1] } : null;
+}
+// riferimento per il lato delle vicine: la prua; senza, la rotta se la nave è in moto (detto nella riga); altrimenti null
+function aroundRef(p) {
+  const h = validHeading(p.heading);
+  if (h != null) return { ref: h, kind: 'prua' };
+  return validSog(p.sog) && p.sog > 0.5 && Number.isFinite(p.cog) && p.cog >= 0 && p.cog < 360 ? { ref: p.cog, kind: 'rotta' } : { ref: null, kind: null };
+}
+const AROUND_HTML = `<h3 id="around-title">Intorno</h3>
+  <h4 id="near-title">Navi vicine</h4><p class="note" id="near-note"></p><ul id="near-list" aria-labelledby="near-title"></ul>`;
+function aroundPart(id, html) {
+  if (around.html[id] === html) return false;
+  around.html[id] = html;
+  const el = $(id);
+  if (el) el.innerHTML = html;
+  return true;
+}
+// Punto 57: fra le navi in mappa (le caricate nella vista), entro 5 NM, dalla più vicina; righe = pulsanti che aprono la
+// scheda di quella nave; focus tenuto sulla stessa nave quando le righe cambiano (come renderFavs)
+function renderNear(mmsi, pos, fmt) {
+  const p = propsOf(mmsi), { ref, kind } = aroundRef(p);
+  const list = [];
+  for (const [k, m] of markers) { const f = lastFix(m); if (f) list.push({ mmsi: k, lat: f.lat, lon: f.lon }); }
+  const near = pos ? nearShips({ mmsi, ...pos, ref }, list, { radiusM: NEAR_M, max: NEAR_MAX }) : null;
+  around.near = near;
+  const within = 'entro ' + String(fmt.dist(NEAR_M)).replace(/,0 /, ' ');
+  aroundPart('near-title', esc(`Navi vicine (${within})`));
+  const edge = pos && !circleInBox(pos, NEAR_M, lastAsked || askedBox());
+  aroundPart('near-note', !pos ? '' : edge ? 'Solo le navi della zona caricata: la nave è vicina al bordo della mappa.' : '');
+  const html = !pos ? '<li class="empty">Posizione della nave non nota.</li>'
+    : !near.rows.length ? `<li class="empty">${esc(`Nessuna nave ${within} fra quelle in mappa.`)}</li>`
+    : near.rows.map(r => {
+      const v = meta.get(r.mmsi) || {}, type = typeName(v.shipType) || typeOf(v.shipType).label;
+      return `<li><button type="button" class="row" data-near="${r.mmsi}" data-mmsi="${r.mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
+        + `<small>${esc(`${type} · ${fmt.dist(r.d)} · ${nearWords(r, kind)}`)}</small></button></li>`;
+    }).join('') + (near.total > near.rows.length ? `<li class="empty">e altre ${near.total - near.rows.length}</li>` : '');
+  const a = document.activeElement, keep = a && a !== $('near-list') && $('near-list').contains(a) ? a.dataset?.mmsi : null;
+  if (aroundPart('near-list', html) && keep) {
+    const again = $('near-list').querySelector(`[data-mmsi="${keep}"]`)
+      || (near?.rows[0] && $('near-list').querySelector(`[data-mmsi="${near.rows[0].mmsi}"]`));
+    (again || $('close')).focus();
+  }
+}
+function renderAround(mmsi) {
+  const box = $('around');
+  if (!box || mmsi == null) return;
+  if (around.mmsi !== mmsi) { aroundClear(); around.mmsi = mmsi; }
+  if (around.el !== box) { box.innerHTML = AROUND_HTML; around.el = box; around.html = {}; }
+  const fmt = aroundFmt(), pos = aroundPos(mmsi);
+  renderNear(mmsi, pos, fmt);
+}
+function aroundClear() {
+  around.ctl?.abort();
+  Object.assign(around, { mmsi: null, el: null, ctl: null, wx: null, sea: null, near: null, html: {} });
+  around.seq++;
+}
+// riga di una vicina → la sua scheda (select la tiene in vista con keepVisible)
+$('content').addEventListener('click', e => {
+  const b = e.target?.closest?.('[data-near]'), mmsi = Number(b?.dataset?.near);
+  if (b && validMmsi(mmsi)) select(mmsi);
 });
 
 // --- Ricerca (punto 12) ---------------------------------------------------------------------------------------------

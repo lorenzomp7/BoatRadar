@@ -648,6 +648,21 @@ Lavora su `main_claude` salvo indicazione diversa.
   `test/etichette-logica.test.js` e `test/pagina-etichette.test.js` (`marker.front` di `test/pagina-helpers.js` = ordine
   dell'ultimo `bringToFront`; canvas finti con `measureText`). Smoke:
   `labels_check` di `tools/smoke-browser.sh`.
+- Intorno della nave (gruppo 5, lotto C, punti 57, 52, 50, 51, 53; funzioni pure nella sezione «Lotto C (gruppo 5…)» in
+  fondo a `public/ais-logic.js`, sezione della pagina «Intorno della nave» dopo le etichette; test in
+  `test/intorno-logica.test.js` e `test/pagina-intorno.test.js`). Sezione `<section id="around">` della scheda subito dopo la
+  tabella `#facts`, scritta da `renderAround(mmsi)` (da `render()`, quindi a ogni scelta e a ogni giro): la struttura una
+  volta per scheda (`around.el` = l'elemento `#around` appena scritto da `render`), poi solo le parti il cui HTML cambia
+  (`aroundPart`, `around.html`); `aroundClear()` da `deselect` (annulla le richieste, `around.seq++`). Unità con
+  `aroundFmt()` (oggi `C_FMT`: NM e kn con la virgola, forma `{ speed, dist, coord }` di `unitFmt()` del lotto B, che la
+  sostituirà al riallineamento). Punto 57: `distanceM`, `bearingDeg` (via corta anche attraverso ±180), `relativeSide`
+  (entro 5° «prua», oltre 175° «poppa», altrimenti dritta/sinistra con l'angolo), `sideWords`, `compassWords` (8 punti,
+  N NE E SE S SO O NO), `bearingText`, `nearWords` («a dritta 40°», «… della rotta» se manca la prua e la nave è in moto,
+  senza riferimento «a NE, rilevamento 045°»), `nearShips(c, list, { radiusM: 9260, max: 10 })` (riquadro in gradi, poi
+  la sfera; dalla più vicina; `{ total, rows: [{ mmsi, d, b, rel }] }`) e `circleInBox`; nella pagina «Navi vicine (entro
+  5 NM)» `#near-list` fra le navi in mappa (posizioni `lastFix`, non quelle animate), righe `<button data-near data-mmsi>`
+  (≥ 44 px su telefono) che aprono la scheda di quella nave (clic delegato su `#content`), focus tenuto sulla stessa nave
+  come `renderFavs`; `#near-note` «Solo le navi della zona caricata…» quando i 5 NM escono da `lastAsked`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
