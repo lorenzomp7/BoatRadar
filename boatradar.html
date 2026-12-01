@@ -2219,8 +2219,11 @@ async function loadLocations() {
   const t = clock.now(), primary = backends.current() === API_LIST[0], fromBackup = server !== API_LIST[0].url;
   const note = statusNote({ viewFailed: med.status === 'rejected', waking: backends.waking(), primary, canTry: backends.canTry(t),
     retryInS: Math.ceil(backends.retryIn(t) / 1000), backupName: backupName(), st, worldTotal, inMap: markers.size,
-    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null, live: live.state === 'on' });
+    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null, live: live.state === 'on',
+    saver: saver.on });   // gruppo 5 (integrazione A + B): « · risparmio dati: aggiorna a mano»
   $('status').textContent = `${markers.size} in mappa${filtersNote(noneTypes, noneStatus)} · agg. ${new Date(clock.now()).toLocaleTimeString('it-IT')}${note}`;
+  statusLast = { st, worldTotal, inMap: markers.size, fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null,
+    backupName: backupName(), primary, note, viewFailed: med.status === 'rejected' };
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco a ogni giro (le righe solo se l'elenco si vede)
   if (fp.open) fpCount();   // lotto C (media-3, punto 74): numero del pannello dei filtri aperto
@@ -3994,8 +3997,9 @@ const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_REFUSED_MS = 600
 const liveOffer = new Map();   // server → l'ultima vista diceva status.stream === true
 const live = { es: null, server: null, query: null, boot: null, state: 'off', lastAt: 0, fails: 0, retryAt: 0, blockedQuery: null,
   status: null, last: null, total: 0, stats: { opened: 0, events: 0, pings: 0, rows: 0, errors: 0, refused: 0, fallbacks: 0, rounds: 0 } };
-// la diretta si può aprire (o tenere) adesso: pura lettura di stato (il lotto B aggiunge il risparmio dati)
+// la diretta si può aprire (o tenere) adesso: pura lettura di stato; mai con il risparmio dati (gruppo 5, integrazione A + B)
 function streamWanted() {
+  if (saver.on) return false;
   if (typeof EventSource !== 'function' || document.hidden) return false;
   if (noTypes || noStatus || favOnly) return false;
   const w = worldView, b = backends.current();
@@ -4089,6 +4093,14 @@ function streamRound(d) {
   if (anim.enabled && !anim.set.size) anim.lastPick = -Infinity;
   startAnim(!anim.set.size);
   if (selected) syncLive(selected);
+  // gruppo 5 (integrazione A + C): vicine e «Intorno» della scheda aperta anche a ogni evento (renderAround riscrive solo le
+  // parti cambiate; misura nel vm: 4,5 ms con 6.000 navi, il massimo di una vista senza campione)
+  if (selected != null && $('panel').style.display === 'block') renderAround(selected);
+  // gruppo 5 (integrazione A + B): pile (punto 78) come a fine giro; l'annuncio della mappa che aspettava le navi della vista
+  // nuova (punto 80) solo se la diretta è della vista di adesso e la copre (con la mappa uscita dalla vista o un giro in
+  // corso per una vista nuova le navi in mappa non sono ancora quelle: lo fa la fine del giro che la chiede)
+  requestStacks();
+  if (live.query === viewQuery() && !viewWanted()) mapLiveRound();
 }
 // Fine di ogni giro e scheda nascosta o visibile: apre, chiude o lascia la diretta. Controllo del silenzio nel giro (15 s)
 function syncStream() {
@@ -4111,6 +4123,18 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) syncS
 // cambia; il focus su un suo pulsante resta sullo stesso pulsante, o va alla mappa se il pulsante sparisce. «Mostra
 // tutte» accanto alla riga di stato (punto 9) resta. Sta sotto l'header (--header-b, scritto da un ResizeObserver).
 const { noticeState, statusNote } = AisLogic;
+// gruppo 5 (integrazione A + B): coda della riga di stato dell'ultimo giro riuscito (statusLast) ricalcolata senza un giro,
+// accendendo o spegnendo il risparmio dati: via « · in diretta», sì « · risparmio dati: aggiorna a mano» (e viceversa). Solo
+// se la riga è ancora quella del giro (non «Errore dati AIS»); la vista fallita resta com'era fino al giro dopo
+let statusLast = null;
+function syncStatusNote() {
+  const st = $('status').textContent, s = statusLast;
+  if (!s || s.viewFailed || !STATUS_HEAD.test(st) || !st.endsWith(s.note)) return;
+  const note = statusNote({ st: s.st, worldTotal: s.worldTotal, inMap: s.inMap, fromBackup: s.fromBackup, backupName: s.backupName,
+    primary: s.primary, live: live.state === 'on', saver: saver.on });
+  $('status').textContent = st.slice(0, st.length - s.note.length) + note;
+  s.note = note;
+}
 let loadedSeq = -1, lastDataAt = null, lastRound = { worldFailed: false, balticFailed: false }, noticeHtml = '', noticeText = '';
 // riprova in corso (rete tornata o [Riprova]): numero dell'ultimo giro avviato prima della riprova; finché non finisce un
 // giro più nuovo l'esito del giro di prima (offline, nessun dato, solo Baltico) diventa «Riprovo…» e niente «vuota»
@@ -4666,14 +4690,17 @@ $('label-fields').addEventListener('change', e => {
 
 // --- Intorno della nave (gruppo 5, lotto C, punti 57, 52, 50, 51) -----------------------------------------------------
 // Sezione #around della scheda, dopo la tabella #facts: «Dove si trova», «Ora», «Meteo e mare», «Navi vicine». La scrive
-// renderAround(mmsi) da render() (a ogni scelta e a ogni giro): la struttura una volta per scheda (around.el: l'elemento
-// #around appena creato da render), poi solo le parti il cui HTML cambia (around.html), così focus, lettori di schermo e
-// scorrimento non si perdono. Testi esterni sempre con esc(). Test in test/pagina-intorno.test.js.
-const { C_FMT, nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime, decodeSeas, placeWords,
+// renderAround(mmsi) da render() (a ogni scelta e a ogni giro) e da streamRound (eventi della diretta, scheda aperta): la
+// struttura una volta per scheda (around.el: l'elemento #around appena creato da render), poi solo le parti il cui HTML
+// cambia (around.html), così focus, lettori di schermo e scorrimento non si perdono. Testi esterni sempre con esc(). Test in test/pagina-intorno.test.js.
+const { nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime, decodeSeas, placeWords,
   wxCell, weatherWords } = AisLogic;
 const NEAR_M = 9260, NEAR_MAX = 10;   // punto 57: entro 5 NM, al più 10 righe
-// unità di misura: il formattatore di ripiego C_FMT finché il lotto B (unitFmt) non è unito
-const aroundFmt = () => C_FMT;
+// unità di misura scelte (lotto B, punto 59): la stessa forma { speed, dist, coord } che le funzioni pure di C accettano; a
+// ogni cambio (evento boatradar:unita) la sezione si riscrive. Le distanze delle vicine sotto 1 unità in metri (piedi con
+// le miglia terrestri), come il raggio delle zone (radiusWords)
+const aroundFmt = () => unitFmt();
+document.addEventListener('boatradar:unita', () => { if (selected != null) renderAround(selected); });
 // wx: cella del meteo chiesta o in attesa ({ key }), wxTimer e wxAt: attesa di WX_WAIT_MS dopo la scelta, ctl: richieste
 // del meteo in corso (annullate da aroundClear), sea: ultima risposta marine mostrata
 const around = { mmsi: null, el: null, seq: 0, ctl: null, wx: null, wxTimer: null, wxAt: 0, sea: null, near: null, html: {} };
@@ -4727,7 +4754,7 @@ function renderNear(mmsi, pos, fmt) {
     : near.rows.map(r => {
       const v = meta.get(r.mmsi) || {}, type = typeName(v.shipType) || typeOf(v.shipType).label;
       return `<li><button type="button" class="row" data-near="${r.mmsi}" data-mmsi="${r.mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
-        + `<small>${esc(`${type} · ${fmt.dist(r.d)} · ${nearWords(r, kind)}`)}</small></button></li>`;
+        + `<small>${esc(`${type} · ${radiusWords(r.d)} · ${nearWords(r, kind)}`)}</small></button></li>`;
     }).join('') + (near.total > near.rows.length ? `<li class="empty">e altre ${near.total - near.rows.length}</li>` : '');
   const a = document.activeElement, keep = a && a !== $('near-list') && $('near-list').contains(a) ? a.dataset?.mmsi : null;
   if (aroundPart('near-list', html) && keep) {
@@ -5901,10 +5928,12 @@ function drawZones() {
 // Righe della scheda «Zone» (al più 20: scritte solo se cambiano; il focus resta sullo stesso pulsante della stessa zona)
 const zoneShape = z => (z.kind === 'circle' ? `cerchio, raggio ${radiusWords(z.r)}` : `poligono, ${z.pts.length} punti`);
 // gruppo 5, punto 59: nell'unità di distanza scelta; sotto 1 NM o 1 km in metri (sotto 1 mi in piedi): «250 m», non «0,1 NM»
-const radiusWords = r => {
+// sotto 1 unità di distanza in metri (piedi con le miglia terrestri), altrimenti fmtDist; anche per le vicine (#around).
+// Dichiarata come funzione (non const) perché renderNear, prima nel file, la usa
+function radiusWords(r) {
   const d = UNITS.dist.find(x => x.key === unitPrefs.dist) || UNITS.dist[0];
   return r < d.m ? `${AisLogic.dotThousands(r / d.smallM)} ${d.small}` : fmtDist(r, unitPrefs);
-};
+}
 function renderZones() {
   $('zone-count').textContent = String(zones.list.length);
   $('zone-show').checked = zones.show;
@@ -6357,7 +6386,10 @@ function setSaver(on) {
   saver.on = !!on;
   $('saver').checked = saver.on;
   try { localStorage.setItem(SAVER_KEY, saver.on ? '1' : '0'); } catch { /* vale solo in memoria */ }
-  if (saver.on) { clearTimeout(moveTimer); syncNotice(); } else tick();
+  // gruppo 5 (integrazione A + B): accendendolo la diretta si chiude subito (streamWanted dice no); spegnendolo si riapre
+  // solo alla fine del primo giro (syncStream di loadLocations), con il since della vista appena chiesta
+  if (saver.on) { clearTimeout(moveTimer); syncStream(); syncNotice(); } else tick();
+  syncStatusNote();
 }
 $('saver').addEventListener('change', () => setSaver(!!$('saver').checked));
 // (proposta del risparmio dati: in fondo a questo blocco)

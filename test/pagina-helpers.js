@@ -89,7 +89,9 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     addEventListener(type, fn, opts) {
       if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn);
       docListeners.push({ type, fn, capture: opts === true || !!opts?.capture });
-    } };
+    },
+    // evento su document (gruppo 5: boatradar:unita), ai listener registrati per quel tipo
+    dispatchEvent(e) { for (const l of [...docListeners]) if (l.type === e.type) l.fn(e); return true; } };
   // style con setProperty/getPropertyValue (variabili CSS), metodi non enumerabili
   const newStyle = () => Object.defineProperties({}, {
     setProperty: { value(k, v) { this[k] = String(v); } }, getPropertyValue: { value(k) { return this[k] ?? ''; } },
@@ -335,7 +337,7 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     ...(href && { location: loc, history }), ...(Notification && { Notification }), ...(EventSource && { EventSource }),
     ...rafApi, performance: { now: () => pageNow() },
     console, URLSearchParams, URL, Promise, Map, Set, Math, JSON, Number, String, Array, Object, Error, TypeError,
-    AbortController, Date: PageDate, fetch, L, document, sessionStorage,
+    AbortController, Date: PageDate, fetch, L, document, sessionStorage, Event,
     setTimeout: (fn, ms, ...a) => {
       if (stopped) return 0;
       if (manual != null && fn === ctx.animWake) { animTimers.set(--animTimerId, { due: pageNow() + (ms || 0), fn }); return animTimerId; }
