@@ -125,8 +125,31 @@ test('punto 54: oltre maxGroups gruppi una vista nuova → add false; una vista 
   assert.equal(hub.canAdd('b'), true);
 });
 
+test('revisione 1: tetto di tempo per tick → compute da 10 ms e 10 gruppi in scadenza: al più 3 per tick, gli altri al tick dopo', () => {
+  let clock = 0;
+  const hub = new StreamHub({ max: 100, maxGroups: 100, pushMs: 5000, pingMs: 25000, maxMs: 1800000, budgetMs: 25, perfNow: () => clock });
+  for (let i = 0; i < 10; i++) hub.add('k' + i, { i }, conn(), T + i);   // lastT crescenti: k0 il più vecchio
+  const done = [];
+  const compute = (p, since, now) => { clock += 10; done.push([p.i, since, now]); return body([], [], now); };
+  hub.tick(T + 6000, compute, status);
+  assert.deepEqual(done.map(d => d[0]), [0, 1, 2], 'i più vecchi prima, stop oltre 25 ms (10 + 10 + 10)');
+  hub.tick(T + 7000, compute, status);
+  assert.deepEqual(done.slice(3).map(d => d[0]), [3, 4, 5], 'il tick dopo i rimasti, sempre dal più vecchio');
+  assert.equal(done[3][1], T + 3, 'il delta del rimasto copre dal suo lastT: nessun cambio perso');
+  hub.tick(T + 8000, compute, status);
+  hub.tick(T + 9000, compute, status);
+  assert.deepEqual(done.map(d => d[0]), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(hub.stats().deferred, 7 + 4 + 1, 'gruppi rimandati per tetto di tempo');
+  // un solo gruppo lento va calcolato comunque (almeno uno per tick)
+  const slow = new StreamHub({ pushMs: 5000, budgetMs: 25, perfNow: () => clock });
+  slow.add('a', { i: 'a' }, conn(), T);
+  const before = done.length;
+  slow.tick(T + 5000, (p, s2, now) => { clock += 100; done.push([p.i]); return body([], [], now); }, status);
+  assert.equal(done.length, before + 1);
+});
+
 test('punto 54: costanti di default (decisione 1) e max 0 = spenta', () => {
-  assert.deepEqual({ ...STREAM_DEFAULTS }, { max: 200, maxGroups: 50, pushMs: 5000, pingMs: 25000, maxMs: 1800000 });
+  assert.deepEqual({ ...STREAM_DEFAULTS }, { max: 200, maxGroups: 20, pushMs: 10000, pingMs: 25000, maxMs: 1800000, budgetMs: 25 });
   assert.equal(new StreamHub({ max: 0 }).add('k', {}, conn(), T), false);
 });
 

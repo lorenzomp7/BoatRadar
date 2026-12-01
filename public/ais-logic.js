@@ -888,6 +888,9 @@
   // il ritardo verso target di al più 0,5 s per secondo (scendendo la riproduzione va a 1,5×, salendo a 0,5×: mai indietro,
   // nessuna nave salta). dt non finito o negativo = fermo.
   const STREAM_DELAY_MS = 7000;
+  // Revisione del lotto A: il server dice ogni quanto manda i cambi (status.streamEveryMs; 10 s di default): ritardo = quello
+  // + 2 s, mai oltre ANIM_DELAY_MS; senza il dato (server di prima della revisione) STREAM_DELAY_MS.
+  const liveDelayMs = everyMs => (finite(everyMs) && everyMs > 0 ? Math.min(ANIM_DELAY_MS, everyMs + 2000) : STREAM_DELAY_MS);
   function delayStep(cur, target, dtMs) {
     if (!finite(cur)) return finite(target) ? target : ANIM_DELAY_MS;
     if (!finite(target) || !finite(dtMs) || dtMs <= 0) return cur;
@@ -2692,7 +2695,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
-    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, longRangeOk, STREAM_DELAY_MS, delayStep,
+    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, longRangeOk, STREAM_DELAY_MS, delayStep, liveDelayMs,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

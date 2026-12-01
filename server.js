@@ -688,10 +688,11 @@ const deltaStatus = () => ({ ...deltaStats, logEntries: removedLog.size, logShip
 const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Control-Expose-Headers': 'X-Cache, X-Server-Time' });
 // Stato del server nelle risposte fmt=2 (lotto C): quello che la pagina legge di /api/status, senza serverTime (la risposta
 // può venire dalla cache: l'ora va nell'intestazione X-Server-Time) e senza i contatori interni
-// Gruppo 5, lotto A (punto 54): stream = la diretta /api/stream è accesa (STREAM_MAX > 0); un server vecchio o con la diretta
+// Gruppo 5, lotto A (punto 54): stream = la diretta /api/stream è accesa (STREAM_MAX > 0), streamEveryMs = ogni quanto manda
+// i cambi (la pagina ci regola il ritardo della riproduzione: + 2 s); un server vecchio o con la diretta
 // spenta non lo dice e la pagina non la apre mai
 const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, error: status.error, vessels: positions.size,
-  compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0 });
+  compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0, ...(STREAM_MAX > 0 && { streamEveryMs: STREAM_PUSH_MS }) });
 
 // Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
 // gli MMSI da togliere (uscite dalla vista o dal filtro, scadute, tolte dalla pulizia: removedLog). null se la vista
@@ -712,7 +713,7 @@ function deltaLocations({ box, limit, filter, dim, since }, now) {
 
 // --- Diretta con Server-Sent Events (gruppo 5, lotto A, punto 54; stream.js) -------------------------------------------
 // /api/stream?<parametri della vista fmt=2>&since=T&boot=B: primo evento il delta da since (come /api/locations), poi ogni
-// STREAM_PUSH_MS (5 s) il delta del gruppo di connessioni con la stessa vista (un calcolo per gruppo), ping ogni
+// STREAM_PUSH_MS (10 s dalla revisione; 5 s nel piano) il delta del gruppo di connessioni con la stessa vista (un calcolo per gruppo), ping ogni
 // STREAM_PING_MS (25 s) senza altri eventi, bye dopo STREAM_MAX_MS (30 min), sampled se la vista diventa un campione.
 // STREAM_MAX connessioni al massimo (200; 0 = diretta spenta: 503 e status.stream falso; Render: 0 in render.yaml), oltre:
 // 503 con Retry-After 60 e la pagina resta al polling. include, fmt diverso da 2, since o boot non validi, vista campionata
@@ -724,15 +725,18 @@ const STREAM_PUSH_MS = envPositive('STREAM_PUSH_MS', STREAM_DEFAULTS.pushMs);
 const STREAM_PING_MS = envPositive('STREAM_PING_MS', STREAM_DEFAULTS.pingMs);
 const STREAM_MAX_MS = envPositive('STREAM_MAX_MS', STREAM_DEFAULTS.maxMs);
 const STREAM_SLOW_BYTES = 256 * 1024;
-// STREAM_GROUPS_MAX (50): viste diverse aperte insieme, un calcolo ciascuna a ogni push (stream.js); oltre: 503 come piena
+// STREAM_GROUPS_MAX (20): viste diverse aperte insieme, un calcolo ciascuna a ogni push (stream.js); oltre: 503 come piena.
+// STREAM_BUDGET_MS (25): calcolo massimo per giro della diretta; i gruppi rimasti al giro dopo (stream.deferred)
 const STREAM_GROUPS_MAX = envPositive('STREAM_GROUPS_MAX', STREAM_DEFAULTS.maxGroups);
-const hub = new StreamHub({ max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, pushMs: STREAM_PUSH_MS, pingMs: STREAM_PING_MS, maxMs: STREAM_MAX_MS });
+const STREAM_BUDGET_MS = envPositive('STREAM_BUDGET_MS', STREAM_DEFAULTS.budgetMs);
+const hub = new StreamHub({ max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, pushMs: STREAM_PUSH_MS, pingMs: STREAM_PING_MS, maxMs: STREAM_MAX_MS,
+  budgetMs: STREAM_BUDGET_MS });
 // computeMs: durata degli ultimi 200 calcoli di un gruppo (un deltaLocations), per p50/p95 (soglia: p95 ≤ 10 ms con 30.000
 // navi, docs/prestazioni.md); computeTotalMs: tempo di CPU del server speso nei push dall'avvio
 const streamStats = { opened: 0, wireBytes: 0, rejected: { off: 0, full: 0, invalid: 0, sampled: 0 }, pushMs: { last: 0, max: 0 },
   compute: [], computeTotalMs: 0 };
 const pct = (xs, p) => { if (!xs.length) return null; const v = [...xs].sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.floor(p * v.length))]; };
-const streamStatus = () => ({ ...hub.stats(), max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, pushEveryMs: STREAM_PUSH_MS, opened: streamStats.opened,
+const streamStatus = () => ({ ...hub.stats(), max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, budgetMs: STREAM_BUDGET_MS, pushEveryMs: STREAM_PUSH_MS, opened: streamStats.opened,
   wireBytes: streamStats.wireBytes, rejected: { ...streamStats.rejected }, tickMs: { ...streamStats.pushMs },
   computeMs: { n: streamStats.compute.length, p50: pct(streamStats.compute, 0.5), p95: pct(streamStats.compute, 0.95),
     total: Math.round(streamStats.computeTotalMs) } });

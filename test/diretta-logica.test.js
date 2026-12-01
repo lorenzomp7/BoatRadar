@@ -39,3 +39,10 @@ test('punto 54: statusNote « · in diretta» e « · risparmio dati: aggiorna a
   assert.equal(AL.statusNote({ st }), ' · 10 nel mondo');
   assert.doesNotMatch(AL.statusNote({ viewFailed: true, live: true }), /in diretta/);
 });
+
+test('revisione 1: liveDelayMs → push del server + 2 s, mai oltre 15 s; senza dato 7 s', () => {
+  assert.equal(AL.liveDelayMs(10000), 12000);
+  assert.equal(AL.liveDelayMs(5000), 7000);
+  assert.equal(AL.liveDelayMs(60000), AL.ANIM_DELAY_MS);
+  for (const x of [undefined, null, 0, -1, NaN, '5000']) assert.equal(AL.liveDelayMs(x), 7000);
+});

@@ -156,6 +156,9 @@ test('diretta: anim.delay da 15 a 7 s in 16 s di passi e ritorno, senza che anim
   for (let i = 1; i < Ts.length; i++) assert.ok(Ts[i] > Ts[i - 1], 'avanti');
   src.emit('delta', deltaBody(page, [feat(SHIP, 11.004, 44, page.pageNow() - 3000)]));   // fix nuovo: la riproduzione è fra due
   assert.equal(page.get(`positionWords(${SHIP})`), 'fra due segnali (in differita di 7 s)');
+  // revisione: il server che manda i cambi ogni 10 s → ritardo 12 s
+  src.emit('ping', { time: page.pageNow(), status: { stream: true, streamEveryMs: 10000 } });
+  assert.equal(page.get('anim.delayTarget'), 12000);
   page.get('closeStream()');
   assert.equal(page.get('anim.delayTarget'), 15000);
   for (let i = 0; i < 16; i++) { page.advance(1000); Ts.push(page.get('playNow()')); }

@@ -8,10 +8,13 @@
 // conn = { write(text), end(), slow() } (server.js: gzip a stream e res; slow = troppi byte in coda, connessione chiusa).
 'use strict';
 
-// maxGroups (scostamento dal piano dopo la misura, docs/prestazioni.md, «Diretta e salute»): ogni gruppo è un deltaSelect su
-// tutte le navi a ogni push (~8 ms con 30.000), quindi al più 50 viste diverse insieme (~8 % di un core); le connessioni su
-// una vista già aperta entrano fino a max
-const STREAM_DEFAULTS = Object.freeze({ max: 200, maxGroups: 50, pushMs: 5000, pingMs: 25000, maxMs: 1800000 });
+// Revisione del lotto A (docs/prestazioni.md, «Diretta e salute»): ogni gruppo è un deltaSelect su tutte le navi a ogni push
+// (~8 ms con 30.000, p95 26-30 ms nella misura), quindi pushMs 10 s (decisione 1 del piano: con p95 > 10 ms), al più
+// maxGroups (20) viste diverse insieme e budgetMs (25 ms) di calcolo per tick: i gruppi in scadenza dal lastT più vecchio,
+// e oltre il tetto i rimasti al tick dopo (il loro delta copre un po' più tempo, nessun cambio perso). Almeno un gruppo per
+// tick. Le connessioni su una vista già aperta entrano fino a max.
+const STREAM_DEFAULTS = Object.freeze({ max: 200, maxGroups: 20, pushMs: 10000, pingMs: 25000, maxMs: 1800000, budgetMs: 25 });
+const defaultPerf = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 // Un evento SSE: righe event:, id: (facoltativa) e data: con il JSON su una riga sola (JSON.stringify non scrive a capo)
 function sseFrame(event, data, id) {
@@ -20,10 +23,12 @@ function sseFrame(event, data, id) {
 
 class StreamHub {
   constructor(opts = {}) {
-    this.o = { ...STREAM_DEFAULTS, ...opts };
+    const { perfNow = defaultPerf, ...rest } = opts;
+    this.perfNow = perfNow;
+    this.o = { ...STREAM_DEFAULTS, ...rest };
     this.groups = new Map();   // chiave → { key, params, conns: Set, lastT }
     this.conns = new Map();    // conn → { group, start, lastEvent, upTo }
-    this.counts = { pushes: 0, events: 0, bytes: 0, pings: 0 };
+    this.counts = { pushes: 0, events: 0, bytes: 0, pings: 0, deferred: 0 };
     this.closed = { sampled: 0, bye: 0, slow: 0, client: 0 };
   }
 
@@ -63,8 +68,12 @@ class StreamHub {
   // Un giro: i push dei gruppi arrivati a pushMs, poi i ping alle connessioni ferme da pingMs e i bye oltre maxMs.
   // status() = stato del server per i ping (statusBody di server.js).
   tick(now, compute, status = () => null) {
-    for (const g of [...this.groups.values()]) {
-      if (now - g.lastT < this.o.pushMs) continue;
+    const due = [...this.groups.values()].filter(g => now - g.lastT >= this.o.pushMs).sort((a, b) => a.lastT - b.lastT);
+    const t0 = this.perfNow();
+    for (let i = 0; i < due.length; i++) {
+      const g = due[i];
+      if (i > 0 && this.perfNow() - t0 > this.o.budgetMs) { this.counts.deferred += due.length - i; break; }
+      if (!this.groups.has(g.key)) continue;
       for (const conn of [...g.conns]) if (conn.slow()) this.close(conn, 'slow');
       if (!g.conns.size) continue;
       this.counts.pushes++;

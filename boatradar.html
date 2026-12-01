@@ -3756,7 +3756,7 @@ map.on('moveend', () => { syncObjects(); syncCoverage(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncObjects(); syncCoverage(); } });
 
 // --- Diretta e salute (gruppo 5, lotto A, punti 54, 34) -------------------------------------------------------------------
-const { healthWords, sparkPath, STREAM_DELAY_MS } = AisLogic;
+const { healthWords, sparkPath, liveDelayMs } = AisLogic;
 // Punto 34: «Stato del server» nella legenda. Lo stato è in health.open (scritto dall'evento toggle del <details>), mai letto
 // da element.open all'avvio. Aperto e a scheda visibile: /status subito e poi ogni HEALTH_MS (setTimeout a catena); chiuso o
 // nascosto nessuna richiesta. Il contenuto si riscrive solo se cambia (health.html). I testi del server passano da esc().
@@ -3852,7 +3852,7 @@ function openStream() {
   es.onerror = mine(streamFailed);
 }
 const sameLiveView = w => !!w && w.server === live.server && w.query === live.query && w.boot === live.boot;
-function liveOn() { live.state = 'on'; live.lastAt = clock.now(); anim.delayTarget = STREAM_DELAY_MS; }
+function liveOn() { live.state = 'on'; live.lastAt = clock.now(); anim.delayTarget = liveDelayMs(live.status?.streamEveryMs); }
 function onStreamDelta(e) {
   let d = null;
   try { d = decodeLocations(JSON.parse(e.data)); } catch { /* non valido */ }
