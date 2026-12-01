@@ -4309,7 +4309,7 @@ const aroundFmt = () => C_FMT;
 const around = { mmsi: null, el: null, seq: 0, ctl: null, wx: null, wxTimer: null, wxAt: 0, sea: null, near: null, html: {} };
 // posizione dell'ultimo segnale (lastFix, non quella animata) o del risultato di ricerca
 function aroundPos(mmsi) {
-  const m = markers.get(mmsi), f = m && lastFix(m);
+  const m = markers.get(mmsi), f = m?.track?.length ? lastFix(m) : null;   // le navi senza scia (finte dei test) no
   if (f && Number.isFinite(f.lat) && Number.isFinite(f.lon)) return { lat: f.lat, lon: f.lon };
   const ll = found.get(mmsi);
   return ll ? { lat: ll[0], lon: ll[1] } : null;
@@ -4338,7 +4338,7 @@ function aroundPart(id, html) {
 function renderNear(mmsi, pos, fmt) {
   const p = propsOf(mmsi), { ref, kind } = aroundRef(p);
   const list = [];
-  for (const [k, m] of markers) { const f = lastFix(m); if (f) list.push({ mmsi: k, lat: f.lat, lon: f.lon }); }
+  for (const [k, m] of markers) { const f = m.track?.length ? lastFix(m) : null; if (f) list.push({ mmsi: k, lat: f.lat, lon: f.lon }); }
   const near = pos ? nearShips({ mmsi, ...pos, ref }, list, { radiusM: NEAR_M, max: NEAR_MAX }) : null;
   around.near = near;
   const within = 'entro ' + String(fmt.dist(NEAR_M)).replace(/,0 /, ' ');

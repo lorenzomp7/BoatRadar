@@ -13,6 +13,12 @@
 #      rilascia (window.__rilascia) e i dati statici dimenticati, barre grigie in Dimensioni, IMO, Nominativo e Prossimo
 #      porto (il tipo può arrivare dalla vista), #facts con aria-busy, velocità subito e × libera, poi i dati (screenshot
 #      $name-scheda-caricamento.png);
+#   2 ter. (solo con il server locale, gruppo 5, lotto C, punti 57, 52, 50, 51, 53; vedi around_check e seamarks_check)
+#      Open-Meteo con dati finti e tile di OpenSeaMap annullate in ogni sessione (block_external: mai richieste vere); scheda
+#      di VELA BLU → «Intorno» con «Dove si trova», «Ora a bordo … fuso nautico», vento e onde con l'attribuzione e «Navi
+#      vicine» con il lato; riaprendola nessuna richiesta nuova a Open-Meteo; × libera (screenshot $name-intorno.png); clic
+#      vero su una vicina → la sua scheda; clic vero su «Segnali nautici» (≥ 44 px a 390): a zoom 8 nessuna tile e la nota,
+#      a zoom 10 le tile di tiles.openseamap.org mai invertite e l'attribuzione (screenshot $name-segnali.png);
 #   3. (punto 10) un clic vero sulle due navi sovrapposte della fixture (GEMELLA, 247555001 e 247555002, a 10 m a
 #      Genova) apra il popup «2 navi qui» con due righe e la × da almeno 44 px e il focus sulla prima, Esc lo chiuda, e un clic
 #      vero sulla seconda riga apra la scheda di 247555002; la nave isolata del punto 2 apre la scheda senza popup; poi,
@@ -174,7 +180,20 @@ ok "pagina: $URL"
 # aprire la pagina (il browser parte qui, con gli init script della sessione già in AB).
 # (lotto A, media-3: un secondo tentativo dopo 2 s, il demone di agent-browser con molte sessioni a volte non risponde)
 block_unpkg() { "${AB[@]}" network route "https://unpkg.com/**" --abort >/dev/null \
-  || { sleep 2; "${AB[@]}" network route "https://unpkg.com/**" --abort >/dev/null; } || fail "non riesco a bloccare unpkg.com"; }
+  || { sleep 2; "${AB[@]}" network route "https://unpkg.com/**" --abort >/dev/null; } || fail "non riesco a bloccare unpkg.com"
+  block_external; }
+# Gruppo 5, lotto C (punti 51, 53): in ogni sessione Open-Meteo risponde con dati finti (nessuna richiesta vera; la pagina
+# del server principale può leggerli, --allow-origin) e le tile di OpenSeaMap si annullano: la verifica non usa mai i
+# servizi esterni della scheda. Dati finti come le fixture di test/intorno-logica.test.js.
+WX_FORECAST_BODY='{"latitude":44.375,"longitude":8.875,"current":{"time":"2026-12-01T13:15","interval":900,"temperature_2m":14.6,"weather_code":2,"wind_speed_10m":13.6,"wind_direction_10m":315,"wind_gusts_10m":19.8,"visibility":24140},"daily":{"time":["2026-12-01"],"sunrise":["2026-12-01T06:42"],"sunset":["2026-12-01T16:05"]}}'
+WX_MARINE_BODY='{"latitude":44.375,"longitude":8.875,"current":{"time":"2026-12-01T13:00","wave_height":1.24,"wave_direction":272,"wave_period":6.1,"swell_wave_height":0.8,"sea_surface_temperature":17.6}}'
+block_external() {
+  local origin
+  origin="$(node -e 'process.stdout.write(new URL(process.argv[1]).origin)' "$URL")"
+  "${AB[@]}" network route "https://api.open-meteo.com/**" --body "$WX_FORECAST_BODY" --allow-origin "$origin" >/dev/null || fail "non riesco a simulare Open-Meteo"
+  "${AB[@]}" network route "https://marine-api.open-meteo.com/**" --body "$WX_MARINE_BODY" --allow-origin "$origin" >/dev/null || fail "non riesco a simulare Open-Meteo (mare)"
+  "${AB[@]}" network route "https://tiles.openseamap.org/**" --abort >/dev/null || fail "non riesco a bloccare OpenSeaMap"
+}
 
 # Clic vero del mouse nel punto x y della pagina
 click_at() { "${AB[@]}" mouse move "$1" "$2" >/dev/null; "${AB[@]}" mouse down >/dev/null; "${AB[@]}" mouse up >/dev/null; }
@@ -871,6 +890,89 @@ notice_check() {
          fail "$name: rete tornata: avviso «$(js "document.getElementById('notice').textContent")», stato «$(js "document.getElementById('status').textContent")»"; }
   ok "$name: rete tornata → senza ricaricare $(js "markers.size") navi, avviso tolto · stato «$(js "document.getElementById('status').textContent" | tr -d '"')»"
   "${AB[@]}" errors --clear >/dev/null; "${AB[@]}" console --clear >/dev/null
+}
+
+# --- intorno della nave e segnali nautici (gruppo 5, lotto C, punti 57, 52, 50, 51, 53) ------------------------------------
+# Solo con il server locale, a 1280 e 390. Scheda di VELA BLU (247987650, a Genova: le due GEMELLA della fixture le sono
+# vicine; LAGUNA PRIMA a Venezia non ha vicine) → sezione «Intorno» con «Dove si trova» a parole (mari.json dal server
+# locale), «Ora a bordo … fuso nautico», vento e onde dei dati finti di block_external con l'attribuzione Open-Meteo e
+# «Navi vicine» con almeno una riga e il lato; chiusa e riaperta (stessa cella entro 30 min) nessuna richiesta nuova a
+# Open-Meteo (window.fetch avvolto); la sezione si vede scorrendo la scheda e la × resta libera (screenshot
+# $name-intorno.png); un clic vero su una vicina (≥ 44 px a 390) apre la sua scheda.
+around_check() {
+  local name="$1" ship=247987650
+  "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
+  # navi aperte di recente com'erano prima (le schede aperte qui non devono allungare l'elenco controllato dopo, punto 72)
+  js "(window.__recentBefore = JSON.stringify(recent), true)" >/dev/null
+  js "(() => { if (!window.__wxFetch) { const f = window.fetch; window.__wxFetch = 0;
+    window.fetch = function (i) { if (String(i && i.url || i).includes('open-meteo.com')) window.__wxFetch++; return f.apply(this, arguments); }; }
+    window.__wxFetch = 0; if (document.getElementById('panel').style.display === 'block') closePanel();
+    document.getElementById('legend').open = false; map.setView([44.4056, 8.9201], 13, { animate: false }); return true; })()" >/dev/null
+  "${AB[@]}" wait --fn "markers.has($ship) && markers.has(247555001)" >/dev/null || fail "$name: intorno: VELA BLU o GEMELLA non in mappa"
+  js "(select($ship), true)" >/dev/null
+  "${AB[@]}" wait --fn "/Onde/.test(document.getElementById('wx')?.textContent || '') && /fuso nautico/.test(document.getElementById('around-time')?.textContent || '')
+    && (document.getElementById('around-where')?.textContent || '').length > 3 && document.querySelectorAll('#near-list [data-near]').length > 0" >/dev/null \
+    || fail "$name: intorno incompleto: $(js "document.getElementById('around')?.innerText || 'manca #around'" | head -c 400)"
+  local where time wx near
+  where=$(js "document.getElementById('around-where').textContent" | tr -d '"')
+  time=$(js "document.getElementById('around-time').textContent" | tr -d '"')
+  wx=$(js "document.getElementById('wx').innerText.replace(/\n/g, ' / ')" | tr -d '"')
+  near=$(js "document.querySelector('#near-list [data-near]').innerText.replace(/\n/g, ' · ')" | tr -d '"')
+  case "$where" in *Non\ disponibile*|*non\ nota*) fail "$name: intorno: «Dove si trova» = $where" ;; esac
+  case "$wx" in *"Vento 13,6 kn da NO"*Open-Meteo.com*CC\ BY\ 4.0*) ;; *) fail "$name: intorno: meteo inatteso: $wx" ;; esac
+  case "$near" in *a\ dritta*|*a\ sinistra*|*a\ prua*|*a\ poppa*|*rilevamento*) ;; *) fail "$name: intorno: vicina senza lato: $near" ;; esac
+  [ "$(js "document.querySelector('#wx a[href=\"https://open-meteo.com/\"]')?.rel")" = '"noopener"' ] || fail "$name: intorno: link a Open-Meteo senza rel=noopener"
+  local n1 n2
+  n1=$(js "window.__wxFetch")
+  [ "$n1" = 2 ] || fail "$name: intorno: $n1 richieste a Open-Meteo aprendo la scheda (attese 2: previsioni e mare)"
+  js "(closePanel(), select($ship), true)" >/dev/null
+  "${AB[@]}" wait 1200 >/dev/null
+  n2=$(js "window.__wxFetch")
+  [ "$n2" = 2 ] || fail "$name: intorno: riaprendo la stessa nave $((n2 - 2)) richieste nuove a Open-Meteo (attesa la cache)"
+  # la sezione si vede scorrendo la scheda; la × resta libera (non coperta da altro)
+  local vis
+  # (la × sta in cima alla scheda e scorre con lei: si controlla a scheda in cima, poi si scorre fino a «Intorno»)
+  vis=$(js "(() => { const panel = document.getElementById('panel'), close = document.getElementById('close'); panel.scrollTop = 0;
+    const c = close.getBoundingClientRect(), hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+    const free = hit === close || close.contains(hit), a = document.getElementById('around'); a.scrollIntoView({ block: 'start' });
+    const r = a.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    return (r.top >= p.top - 1 && r.top < p.bottom) + ' ' + free; })()" | tr -d '"')
+  [ "$vis" = "true true" ] || fail "$name: intorno: sezione non visibile scorrendo o × coperta ($vis)"
+  "${AB[@]}" wait 300 >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-intorno.png" >/dev/null
+  click_el "$name" "#near-list [data-near]" 44 || fail "$name: intorno: riga della vicina: $CLICK_WHY"
+  "${AB[@]}" wait --fn "selected !== $ship && [247555001, 247555002].includes(selected)" >/dev/null || fail "$name: intorno: il clic sulla vicina non apre la sua scheda"
+  js "(recent = JSON.parse(window.__recentBefore), saveRecent(), true)" >/dev/null
+  ok "$name: intorno di VELA BLU: «$where» · «$time» · $(echo "$wx" | cut -c1-90)… · vicina «$near» · 2 richieste a Open-Meteo (finte), 0 riaprendo · × libera"
+  js "(closePanel(), true)" >/dev/null
+}
+# Segnali nautici: tile di OpenSeaMap annullate (block_external). Legenda aperta, clic vero sulla riga «Segnali nautici» (≥ 44
+# px a 390) a Genova zoom 8 → nessuna img nello strato .seamarks e la nota «Si vedono da zoom 9»; zoom 10 → img con
+# tiles.openseamap.org/seamark/, strato senza il filtro di .tiles, «OpenSeaMap» nell'attribuzione (screenshot
+# $name-segnali.png); un secondo clic vero lo spegne; localStorage pulito.
+seamarks_check() {
+  local name="$1"
+  "${AB[@]}" press Escape >/dev/null
+  js "(document.getElementById('legend').open = true, map.setView([44.35, 8.9], 8, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait 300 >/dev/null
+  click_el "$name" "label:has(#seamarks)" 44 || fail "$name: segnali: riga «Segnali nautici»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "seamarks.on && localStorage.getItem('boatradar:segnali') === '1'" >/dev/null || fail "$name: segnali: il clic non accende lo strato"
+  "${AB[@]}" wait 500 >/dev/null
+  local z8
+  z8=$(js "document.querySelectorAll('.seamarks img').length + ' ' + !document.getElementById('seamarks-note').hidden + ' ' + document.getElementById('seamarks-note').textContent" | tr -d '"')
+  case "$z8" in "0 true Si vedono da zoom 9"*) ;; *) fail "$name: segnali: a zoom 8 atteso nessuna tile e la nota ($z8)" ;; esac
+  js "(map.setView([44.35, 8.9], 10, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait --fn "[...document.querySelectorAll('.seamarks img')].some(i => i.src.includes('tiles.openseamap.org/seamark/10/'))" >/dev/null \
+    || fail "$name: segnali: a zoom 10 nessuna tile di OpenSeaMap"
+  local info
+  info=$(js "(() => { const l = document.querySelector('.seamarks'); return getComputedStyle(l).filter + ' | ' + document.getElementById('seamarks-note').hidden
+    + ' | ' + /OpenSeaMap/.test(document.querySelector('.leaflet-control-attribution').textContent) + ' | ' + l.style.zIndex; })()" | tr -d '"')
+  case "$info" in "none | true | true | 2") ;; *) fail "$name: segnali: filtro, nota, attribuzione o zIndex inattesi ($info)" ;; esac
+  "${AB[@]}" screenshot "$OUT/$name-segnali.png" >/dev/null
+  click_el "$name" "label:has(#seamarks)" 44 || fail "$name: segnali: secondo clic: $CLICK_WHY"
+  "${AB[@]}" wait --fn "!seamarks.on && !document.querySelector('.seamarks')" >/dev/null || fail "$name: segnali: spento ma lo strato resta"
+  ok "$name: segnali nautici: zoom 8 nessuna tile e la nota, zoom 10 tile di OpenSeaMap (annullate), mai invertite, attribuzione; spento con un clic vero"
+  js "(localStorage.removeItem('boatradar:segnali'), document.getElementById('legend').open = false, true)" >/dev/null
 }
 
 # --- filtri rapidi (lotto C media-3, punti 73 e 74) ---------------------------------------------------------------
@@ -1671,6 +1773,9 @@ check() {
 
   # scia (lotto A, media-3, punto 20): una richiesta /api/track all'apertura, nessuna ai giri
   [ -n "${SMOKE_URL:-}" ] || trail_check "$name"
+  # intorno della nave e segnali nautici (gruppo 5, lotto C): servizi esterni simulati o bloccati da block_external
+  [ -n "${SMOKE_URL:-}" ] || around_check "$name"
+  [ -n "${SMOKE_URL:-}" ] || seamarks_check "$name"
 
   # ricerca (punto 12): «GEMELLA» scritta con tasti veri → dopo l'attesa 2 righe role="option", entrambe con «2 navi
   # con questo nome» (le due omonime della fixture), righe da almeno 44 px su telefono; freccia giù rende attiva la

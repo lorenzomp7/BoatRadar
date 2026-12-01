@@ -240,3 +240,15 @@ test('punto 51: risposta vecchia ignorata (nave cambiata mentre arrivava)', asyn
   assert.match(page.el('wx').innerHTML, /Vento 53,6 kn/, 'la risposta della prima non la sostituisce');
   assert.ok(wxRequests(page).slice(0, 2).every(r => r.outcome === 'annullata'));
 });
+
+test('punto 57: marker senza scia (track mancante o vuota, come le navi finte dello smoke) → nessuna eccezione', async () => {
+  shift = 0;
+  const page = startPage({ routes });
+  await opened(page);
+  page.get(`(markers.set(999000001, { marker: markers.get(${MAIN}).marker, props: { mmsi: 999000001 } }),
+    markers.set(999000002, { marker: markers.get(${MAIN}).marker, props: { mmsi: 999000002 }, track: [] }), true)`);
+  page.get('render(selected)');
+  assert.deepEqual(nearRows(page), [247200003, 247200002, 247200004]);
+  page.get(`select(999000001)`);
+  assert.match(page.el('near-list').innerHTML, /Posizione della nave non nota/);
+});

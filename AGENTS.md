@@ -1052,6 +1052,17 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   `<dim>-etichette-affollate.png`); clic vero sulla seconda GEMELLA nel popup → scheda e la sua etichetta (sempre
   visibile, screenshot `<dim>-etichette-scelta.png`); a zoom 12 nessuna facoltativa; clic vero sulla riga «Nomi delle
   navi» (≥ 44 px a 390) → nessuna etichetta e scelta salvata, un secondo clic le riaccende; `localStorage` pulito.
+- Intorno della nave e segnali nautici (gruppo 5, lotto C, punti 57, 52, 50, 51, 53; `around_check` e `seamarks_check`,
+  solo server locale, a 1280 e 390, dopo `trail_check`): in ogni sessione `block_external` (chiamata da `block_unpkg`)
+  risponde a `api.open-meteo.com/**` e `marine-api.open-meteo.com/**` con dati finti (`network route … --body …
+  --allow-origin`) e annulla `tiles.openseamap.org/**`: nessuna richiesta vera ai servizi esterni. Scheda di VELA BLU (a
+  Genova, con le due GEMELLA vicine; LAGUNA PRIMA non ha vicine nella fixture) → «Dove si trova», «Ora a bordo … fuso
+  nautico», vento e onde finti con «Open-Meteo.com (CC BY 4.0)» e `rel="noopener"`, «Navi vicine» con il lato; 2
+  richieste a Open-Meteo, 0 riaprendo la stessa nave (`window.fetch` avvolto); × libera a scheda in cima e «Intorno»
+  visibile scorrendo (screenshot `<dim>-intorno.png`); clic vero su una vicina (≥ 44 px a 390) → la sua scheda; i recenti
+  tornano com'erano. Clic vero sulla riga «Segnali nautici» (≥ 44 px a 390): a Genova zoom 8 nessuna `img` in `.seamarks`
+  e la nota, zoom 10 tile `tiles.openseamap.org/seamark/10/…`, `filter: none`, zIndex 2, «OpenSeaMap» nell'attribuzione
+  (screenshot `<dim>-segnali.png`); secondo clic → strato tolto; `localStorage` pulito.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 
 ## Prestazioni (flameox)
