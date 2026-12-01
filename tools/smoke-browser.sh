@@ -1011,7 +1011,10 @@ stack_check() {
   # il giro dello spostamento finito prima delle navi finte (un giro toglie i marker che la vista non ha)
   "${AB[@]}" wait 600 >/dev/null
   "${AB[@]}" wait --fn "!roundBusy" >/dev/null || fail "$name: pila: il giro non finisce"
-  geo=$(js "(() => { const c = map.latLngToContainerPoint([44.42005, 8.9]), ll = map.containerPointToLatLng([c.x + 140, c.y + 80]);
+  # niente giri finché ci sono le navi finte: l'autoPan del popup e keepVisible della scelta mandano un moveend, e il giro
+  # che segue toglie le navi che la vista non ha (in CI, più lenta, finiva prima del calcolo delle pile: marker assente)
+  geo=$(js "(() => { window.__tickPila = tick; tick = async () => {};
+    const c = map.latLngToContainerPoint([44.42005, 8.9]), ll = map.containerPointToLatLng([c.x + 140, c.y + 80]);
     for (let i = 0; i < 30; i++) {
       const mmsi = 990000200 + i;
       meta.set(mmsi, { name: 'PILA ' + i, shipType: 70 });
@@ -1050,7 +1053,8 @@ stack_check() {
   "${AB[@]}" screenshot "$OUT/$name-pila-scelta.png" >/dev/null
   ok "$name: nave della pila scelta → pastiglia «29» a ${geo#ok } px dalla selezionata, che resta scoperta (screenshot $name-pila-scelta.png)"
   js "(closePanel(), true)" >/dev/null
-  js "(() => { for (let i = 0; i < 30; i++) { const m = markers.get(990000200 + i); if (m) { m.marker.remove(); markers.delete(990000200 + i); } } map.closePopup(); computeStacks(); return true; })()" >/dev/null
+  js "(() => { for (let i = 0; i < 30; i++) { const m = markers.get(990000200 + i); if (m) { m.marker.remove(); markers.delete(990000200 + i); } } map.closePopup(); computeStacks();
+    if (window.__tickPila) { tick = window.__tickPila; delete window.__tickPila; } return true; })()" >/dev/null
   b5_reset
 }
 
