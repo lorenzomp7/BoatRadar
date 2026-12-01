@@ -183,7 +183,8 @@ test('punto 32: nave vista solo a lungo raggio → in mappa con approx, in coper
   await sendAll([lr(M, 44.7, 9.7), lr(M, 44.71, 9.7)]);
   const res = await srv.get('/api/locations?bbox=9.6,44.65,9.8,44.85&fmt=2', GZ);
   const body = JSON.parse(zlib.gunzipSync(res.body).toString('utf8'));
-  assert.equal(body.cols[body.cols.length - 1], 'approx');
+  assert.ok(body.cols.indexOf('approx') > body.cols.indexOf('rep'), 'approx in coda, dopo rep (poi solo src di Open Waters)');
+  assert.equal(body.cols[body.cols.indexOf('approx') + 1], 'src');
   const row = body.rows.find(r => r[0] === M);
   assert.equal(row[body.cols.indexOf('approx')], 1);
   assert.equal(body.cov.n, cov0 + 2, 'le posizioni approssimate contano nella copertura');

@@ -289,7 +289,28 @@ BoatRadar può avere due server con lo stesso `Dockerfile`. `tools/config-pages.
 Render Free: 512 MB di RAM e 0,1 CPU. Si spegne dopo 15 minuti senza traffico in entrata (la
 connessione verso aisstream non conta) e alla visita successiva riparte in circa un minuto **con la
 memoria vuota**: le navi ricompaiono man mano che arrivano i messaggi. Anche il disco è effimero.
-La seconda chiave aisstream è gratuita come la prima.
+
+**Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
+chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua (`AISSTREAM_KEY` resta facoltativa, e se c'è deve
+essere diversa da quella della VM). Con `OPENWATERS_REST=1` (già in `render.yaml`) il server chiede a Open Waters
+`GET /v1/vessels` solo per le aree che le pagine stanno guardando:
+
+- celle fisse da 10° × 10° (100 gradi quadrati, il massimo per le richieste anonime); una vista che ne copre più di 12
+  (per esempio il mondo intero) non chiede niente: con Render la mappa del mondo mostra le navi solo avvicinandosi;
+- al massimo una richiesta per cella ogni 60 s (`OPENWATERS_CELL_MS`) e 60 al minuto in tutto (`OPENWATERS_PER_MIN`; Open
+  Waters ne permette 120 al minuto per indirizzo e Render condivide l'indirizzo); una cella non più guardata da 5 min non
+  si chiede più; dopo un 429 un minuto di pausa;
+- ogni nave arriva con l'ora vera della posizione (`seen`) e solo se più recente di quella in memoria; nelle risposte ha
+  `src: 'ow'` (colonna `src` in coda di `fmt=2`) e la scheda scrive «Fonte: Open Waters AIS»;
+- `OPENWATERS_TOKEN` (facoltativo, segreto, mai nei file): token personale gratuito da openwaters.io/ais/token/, da creare
+  **senza** limitarlo a un indirizzo IP (Render cambia indirizzo); senza token valgono i limiti anonimi, che le celle
+  rispettano. Gli stream di Open Waters (2 per token) restano per la VM (punto 88.1, da fare);
+- stato in `openwaters` di `/api/status` (`ok`, `errors`, `lastError`, `active`, `cells`, `lastMin`, `pausedS`, `credits`);
+  con Open Waters attivo `hasKey` e `connected` valgono per la pagina anche senza aisstream. Il riquadro «Stato del server»
+  continua a dire «Manca la chiave di aisstream», che è vero.
+- Attribuzione: nella mappa «Open Waters» con il link a openwaters.io/ais/ (corta: su telefono un'attribuzione su tre righe
+  copriva la mappa sopra il pannello); le licenze delle fonti (Kystverket NLOD, AISHub, ricevitori volontari ODbL) nella riga
+  «Fonte» della scheda di ogni nave arrivata da Open Waters.
 
 `config.js` contiene l'elenco nell'ordine VM, poi Render:
 

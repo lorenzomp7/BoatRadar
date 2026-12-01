@@ -189,7 +189,7 @@
   }
 
   // Fonti dei dati di posizione e testo mostrato nella scheda (riga «Fonte»)
-  const SOURCE_LABEL = { digitraffic: 'Digitraffic (Fintraffic, Baltico)', aisstream: 'aisstream.io' };
+  const SOURCE_LABEL = { digitraffic: 'Digitraffic (Fintraffic, Baltico)', aisstream: 'aisstream.io', openwaters: 'Open Waters AIS (fonti: Kystverket NLOD, AISHub, ricevitori volontari ODbL)' };
 
   // Orario in millisecondi: numero finito così com'è, stringa numerica → numero, stringa ISO →
   // Date.parse; tutto il resto (mancante, illeggibile) = -Infinity, cioè il più vecchio possibile.
@@ -1386,7 +1386,8 @@
   // ago = millisecondi fra time (ora del server della risposta) e timestampExternal, così la riga non dipende dall'orologio
   // del telefono; null per i campi mancanti, quelli in coda tolti. Il GeoJSON resta il formato di base (pagine vecchie).
   const LOC_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'heading', 'rot', 'navStat', 'ago', 'name', 'shipType',
-    'length', 'cls', 'dim', 'rep', 'approx']);   // gruppo 5, lotto A: rep (punto 33) e approx (punto 32) in coda, mai in mezzo
+    'length', 'cls', 'dim', 'rep', 'approx', 'src']);   // gruppo 5, lotto A: rep (punto 33) e approx (punto 32) in coda, mai in mezzo;
+  // src ('ow' = Open Waters AIS, Piano 88 e 90; assente = aisstream) in coda dopo approx
   const DIM_ZOOM = 13;   // da questo zoom la pagina chiede anche le dimensioni A-D (dim=1, lotto A: sagome)
   const round5 = x => Math.round(x * 1e5) / 1e5 + 0;
   const validMmsi = n => Number.isInteger(n) && n > 0 && n <= 999999999;

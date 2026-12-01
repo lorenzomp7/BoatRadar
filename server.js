@@ -19,6 +19,7 @@ const { TrackStore, ghostSelect } = require('./track');
 const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
 const { FlowHealth } = require('./health');
 const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
+const { OpenWatersPoller, toMessage: owMessage } = require('./openwaters');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -150,6 +151,34 @@ const REPEAT_WINDOW_MS = envPositive('REPEAT_MS', REPEAT_MS);
 // min(LONG_RANGE_WINDOW_MS, 0,25 NM alla sua velocità) (longRangeOk; 10 min, la variabile LONG_RANGE_MAX_MS solo per i test):
 // longRangeIgnored in /api/status. Accettato: approx (approx: 1 nelle risposte), in copertura, mai nella scia.
 const LONG_RANGE_WINDOW_MS = envPositive('LONG_RANGE_MAX_MS', LONG_RANGE_MAX_MS);
+
+// Open Waters AIS via REST (Piano 88.2 e 90, openwaters.js): fonte del mondo del server di riserva dopo aisstream.
+// OPENWATERS_REST=1 la accende (Render); OPENWATERS_TOKEN facoltativo (senza: limiti anonimi, aree di 100 gradi quadrati,
+// che le celle da 10° rispettano); OPENWATERS_URL solo per i test. Una nave arriva con l'ora vera della posizione (seen) e
+// solo se più recente di quella in memoria e ancora entro i limiti di conservazione.
+const ow = process.env.OPENWATERS_REST === '1' ? new OpenWatersPoller({
+  base: process.env.OPENWATERS_URL || 'https://ais.openwaters.io',
+  token: (process.env.OPENWATERS_TOKEN || '').trim(),
+  userAgent: `BoatRadar/${require('./package.json').version || '1.0'} (https://github.com/lorenzomp7/BoatRadar)`,
+  maxAgeS: Math.round(LIMITS.stillMs / 1000), maxAgeMovingS: Math.round(LIMITS.movingMs / 1000),
+  perMin: envPositive('OPENWATERS_PER_MIN', 60), cellMs: envPositive('OPENWATERS_CELL_MS', 60_000),
+  onFeature: f => {
+    const now = Date.now(), r = owMessage(f, now);
+    if (!r || now - r.ts > LIMITS.stillMs) return;
+    const old = positions.get(r.mmsi);
+    if (old && old.ts >= r.ts) return;   // già in memoria la stessa posizione o una più recente
+    if (r.shipType != null) { const v = vessel(r.mmsi); if (v.shipType == null) v.shipType = r.shipType; }
+    handle(r.msg, { ts: r.ts, src: 'ow' });
+  },
+}) : null;
+if (ow) setInterval(() => ow.tick(Date.now()), 1000).unref();
+// Stato del mondo per la pagina: con Open Waters acceso «chiave» sì e «collegato» = una risposta riuscita negli ultimi 3 min;
+// l'errore di aisstream resta se aisstream ha una chiave, altrimenti quello di Open Waters.
+function worldFlags() {
+  const now = Date.now(), owOk = !!ow?.ok(now);
+  return { hasKey: status.hasKey || !!ow, connected: status.connected || owOk,
+    error: status.hasKey ? status.error : ow && !owOk && ow.st.lastError ? 'Open Waters: ' + ow.st.lastError : status.error };
+}
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
 // (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
 // Identità di questo avvio del processo (lotto C): un since= di un altro avvio non vale (punto 66). Ora + caso, in base 36.
@@ -224,7 +253,9 @@ function vessel(mmsi) {
   return v;
 }
 
-function handle(msg) {
+// opts (Open Waters, openwaters.js): ts = ora vera della posizione (altrimenti l'ora di arrivo), src = fonte ('ow'), nelle
+// risposte come src; copertura e salute del flusso contano sempre l'ora di arrivo.
+function handle(msg, opts) {
   if (msg.error) { status.error = msg.error; dataVersion++; return; }
   if (msg.MessageType === 'SubscriptionConfirmation') {
     dataVersion++;
@@ -261,17 +292,17 @@ function handle(msg) {
   const lr = m.LongRangeAisBroadcastMessage;
   if (pos || lr) {
     if (m.ExtendedClassBPositionReport) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
-    const src = pos || lr, ts = Date.now();
+    const src = pos || lr, recv = Date.now(), ts = opts?.ts ?? recv, from = opts?.src ?? null;
     // heading e rot fanno parte del fix: passano anche per candidato e conferma di position-check.js
     // tipo 27: velocità intera 0-62 (63 = n.d. → 102,3), rotta intera 0-359 (511 = n.d. → 360), niente prua né accostata,
     // precisione 1/10 di primo (~185 m); dalla classe A (ITU-R M.1371)
     const fix = pos ? { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, cog: pos.Cog,
       heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts,
       classA: !!m.PositionReport, staticScore: staticImportance(v),   // per il campione (sample.js), non vanno nella risposta
-      dts: null, rep: false, approx: false }
+      dts: null, rep: false, approx: false, src: from }
       : { lat: lr.Latitude, lon: lr.Longitude, sog: intIn(lr.Sog, 0, 62) ?? 102.3, cog: intIn(lr.Cog, 0, 359) ?? 360,
         heading: null, rot: null, navStat: lr.NavigationalStatus, ts, classA: true, staticScore: staticImportance(v),
-        dts: null, rep: false, approx: true };
+        dts: null, rep: false, approx: true, src: from };
     // revisione 8: dts, rep e approx sempre nel letterale (stessa forma per tutte le posizioni: V8 non cambia la classe
     // nascosta a ogni nave ritrasmessa o approssimata; misura in docs/prestazioni.md, «Diretta e salute»)
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
@@ -283,9 +314,9 @@ function handle(msg) {
     // (revisione 5: con PositionLatency, posizione di oltre 5 s fa, mai al posto di un fix di meno di 3 min)
     else if (lr && isValidFix(src) && !longRangeOk(positions.get(mmsi), ts, LONG_RANGE_WINDOW_MS,
       { latency: lr.PositionLatency === true || lr.PositionLatency === 1 })) status.longRangeIgnored++;
-    else if (!isValidFix(src)) { status.rejected++; health.add('rejected', ts); }
+    else if (!isValidFix(src)) { status.rejected++; health.add('rejected', recv); }
     else {
-      coverage?.add(src.Latitude, src.Longitude, ts);   // punto 19: ricevuta, anche se poi è un salto scartato
+      coverage?.add(src.Latitude, src.Longitude, recv);   // punto 19: ricevuta, anche se poi è un salto scartato
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
       if (r.accept) {
         const next = r.moving ? { ...fix, moving: true } : fix, old = positions.get(mmsi);
@@ -301,11 +332,11 @@ function handle(msg) {
         positions.set(mmsi, next);
         ghosts.delete(mmsi);   // punto 45: di nuovo viva
         moved = true;
-        health.add('accepted', fix.ts);   // punto 34
+        health.add('accepted', recv);   // punto 34
         // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer); punto 32:
         // mai una posizione approssimata (~185 m: una scia a zig-zag)
         if (!lr) tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
-      } else { status.rejected++; health.add('rejected', fix.ts); }
+      } else { status.rejected++; health.add('rejected', recv); }
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
   }
@@ -591,7 +622,7 @@ function shipFeature(mmsi, p, { dim = false, voyage = false } = {}) {
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
       rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
       cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined, rep: p.rep ? 1 : undefined,
-      approx: p.approx ? 1 : undefined,
+      approx: p.approx ? 1 : undefined, src: p.src ?? undefined,
       ...(voyage && { destination: v.destination || undefined, draught: v.draught ?? undefined, eta: v.eta ?? undefined,
         aisClass: v.aisClass ?? undefined }) } };
 }
@@ -698,7 +729,7 @@ const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Contro
 // Gruppo 5, lotto A (punto 54): stream = la diretta /api/stream è accesa (STREAM_MAX > 0), streamEveryMs = ogni quanto manda
 // i cambi (la pagina ci regola il ritardo della riproduzione: + 2 s); un server vecchio o con la diretta
 // spenta non lo dice e la pagina non la apre mai
-const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, error: status.error, vessels: positions.size,
+const statusBody = () => ({ ...worldFlags(), vessels: positions.size,
   compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0, ...(STREAM_MAX > 0 && { streamEveryMs: STREAM_PUSH_MS }) });
 
 // Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
@@ -805,6 +836,7 @@ function sendLocations(req, res, query) {
   const params = locationsParams(query);
   // include: risposta piccola e diversa per ogni utente, fuori dalla cache condivisa (non crea voci)
   if (params.include) return json(req, res, included(params.include), timeHeaders());
+  ow?.want(params.box, Date.now());   // Open Waters (openwaters.js): le celle della vista da aggiornare
   // delta (fase C2): fmt=2, since intero di questo avvio (boot), non più vecchio di DELTA_MAX_MS né nel futuro; fuori dalla
   // cache (since cambia per ogni pagina). Altrimenti, o con una vista campionata, la risposta completa qui sotto.
   const t = Date.now();
@@ -1118,7 +1150,8 @@ http.createServer((req, res) => {
   if (url === '/api/stream') return sendStream(req, res, query);     // gruppo 5, lotto A, punto 54
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
-  if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
+  if (url === '/api/status') return json(req, res, { ...status, ...worldFlags(), openwaters: ow ? ow.stats(Date.now()) : null,
+    vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
     // revisione 8: ms di connessione con aisstream nell'ultima ora completa (sotto 55 min cov.h è null)

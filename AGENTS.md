@@ -169,6 +169,23 @@ Lavora su `main_claude` salvo indicazione diversa.
   events, bytes, pings, deferred, closed: { sampled, bye, slow, client } }`. Test in `test/stream.test.js` e
   `test/stream-server.test.js`. Va negli stessi elenchi di `health.js` (lo controlla `test/stream.test.js`, che controlla anche
   `stream_close_delay` nel sito di Caddy e `STREAM_MAX` "0" in `render.yaml`).
+- `openwaters.js` (Piano 88.2 e 90): Open Waters AIS via REST, fonte del mondo del server di riserva (Render) dopo aisstream.
+  `cellsFor(box, max)` (celle da 10° di una griglia da −90, −180, antimeridiano compreso; null oltre `max` 12 o bbox non
+  valido), `cellBbox` (`minLat,minLon,maxLat,maxLon` di Open Waters), `toMessage(f, now)` (feature di `/v1/vessels` →
+  messaggio nel formato di aisstream con l'ora `seen`, al più adesso; classe B per `msg_type` 18/19/24, tipo 27 per 27,
+  campi assenti → «non disponibile» AIS; null per non navi o dati non validi), `creditsOf`, `OpenWatersPoller` (fetch e ora
+  iniettabili, nessun timer: `want(box, now)` dalle viste, `tick(now)` ogni secondo; una richiesta per cella ogni `cellMs`,
+  `perMin` al minuto, 4 in volo, celle dimenticate dopo `wantMs`; 429 → pausa 1 min, 401/403 → 10 min; `User-Agent`
+  `BoatRadar/<versione> (https://github.com/lorenzomp7/BoatRadar)`, `Authorization: Bearer` solo con il token; `stats(now)`).
+  `server.js`: acceso con `OPENWATERS_REST=1` (`OPENWATERS_TOKEN`, `OPENWATERS_URL` per i test, `OPENWATERS_PER_MIN`,
+  `OPENWATERS_CELL_MS`); `ow.want` in `sendLocations` per ogni vista non `include=`; ogni nave passa da `handle(msg, { ts,
+  src: 'ow' })` solo se più recente di quella in memoria ed entro `LIMITS.stillMs` (copertura e salute contano l'ora di
+  arrivo); `src` nella posizione, in `shipFeature` e in coda a `LOC_COLS`; `worldFlags()` (`hasKey`/`connected`/`error` di
+  `statusBody` e `/api/status`: con Open Waters «chiave» sì, «collegato» = risposta negli ultimi 3 min); `openwaters` in
+  `/api/status`. Pagina: «Fonte: Open Waters AIS» (`SOURCE_LABEL.openwaters`) e attribuzione. Test in
+  `test/openwaters.test.js` (finto Open Waters locale). Va nella `COPY` del `Dockerfile`, nei `paths` di
+  `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml` e in `node --check` di `test.yml` (lo controlla
+  il test). Dettagli e limiti in `deploy/README.md`, «Due backend».
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
 - `public/ais-logic.js`: funzioni pure della pagina (tipi di nave, ETA, ricerca locale, età della posizione, filtri…), modulo UMD
   (`window.AisLogic` nel browser, `require` in Node) con test in `test/ais-logic.test.js` (filtri: `test/filtri-logica.test.js`).

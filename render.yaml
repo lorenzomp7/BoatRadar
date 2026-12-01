@@ -6,16 +6,14 @@ services:
     name: boatradar
     runtime: docker
     plan: free
-    # oregon: il servizio boatradar su Render esiste dal 03/10/2026 in Oregon e Render non permette di cambiare
-    # la regione di un servizio esistente (con frankfurt il Blueprint non si applica: «changing region not supported»)
-    region: oregon
+    region: frankfurt
     branch: main
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/status
     autoDeployTrigger: commit
     # nuovo deploy solo se cambia un file dell'immagine (le righe COPY del Dockerfile: lo controlla un test)
     buildFilter:
-      paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, objects.js, health.js, stream.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, render.yaml]
+      paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, objects.js, health.js, stream.js, openwaters.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, render.yaml]
     envVars:
       # storico (lotto A, punti 20 e 45): con 512 MB tetti più bassi della VM (deploy/README.md, «Storico: memoria e
       # traffico»): scie al massimo 600.000 slot (circa 10 MB), 20.000 navi (circa 4 MB) e 32 fix per nave (con 60 i 600.000
@@ -41,8 +39,14 @@ services:
       # non verificati): /api/stream risponde 503 e la pagina resta al polling (deploy/README.md, «Diretta (SSE) e salute»)
       - key: STREAM_MAX
         value: "0"
-      # chiave aisstream diversa da quella della VM: con la stessa chiave le due connessioni si ostacolano.
-      # Render la chiede alla creazione del Blueprint; non va mai scritta qui.
+      # fonte del mondo (Piano 88 e 90): Open Waters AIS via REST, solo per le aree che le pagine guardano (openwaters.js);
+      # niente stream, che restano alla VM. OPENWATERS_TOKEN è facoltativo (senza: limiti anonimi) e non va mai scritto qui.
+      - key: OPENWATERS_REST
+        value: "1"
+      - key: OPENWATERS_TOKEN
+        sync: false
+      # chiave aisstream facoltativa (aisstream chiude il 31/12/2026 e non crea più chiavi): se c'è, diversa da quella della
+      # VM, perché con la stessa chiave le due connessioni si ostacolano. Non va mai scritta qui.
       - key: AISSTREAM_KEY
         sync: false
       - key: CORS_ORIGIN

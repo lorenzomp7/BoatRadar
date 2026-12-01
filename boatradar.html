@@ -1021,7 +1021,7 @@ const map = L.map('map', { preferCanvas:true, zoomControl:false, worldCopyJump:t
 // pulsanti di zoom con il nome in italiano (title e aria-label: Leaflet li mette in inglese)
 L.control.zoom({ zoomInTitle: 'Ingrandisci', zoomOutTitle: 'Riduci' }).addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 18, className: 'tiles', attribution: '© OpenStreetMap · AIS: aisstream.io, Fintraffic / digitraffic.fi (CC BY 4.0)'
+  maxZoom: 18, className: 'tiles', attribution: '© OpenStreetMap · AIS: aisstream.io, <a href="https://openwaters.io/ais/" rel="noopener">Open Waters</a>, Fintraffic / digitraffic.fi (CC BY 4.0)'
 }).addTo(map);
 // Punto 10: schermo touch (dito, non mouse) → area toccabile più ampia: tolleranza del canvas (hover, tooltip) e raggio
 // entro cui un tocco raccoglie le navi (pick)
@@ -2516,7 +2516,7 @@ function facts(mmsi) {
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
       <tr><td>Coordinate</td><td id="coords"></td></tr>
       <tr id="last-seen"></tr>
-      ${row('Fonte', SOURCE_LABEL[p.source] && SOURCE_LABEL[p.source] + (p.rep ? ' · via ripetitore' : ''))}
+      ${row('Fonte', (src => SOURCE_LABEL[src] && SOURCE_LABEL[src] + (p.rep ? ' · via ripetitore' : ''))(p.src === 'ow' && p.source === 'aisstream' ? 'openwaters' : p.source))}
       ${p.ghost || ageOf(p, now).gone ? '<tr><td>Perché non si vede</td><td id="why-gone"></td></tr>' : ''}
       <tr><td>Scia</td><td id="trail-info"></td></tr>`)}`;
 }
