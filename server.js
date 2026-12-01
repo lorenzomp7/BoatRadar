@@ -272,10 +272,13 @@ function handle(msg) {
         heading: null, rot: null, navStat: lr.NavigationalStatus, ts, classA: true, staticScore: staticImportance(v), approx: true };
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
     // punto 33: copia ritrasmessa con un fix diretto recente → niente posizione (i dati statici del messaggio sì)
-    const repeated = !!pos && Number.isInteger(pos.RepeatIndicator) && pos.RepeatIndicator > 0;
+    // (revisione 5: anche il tipo 27 ritrasmesso)
+    const repeated = Number.isInteger(src.RepeatIndicator) && src.RepeatIndicator > 0;
     if (repeated && isValidFix(src) && !repeatOk(positions.get(mmsi), ts, REPEAT_WINDOW_MS)) status.repeatIgnored++;
     // punto 32: tipo 27 solo se l'ultimo fix preciso è abbastanza vecchio (longRangeOk) o era già approssimato
-    else if (lr && isValidFix(src) && !longRangeOk(positions.get(mmsi), ts, LONG_RANGE_WINDOW_MS)) status.longRangeIgnored++;
+    // (revisione 5: con PositionLatency, posizione di oltre 5 s fa, mai al posto di un fix di meno di 3 min)
+    else if (lr && isValidFix(src) && !longRangeOk(positions.get(mmsi), ts, LONG_RANGE_WINDOW_MS,
+      { latency: lr.PositionLatency === true || lr.PositionLatency === 1 })) status.longRangeIgnored++;
     else if (!isValidFix(src)) { status.rejected++; health.add('rejected', ts); }
     else {
       coverage?.add(src.Latitude, src.Longitude, ts);   // punto 19: ricevuta, anche se poi è un salto scartato

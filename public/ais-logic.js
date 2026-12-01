@@ -874,8 +874,11 @@
   // Punto 32 (test in test/lungo-raggio.test.js): posizione approssimata del tipo 27 (AIS a lungo raggio, ~185 m), regola di
   // AIS-catcher: la si prende solo se l'ultimo fix è già approssimato, manca, o è più vecchio di min(maxMs, 0,25 NM / velocità)
   // (velocità valida > 0 dell'ultimo fix; n.d. o 0 → maxMs, 10 min). longRangeOk(prev, now) → true = la si può accettare.
-  const LONG_RANGE_MAX_MS = 600000;
-  function longRangeOk(prev, now, maxMs = LONG_RANGE_MAX_MS) {
+  // Revisione 5: latency (PositionLatency = 1, posizione più vecchia di 5 s) → mai al posto di un fix di meno di
+  // LONG_RANGE_LATE_MS (3 min), nemmeno approssimato.
+  const LONG_RANGE_MAX_MS = 600000, LONG_RANGE_LATE_MS = 180000;
+  function longRangeOk(prev, now, maxMs = LONG_RANGE_MAX_MS, { latency = false } = {}) {
+    if (latency && prev && finite(prev.ts) && finite(now) && now - prev.ts < LONG_RANGE_LATE_MS) return false;
     if (!prev || prev.approx) return true;
     if (!finite(prev.ts) || !finite(now)) return true;
     const kn = finite(prev.sog) && prev.sog > 0 && prev.sog < 102.3 ? prev.sog : 0;
@@ -2695,7 +2698,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
-    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, longRangeOk, STREAM_DELAY_MS, delayStep, liveDelayMs,
+    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, LONG_RANGE_LATE_MS, longRangeOk, STREAM_DELAY_MS, delayStep, liveDelayMs,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

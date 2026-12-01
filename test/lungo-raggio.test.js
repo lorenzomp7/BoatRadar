@@ -125,6 +125,12 @@ test('punto 32: longRangeOk → regola di AIS-catcher, min(10 min, 0,25 NM alla 
   assert.equal(AL.longRangeOk({ ts: T - 70000, sog: 12 }, T), false);
   assert.equal(AL.longRangeOk({ ts: T - 1000, approx: true }, T), true, 'ultimo già approssimato: sempre');
   assert.equal(AL.longRangeOk({ ts: T - 100, sog: 0 }, T, 50), true, 'finestra data');
+  // revisione 5: PositionLatency (posizione di oltre 5 s fa) → mai al posto di un fix di meno di 3 min, anche approssimato
+  assert.equal(AL.LONG_RANGE_LATE_MS, 180000);
+  assert.equal(AL.longRangeOk({ ts: T - 1000, approx: true }, T, undefined, { latency: true }), false);
+  assert.equal(AL.longRangeOk({ ts: T - 11 * MIN, sog: 102.3 }, T, undefined, { latency: true }), true);
+  assert.equal(AL.longRangeOk({ ts: T - 2 * MIN, sog: 102.3 }, T, 60000, { latency: true }), false, '2 min: sotto i 3 anche con la finestra corta');
+  assert.equal(AL.longRangeOk(undefined, T, undefined, { latency: true }), true);
 });
 
 // --- Punto 32: server ---------------------------------------------------------------------------------------------------
@@ -188,4 +194,33 @@ test('punto 32: nave vista solo a lungo raggio → in mappa con approx, in coper
   await sendAll([lr(247320003, 91, 181)]);
   assert.equal((await srv.getJson('/api/status')).rejected, rej + 1);
   assert.equal((await srv.getJson('/api/locations?include=247320003')).features.length, 0);
+});
+
+test('revisione 5: tipo 27 ritrasmesso dopo un fix diretto recente → repeatIgnored; con PositionLatency non sostituisce un fix di meno di 3 min', async () => {
+  const s = await startServer({ REPEAT_MS: '5000', LONG_RANGE_MAX_MS: '200', LOCATIONS_CACHE_MS: '0', LOCATIONS_CACHE_STABLE_MS: '0' });
+  const send = async msgs => {
+    const start = (await s.getJson('/api/status')).messages;
+    for (const m of msgs) s.socket.send(JSON.stringify(m));
+    await waitFor(async () => (await s.getJson('/api/status')).messages >= start + msgs.length, 'messaggi');
+  };
+  const at = async m => (await s.getJson(`/api/locations?include=${m}`)).features[0];
+  try {
+    const M = 247330001;
+    await send([pr(M, 44.8, 9.8, 102.3, 0)]);
+    await sleep(300);   // oltre la finestra del tipo 27 (200 ms), dentro quella dei ritrasmessi (5 s)
+    await send([lr(M, 44.801, 9.801, 10, 90, { RepeatIndicator: 1 })]);
+    assert.deepEqual((await at(M)).geometry.coordinates, [9.8, 44.8], 'ritrasmesso: ignorato');
+    const st = await s.getJson('/api/status');
+    assert.equal(st.repeatIgnored, 1);
+    await send([lr(M, 44.802, 9.802, 10, 90, { PositionLatency: true })]);
+    assert.deepEqual((await at(M)).geometry.coordinates, [9.8, 44.8], 'con PositionLatency: il fix di 300 ms fa resta');
+    assert.equal((await s.getJson('/api/status')).longRangeIgnored, 1);
+    await send([lr(M, 44.803, 9.803)]);
+    const f = await at(M);
+    assert.deepEqual(f.geometry.coordinates, [9.803, 44.803], 'diretto e senza latenza: accettato');
+    assert.equal(f.properties.approx, 1);
+    // una nave mai vista con PositionLatency: accettata (nessun fix da sostituire)
+    await send([lr(247330002, 44.9, 9.9, 10, 90, { PositionLatency: true })]);
+    assert.equal((await at(247330002)).properties.approx, 1);
+  } finally { await s.stop(); }
 });

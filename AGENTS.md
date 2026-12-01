@@ -853,10 +853,12 @@ Lavora su `main_claude` salvo indicazione diversa.
   tratteggiata `#c9d4e0`), avvisi in `<ul id="health-alerts">` con `esc()`; server non raggiungibile: detto.
   Punto 33: `REPEAT_MS` (60 s) e `repeatOk(prev, now, ms)`; `handle()`: `RepeatIndicator` > 0 con un fix diretto (`p.dts`) di
   meno di `REPEAT_WINDOW_MS` → `status.repeatIgnored++` e niente posizione (i dati statici del messaggio sì); accettata,
-  `rep: true` (e `dts` di prima), un diretto scrive `dts` e toglie `rep`; `rep: 1` in `shipFeature`, colonna `rep` in coda a
+  `rep: true` (e `dts` di prima), un diretto scrive `dts` e toglie `rep`; vale anche per il tipo 27 ritrasmesso (revisione 5); `rep: 1` in `shipFeature`, colonna `rep` in coda a
   `LOC_COLS`; «Fonte: aisstream.io · via ripetitore» in scheda. Punto 32: `LongRangeAisBroadcastMessage` in `EXTRA_TYPES`
   (`AISSTREAM_EXTRA_TYPES` lo toglie), `LONG_RANGE_MAX_MS` (10 min) e `longRangeOk(prev, now, maxMs)` (regola di
-  AIS-catcher: ultimo fix assente o già `approx`, oppure più vecchio di min(maxMs, 0,25 NM alla sua velocità valida > 0));
+  AIS-catcher: ultimo fix assente o già `approx`, oppure più vecchio di min(maxMs, 0,25 NM alla sua velocità valida > 0);
+  revisione 5: con `PositionLatency` (posizione di oltre 5 s fa, `{ latency: true }`) mai al posto di un fix di meno di
+  `LONG_RANGE_LATE_MS`, 3 min, nemmeno approssimato);
   fix con velocità intera 0-62 (63 → 102,3), rotta 0-359 (511 → 360), niente prua né accostata, `approx: true`; ignorato →
   `status.longRangeIgnored++`; accettato passa da `step()`, `coverage.add`, ancora e delta come gli altri, mai `tracks.add`,
   `dts` di prima; `approx: 1` in `shipFeature`, colonna `approx` in coda a `LOC_COLS` (dopo `rep`). Pagina: `markerStyle` con
