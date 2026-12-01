@@ -658,6 +658,12 @@ favs_check() {
     || fail "$name: «Solo le mie navi»: stato «$(js "document.getElementById('status').textContent")»"
   ok "$name: «Solo le mie navi» con un clic vero → in mappa solo $fav, nessuna /locations?bbox in 2 giri, «$(js "document.getElementById('status').textContent" | tr -d '"')»"
   click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi» (spegnere): $CLICK_WHY"
+  # in CI a 390 px il clic vero è andato perso una volta (legenda che scorreva dopo scrollIntoView): un secondo clic vero
+  # se dopo 1,5 s è ancora acceso
+  "${AB[@]}" wait 1500 >/dev/null
+  if [ "$(js "favOnly")" = true ]; then
+    click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi» (spegnere, secondo clic): $CLICK_WHY"
+  fi
   "${AB[@]}" wait --fn "favOnly === false" >/dev/null || fail "$name: «Solo le mie navi» non si spegne"
   # legenda e «Filtri» di nuovo chiusi, come prima (anche su computer: con il nastro dei filtri l'header è più alto e
   # il trascinamento vero di «Segui», più avanti, cadrebbe sulla legenda aperta)
