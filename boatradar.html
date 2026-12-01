@@ -154,6 +154,17 @@
   @media (max-width: 640px) {
     #layers-note, #cov-legend { margin-left:0; }
   }
+  /* Gruppo 5, lotto A (punti 34, 32, 54): riquadro «Stato del server» nella legenda (linea dei messaggi al minuto #7cc4ff e
+     media tratteggiata #c9d4e0, ≥ 3:1 sul pannello), avvisi del server in testo */
+  #health-box { border-top:1px solid var(--line); margin-top:6px; }
+  #health-body p { margin:2px 0 4px; line-height:1.35; }
+  #health-chart { display:block; width:100%; height:48px; margin:4px 0; }
+  #health-chart .hline { fill:none; stroke:#7cc4ff; stroke-width:1.5; }
+  #health-chart .havg { fill:none; stroke:#c9d4e0; stroke-width:1; stroke-dasharray:3 3; }
+  #health-alerts { margin:2px 0 4px; padding-left:18px; color:#ffb4a8; }
+  @media (max-width: 640px) {
+    #health-chart { height:56px; }
+  }
   /* scheda aperta (desktop): l'header (z-index 1100) non si allarga sopra la scheda (destra 12 px + 340 px) e va
      a capo; prima con una riga di stato lunga copriva la × e il clic arrivava al pulsante VesselFinder */
   @media (min-width: 641px) {
@@ -660,6 +671,12 @@
     <p class="tnote">I radiofari di emergenza attivi si vedono sempre, in rosso.</p>
     <p class="tnote" id="layers-note" hidden></p>
   </fieldset>
+  </details>
+  <!-- gruppo 5, lotto A (punto 34): salute del flusso di aisstream (health di /api/status), chiesta solo con il riquadro
+       aperto e la scheda visibile, subito e ogni 60 s; il contenuto lo scrive lo script -->
+  <details id="health-box">
+  <summary id="health-sum">Stato del server</summary>
+  <div id="health-body"><p class="tnote">Apri per vedere i dati del server.</p></div>
   </details>
   <!-- punto 9: filtri, salvati in localStorage['boatradar:filtri']; le opzioni delle tendine le scrive lo script -->
   <details id="filters">
@@ -3708,6 +3725,51 @@ for (const k of [...Object.keys(LAYER_ZOOM), 'cov']) {
 }
 map.on('moveend', () => { syncObjects(); syncCoverage(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncObjects(); syncCoverage(); } });
+
+// --- Diretta e salute (gruppo 5, lotto A, punti 54, 34) -------------------------------------------------------------------
+const { healthWords, sparkPath } = AisLogic;
+// Punto 34: «Stato del server» nella legenda. Lo stato è in health.open (scritto dall'evento toggle del <details>), mai letto
+// da element.open all'avvio. Aperto e a scheda visibile: /status subito e poi ogni HEALTH_MS (setTimeout a catena); chiuso o
+// nascosto nessuna richiesta. Il contenuto si riscrive solo se cambia (health.html). I testi del server passano da esc().
+const HEALTH_MS = 60000;
+const HEALTH_W = 240, HEALTH_H = 48;
+const health = { open: false, timer: null, busy: false, html: '', stats: { requests: 0 } };
+function healthRender(st) {
+  let html;
+  if (!st) html = '<p class="tnote">Server non raggiungibile: riprovo tra un minuto.</p>';
+  else {
+    const w = healthWords(st.health);
+    html = `<p>${esc(w.lines.join(' · '))}</p>`;
+    if (w.chart) {
+      const sp = sparkPath(st.health.minutes, HEALTH_W, HEALTH_H, st.health.avg60);
+      html += `<svg id="health-chart" viewBox="0 0 ${HEALTH_W} ${HEALTH_H}" preserveAspectRatio="none" role="img" aria-label="${esc(w.chart)}">`
+        + (sp.avgY != null ? `<path class="havg" d="M0,${sp.avgY}H${HEALTH_W}"/>` : '') + `<path class="hline" d="${sp.d}"/></svg>`;
+    }
+    if (st.health && typeof st.health === 'object') {
+      html += w.alerts.length ? `<ul id="health-alerts">${w.alerts.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`
+        : '<p class="tnote">Nessun avviso sul flusso di aisstream.</p>';
+    }
+  }
+  if (html !== health.html) { health.html = html; $('health-body').innerHTML = html; }
+}
+async function healthFetch() {
+  health.timer = null;
+  if (!health.open || document.hidden) return;
+  health.timer = setTimeout(healthFetch, HEALTH_MS);
+  if (health.busy) return;
+  health.busy = true; health.stats.requests++;
+  try {
+    const res = await fetchApi(`${api()}/status`);
+    healthRender(res.ok ? await res.json() : null);
+  } catch { healthRender(null); } finally { health.busy = false; }
+}
+function syncHealth() {
+  const want = health.open && !document.hidden;
+  if (want && !health.timer) healthFetch();
+  else if (!want && health.timer) { clearTimeout(health.timer); health.timer = null; }
+}
+$('health-box').addEventListener('toggle', () => { health.open = !!$('health-box').open; syncHealth(); });
+document.addEventListener('visibilitychange', syncHealth);
 
 // --- Avviso sotto l'header (punto 75)-------------------------------------------------------------------------------
 // #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora

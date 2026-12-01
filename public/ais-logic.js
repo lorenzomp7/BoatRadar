@@ -832,6 +832,39 @@
     return out;
   }
 
+  // Lotto A (gruppo 5, punti 54, 34, 32, 33): salute del flusso, messaggi ritrasmessi e a lungo raggio, diretta.
+  // Punto 34 (test in test/salute.test.js): parole e grafico del riquadro «Stato del server» dalla voce health di /api/status
+  // (health.js del server). healthWords(h) → { lines, alerts, chart }: righe in italiano (numeri con il punto delle migliaia,
+  // percentuali con la virgola, «n.d.» per una media che non c'è ancora), testi degli avvisi del server e descrizione del
+  // grafico per il lettore di schermo (aria-label); senza health (server vecchio) il testo fisso. Mai eccezioni.
+  const pctWords = x => { const v = (x * 100).toFixed(1).replace('.', ','); return (v.endsWith(',0') ? v.slice(0, -2) : v) + ' %'; };
+  function healthWords(h) {
+    if (!h || typeof h !== 'object') return { lines: ['Il server non dà questi dati.'], alerts: [], chart: null };
+    const n = x => (finite(x) ? dotThousands(x) : 'n.d.');
+    const lines = [`${n(h.lastMin)} messaggi al minuto (media dell'ultima ora ${n(h.avg60)}, delle 24 h ${n(h.avg24h)})`];
+    if (finite(h.unique24h)) lines.push(`${h.unique24hPartial ? 'almeno ' : ''}${n(h.unique24h)} navi nelle ultime 24 h`);
+    if (finite(h.availability24h)) lines.push(`connessione ${pctWords(h.availability24h)} nelle 24 h`);
+    if (finite(h.rejectRate1h)) lines.push(`${pctWords(h.rejectRate1h)} delle posizioni scartate nell'ultima ora`);
+    if (finite(h.reconnects1h) && h.reconnects1h > 0) lines.push(`${n(h.reconnects1h)} riconnessioni nell'ultima ora`);
+    const alerts = Array.isArray(h.alerts) ? h.alerts.filter(a => a && typeof a.text === 'string').map(a => a.text) : [];
+    let chart = null;
+    if (Array.isArray(h.minutes) && h.minutes.length) {
+      const v = h.minutes.map(x => (finite(x) ? x : 0)), lo = Math.min(...v), hi = Math.max(...v);
+      chart = 'Messaggi al minuto nell\'ultima ora: ' + (hi === 0 ? 'nessun messaggio'
+        : `da ${dotThousands(lo)} a ${dotThousands(hi)}, ultimo ${dotThousands(v[v.length - 1])}`);
+    }
+    return { lines, alerts, chart };
+  }
+  // Percorso SVG (attributo d) dei valori in un riquadro w × h, dal più vecchio a sinistra; scala = il più alto fra i valori,
+  // la media avg (se data) e 1; 1 px di margine sopra e sotto; avgY = altezza della media (null senza). Valori non validi = 0.
+  function sparkPath(values, w, h, avg) {
+    const v = Array.isArray(values) ? values.map(x => (finite(x) ? x : 0)) : [];
+    const max = Math.max(1, ...v, finite(avg) ? avg : 0);
+    const r1 = x => Math.round(x * 10) / 10, y = x => r1(1 + (1 - x / max) * (h - 2));
+    const d = v.map((x, i) => `${i ? 'L' : 'M'}${r1(v.length > 1 ? i * w / (v.length - 1) : 0)},${y(x)}`).join('');
+    return { d, max, avgY: finite(avg) && v.length ? y(avg) : null };
+  }
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -2627,6 +2660,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
+    healthWords, sparkPath,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

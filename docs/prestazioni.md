@@ -257,6 +257,7 @@ ogni 1000 navi invece di 0,51 (`classA` e `staticScore` in ogni posizione, circa
 | 2026-11-30 | prima revisione punti 17, 19 (--copertura 200000, GeoJSON), --expose-gc | 30000 | 0.87 | 192.7 | 6000 | 255.4 (1626.6) | 1.3 / 7.9 | 1427 | 58.1 (384.1) | 0.8 / 2.1 | v22.23.5 |
 | 2026-11-30 | dopo revisione punti 17, 19 (--copertura 200000, GeoJSON), --expose-gc | 30000 | 0.87 | 192.4 | 6000 | 254.8 (1626.6) | 1 / 3.1 | 1427 | 58 (384.1) | 0.7 / 1.2 | v22.23.5 |
 | 2026-11-30 | oltre, dopo revisione (--oltre; fmt=2), --expose-gc | 30000 | 0.86 | 192.3 | 6000 | 138.9 (438.7) | 0.9 / 1.9 | 1427 | 31.2 (100.6) | 0.5 / 0.8 | v22.23.5 |
+| 2026-12-01 | prima punti 54, 34, 32, 33 | 30000 | 1.94 | 198.5 | 6000 | 254.1 (1626.6) | 0.8 / 1.7 | 1427 | 57.7 (384.1) | 0.5 / 1.5 | v22.23.5 |
 <!-- nuove righe sopra questa linea -->
 
 ## Aggiornamenti incrementali

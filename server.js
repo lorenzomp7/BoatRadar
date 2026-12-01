@@ -16,6 +16,7 @@ const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 const { TrackStore, ghostSelect } = require('./track');
 const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
+const { FlowHealth } = require('./health');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -117,6 +118,13 @@ const AIS_TYPES = new Set(['PositionReport', 'UnknownMessage', 'AddressedSafetyM
   'LongRangeAisBroadcastMessage', 'MultiSlotBinaryMessage', 'SafetyBroadcastMessage', 'ShipStaticData', 'SingleSlotBinaryMessage',
   'StandardClassBPositionReport', 'StandardSearchAndRescueAircraftReport', 'StaticDataReport']);
 const msgTypes = {};
+// Salute del flusso (gruppo 5, lotto A, punto 34; health.js): messaggi per minuto e per ora, posizioni accettate e
+// scartate, riconnessioni e avvisi in health di /api/status; ogni avviso che inizia o finisce scrive una riga «salute: …»
+// (sulla VM docker logs è l'unico posto dei log). HEALTH_SILENT_MS (90 s), HEALTH_CHECK_MS (30 s, controllo che scrive le
+// righe) e HEALTH_UNIQUE_MS (60 s, cache del conteggio delle navi uniche delle 24 h) corti solo per i test.
+const health = new FlowHealth({ silentMs: envPositive('HEALTH_SILENT_MS', 90000) });
+const HEALTH_CHECK_MS = envPositive('HEALTH_CHECK_MS', 30000);
+const HEALTH_UNIQUE_MS = envNumber('HEALTH_UNIQUE_MS', 60000);
 
 const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore, [alat, alon] (ancora se diversa, delta.js) }
 // Navi sparite (lotto A, punto 45): alla pulizia la posizione scaduta passa da positions a ghosts (lo stesso oggetto, con
@@ -215,6 +223,7 @@ function handle(msg) {
   }
   status.messages++;
   status.error = null;
+  health.add('msg', Date.now());   // punto 34
   const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
   const tk = AIS_TYPES.has(type) ? type : 'other';
   msgTypes[tk] = (msgTypes[tk] || 0) + 1;
@@ -243,7 +252,7 @@ function handle(msg) {
       heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts: Date.now(),
       classA: !!m.PositionReport, staticScore: staticImportance(v) };   // per il campione (sample.js), non vanno nella risposta
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
-    if (!isValidFix(pos)) status.rejected++;
+    if (!isValidFix(pos)) { status.rejected++; health.add('rejected', fix.ts); }
     else {
       coverage?.add(pos.Latitude, pos.Longitude, fix.ts);   // punto 19: ricevuta, anche se poi è un salto scartato
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
@@ -258,9 +267,10 @@ function handle(msg) {
         positions.set(mmsi, next);
         ghosts.delete(mmsi);   // punto 45: di nuovo viva
         moved = true;
+        health.add('accepted', fix.ts);   // punto 34
         // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer)
         tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
-      } else status.rejected++;
+      } else { status.rejected++; health.add('rejected', fix.ts); }
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
   }
@@ -393,6 +403,7 @@ function connect() {
     if (!received && !status.error) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
     status.connected = false;
     uptime.down(Date.now());   // revisione 8
+    health.reconnect(Date.now());   // punto 34
     dataVersion++;
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 5 * 60000);
@@ -406,6 +417,26 @@ setInterval(() => {
     current.terminate();
   }
 }, 30000);
+
+// Punto 34: stato della connessione per gli avvisi di health.js; navi uniche delle 24 h = posizioni e navi sparite con una
+// posizione delle ultime 24 h (scansione di positions e ghosts, ~130.000 voci, al più ogni HEALTH_UNIQUE_MS: nessuna memoria
+// in più); partial = alcune navi sparite sono uscite per il tetto GHOSTS_MAX (allora «almeno»).
+const healthCtx = () => ({ hasKey: status.hasKey, connected: status.connected, compression: status.compression, lastMessage });
+let uniqueCache = null;
+function unique24h(now) {
+  if (uniqueCache && now - uniqueCache.t < HEALTH_UNIQUE_MS) return uniqueCache;
+  const from = now - 24 * 3600e3;
+  let n = 0;
+  for (const p of positions.values()) if (p.ts > from) n++;
+  for (const p of ghosts.values()) if (p.ts > from) n++;
+  return (uniqueCache = { t: now, n, partial: ghostStats.evicted > 0 });
+}
+const healthBody = now => health.stats(now, { uptime, unique24h: unique24h(now), status: healthCtx() });
+setInterval(() => {
+  const { started, ended } = health.check(Date.now(), healthCtx());
+  for (const a of started) console.warn(`salute: inizia ${a.code}: ${a.text}`);
+  for (const code of ended) console.warn(`salute: finisce ${code}`);
+}, HEALTH_CHECK_MS).unref();
 
 setInterval(() => {
   const now = Date.now();
@@ -968,6 +999,7 @@ http.createServer((req, res) => {
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
     // revisione 8: ms di connessione con aisstream nell'ultima ora completa (sotto 55 min cov.h è null)
     coverage: coverage ? { ...coverage.stats(), connectedLastHourMs: uptime.msIn(Math.floor(Date.now() / 3600e3) - 1, Date.now()) } : null,
+    health: healthBody(Date.now()),   // punto 34
     serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server
