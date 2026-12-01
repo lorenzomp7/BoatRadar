@@ -192,6 +192,15 @@ Lavora su `main_claude` salvo indicazione diversa.
   `test/openwaters.test.js` (finto Open Waters locale). Va nella `COPY` del `Dockerfile`, nei `paths` di
   `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml` e in `node --check` di `test.yml` (lo controlla
   il test). Dettagli e limiti in `deploy/README.md`, «Due backend».
+- `standby.js` (dal 01/12/2026): staffetta di aisstream fra la VM e Render con l'unica chiave. Classe pura `Standby`
+  (`STANDBY_DEFAULTS`: `checkMs` 60 s, `downMs` 3 min, `upMs` 2 min, `timeoutMs` 10 s; `check(ok, now)` → 'take' |
+  'release' | null; `stats()`). `server.js`: con `AISSTREAM_STANDBY_URL` (l'`/api/status` della VM, impostata solo su
+  Render in `render.yaml`) `connect()` non apre aisstream finché la riserva aspetta (`standbyWaiting()`), `standbyCheck()`
+  controlla il principale e prende o lascia la chiave (chiusura con codice 1000 senza riconnessione), `standby` in
+  `/api/status`, nessun avviso di `health.js` in attesa (`ctx.standby`). Test in `test/standby.test.js`. Va nella `COPY`
+  del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node
+  --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. Sentinella dei server: `.github/workflows/sentinella.yml`
+  (`deploy/README.md`, «Staffetta di aisstream e sentinella»).
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
 - `public/ais-logic.js`: funzioni pure della pagina (tipi di nave, ETA, ricerca locale, età della posizione, filtri…), modulo UMD
   (`window.AisLogic` nel browser, `require` in Node) con test in `test/ais-logic.test.js` (filtri: `test/filtri-logica.test.js`).
@@ -1106,7 +1115,7 @@ Lavora su `main_claude` salvo indicazione diversa.
 - `render.yaml`: Blueprint del servizio Render (Docker, piano Free, `AISSTREAM_KEY` con `sync: false`,
   da impostare solo su Render). Ogni file nelle `COPY` del `Dockerfile` va nei `paths` di
   `deploy-backend.yml` e nel `buildFilter` di `render.yaml` (lo controlla un test). La VM e Render
-  usano due chiavi aisstream diverse.
+  usano la stessa chiave aisstream a staffetta (`standby.js`).
 - `test/server.test.js`: avvia il vero `server.js` contro un finto aisstream
   locale (`AISSTREAM_URL`), senza rete esterna. `test/position-check.test.js`: test unitari.
 

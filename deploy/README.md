@@ -298,10 +298,22 @@ nome nuovo (`boatradar-xxxx`) e `RENDER_HOST` va aggiornata, poi si rilancia il 
 **Chiave aisstream su Render** (facoltativa, dal 01/12/2026): il workflow *Chiave aisstream su Render*
 (`.github/workflows/chiave-render.yml`) copia il secret `AISSTREAM_KEY` del repo nella variabile `AISSTREAM_KEY` del
 servizio e lo rideploya. Serve il secret `RENDER_API_KEY` (Render → Account Settings → API Keys; dopo si può cancellare).
-È la **stessa** chiave che *Deploy backend* manda alla VM: va bene finché la VM non esiste (`VM_HOST` vuota); quando la VM
-parte, togliere `AISSTREAM_KEY` dall'Environment di Render, altrimenti aisstream chiude una delle due connessioni: lo fa il
-workflow *Togli chiave aisstream da Render* (`.github/workflows/togli-chiave-render.yml`, stesso secret `RENDER_API_KEY`). Con la
+È la **stessa** chiave che *Deploy backend* manda alla VM: va bene finché la VM non esiste (`VM_HOST` vuota); dal 01/12/2026 la VM
+esiste e le due usano la chiave **a staffetta** (sezione «Staffetta di aisstream e sentinella» qui sotto). Con la
 chiave Render riceve tutto il mondo da aisstream (fino al 31/12/2026) e Open Waters resta acceso per le zone viste.
+
+**Staffetta di aisstream e sentinella** (dal 01/12/2026). Tutte le fonti girano su tutti e due i server: Open Waters
+(`OPENWATERS_REST=1` in `deploy/compose.yml` e in `render.yaml`) e aisstream con l'unica chiave, che aisstream accetta su
+una sola connessione. `standby.js`: Render ha `AISSTREAM_STANDBY_URL` (l'`/api/status` della VM) e controlla la VM ogni
+`STANDBY_CHECK_MS` (60 s); se non risponde da `STANDBY_DOWN_MS` (3 min) si collega ad aisstream, e quando la VM risponde
+di nuovo da `STANDBY_UP_MS` (2 min) chiude la connessione e non si ricollega (la VM riprende la chiave con il suo
+backoff, al più 5 min). Stato in `standby` di `/api/status` (`active`, `takes`, `releases`…); in attesa nessun avviso di
+salute. Se il Blueprint non sincronizza da solo la variabile, la imposta il workflow *Staffetta aisstream su Render*
+(`staffetta-render.yml`, secret `RENDER_API_KEY`). Il workflow *Sentinella VM* (`sentinella.yml`, ogni 5 min, gratis
+perché la repo è pubblica) controlla la VM e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
+svegli finché non torna, con una issue aperta e poi chiusa: le 750 ore al mese di Render Free sono **una sola quota per
+tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli altri progetti si aggiungono con una
+riga in `VM_URLS` e `RENDER_URLS`.
 
 **Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
 chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua (`AISSTREAM_KEY` resta facoltativa, e se c'è deve

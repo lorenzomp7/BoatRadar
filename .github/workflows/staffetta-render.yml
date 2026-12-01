@@ -1,9 +1,7 @@
-# Toglie la variabile AISSTREAM_KEY dal servizio BoatRadar su Render e lo rideploya.
-# Serve quando la VM Oracle usa la stessa chiave (deploy-backend.yml): aisstream accetta una sola connessione per
-# chiave, quindi con la chiave su tutti e due i server ne chiuderebbe una. Senza la chiave Render resta con Open Waters
-# (OPENWATERS_REST=1 di render.yaml). Per rimetterla: workflow «Chiave aisstream su Render» (chiave-render.yml).
-# Richiede il secret RENDER_API_KEY (Render → Account Settings → API Keys).
-name: Togli chiave aisstream da Render
+# Imposta sul servizio BoatRadar di Render la variabile AISSTREAM_STANDBY_URL (staffetta di aisstream, standby.js) e lo
+# rideploya. Serve una volta sola se il Blueprint (render.yaml) non sincronizza da solo le variabili: con la variabile
+# Render usa la chiave aisstream solo quando la VM non risponde. Richiede il secret RENDER_API_KEY.
+name: Staffetta aisstream su Render
 
 on:
   workflow_dispatch:   # solo a mano
@@ -16,10 +14,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  togli:
+  imposta:
     runs-on: ubuntu-latest
     env:
       RENDER_SERVICE_ID: srv-dc7fa4mk1f9s73dk3320   # boatradar-685o (Francoforte), come chiave-render.yml
+      STANDBY_URL: https://boatradar.ip-della-vm.sslip.io/api/status
     steps:
       - name: Controlla il secret
         env:
@@ -29,18 +28,14 @@ jobs:
             echo "::error::Manca il secret RENDER_API_KEY: crealo in Render (Account Settings → API Keys) e aggiungilo in Settings → Secrets and variables → Actions → Secrets, poi rilancia questo workflow."
             exit 1
           fi
-      - name: Togli AISSTREAM_KEY da Render
+      - name: Scrivi AISSTREAM_STANDBY_URL su Render
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
-          code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
-            "https://api.render.com/v1/services/$RENDER_SERVICE_ID/env-vars/AISSTREAM_KEY" \
-            -H "Authorization: Bearer $RENDER_API_KEY")
-          case "$code" in
-            2??) echo "Render: variabile tolta (HTTP $code)" ;;
-            404) echo "Render: la variabile non c'era (HTTP 404)" ;;
-            *) echo "::error::Render ha risposto HTTP $code"; exit 1 ;;
-          esac
+          jq -n --arg v "$STANDBY_URL" '{value: $v}' \
+            | curl -sS --fail-with-body -o /dev/null -w 'Render: variabile aggiornata (HTTP %{http_code})\n' \
+                -X PUT "https://api.render.com/v1/services/$RENDER_SERVICE_ID/env-vars/AISSTREAM_STANDBY_URL" \
+                -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' --data @-
       - name: Nuovo deploy su Render
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}

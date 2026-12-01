@@ -20,6 +20,7 @@ const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
 const { FlowHealth } = require('./health');
 const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
 const { OpenWatersPoller, toMessage: owMessage } = require('./openwaters');
+const { Standby } = require('./standby');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -424,10 +425,21 @@ function handleObject(m, mmsi, md) {
 let retry = 1000;
 let current = null;   // connessione aperta con aisstream.io
 let lastMessage = 0;  // ora dell'ultimo messaggio ricevuto
+let reconnectTimer = null;
+// Staffetta (standby.js): con AISSTREAM_STANDBY_URL (l'/api/status del server principale, la VM) questo server è la
+// riserva (Render): si collega ad aisstream solo quando il principale non risponde da STANDBY_DOWN_MS e lascia la chiave
+// quando risponde di nuovo da STANDBY_UP_MS. Una sola chiave, una sola connessione alla volta.
+const STANDBY_URL = (process.env.AISSTREAM_STANDBY_URL || '').trim();
+const standby = STANDBY_URL ? new Standby({ checkMs: process.env.STANDBY_CHECK_MS, downMs: process.env.STANDBY_DOWN_MS,
+  upMs: process.env.STANDBY_UP_MS, timeoutMs: process.env.STANDBY_TIMEOUT_MS }) : null;
+const standbyWaiting = () => !!standby && !standby.active;
 function connect() {
+  reconnectTimer = null;
   const key = readKey();
   status.hasKey = !!key;
-  if (!key) { setTimeout(connect, 5000); return; } // riprova: la chiave può essere aggiunta a server avviato
+  if (!key) { reconnectTimer = setTimeout(connect, 5000); return; } // riprova: la chiave può essere aggiunta a server avviato
+  if (standbyWaiting()) return;   // riserva: la chiave la usa il principale
+  if (current && (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING)) return;
 
   const url = process.env.AISSTREAM_URL || 'wss://stream.aisstream.io/v0/stream';
   // Diagnosi con un proxy come Proxelar (AGENTS.md): con NODE_USE_ENV_PROXY=1 Node legge HTTPS_PROXY/HTTP_PROXY,
@@ -476,14 +488,42 @@ function connect() {
   ws.on('close', (code, reason) => {
     reason = reason.toString();
     console.log(`aisstream.io: connessione chiusa (codice ${code}${reason ? ', ' + reason : ''}), riprovo tra ${retry / 1000}s`);
-    if (!received && !status.error) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
+    if (!received && !status.error && !standbyWaiting()) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
     status.connected = false;
     uptime.down(Date.now());   // revisione 8
     health.reconnect(Date.now());   // punto 34
     dataVersion++;
-    setTimeout(connect, retry);
+    if (standbyWaiting()) { retry = 1000; return; }   // staffetta: chiave lasciata al principale
+    reconnectTimer = setTimeout(connect, retry);
     retry = Math.min(retry * 2, 5 * 60000);
   });
+}
+
+async function standbyCheck() {
+  let ok = false;
+  try {
+    const r = await fetch(STANDBY_URL, { signal: AbortSignal.timeout(standby.o.timeoutMs),
+      headers: { 'User-Agent': 'BoatRadar (server di riserva)' } });
+    ok = r.ok;
+    await r.arrayBuffer().catch(() => {});
+  } catch { ok = false; }
+  const act = standby.check(ok, Date.now());
+  if (act === 'take') {
+    console.log(`staffetta: il server principale non risponde da ${Math.round(standby.o.downMs / 1000)} s, mi collego ad aisstream`);
+    retry = 1000;
+    connect();
+  } else if (act === 'release') {
+    console.log('staffetta: il server principale risponde di nuovo, lascio la chiave di aisstream');
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    status.error = null;
+    current?.close(1000, 'staffetta');
+    dataVersion++;
+  }
+}
+if (standby) {
+  console.log('staffetta: server di riserva, aisstream solo se il principale non risponde');
+  standbyCheck();
+  setInterval(standbyCheck, standby.o.checkMs).unref();
 }
 
 // aisstream.io a volte smette di inviare dati senza chiudere la connessione: in quel caso la riapro
@@ -497,7 +537,8 @@ setInterval(() => {
 // Punto 34: stato della connessione per gli avvisi di health.js; navi uniche delle 24 h = posizioni e navi sparite con una
 // posizione delle ultime 24 h (scansione di positions e ghosts, ~130.000 voci, al più ogni HEALTH_UNIQUE_MS: nessuna memoria
 // in più); partial = alcune navi sparite sono uscite per il tetto GHOSTS_MAX (allora «almeno»).
-const healthCtx = () => ({ hasKey: status.hasKey, connected: status.connected, compression: status.compression, lastMessage });
+const healthCtx = () => ({ hasKey: status.hasKey, connected: status.connected, compression: status.compression, lastMessage,
+  standby: standbyWaiting() });
 let uniqueCache = null;
 function unique24h(now) {
   if (uniqueCache && now - uniqueCache.t < HEALTH_UNIQUE_MS) return uniqueCache;
@@ -1162,6 +1203,7 @@ http.createServer((req, res) => {
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, ...worldFlags(), aisstreamError: status.error,
     openwaters: ow ? ow.stats(Date.now()) : null,
+    standby: standby ? standby.stats() : null,
     vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,

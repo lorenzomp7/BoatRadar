@@ -1,0 +1,67 @@
+# Sentinella dei server: ogni 5 min controlla i progetti sulla VM Oracle. Se la VM non risponde sveglia i servizi di
+# riserva su Render di tutti i progetti e li tiene svegli (Render Free dorme dopo 15 min senza visite) finché la VM non
+# torna: le 750 ore al mese di Render, condivise da tutti i servizi Free dell'account, si consumano solo durante i guasti.
+# Apre una issue quando la VM è giù e la chiude quando torna. Per aggiungere un progetto: una riga in VM_URLS e in RENDER_URLS.
+name: Sentinella VM
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sentinella
+  cancel-in-progress: false
+
+jobs:
+  controlla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      # /api/status (o la pagina di stato) di ogni progetto sulla VM, uno per riga
+      VM_URLS: |
+        https://boatradar.ip-della-vm.sslip.io/api/status
+      # servizi di riserva su Render da svegliare, uno per riga
+      RENDER_URLS: |
+        https://boatradar-685o.onrender.com/api/status
+      TITLE: "Sentinella: VM Oracle non raggiungibile"
+    steps:
+      - name: Controlla la VM
+        id: vm
+        run: |
+          down=""
+          for u in $VM_URLS; do
+            # due tentativi: un errore isolato non sveglia Render
+            if ! curl -fsS -o /dev/null --max-time 20 "$u" && { sleep 15; ! curl -fsS -o /dev/null --max-time 20 "$u"; }; then
+              echo "::warning::non risponde: $u"; down="$down $u"
+            else
+              echo "ok: $u"
+            fi
+          done
+          echo "down=${down# }" >> "$GITHUB_OUTPUT"
+      - name: Sveglia Render
+        if: steps.vm.outputs.down != ''
+        run: |
+          for u in $RENDER_URLS; do
+            # Render tiene la richiesta finché il servizio non è sveglio (circa un minuto)
+            curl -sS -o /dev/null --max-time 120 -w "Render $u: HTTP %{http_code} in %{time_total} s\n" "$u" || echo "::warning::Render non risponde: $u"
+          done
+      - name: Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          DOWN: ${{ steps.vm.outputs.down }}
+        run: |
+          open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$DOWN" ] && [ -z "$open" ]; then
+            gh issue create --title "$TITLE" --assignee "$OWNER" --body "@$OWNER la VM Oracle non risponde: $DOWN
+
+          Le pagine passano da sole a Render, che la sentinella tiene sveglio. Si chiude da sola quando la VM torna."
+          elif [ -z "$DOWN" ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "La VM risponde di nuovo."
+          fi

@@ -118,6 +118,8 @@ class FlowHealth {
   conditions(now, ctx) {
     const out = new Map(), o = this.o, c = ctx && typeof ctx === 'object' ? ctx : {};
     if (!this.advance(now)) return out;
+    // server di riserva in attesa (staffetta, standby.js): senza aisstream per scelta, nessun avviso
+    if (c.standby) { this.downSince = null; return out; }
     if (!c.hasKey) { out.set('no-key', { text: 'Manca la chiave di aisstream' }); return out; }
     if (c.connected) this.downSince = null;
     else if (this.downSince == null) this.downSince = now;
