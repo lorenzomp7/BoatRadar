@@ -174,3 +174,33 @@ test('punto 54: due client della stessa vista → un gruppo; la vista che divent
     } finally { a.close(); b.close(); }
   } finally { await s.stop(); }
 });
+
+test('revisione 3: un client che non legge più (socket in pausa) con delta grandi → chiuso come lento, memoria e socket liberati', async () => {
+  const s = await startServer({ STREAM_PUSH_MS: '100', STREAM_SLOW_BYTES: '20000', LOCATIONS_CACHE_MS: '0' });
+  const N = 1500;
+  const ships = Array.from({ length: N }, (_, i) => [247600000 + i, 40 + (i % 50) * 0.01, 10 + Math.floor(i / 50) * 0.01]);
+  const round = k => ships.map(([m, lat, lon]) => JSON.stringify({ MessageType: 'PositionReport', MetaData: { MMSI: m, ShipName: 'LENTA NUMERO ' + m },
+    Message: { PositionReport: { Latitude: lat, Longitude: lon + k * 0.00001, Sog: 5 + (k % 7), Cog: (k * 13) % 360, NavigationalStatus: 0 } } }));
+  try {
+    for (const t of round(0)) s.socket.send(t);
+    await waitFor(async () => (await s.getJson('/api/status')).vessels >= N, 'navi', 15000);
+    const v = await view(s, '9.9,39.9,10.5,40.6');
+    // senza gzip (testo più lungo) e con il socket in pausa: nessuna lettura dopo le intestazioni
+    const sock = await new Promise((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port: s.port, agent: false, path: streamUrl(v, '9.9,39.9,10.5,40.6') }, res => {
+        res.socket.pause(); res.pause(); resolve(res.socket);
+      });
+      req.on('error', reject);
+    });
+    let k = 1;
+    await waitFor(async () => {
+      for (const t of round(k++)) s.socket.send(t);
+      return (await s.getJson('/api/status')).stream.closed.slow >= 1;
+    }, 'chiusa come lenta', 40000);
+    const st = (await s.getJson('/api/status')).stream;
+    assert.equal(st.conns, 0);
+    assert.equal(st.groups, 0);
+    await waitFor(() => sock.destroyed || sock.readableEnded || sock.closed, 'socket del client chiuso dal server', 5000).catch(() => {});
+    sock.destroy();
+  } finally { await s.stop(); }
+});

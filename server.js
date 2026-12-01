@@ -724,7 +724,7 @@ const STREAM_MAX = Math.floor(envNumber('STREAM_MAX', STREAM_DEFAULTS.max));
 const STREAM_PUSH_MS = envPositive('STREAM_PUSH_MS', STREAM_DEFAULTS.pushMs);
 const STREAM_PING_MS = envPositive('STREAM_PING_MS', STREAM_DEFAULTS.pingMs);
 const STREAM_MAX_MS = envPositive('STREAM_MAX_MS', STREAM_DEFAULTS.maxMs);
-const STREAM_SLOW_BYTES = 256 * 1024;
+const STREAM_SLOW_BYTES = envPositive('STREAM_SLOW_BYTES', 256 * 1024);   // la variabile solo per i test
 // STREAM_GROUPS_MAX (20): viste diverse aperte insieme, un calcolo ciascuna a ogni push (stream.js); oltre: 503 come piena.
 // STREAM_BUDGET_MS (25): calcolo massimo per giro della diretta; i gruppi rimasti al giro dopo (stream.deferred)
 const STREAM_GROUPS_MAX = envPositive('STREAM_GROUPS_MAX', STREAM_DEFAULTS.maxGroups);
@@ -775,12 +775,14 @@ function sendStream(req, res, query) {
       if (gz) { gz.write(text); gz.flush(zlib.constants.Z_SYNC_FLUSH); } else { streamStats.wireBytes += Buffer.byteLength(text); res.write(text); }
     },
     end() { if (!open) return; open = false; if (gz) gz.end(); else res.end(); },
+    // revisione 3: lenta o chiusa dal client → gzip e socket distrutti subito (i byte in coda non restano in memoria)
+    destroy() { open = false; gz?.destroy(); res.destroy(); },
     slow: () => res.writableLength + (gz ? gz.writableLength : 0) > STREAM_SLOW_BYTES,
   };
   conn.write('retry: 60000\n\n' + sseFrame('delta', first, first.time));
   streamStats.opened++;
   hub.add(params.key, params, conn, t);
-  res.on('close', () => { hub.remove(conn); conn.end(); });
+  res.on('close', () => { hub.remove(conn); conn.destroy(); });
 }
 // un giro della diretta: push dei gruppi (deltaLocations, che conta già in deltaStats), ping e bye; tempo in tickMs
 setInterval(() => {

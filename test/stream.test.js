@@ -102,8 +102,10 @@ test('punto 54: oltre max add → false; connessione lenta chiusa; remove dal cl
   assert.equal(hub.add('k', {}, b, T), true);
   assert.equal(hub.add('k', {}, c, T), false);
   b.isSlow = true;
+  b.destroy = function () { this.destroyed = true; };
   hub.tick(T + 5000, (p, s, now) => body([[1]], [], now), status);
-  assert.ok(b.ended);
+  assert.ok(b.destroyed, 'revisione 3: la lenta si distrugge (gzip e socket), non si chiude con calma');
+  assert.ok(!b.ended);
   assert.equal(b.out.length, 0, 'alla lenta niente più testo');
   assert.equal(a.out.length, 1);
   assert.equal(hub.stats().closed.slow, 1);

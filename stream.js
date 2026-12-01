@@ -5,7 +5,8 @@
 // stanno in un gruppo: ogni pushMs un solo calcolo per gruppo, compute(params, lastT, now) = corpo del delta da lastT (ora
 // dell'ultimo push del gruppo, o della sua nascita), e un solo testo scritto a tutte. Chi entra in un gruppo esistente ha
 // già avuto il suo primo delta fino a now (server.js), quindi il push dopo gli ridà al più qualche riga: mai un cambio perso.
-// conn = { write(text), end(), slow() } (server.js: gzip a stream e res; slow = troppi byte in coda, connessione chiusa).
+// conn = { write(text), end(), slow(), destroy() } (server.js: gzip a stream e res; slow = troppi byte in coda, connessione
+// distrutta).
 'use strict';
 
 // Revisione del lotto A (docs/prestazioni.md, «Diretta e salute»): ogni gruppo è un deltaSelect su tutte le navi a ogni push
@@ -55,10 +56,12 @@ class StreamHub {
     return true;
   }
 
+  // revisione 3: una connessione lenta si distrugge (conn.destroy: gzip e socket via subito, nessun byte in coda tenuto in
+  // memoria); le altre si chiudono con calma dopo l'ultimo evento (sampled, bye)
   close(conn, why, frame) {
     if (frame) this.send(conn, frame);
     this.remove(conn, why);
-    try { conn.end(); } catch {}
+    try { if (why === 'slow' && typeof conn.destroy === 'function') conn.destroy(); else conn.end(); } catch {}
   }
 
   send(conn, text) {
