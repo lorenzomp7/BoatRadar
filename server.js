@@ -11,7 +11,8 @@ const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
-  dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects } = require('./public/ais-logic');
+  dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects, REPEAT_MS,
+  repeatOk } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 const { TrackStore, ghostSelect } = require('./track');
@@ -137,7 +138,11 @@ const GHOSTS_MAX = envPositive('GHOSTS_MAX', 100_000);
 const ghostStats = { evicted: 0 };
 const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di conferma (position-check.js)
 const vessels = new Map();   // mmsi -> { mmsi, name, imo, callSign, shipType, destination, draught, aisClass, … }
-const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0 };
+const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0, repeatIgnored: 0 };
+// Punto 33: un messaggio ritrasmesso (RepeatIndicator > 0) non sposta una nave con un fix diretto (p.dts) da meno di
+// REPEAT_WINDOW_MS (60 s, REPEAT_MS di public/ais-logic.js; la variabile REPEAT_MS solo per i test): repeatIgnored in
+// /api/status. Accettato, la posizione ha rep: true (rep: 1 nelle risposte, «via ripetitore» nella scheda).
+const REPEAT_WINDOW_MS = envPositive('REPEAT_MS', REPEAT_MS);
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
 // (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
 // Identità di questo avvio del processo (lotto C): un since= di un altro avvio non vale (punto 66). Ora + caso, in base 36.
@@ -252,12 +257,17 @@ function handle(msg) {
       heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts: Date.now(),
       classA: !!m.PositionReport, staticScore: staticImportance(v) };   // per il campione (sample.js), non vanno nella risposta
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
-    if (!isValidFix(pos)) { status.rejected++; health.add('rejected', fix.ts); }
+    // punto 33: copia ritrasmessa con un fix diretto recente → niente posizione (i dati statici del messaggio sì)
+    const repeated = Number.isInteger(pos.RepeatIndicator) && pos.RepeatIndicator > 0;
+    if (repeated && isValidFix(pos) && !repeatOk(positions.get(mmsi), fix.ts, REPEAT_WINDOW_MS)) status.repeatIgnored++;
+    else if (!isValidFix(pos)) { status.rejected++; health.add('rejected', fix.ts); }
     else {
       coverage?.add(pos.Latitude, pos.Longitude, fix.ts);   // punto 19: ricevuta, anche se poi è un salto scartato
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
       if (r.accept) {
         const next = r.moving ? { ...fix, moving: true } : fix, old = positions.get(mmsi);
+        // punto 33: dts = ora dell'ultimo fix diretto (resta quella di prima per un ritrasmesso), rep solo per i ritrasmessi
+        if (repeated) { next.rep = true; if (old?.dts != null) next.dts = old.dts; } else next.dts = fix.ts;
         // revisione 1 (delta.js): ancora lasciata = la pagina che aveva la nave lì la deve togliere, ovunque sia ora
         // (ancora in due numeri sulla posizione, alat e alon, solo se diversa dalla posizione stessa: niente oggetto in più
         // per nave e niente numeri in più per le navi ferme e appena ancorate)
@@ -555,7 +565,7 @@ function shipFeature(mmsi, p, { dim = false, voyage = false } = {}) {
   return { type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
       rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
-      cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined,
+      cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined, rep: p.rep ? 1 : undefined,
       ...(voyage && { destination: v.destination || undefined, draught: v.draught ?? undefined, eta: v.eta ?? undefined,
         aisClass: v.aisClass ?? undefined }) } };
 }

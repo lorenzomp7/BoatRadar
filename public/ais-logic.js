@@ -865,6 +865,12 @@
     return { d, max, avgY: finite(avg) && v.length ? y(avg) : null };
   }
 
+  // Punto 33 (test in test/lungo-raggio.test.js): messaggio ritrasmesso da un ripetitore (RepeatIndicator > 0). Ignorato per la
+  // posizione se la nave ha un fix diretto da meno di REPEAT_MS (prev.dts = ora dell'ultimo fix diretto accettato): una copia
+  // ritrasmessa arriva in ritardo e farebbe tornare indietro la nave. repeatOk(prev, now) → true = la si può accettare.
+  const REPEAT_MS = 60000;
+  const repeatOk = (prev, now, ms = REPEAT_MS) => !(prev && finite(prev.dts) && now - prev.dts < ms);
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -1347,7 +1353,7 @@
   // ago = millisecondi fra time (ora del server della risposta) e timestampExternal, così la riga non dipende dall'orologio
   // del telefono; null per i campi mancanti, quelli in coda tolti. Il GeoJSON resta il formato di base (pagine vecchie).
   const LOC_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'heading', 'rot', 'navStat', 'ago', 'name', 'shipType',
-    'length', 'cls', 'dim']);
+    'length', 'cls', 'dim', 'rep']);   // gruppo 5, lotto A: rep (punto 33) in coda, mai in mezzo
   const DIM_ZOOM = 13;   // da questo zoom la pagina chiede anche le dimensioni A-D (dim=1, lotto A: sagome)
   const round5 = x => Math.round(x * 1e5) / 1e5 + 0;
   const validMmsi = n => Number.isInteger(n) && n > 0 && n <= 999999999;
@@ -2660,7 +2666,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
-    healthWords, sparkPath,
+    healthWords, sparkPath, REPEAT_MS, repeatOk,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

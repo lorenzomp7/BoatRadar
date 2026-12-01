@@ -67,8 +67,10 @@ test('fmt=2: corpo compatto con le stesse navi del GeoJSON, time, boot, status',
   }
   assert.deepEqual(c[A].geometry.coordinates, [140.98765, -40.12346]);
   assert.equal(c[B].properties.heading, undefined, 'prua non disponibile omessa');
+  // gruppo 5, lotto A: con due navi la parte fissa (cols con rep e approx, status) pesa quanto le navi; quello che fmt=2
+  // promette è la riga di una nave più piccola della sua feature (vista mondo: docs/prestazioni.md, soglia del 70 %)
   const raw = await srv.get(ZONE + '&fmt=2');
-  assert.ok(raw.body.length < Buffer.byteLength(JSON.stringify(geo)), 'più piccolo del GeoJSON');
+  assert.ok(Buffer.byteLength(JSON.stringify(body(raw).rows)) < Buffer.byteLength(JSON.stringify(geo.features)) / 2, 'righe più piccole delle feature');
 });
 
 test('fmt=2: voce della cache separata; al secondo giro hit con la stessa time e X-Server-Time di adesso', async () => {

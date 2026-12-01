@@ -2319,7 +2319,7 @@ function facts(mmsi) {
       ${row('Stato', statusWords(p.navStat, p.sog))}
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
       <tr id="last-seen"></tr>
-      ${row('Fonte', SOURCE_LABEL[p.source])}
+      ${row('Fonte', SOURCE_LABEL[p.source] && SOURCE_LABEL[p.source] + (p.rep ? ' · via ripetitore' : ''))}
       ${p.ghost || ageOf(p, now).gone ? '<tr><td>Perché non si vede</td><td id="why-gone"></td></tr>' : ''}
       <tr><td>Scia</td><td id="trail-info"></td></tr>`)}`;
 }
