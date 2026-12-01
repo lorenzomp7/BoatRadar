@@ -290,17 +290,25 @@ Render Free: 512 MB di RAM e 0,1 CPU. Si spegne dopo 15 minuti senza traffico in
 connessione verso aisstream non conta) e alla visita successiva riparte in circa un minuto **con la
 memoria vuota**: le navi ricompaiono man mano che arrivano i messaggi. Anche il disco è effimero.
 
+**Servizio attuale** (dal 01/12/2026): `boatradar-685o` a Francoforte, https://boatradar-685o.onrender.com, Blueprint
+«BoatRadar» su `main`; la variabile del repo `RENDER_HOST` va impostata a `boatradar-685o.onrender.com`. Render non cambia
+la regione di un servizio esistente: per spostarlo si cancella il servizio dalla dashboard, il Blueprint lo ricrea con un
+nome nuovo (`boatradar-xxxx`) e `RENDER_HOST` va aggiornata, poi si rilancia il workflow *GitHub Pages*.
+
 **Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
 chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua (`AISSTREAM_KEY` resta facoltativa, e se c'è deve
 essere diversa da quella della VM). Con `OPENWATERS_REST=1` (già in `render.yaml`) il server chiede a Open Waters
 `GET /v1/vessels` solo per le aree che le pagine stanno guardando:
 
 - celle fisse da 10° × 10° (100 gradi quadrati, il massimo per le richieste anonime); una vista che ne copre più di 12
-  (per esempio il mondo intero) non chiede niente: con Render la mappa del mondo mostra le navi solo avvicinandosi;
+  (per esempio il mondo intero) chiede solo le 12 più vicine al suo centro: con Render la vista ampia mostra le navi della
+  zona centrale, il resto avvicinandosi;
 - al massimo una richiesta per cella ogni 60 s (`OPENWATERS_CELL_MS`) e 60 al minuto in tutto (`OPENWATERS_PER_MIN`; Open
   Waters ne permette 120 al minuto per indirizzo e Render condivide l'indirizzo); una cella non più guardata da 5 min non
   si chiede più; dopo un 429 un minuto di pausa;
-- ogni nave arriva con l'ora vera della posizione (`seen`) e solo se più recente di quella in memoria; nelle risposte ha
+- ogni nave arriva con l'ora vera della posizione (`seen`), solo se più recente di quella in memoria ed entro la sua
+  conservazione; per gli aggiornamenti incrementali conta come cambiata all'arrivo; i radiofari (AIS-SART, MOB, EPIRB) di Open
+  Waters si ignorano, perché un dato vecchio di ore diventerebbe un allarme appena ricevuto; nelle risposte ha
   `src: 'ow'` (colonna `src` in coda di `fmt=2`) e la scheda scrive «Fonte: Open Waters AIS»;
 - `OPENWATERS_TOKEN` (facoltativo, segreto, mai nei file): token personale gratuito da openwaters.io/ais/token/, da creare
   **senza** limitarlo a un indirizzo IP (Render cambia indirizzo); senza token valgono i limiti anonimi, che le celle

@@ -22,9 +22,16 @@ test('cellsFor: celle da 10° della vista, antimeridiano, viste troppo grandi e 
   assert.deepEqual(am.map(cellBbox), ['-20,170,-10,180', '-20,-180,-10,-170']);
   // bordi: 90 e 180 restano nell'ultima cella, mai fuori griglia
   assert.deepEqual(cellsFor([179, 85, 180, 90]).map(cellBbox), ['80,170,90,180']);
-  // mondo intero (o vista oltre maxCells): nessuna richiesta
-  assert.equal(cellsFor([-180, -90, 180, 90]), null);
-  assert.equal(cellsFor([0, 0, 40, 10], 3), null);
+  // vista oltre maxCells (revisione 1): le celle più vicine al centro, non nessuna
+  const world = cellsFor([-180, -90, 180, 90]);
+  assert.equal(world.length, 12);
+  const med = cellsFor([-10, 25, 40, 50]).map(cellBbox);   // Mediterraneo e Europa: 3 righe × 5 colonne = 15 celle
+  assert.equal(med.length, 12);
+  assert.ok(med.includes('30,10,40,20') && med.includes('40,10,50,20'), 'le celle centrali restano');
+  assert.ok(!med.includes('20,-10,30,0'), 'un angolo resta fuori');
+  // attraverso l'antimeridiano il centro è a ±180
+  const amWide = cellsFor([150, -30, -150, 30], 4).map(cellBbox);
+  assert.deepEqual(amWide.sort(), ['-10,-180,0,-170', '-10,170,0,180', '0,-180,10,-170', '0,170,10,180']);
   assert.equal(cellsFor(null), null);
   assert.equal(cellsFor([0, 0, NaN, 1]), null);
   assert.deepEqual(cellsFor([0, 10, 1, 5]), [], 'sud oltre nord: niente');
@@ -53,8 +60,10 @@ test('toMessage: feature di /v1/vessels nel formato di aisstream con l\'ora vera
     properties: { mmsi: 247000002, seen: '2026-12-01T11:59:00Z', msg_type: 'LongRangeAisBroadcastMessage', sog: 7.6 } }, now);
   assert.deepEqual(lr.msg.Message.LongRangeAisBroadcastMessage,
     { Latitude: 44, Longitude: 10, Sog: 8, Cog: 511, NavigationalStatus: 15, PositionLatency: false, RepeatIndicator: 0 });
-  // ora nel futuro → adesso; non navi, MMSI, coordinate o ora non validi → null
-  assert.equal(toMessage({ ...f, properties: { ...f.properties, seen: '2026-12-01T12:05:00Z' } }, now).ts, now);
+  // ora fino a 60 s nel futuro → adesso, oltre → scartata; non navi, MMSI, coordinate o ora non validi → null
+  assert.equal(toMessage({ ...f, properties: { ...f.properties, seen: '2026-12-01T12:00:30Z' } }, now).ts, now);
+  assert.equal(toMessage({ ...f, properties: { ...f.properties, seen: '2026-12-01T12:05:00Z' } }, now), null);
+  assert.equal(r.sog, 11.2); assert.equal(r.navStat, 0);
   assert.equal(toMessage({ ...f, properties: { ...f.properties, kind: 'aton' } }, now), null);
   assert.equal(toMessage({ ...f, id: 0, properties: { ...f.properties, mmsi: 0 } }, now), null);
   assert.equal(toMessage({ ...f, geometry: { type: 'Point', coordinates: [null, 45] } }, now), null);
@@ -110,9 +119,22 @@ test('poller: una richiesta per cella ogni cellMs, tetto al minuto, User-Agent e
   await flush(); await flush();
   assert.match(p.stats(Date.now()).lastError, /429/);
   assert.ok(p.stats(Date.now()).pausedS > 0);
-  // vista troppo grande: contata, nessuna cella
-  assert.equal(p.want([-180, -90, 180, 90], t), null);
+  // vista troppo grande: contata, le 12 celle centrali
+  assert.equal(p.want([-180, -90, 180, 90], t), 12);
   assert.equal(p.stats(t).tooLarge, 1);
+  assert.equal(p.want(null, t), null);
+});
+
+test('poller: 403 senza token = limite (1 min), 401 o 403 con il token = token rifiutato (10 min)', async () => {
+  const mk = token => new OpenWatersPoller({ userAgent: 'u', token, fetchFn: async () => ({ ok: false, status: 403, json: async () => ({}) }) });
+  for (const [token, re, minS, maxS] of [['', /^richiesta rifiutata \(403\)/, 1, 60], ['tok', /^token rifiutato \(403\)/, 61, 600]]) {
+    const p = mk(token);
+    p.want([8.5, 43.9, 9.5, 44.5], 0); p.tick(0);
+    await flush(); await flush();
+    const st = p.stats(Date.now());
+    assert.match(st.lastError, re);
+    assert.ok(st.pausedS >= minS && st.pausedS <= maxS, `pausa ${st.pausedS} s`);
+  }
 });
 
 test('poller senza token: nessuna intestazione Authorization; errori di rete contati senza eccezioni', async () => {
@@ -220,4 +242,73 @@ test('openwaters.js è nell\'immagine Docker, nei paths dei workflow, nel buildF
   assert.match(r, /key: OPENWATERS_REST\n\s+value: "1"/);
   assert.match(r, /key: OPENWATERS_TOKEN\n\s+sync: false/);
   assert.doesNotMatch(r, /OPENWATERS_TOKEN\n\s+value:/, 'il token non va mai scritto nel file');
+});
+
+// Revisione 1: finto Open Waters con navi che cambiano nel tempo e celle richieste ogni 300 ms
+async function owServer(env = {}) {
+  let feats = [];
+  const ow = await fakeOpenWaters(() => feats);
+  const s = await startServer({ AISSTREAM_KEY: '', OPENWATERS_REST: '1', OPENWATERS_URL: ow.url, OPENWATERS_TOKEN: '',
+    OPENWATERS_CELL_MS: '300', ...env }, {}, { subscribe: false });
+  return { s, ow, set: f => { feats = f; }, stop: async () => { await s.stop(); await ow.close(); } };
+}
+const feat = (mmsi, lon, lat, agoMs, props = {}) => ({ type: 'Feature', id: mmsi, geometry: { type: 'Point', coordinates: [lon, lat] },
+  properties: { mmsi, kind: 'vessel', sog: 10, cog: 90, nav_status: 0, seen: new Date(Date.now() - agoMs).toISOString(),
+    msg_type: 'PositionReport', ...props } });
+const BOX = 'bbox=8.5,43.9,9.5,44.5';
+
+test('revisione 1: le navi di Open Waters arrivano nei delta (since=) anche con l\'ora vera nel passato', async () => {
+  const t = await owServer();
+  try {
+    const first = await t.s.getJson(`/api/locations?${BOX}&fmt=2`);   // vista vuota: la cella parte adesso
+    assert.equal(first.rows.length, 0);
+    t.set([feat(247000100, 8.9, 44.3, 60_000)]);
+    let d;
+    await waitFor(async () => (d = await t.s.getJson(`/api/locations?${BOX}&fmt=2&since=${first.time}&boot=${first.boot}`))
+      .rows.some(r => r[0] === 247000100), 'nave nel delta', 8000);
+    assert.equal(d.full, false);
+    const ago = d.rows.find(r => r[0] === 247000100)[AL.LOC_COLS.indexOf('ago')];
+    assert.ok(ago >= 55_000, `età vera della posizione (${ago} ms)`);
+    // la nave si sposta (posizione più nuova ma sempre nel passato): il delta dopo ha la longitudine nuova
+    t.set([feat(247000100, 8.91, 44.3, 20_000)]);
+    let d2;
+    await waitFor(async () => (d2 = await t.s.getJson(`/api/locations?${BOX}&fmt=2&since=${d.time}&boot=${d.boot}`))
+      .rows.some(r => r[0] === 247000100 && r[1] === 8.91), 'spostamento nel delta', 8000);
+  } finally { await t.stop(); }
+});
+
+test('revisione 1: la stessa feature riletta non conferma un salto impossibile', async () => {
+  const t = await owServer();
+  try {
+    t.set([feat(247000101, 8.6, 44.3, 60_000)]);
+    await t.s.getJson(`/api/locations?${BOX}`);
+    await waitFor(async () => (await t.s.getJson('/api/locations?include=247000101')).features.length === 1, 'prima posizione', 8000);
+    t.set([feat(247000101, 9.4, 44.3, 30_000)]);   // ~19 NM in 30 s: salto impossibile
+    await waitFor(async () => (await t.s.getJson('/api/status')).rejected >= 1, 'salto scartato', 8000);
+    await new Promise(r => setTimeout(r, 1500));   // la cella si richiede più volte con la stessa feature
+    const fc = await t.s.getJson('/api/locations?include=247000101');
+    assert.equal(fc.features[0].geometry.coordinates[0], 8.6, 'il salto non è stato «confermato» dalla stessa feature');
+  } finally { await t.stop(); }
+});
+
+test('revisione 1: radiofari esclusi, posizioni già scadute scartate, ore non credibili scartate', async () => {
+  const t = await owServer();
+  try {
+    t.set([
+      feat(970123456, 8.9, 44.4, 5 * 3600e3, { nav_status: 14 }),      // AIS-SART di 5 h fa: niente allarme
+      feat(247000102, 8.8, 44.3, 2 * 3600e3, { sog: 8 }),              // in moto, 2 h fa: oltre i 30 min
+      feat(247000103, 8.7, 44.2, 2 * 3600e3, { sog: 0, nav_status: 5 }), // ormeggiata, 2 h fa: dentro le 6 h
+      feat(247000104, 8.6, 44.2, -10 * 60_000),                         // 10 min nel futuro
+    ]);
+    let fc;
+    await t.s.getJson(`/api/locations?${BOX}`);
+    await waitFor(async () => (fc = await t.s.getJson(`/api/locations?${BOX}`)).features.length >= 1, 'ormeggiata', 8000);
+    await new Promise(r => setTimeout(r, 800));
+    fc = await t.s.getJson(`/api/locations?${BOX}&fmt=2`);
+    assert.deepEqual(fc.rows.map(r => r[0]), [247000103]);
+    assert.equal(fc.alarms, undefined, 'nessun allarme dal radiofaro vecchio');
+    const st = await t.s.getJson('/api/status');
+    assert.equal(st.vessels, 1);
+    assert.equal((await t.s.getJson('/api/vessel?mmsi=970123456')), null, 'il radiofaro non crea una voce in vessels');
+  } finally { await t.stop(); }
 });

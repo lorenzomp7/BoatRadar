@@ -12,7 +12,8 @@ const DEFAULTS = Object.freeze({ cellMs: 60_000, wantMs: 5 * 60_000, perMin: 60,
   timeoutMs: 15_000, pauseMs: 60_000, authPauseMs: 10 * 60_000 });
 
 // Celle (indici di una griglia da CELL_DEG gradi, angolo −90, −180) che coprono il riquadro [w, s, e, n] della vista (w > e
-// = attraverso l'antimeridiano). null = riquadro non valido o oltre max celle (vista troppo grande: niente richieste).
+// = attraverso l'antimeridiano). null = riquadro non valido. Oltre max celle (vista ampia) le max celle più vicine al centro
+// della vista (revisione 1: prima nessuna, e la pagina mostrava la mappa vuota con «Allarga la vista»).
 function cellsFor(box, max = DEFAULTS.maxCells) {
   if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) return null;
   const [w, s, e, n] = box;
@@ -24,11 +25,19 @@ function cellsFor(box, max = DEFAULTS.maxCells) {
   const colList = [];
   if (w <= e) for (let c = col(w); c <= col(e); c++) colList.push(c);
   else { for (let c = col(w); c < cols; c++) colList.push(c); for (let c = 0; c <= col(e); c++) colList.push(c); }
-  const n2 = (r1 - r0 + 1) * colList.length;
-  if (n2 > max) return null;
   const out = [];
   for (let r = r0; r <= r1; r++) for (const c of colList) out.push(r * cols + c);
-  return out;
+  if (out.length <= max) return out;
+  // centro della vista in coordinate di cella (colonne srotolate attraverso l'antimeridiano)
+  const ew = w <= e ? e : e + 360, cLat = (s + n) / 2, cLon = (w + ew) / 2;
+  const dist = id => {
+    const r = Math.floor(id / cols), c = id % cols;
+    const lat = (r + 0.5) * CELL_DEG - 90;
+    let lon = (c + 0.5) * CELL_DEG - 180;
+    let dl = Math.abs(lon - cLon) % 360; if (dl > 180) dl = 360 - dl;
+    return (lat - cLat) ** 2 + dl ** 2;
+  };
+  return out.map(id => [dist(id), id]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, max).map(x => x[1]);
 }
 // bbox di Open Waters di una cella: minLat,minLon,maxLat,maxLon
 function cellBbox(id) {
@@ -51,8 +60,10 @@ function toMessage(f, now = Date.now()) {
   const lon = c?.[0], lat = c?.[1];
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   const seen = typeof p.seen === 'string' ? Date.parse(p.seen) : NaN;
-  if (!Number.isFinite(seen)) return null;
-  const ts = Math.min(seen, now);   // un orologio avanti di Open Waters non mette posizioni nel futuro
+  // revisione 1: oltre 60 s nel futuro = ora non credibile (scartata); entro 60 s riportata ad adesso, così una richiesta
+  // dopo non dà alla stessa posizione un'ora più nuova
+  if (!Number.isFinite(seen) || seen > now + 60_000) return null;
+  const ts = Math.min(seen, now);
   const num = (x, min, max) => typeof x === 'number' && Number.isFinite(x) && x >= min && x < max ? x : null;
   const int = (x, min, max) => Number.isInteger(x) && x >= min && x <= max ? x : null;
   const mt = String(p.msg_type ?? '');
@@ -64,7 +75,7 @@ function toMessage(f, now = Date.now()) {
     : { Latitude: lat, Longitude: lon, Sog: sog ?? 102.3, Cog: cog ?? 360, TrueHeading: int(p.heading, 0, 359) ?? 511,
       NavigationalStatus: int(p.nav_status, 0, 15) ?? 15, RateOfTurn: -128, RepeatIndicator: 0 };
   const name = typeof p.name === 'string' ? p.name : undefined;
-  return { mmsi, ts, shipType: int(p.type, 1, 99),
+  return { mmsi, ts, shipType: int(p.type, 1, 99), sog, navStat: int(p.nav_status, 0, 15),
     msg: { MessageType: kind, MetaData: { MMSI: mmsi, ShipName: name, latitude: lat, longitude: lon },
       Message: { [kind]: body } } };
 }
@@ -99,7 +110,8 @@ class OpenWatersPoller {
   // Una vista: le sue celle diventano da aggiornare. → numero di celle, o null se la vista è troppo grande.
   want(box, now) {
     const cells = cellsFor(box, this.o.maxCells);
-    if (!cells) { if (box) this.st.tooLarge++; return null; }
+    if (!cells) return null;
+    if (cells.length === this.o.maxCells && (cellsFor(box, Infinity)?.length ?? 0) > cells.length) this.st.tooLarge++;
     for (const id of cells) this.wanted.set(id, now);
     return cells.length;
   }
@@ -132,9 +144,14 @@ class OpenWatersPoller {
         this.st.rateLimited++; this.pausedUntil = Date.now() + this.o.pauseMs;
         throw new Error('troppe richieste (429), pausa di 1 min');
       }
-      if (res.status === 401 || res.status === 403) {
+      // revisione 1: «token rifiutato» solo con un token (401, o 403 con il token); un 403 anonimo è un limite: 1 min
+      if (res.status === 401 || (res.status === 403 && this.token)) {
         this.pausedUntil = Date.now() + this.o.authPauseMs;
         throw new Error(`token rifiutato (${res.status}): controlla OPENWATERS_TOKEN`);
+      }
+      if (res.status === 403) {
+        this.pausedUntil = Date.now() + this.o.pauseMs;
+        throw new Error('richiesta rifiutata (403), pausa di 1 min');
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.json();

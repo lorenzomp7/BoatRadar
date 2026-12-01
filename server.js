@@ -162,13 +162,17 @@ const ow = process.env.OPENWATERS_REST === '1' ? new OpenWatersPoller({
   userAgent: `BoatRadar/${require('./package.json').version || '1.0'} (https://github.com/lorenzomp7/BoatRadar)`,
   maxAgeS: Math.round(LIMITS.stillMs / 1000), maxAgeMovingS: Math.round(LIMITS.movingMs / 1000),
   perMin: envPositive('OPENWATERS_PER_MIN', 60), cellMs: envPositive('OPENWATERS_CELL_MS', 60_000),
+  // revisione 1: scartate le posizioni già oltre la loro conservazione (retentionMs: 30 min in moto, 6 h ferme), quelle non
+  // più nuove della posizione in memoria, del candidato di position-check.js (la stessa feature riletta 60 s dopo
+  // «confermerebbe» un salto impossibile) e della nave sparita, e i radiofari (970/972/974: un AIS-SART vecchio di ore
+  // diventerebbe un allarme appena ricevuto; mai in vessels).
   onFeature: f => {
     const now = Date.now(), r = owMessage(f, now);
-    if (!r || now - r.ts > LIMITS.stillMs) return;
-    const old = positions.get(r.mmsi);
-    if (old && old.ts >= r.ts) return;   // già in memoria la stessa posizione o una più recente
-    if (r.shipType != null) { const v = vessel(r.mmsi); if (v.shipType == null) v.shipType = r.shipType; }
-    handle(r.msg, { ts: r.ts, src: 'ow' });
+    if (!r || beaconKind(r.mmsi)) return;
+    if (now - r.ts > retentionMs({ sog: r.sog ?? 102.3, navStat: r.navStat }, LIMITS)) return;
+    const newer = p => p && p.ts >= r.ts;
+    if (newer(positions.get(r.mmsi)) || newer(candidates.get(r.mmsi)) || newer(ghosts.get(r.mmsi))) return;
+    handle(r.msg, { ts: r.ts, src: 'ow', shipType: r.shipType });
   },
 }) : null;
 if (ow) setInterval(() => ow.tick(Date.now()), 1000).unref();
@@ -254,7 +258,9 @@ function vessel(mmsi) {
 }
 
 // opts (Open Waters, openwaters.js): ts = ora vera della posizione (altrimenti l'ora di arrivo), src = fonte ('ow'), nelle
-// risposte come src; copertura e salute del flusso contano sempre l'ora di arrivo.
+// risposte come src; shipType = tipo da usare se la nave non ne ha uno. Copertura, salute del flusso, ancore lasciate
+// (removedLog) e il «cambiata» dei delta (infoChanged) usano sempre l'ora di arrivo: revisione 1, con l'ora vera, già nel
+// passato rispetto al since della pagina, le navi di Open Waters non arrivavano mai negli aggiornamenti incrementali.
 function handle(msg, opts) {
   if (msg.error) { status.error = msg.error; dataVersion++; return; }
   if (msg.MessageType === 'SubscriptionConfirmation') {
@@ -280,6 +286,7 @@ function handle(msg, opts) {
   const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
     oldDim = v.dimBits;
   const oldStaticTs = v.staticTs;
+  if (opts?.shipType != null && v.shipType == null) v.shipType = opts.shipType;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
   if (clean(md.ShipName)) v.name = clean(md.ShipName);
 
@@ -327,11 +334,12 @@ function handle(msg, opts) {
         // (ancora in due numeri sulla posizione, alat e alon, solo se diversa dalla posizione stessa: niente oggetto in più
         // per nave e niente numeri in più per le navi ferme e appena ancorate)
         const a = old ? anchorMove({ lat: old.alat ?? old.lat, lon: old.alon ?? old.lon }, next) : null;
-        if (a?.left) removedLog.add(mmsi, fix.ts, a.left.lat, a.left.lon);
+        if (a?.left) removedLog.add(mmsi, recv, a.left.lat, a.left.lon);
         if (a && (a.anchor.lat !== next.lat || a.anchor.lon !== next.lon)) { next.alat = a.anchor.lat; next.alon = a.anchor.lon; }
         positions.set(mmsi, next);
         ghosts.delete(mmsi);   // punto 45: di nuovo viva
         moved = true;
+        if (fix.ts < recv) infoChanged.set(mmsi, recv);   // posizione con l'ora vera (Open Waters): cambiata adesso per i delta
         health.add('accepted', recv);   // punto 34
         // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer); punto 32:
         // mai una posizione approssimata (~185 m: una scia a zig-zag)

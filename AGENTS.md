@@ -170,17 +170,22 @@ Lavora su `main_claude` salvo indicazione diversa.
   `test/stream-server.test.js`. Va negli stessi elenchi di `health.js` (lo controlla `test/stream.test.js`, che controlla anche
   `stream_close_delay` nel sito di Caddy e `STREAM_MAX` "0" in `render.yaml`).
 - `openwaters.js` (Piano 88.2 e 90): Open Waters AIS via REST, fonte del mondo del server di riserva (Render) dopo aisstream.
-  `cellsFor(box, max)` (celle da 10° di una griglia da −90, −180, antimeridiano compreso; null oltre `max` 12 o bbox non
-  valido), `cellBbox` (`minLat,minLon,maxLat,maxLon` di Open Waters), `toMessage(f, now)` (feature di `/v1/vessels` →
-  messaggio nel formato di aisstream con l'ora `seen`, al più adesso; classe B per `msg_type` 18/19/24, tipo 27 per 27,
+  `cellsFor(box, max)` (celle da 10° di una griglia da −90, −180, antimeridiano compreso; oltre `max` 12 le 12 più vicine
+  al centro della vista; null con bbox non valido), `cellBbox` (`minLat,minLon,maxLat,maxLon` di Open Waters),
+  `toMessage(f, now)` (feature di `/v1/vessels` → `{ mmsi, ts, shipType, sog, navStat, msg }`, messaggio nel formato di
+  aisstream con l'ora `seen`, fino a 60 s nel futuro riportata ad adesso, oltre scartata; classe B per `msg_type` 18/19/24, tipo 27 per 27,
   campi assenti → «non disponibile» AIS; null per non navi o dati non validi), `creditsOf`, `OpenWatersPoller` (fetch e ora
   iniettabili, nessun timer: `want(box, now)` dalle viste, `tick(now)` ogni secondo; una richiesta per cella ogni `cellMs`,
-  `perMin` al minuto, 4 in volo, celle dimenticate dopo `wantMs`; 429 → pausa 1 min, 401/403 → 10 min; `User-Agent`
+  `perMin` al minuto, 4 in volo, celle dimenticate dopo `wantMs`; 429 e 403 senza token → pausa 1 min, 401 o 403 con il
+  token → 10 min; `User-Agent`
   `BoatRadar/<versione> (https://github.com/lorenzomp7/BoatRadar)`, `Authorization: Bearer` solo con il token; `stats(now)`).
   `server.js`: acceso con `OPENWATERS_REST=1` (`OPENWATERS_TOKEN`, `OPENWATERS_URL` per i test, `OPENWATERS_PER_MIN`,
   `OPENWATERS_CELL_MS`); `ow.want` in `sendLocations` per ogni vista non `include=`; ogni nave passa da `handle(msg, { ts,
-  src: 'ow' })` solo se più recente di quella in memoria ed entro `LIMITS.stillMs` (copertura e salute contano l'ora di
-  arrivo); `src` nella posizione, in `shipFeature` e in coda a `LOC_COLS`; `worldFlags()` (`hasKey`/`connected`/`error` di
+  src: 'ow', shipType })` (revisione 1) solo se non è un radiofaro 970/972/974 (`beaconKind`: mai allarmi da dati vecchi,
+  mai in `vessels`), è entro la sua conservazione (`retentionMs`: 30 min in moto, 6 h ferma) ed è più recente della
+  posizione in memoria, del candidato di `position-check.js` (la stessa feature riletta non conferma un salto) e della nave
+  sparita; copertura, salute, ancore lasciate (`removedLog`) e `infoChanged` usano l'ora di arrivo, così una posizione con
+  l'ora vera nel passato arriva nei delta (`since=`); `src` nella posizione, in `shipFeature` e in coda a `LOC_COLS`; `worldFlags()` (`hasKey`/`connected`/`error` di
   `statusBody` e `/api/status`: con Open Waters «chiave» sì, «collegato» = risposta negli ultimi 3 min); `openwaters` in
   `/api/status`. Pagina: «Fonte: Open Waters AIS» (`SOURCE_LABEL.openwaters`) e attribuzione. Test in
   `test/openwaters.test.js` (finto Open Waters locale). Va nella `COPY` del `Dockerfile`, nei `paths` di
