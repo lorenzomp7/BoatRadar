@@ -4293,7 +4293,7 @@ $('label-fields').addEventListener('change', e => {
 // renderAround(mmsi) da render() (a ogni scelta e a ogni giro): la struttura una volta per scheda (around.el: l'elemento
 // #around appena creato da render), poi solo le parti il cui HTML cambia (around.html), così focus, lettori di schermo e
 // scorrimento non si perdono. Testi esterni sempre con esc(). Test in test/pagina-intorno.test.js.
-const { C_FMT, nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime } = AisLogic;
+const { C_FMT, nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime, decodeSeas, placeWords } = AisLogic;
 const NEAR_M = 9260, NEAR_MAX = 10;   // punto 57: entro 5 NM, al più 10 righe
 // unità di misura: il formattatore di ripiego C_FMT finché il lotto B (unitFmt) non è unito
 const aroundFmt = () => C_FMT;
@@ -4312,6 +4312,8 @@ function aroundRef(p) {
   return validSog(p.sog) && p.sog > 0.5 && Number.isFinite(p.cog) && p.cog >= 0 && p.cog < 360 ? { ref: p.cog, kind: 'rotta' } : { ref: null, kind: null };
 }
 const AROUND_HTML = `<h3 id="around-title">Intorno</h3>
+  <h4>Dove si trova</h4><p id="around-where"></p>
+  <p class="src">Mari e porti: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> (pubblico dominio)</p>
   <h4>Ora</h4><p id="around-time"></p>
   <h4 id="near-title">Navi vicine</h4><p class="note" id="near-note"></p><ul id="near-list" aria-labelledby="near-title"></ul>`;
 function aroundPart(id, html) {
@@ -4347,6 +4349,27 @@ function renderNear(mmsi, pos, fmt) {
     (again || $('close')).focus();
   }
 }
+// Punto 50: mari e porti di Natural Earth (vendor/naturalearth/mari.json, ~70 KB con gzip), chiesti alla prima scheda
+// aperta e poi tenuti; con un errore di nuovo solo dopo SEAS_RETRY_MS. ?v= = primi 12 caratteri dello SHA-256 del file
+// (test/mari.test.js): la VM lo tiene un giorno in cache (VENDOR_CACHE) e Pages non mette ?v= ai file di vendor/naturalearth
+const MARI_V = '69af16c7a6b3', SEAS_RETRY_MS = 5 * 60000;
+const seaData = { data: null, state: 'idle', at: 0 };
+function loadSeas() {
+  if (seaData.state === 'loading' || seaData.state === 'done' || (seaData.state === 'failed' && clock.now() - seaData.at < SEAS_RETRY_MS)) return;
+  seaData.state = 'loading';
+  fetchApi(`vendor/naturalearth/mari.json?v=${MARI_V}`, 20000)
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('mari.json ' + r.status))))
+    .then(json => { const d = decodeSeas(json); if (!d) throw new Error('mari.json non valido'); seaData.data = d; seaData.state = 'done'; })
+    .catch(() => { seaData.state = 'failed'; seaData.at = clock.now(); })
+    .finally(() => { if (selected != null) renderAround(selected); });
+}
+function renderWhere(pos, fmt) {
+  if (seaData.state !== 'done') loadSeas();
+  const text = !pos ? 'Posizione della nave non nota.'
+    : seaData.state === 'done' ? placeWords(pos.lat, pos.lon, seaData.data, fmt) || 'Lontano da mari e porti noti.'
+    : seaData.state === 'failed' ? 'Non disponibile ora: mari e porti non scaricati.' : null;
+  aroundPart('around-where', text == null ? SK_HTML : esc(text));
+}
 // Punto 52: ora a bordo nel fuso nautico (dalla longitudine dell'ultimo segnale) e, se la destinazione dichiarata è un
 // UN/LOCODE di un paese con un solo fuso, l'ETA nell'ora del porto (con l'ora legale); a ogni giro
 function renderTime(mmsi, pos) {
@@ -4361,6 +4384,7 @@ function renderAround(mmsi) {
   if (around.mmsi !== mmsi) { aroundClear(); around.mmsi = mmsi; }
   if (around.el !== box) { box.innerHTML = AROUND_HTML; around.el = box; around.html = {}; }
   const fmt = aroundFmt(), pos = aroundPos(mmsi);
+  renderWhere(pos, fmt);
   renderTime(mmsi, pos);
   renderNear(mmsi, pos, fmt);
 }

@@ -47,6 +47,10 @@ jobs:
           cp vendor/leaflet/images/marker-icon.png _site/vendor/leaflet/images/
           cp vendor/leaflet/images/marker-icon-2x.png _site/vendor/leaflet/images/
           cp vendor/leaflet/images/marker-shadow.png _site/vendor/leaflet/images/
+          # mari e porti di Natural Earth (gruppo 5, lotto C): la pagina li chiede con ?v= dallo SHA-256 (MARI_V)
+          mkdir -p _site/vendor/naturalearth
+          cp vendor/naturalearth/mari.json _site/vendor/naturalearth/
+          cp vendor/naturalearth/LICENSE _site/vendor/naturalearth/
           sed -i "s|src=\"vendor/leaflet/leaflet.js\"|src=\"vendor/leaflet/leaflet.js?v=${GITHUB_SHA}\"|" _site/index.html
           grep -qF "src=\"vendor/leaflet/leaflet.js?v=${GITHUB_SHA}\"" _site/index.html || { echo "versione di leaflet.js non applicata a index.html"; exit 1; }
           sed -i "s|href=\"vendor/leaflet/leaflet.css\"|href=\"vendor/leaflet/leaflet.css?v=${GITHUB_SHA}\"|" _site/index.html

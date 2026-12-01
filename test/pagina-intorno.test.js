@@ -110,3 +110,42 @@ test('punto 52: «Ora a bordo» nel fuso nautico e, con un UN/LOCODE di destinaz
   // il testo esterno passa da esc(): nessun tag dalla destinazione
   assert.doesNotMatch(page.el('around-time').innerHTML, /<script/);
 });
+
+// --- Punto 50: «Dove si trova» con vendor/naturalearth/mari.json ---------------------------------------------------------
+const MARI = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'vendor/naturalearth/mari.json'), 'utf8'));
+const SEA = 247300001;
+const seaRoutes = (opts = {}) => (url, now) => {
+  if (url.startsWith('vendor/naturalearth/mari.json')) return opts.mariFail ? { status: 500 } : { body: MARI };
+  if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 2, features: [
+    ship(SEA, 44.1, 8.35, { name: 'LIGURE', shipType: 70, sog: 10, cog: 90, navStat: 0, timestampExternal: now() - 1000 }),
+    ship(247300002, 51.9, 4.3, { name: 'PORTO', shipType: 70, sog: 0, navStat: 5, timestampExternal: now() - 1000 }),
+  ] }) };
+  return routes(url, now);
+};
+const mariRequests = page => page.requests.filter(r => r.url.startsWith('vendor/naturalearth/mari.json'));
+
+test('punto 50: «Dove si trova» a parole, con mari.json chiesto una volta con ?v= alla prima scheda', async () => {
+  const page = startPage({ routes: seaRoutes() });
+  await until(() => page.markers().size === 2, 'due navi');
+  assert.equal(mariRequests(page).length, 0, 'niente prima della prima scheda');
+  page.get(`select(${SEA})`);
+  await until(() => /mar Ligure/.test(page.el('around-where').innerHTML), 'mare');
+  assert.equal(page.el('around-where').innerHTML, 'mar Ligure · 14 NM a SO di Savona');
+  assert.match(page.el('around').innerHTML, /Natural Earth/);
+  assert.match(mariRequests(page)[0].url, /^vendor\/naturalearth\/mari\.json\?v=[0-9a-f]{12}$/);
+  page.get('select(247300002)');
+  await until(() => /vicino a Rotterdam/.test(page.el('around-where').innerHTML), 'porto');
+  await page.tick();
+  assert.equal(mariRequests(page).length, 1, 'una sola richiesta');
+});
+
+test('punto 50: mari.json in errore → «non disponibile» e nessun nuovo tentativo prima di 5 min', async () => {
+  const page = startPage({ routes: seaRoutes({ mariFail: true }) });
+  await until(() => page.markers().size === 2, 'due navi');
+  page.get(`select(${SEA})`);
+  await until(() => /non disponibil/i.test(page.el('around-where').innerHTML), 'errore');
+  await page.tick();
+  page.get('select(247300002)');
+  await sleep(20);
+  assert.equal(mariRequests(page).length, 1);
+});

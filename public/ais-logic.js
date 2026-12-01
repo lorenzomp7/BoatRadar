@@ -2788,6 +2788,94 @@
     } catch { return null; }
   }
 
+  // Punto 50: in che mare e a parole, dai mari e porti di Natural Earth v5.1.2 (vendor/naturalearth/mari.json, generato
+  // da tools/mari-ne.js: coordinate in centesimi di grado, anelli a differenze). decodeSeas → { seas, ports } con i mari
+  // dal riquadro più piccolo (il più specifico: «mar Ligure» prima di «mar Mediterraneo») e gli anelli in coordinate
+  // assolute (Int32Array); null se il file non è valido. Mai eccezioni.
+  const SEA_RING_MAX = 200000;
+  function decodeRing(r) {
+    if (!Array.isArray(r) || r.length < 6 || r.length % 2 || r.length > SEA_RING_MAX) return null;
+    const out = new Int32Array(r.length);
+    for (let k = 0; k < r.length; k++) {
+      if (!Number.isInteger(r[k]) || Math.abs(r[k]) > 72000) return null;
+      out[k] = k < 2 ? r[k] : out[k - 2] + r[k];
+    }
+    return out;
+  }
+  function decodeSeas(json) {
+    try {
+      if (!json || json.v !== 1 || !Array.isArray(json.seas) || !Array.isArray(json.ports)) return null;
+      const seas = [];
+      for (const s of json.seas) {
+        const n = cleanText(s?.n);
+        if (!n || !Array.isArray(s.b) || s.b.length !== 4 || !s.b.every(Number.isInteger) || !Array.isArray(s.p)) return null;
+        const polys = [];
+        for (const poly of s.p) {
+          const rings = Array.isArray(poly) ? poly.map(decodeRing) : [];
+          if (!rings.length || rings.some(r => !r)) return null;
+          let w = Infinity, so = Infinity, e = -Infinity, no = -Infinity;
+          for (let k = 0; k < rings[0].length; k += 2) {
+            w = Math.min(w, rings[0][k]); e = Math.max(e, rings[0][k]); so = Math.min(so, rings[0][k + 1]); no = Math.max(no, rings[0][k + 1]);
+          }
+          polys.push({ b: [w, so, e, no], rings });
+        }
+        const [w, so, e, no] = s.b;
+        seas.push({ n, r: Number.isInteger(s.r) ? s.r : null, b: s.b, area: (e - w) * (no - so), polys });
+      }
+      seas.sort((a, b) => a.area - b.area);
+      const ports = [];
+      for (const p of json.ports) {
+        const n = cleanText(Array.isArray(p) ? p[0] : null);
+        if (n && Number.isInteger(p[1]) && Number.isInteger(p[2]) && Math.abs(p[1]) <= 18000 && Math.abs(p[2]) <= 9000)
+          ports.push({ n, lon: p[1] / 100, lat: p[2] / 100 });
+      }
+      return { seas, ports };
+    } catch { return null; }
+  }
+  // punto (x, y) dentro gli anelli (pari-dispari: l'esterno e i buchi)
+  function inRings(rings, x, y) {
+    let inside = false;
+    for (const r of rings) {
+      for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+        const yi = r[i + 1], yj = r[j + 1];
+        if ((yi > y) !== (yj > y) && x < (r[j] - r[i]) * (y - yi) / (yj - yi) + r[i]) inside = !inside;
+      }
+    }
+    return inside;
+  }
+  // Nome del mare del punto (il più specifico fra quelli che lo contengono), o null (a terra, in porto, fuori dai mari)
+  function seaAt(lat, lon, data) {
+    const seas = data?.seas;
+    if (!Array.isArray(seas) || !finite(lat) || !finite(lon) || Math.abs(lat) > 90) return null;
+    const x = normLon(lon) * 100, y = lat * 100;
+    for (const s of seas) {
+      if (x < s.b[0] || x > s.b[2] || y < s.b[1] || y > s.b[3]) continue;
+      for (const p of s.polys) if (x >= p.b[0] && x <= p.b[2] && y >= p.b[1] && y <= p.b[3] && inRings(p.rings, x, y)) return s.n;
+    }
+    return null;
+  }
+  // Porto più vicino entro maxM: { n, d (m), b (rilevamento dal porto alla nave) }, o null
+  function nearestPort(lat, lon, ports, maxM = 60 * NM) {
+    if (!Array.isArray(ports) || !finite(lat) || !finite(lon)) return null;
+    const dLat = maxM / R_EARTH / RAD;
+    let best = null;
+    for (const p of ports) {
+      if (Math.abs(p.lat - lat) > dLat) continue;
+      const d = havM(p.lat, p.lon, lat, lon);
+      if (d <= maxM && (!best || d < best.d)) best = { n: p.n, d, lat: p.lat, lon: p.lon };
+    }
+    return best && { n: best.n, d: best.d, b: bearingDeg(best, { lat, lon }) };
+  }
+  // «mar Ligure · 8,0 NM a SO di Savona», «vicino a Rotterdam» (nessun mare: in porto o in un canale), «oceano Atlantico»
+  // (nessun porto entro 60 NM); null senza dati, senza posizione o lontano da tutto
+  function placeWords(lat, lon, data, fmt = C_FMT) {
+    if (!data) return null;
+    const sea = seaAt(lat, lon, data), port = nearestPort(lat, lon, data.ports);
+    if (sea && port) return `${sea} · ${fmt.dist(port.d)} a ${compassWords(port.b)} di ${port.n}`;
+    if (port) return `vicino a ${port.n}`;
+    return sea;
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -2814,5 +2902,6 @@
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
     LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
     C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox,
-    nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, locodeZone, portTimeWords };
+    nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, locodeZone, portTimeWords,
+    decodeSeas, seaAt, nearestPort, placeWords };
 });

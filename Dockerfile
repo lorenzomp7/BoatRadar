@@ -9,6 +9,8 @@ COPY public/ais-logic.js ./public/
 # Leaflet 1.9.4 servito dalla repo (punto 85); LICENSE (BSD-2-Clause) va con i file, ma server.js non la serve
 COPY vendor/leaflet/leaflet.js vendor/leaflet/leaflet.css vendor/leaflet/LICENSE ./vendor/leaflet/
 COPY vendor/leaflet/images/ ./vendor/leaflet/images/
+# mari e porti di Natural Earth v5.1.2 (gruppo 5, lotto C, punto 50), pubblico dominio: LICENSE va con il file
+COPY vendor/naturalearth/mari.json vendor/naturalearth/LICENSE ./vendor/naturalearth/
 # dati statici fra un riavvio e l'altro (punto 22): /data è il volume di deploy/compose.yml, dell'utente node
 RUN mkdir -p /data && chown node:node /data
 USER node

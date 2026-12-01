@@ -880,6 +880,7 @@ const ASSETS = {
 for (const img of ['layers.png', 'layers-2x.png', 'marker-icon.png', 'marker-icon-2x.png', 'marker-shadow.png']) {
   ASSETS['/vendor/leaflet/images/' + img] = ['vendor/leaflet/images/' + img, 'image/png', VENDOR_CACHE];
 }
+ASSETS['/vendor/naturalearth/mari.json'] = ['vendor/naturalearth/mari.json', 'application/json; charset=utf-8', VENDOR_CACHE];   // gruppo 5, lotto C (punto 50)
 
 // --- Dati statici fra un riavvio e l'altro (punto 22) ------------------------------------------------------------
 // Nei messaggi solo il codice dell'errore (ENOENT, EIO…) o il motivo di SnapshotFormatError: quelli di fs contengono il

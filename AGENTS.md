@@ -271,6 +271,13 @@ Lavora su `main_claude` salvo indicazione diversa.
   Per aggiornare Leaflet: stessi passi con la nuova versione, nuovi SHA-256 in `test/leaflet-locale.test.js` e, dato che
   la VM serve `vendor/` con un giorno di cache (`max-age=86400`, senza `?v=`), chi apre la pagina dalla VM può tenere i
   file vecchi fino a un giorno dopo il deploy (Pages no: `?v=<commit>`).
+- `vendor/naturalearth/` (gruppo 5, lotto C, punto 50): `mari.json` (289 mari con nome e 1.081 porti di Natural Earth
+  v5.1.2, pubblico dominio, 175 KB, 70 KB gzip), generato da `tools/mari-ne.js` (scarica i due GeoJSON dal tag o li legge
+  con `--da`, controlla i loro SHA-256, Douglas-Peucker a 0,05°, centesimi di grado, anelli aperti a differenze;
+  deterministico), `LICENSE` (copia di `LICENSE.md` del tag) e `README.md` (fonte, SHA-256 d'origine, comando). SHA-256
+  di `mari.json` fissato in `test/mari.test.js`; la pagina lo chiede con `?v=` = primi 12 caratteri (`MARI_V`):
+  rigenerandolo vanno cambiati tutti e due. `ASSETS` con `VENDOR_CACHE` (README e LICENSE 404), `COPY` del `Dockerfile`
+  con `LICENSE`, copiati da `pages.yml` in `_site/vendor/naturalearth/`; `vendor/**` è già nei `paths` e nel `buildFilter`.
 - Scheda nave (lotto B, punti 27, 44, 46, 23; funzioni pure dopo `filterCount` in `public/ais-logic.js`, test in
   `test/scheda-logica.test.js` e `test/pagina-scheda.test.js`). Punto 27: `mmsiKind` (ITU-R M.585: nave, stazione
   costiera `00`, gruppo `0`, SAR `111`, AtoN `99`, ausiliaria `98`, portatile `8`, SART/MOB/EPIRB `970`/`972`/`974`, MID
@@ -671,6 +678,15 @@ Lavora su `main_claude` salvo indicazione diversa.
   `{ code, cc, zone }`; nomi liberi, paesi con più fusi e le parole di `NOT_LOCODE` come «AT SEA», «GENOA», «MALTA» → null)
   e `portTimeWords(etaMs, z)` («ETA 15 lug 09:00 ora del porto ITLIV, Italia (UTC+2)», con `Intl.DateTimeFormat` e
   `Intl.DisplayNames`; null se il browser non conosce il fuso); parte «Ora» `#around-time` a ogni giro.
+  Punto 50 (versione ridotta con Natural Earth: Marine Regions non era verificabile): `decodeSeas(json)` (anelli a
+  differenze → `Int32Array` assoluti, mari dal riquadro più piccolo, testi `cleanText`, null se il file non è valido, mai
+  eccezioni), `seaAt(lat, lon, data)` (il mare più specifico che contiene il punto, pari-dispari con i buchi, longitudine
+  riportata in ±180; 1.000 punti in pochi ms), `nearestPort(lat, lon, ports, maxM = 60 NM)` (`{ n, d, b }`, `b` dal porto
+  alla nave) e `placeWords` («mar Ligure · 14 NM a SO di Savona», «vicino a Rotterdam» senza mare, solo il mare senza porti
+  entro 60 NM). Pagina: `seaData` (`{ data, state, at }`), `loadSeas` alla prima scheda aperta
+  (`vendor/naturalearth/mari.json?v=${MARI_V}`, una volta; in errore di nuovo dopo `SEAS_RETRY_MS`, 5 min), parte «Dove si
+  trova» `#around-where` (barra grigia mentre arriva) con la fonte «Mari e porti: Natural Earth (pubblico dominio)». Limiti:
+  confini dei mari non IHO (Livorno nel Tirreno), porti mancanti (Genova), niente ZEE né acque territoriali.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
