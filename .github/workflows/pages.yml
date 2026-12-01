@@ -27,8 +27,8 @@ jobs:
       - name: Prepara il sito
         env:
           API_HOST: ${{ vars.API_HOST }}
-          VM_HOST: ${{ vars.VM_HOST }}
-          RENDER_HOST: ${{ vars.RENDER_HOST }}
+          VM_HOST: ${{ vars.VM_HOST || 'IP-DELLA-VM' }}   # VM creata il 01/12/2026 (deploy-backend.yml)
+          RENDER_HOST: ${{ vars.RENDER_HOST || 'boatradar-685o.onrender.com' }}   # servizio di riserva attuale (deploy/README.md)
         run: |
           mkdir _site
           cp boatradar.html _site/index.html

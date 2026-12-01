@@ -162,9 +162,10 @@ const covered = (file, globs) => globs.some(g => g === file || (g.endsWith('/**'
 test('pages.yml scrive config.js con tools/config-pages.js e passa RENDER_HOST', () => {
   const yml = pagesYml();
   assert.match(yml, /node tools\/config-pages\.js > _site\/config\.js/);
-  assert.match(yml, /RENDER_HOST: \$\{\{ vars\.RENDER_HOST \}\}/);
+  // la variabile del repo, se c'è, altrimenti il server attuale (VM creata il 01/12/2026, servizio Render attuale)
+  assert.match(yml, /RENDER_HOST: \$\{\{ vars\.RENDER_HOST(?: \|\| '[a-z0-9.-]+') \}\}/);
   assert.match(yml, /API_HOST: \$\{\{ vars\.API_HOST \}\}/);
-  assert.match(yml, /VM_HOST: \$\{\{ vars\.VM_HOST \}\}/);
+  assert.match(yml, /VM_HOST: \$\{\{ vars\.VM_HOST(?: \|\| '[0-9.]+') \}\}/);
   assert.ok(inlinePaths(yml, 'pages.yml').includes('tools/config-pages.js'), 'tools/config-pages.js nei paths di pages.yml');
   assert.doesNotMatch(yml, /printf 'window\.BOATRADAR_API/, 'il vecchio printf non c\'è più');
   // config.js con la versione dell'esecuzione e del tentativo: un nuovo RENDER_HOST non resta nella cache

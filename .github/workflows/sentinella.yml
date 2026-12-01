@@ -50,6 +50,17 @@ jobs:
             # Render tiene la richiesta finché il servizio non è sveglio (circa un minuto)
             curl -sS -o /dev/null --max-time 120 -w "Render $u: HTTP %{http_code} in %{time_total} s\n" "$u" || echo "::warning::Render non risponde: $u"
           done
+      - name: Stato dei server
+        env:
+          DOWN: ${{ steps.vm.outputs.down }}
+        run: |
+          # Render solo con la VM giù: un controllo ogni 5 min lo terrebbe sveglio e consumerebbe le ore Free di tutti
+          urls="$VM_URLS"; [ -n "$DOWN" ] && urls="$urls $RENDER_URLS"
+          for u in $urls; do
+            curl -fsS --max-time 20 "$u" 2>/dev/null \
+              | jq -c --arg u "$u" '{server: $u, aisstream: .connected, chiave: .hasKey, errore: .aisstreamError, navi: .vessels, openwaters: (.openwaters.ok // null), staffetta: (.standby.active // null)}' \
+              || echo "{\"server\":\"$u\",\"stato\":\"non risponde\"}"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Issue
         env:
           GH_TOKEN: ${{ github.token }}
