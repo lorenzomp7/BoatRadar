@@ -395,10 +395,16 @@
   }
   /* gruppo 5, lotto B «Mappa e uso» (punti 81, 59, 39, 79, 80, 78, 82) */
   #alerts-rules li.ruleundo span { font-style:italic; color:var(--muted); }   /* punto 81: «Avviso tolto.» (#8b9bb0, 5,8:1) */
+  /* punto 59: «Unità di misura» in legenda, come «Righe dei nomi» */
+  #units-box summary { cursor:pointer; color:var(--muted); min-height:24px; display:flex; align-items:center; }
+  #units-box fieldset { border:0; margin:2px 0 4px; padding:0 0 0 18px; }
+  #units-box legend { padding:0; font-size:12px; color:var(--muted); margin-top:4px; }
+  #units-box label { display:flex; align-items:center; gap:6px; min-height:24px; cursor:pointer; }
+  #units-box summary:focus-visible, #units-box input:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
   @media (max-width: 640px) {
+    #units-box summary, #units-box label { min-height:44px; }
   }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
-
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
   #sheet-handle, #panel-handle { display:none; }
@@ -640,6 +646,11 @@
       <label><input type="checkbox" id="lf-imo"> IMO</label>
       <label><input type="checkbox" id="lf-dims"> Dimensioni</label>
     </fieldset>
+  </details>
+  <!-- gruppo 5, lotto B, punto 59: unità di velocità, distanza e coordinate (localStorage['boatradar:unita']); le radio
+       le scrive lo script da UNITS di ais-logic.js. Soglie di filtri e avvisi restano in nodi -->
+  <details id="units-box">
+    <summary>Unità di misura</summary>
   </details>
   <!-- lotto A (media-3, punto 45): navi sparite (posizioni scadute delle ultime 48 h), spento di default, da zoom 7;
        localStorage['boatradar:fantasmi']. La nota dice se il server non le ha (pagina nuova con un server vecchio) -->
@@ -1218,6 +1229,46 @@ function tooltipText(mmsi) {
 const propsOf = mmsi => markers.get(mmsi)?.props || (mmsi === selected && selectedProps) || {};
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// --- Unità di misura (gruppo 5, lotto B, punto 59) -------------------------------------------------------------------------
+// Velocità (kn, km/h, mph), distanze (NM, km, mi) e coordinate (gradi decimali o gradi e primi) scelte nel riquadro
+// «Unità di misura» (#units-box) della legenda, in localStorage['boatradar:unita'] (parseUnits: mai eccezioni, default kn,
+// NM, decimali). Una sola formattazione (fmtSpeed, fmtDist, fmtCoord di ais-logic.js) per scheda, elenco, popup «N navi
+// qui», etichette, popup degli oggetti, annunci della mappa e raggio delle zone; unitFmt() la dà al lotto C con la stessa
+// forma, e a ogni cambio l'evento boatradar:unita su document. Restano in nodi le soglie di filtri e avvisi, in metri
+// pescaggio e dimensioni. Qui, prima di ogni funzione che formatta (TDZ).
+const { UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords } = AisLogic;
+const UNITS_KEY = 'boatradar:unita';
+let unitPrefs = parseUnits((() => { try { return localStorage.getItem(UNITS_KEY); } catch { return null; } })());
+const unitFmt = () => ({ speed: k => fmtSpeed(k, unitPrefs), dist: m => fmtDist(m, unitPrefs), coord: (lat, lon) => fmtCoord(lat, lon, unitPrefs) });
+const UNIT_GROUPS = { speed: 'Velocità', dist: 'Distanze', coord: 'Coordinate' };
+$('units-box').innerHTML = '<summary>Unità di misura</summary>' + Object.entries(UNIT_GROUPS).map(([kind, title]) =>
+  `<fieldset><legend>${title}</legend>` + UNITS[kind].map(u => `<label><input type="radio" name="un-${kind}" id="un-${kind}-${u.key}" `
+    + `value="${u.key}"${unitPrefs[kind] === u.key ? ' checked' : ''}> ${esc(u.label)}</label>`).join('') + '</fieldset>').join('');
+function setUnits(kind, key) {
+  if (!Object.hasOwn(UNIT_GROUPS, kind) || unitPrefs[kind] === key) return;
+  unitPrefs = parseUnits(JSON.stringify({ ...unitPrefs, [kind]: key }));
+  try { localStorage.setItem(UNITS_KEY, JSON.stringify(unitPrefs)); } catch { /* vale solo in memoria */ }
+  unitsChanged();
+}
+$('units-box').addEventListener('change', e => {
+  const m = /^un-(speed|dist|coord)-([a-z]+)$/.exec(e.target?.id || '');
+  if (m && e.target.checked !== false) setUnits(m[1], m[2]);
+});
+// unità cambiate: scheda, elenco, popup «N navi qui» aperto, etichette e raggio delle zone ridisegnati; poi l'evento
+function unitsChanged() {
+  if (selected != null && $('panel').style.display === 'block') render(selected);
+  renderList();
+  if (pickPopup && pickHtml && !String(pickPopup.options?.className || '').includes('obj')) {
+    const inside = pickPopup.getElement?.()?.contains?.(document.activeElement);
+    pickPopup.setContent(pickHtml = pickHtml.replace(/<button type="button" class="pickrow" data-pick="(\d+)">[\s\S]*?<\/button>/g, (_, m) => pickRow(Number(m))));
+    if (inside) pickPopup.getElement?.()?.querySelector?.('.pickrow')?.focus();
+  }
+  requestLabels();
+  zoneRadiusOptions();
+  renderZones();
+  if (typeof document.dispatchEvent === 'function' && typeof Event === 'function') document.dispatchEvent(new Event('boatradar:unita'));
+}
 
 // Punto 9: filtri. Legenda con un pulsante per tipo (acceso/spento, aria-pressed) e pannello «Filtri». Il filtro vale
 // sempre nella pagina (passesFilter di ais-logic.js su tutte le fonti unite, anche il Baltico) e, quando è attivo, va
@@ -2142,7 +2193,7 @@ function select(mmsi, props) {
 // (pointerType dell'evento; senza, il tipo di schermo), e per ogni marker almeno il doppio del suo simbolo (la nave
 // selezionata ha raggio 8: la punta della freccia è a 16 px dal centro). Durante l'animazione dello zoom i marker non
 // sono dove le proiezioni li mettono: niente scelta.
-let pickPopup = null, pickOpener = null, pickCenter = null, pickSeq = 0;
+let pickPopup = null, pickOpener = null, pickCenter = null, pickSeq = 0, pickHtml = '';
 function pick(point, touch = TOUCH) {
   if (map._animatingZoom) return;
   if (zoneDrawing()) return;   // lotto B (media-4, punto 47): durante il disegno di una zona un tocco è un punto, non una scelta
@@ -2170,7 +2221,7 @@ map.on('click', e => pick(e.originalEvent ? map.mouseEventToContainerPoint(e.ori
 function pickRow(mmsi) {
   const v = meta.get(mmsi) || {}, p = propsOf(mmsi);
   const type = v.shipType != null ? typeName(v.shipType) || typeOf(v.shipType).label : 'tipo n.d.';
-  const sog = validSog(p.sog) ? p.sog.toFixed(1).replace('.', ',') + ' kn' : 'velocità n.d.';
+  const sog = validSog(p.sog) ? fmtSpeed(p.sog, unitPrefs) : 'velocità n.d.';   // gruppo 5, punto 59: unità scelta
   return `<button type="button" class="pickrow" data-pick="${mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
     + `<small>${esc(`${type} · ${sog} · MMSI ${mmsi}`)}</small></button>`;
 }
@@ -2207,7 +2258,7 @@ function openPick(point, list) {
   pickPopup = L.popup({ className: 'pick', minWidth: 220, maxWidth: 320, maxHeight: pad.maxHeight,
     autoPanPaddingTopLeft: pad.topLeft, autoPanPaddingBottomRight: pad.bottomRight })
     .setLatLng(pickCenter)
-    .setContent(`<div class="pick-list" role="group" aria-labelledby="${id}"><p class="pick-title" id="${id}">${list.length} navi qui</p>`
+    .setContent(pickHtml = `<div class="pick-list" role="group" aria-labelledby="${id}"><p class="pick-title" id="${id}">${list.length} navi qui</p>`
       + shown.map(pickRow).join('')
       + (more ? `<button type="button" class="pickrow pickmore" data-more="${more}">e altre ${more}: avvicina la mappa</button>` : '')
       + '</div>');
@@ -2265,7 +2316,7 @@ function facts(mmsi) {
   const p = propsOf(mmsi);
   const imo = v.imo && v.imo > 0 ? v.imo : null;
   // decimali con la virgola in tutta la scheda (oneDecimal e knots di public/ais-logic.js)
-  const sog = p.sog != null && p.sog < 102.3 ? knots(p.sog) : null;
+  const sog = p.sog != null && p.sog < 102.3 ? fmtSpeed(p.sog, unitPrefs) : null;   // gruppo 5, punto 59: unità scelta
   const cog = p.cog != null && p.cog < 360 ? oneDecimal(p.cog) + '°' : null;
   const hdg = validHeading(p.heading);
   // punto 23: «n.d.» (non disponibile) per ogni valore mancante; row() passa i dati AIS da esc(), html() è markup nostro
@@ -2306,6 +2357,7 @@ function facts(mmsi) {
       ${row('Prua', hdg != null ? hdg + '°' : null)}
       ${row('Stato', statusWords(p.navStat, p.sog))}
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
+      <tr><td>Coordinate</td><td id="coords"></td></tr>
       <tr id="last-seen"></tr>
       ${row('Fonte', SOURCE_LABEL[p.source])}
       ${p.ghost || ageOf(p, now).gone ? '<tr><td>Perché non si vede</td><td id="why-gone"></td></tr>' : ''}
@@ -2347,10 +2399,17 @@ function liveParts(mmsi) {
   return { 'last-seen': `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`,
     'pos-mode': esc(positionWords(mmsi)), 'eta-val': eta ? esc(`${eta.date} (${eta.rel})`) : '',
     'voyage-title': esc(voyageTitle(v.staticTs, now)), 'trail-info': esc(trailText(mmsi, now)),
-    'why-gone': esc(whyGone(p, now)?.text || '') };
+    'why-gone': esc(whyGone(p, now)?.text || ''), coords: coordsHtml(mmsi) };
+}
+// gruppo 5, punto 59: coordinate dell'ultimo segnale (fix del marker, altrimenti la posizione nota della scheda) nel
+// formato scelto, con la copia per esteso per i lettori di schermo (alcuni non leggono «′»)
+function coordsHtml(mmsi) {
+  const m = markers.get(mmsi), f = m?.track?.length ? lastFix(m) : null, p = f || (mmsi === selected && selectedProps) || {};
+  const text = fmtCoord(p.lat, p.lon, unitPrefs);
+  return text ? `<span aria-hidden="true">${esc(text)}</span><span class="sr-only">${esc(coordWords(p.lat, p.lon, unitPrefs))}</span>` : ND_HTML;
 }
 // html di facts() con i segnaposto riempiti (replace con una funzione: i testi non diventano modelli come $&)
-const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title|trail-info|why-gone)"><\/\1>/g;
+const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title|trail-info|why-gone|coords)"><\/\1>/g;
 const fillLive = (html, parts) => html.replace(LIVE_RE, (_, tag, attrs, id) => `<${tag}${attrs} id="${id}">${parts[id]}</${tag}>`);
 // segnaposto della scheda aperta aggiornati a parte, solo quelli cambiati (only: solo quella chiave, es. 'pos-mode')
 function syncLive(mmsi, only = null) {
@@ -2846,7 +2905,7 @@ function renderList() {
   $('list').setAttribute('aria-busy', String(!loadedOnce));
   const html = !loadedOnce ? SKELETON_ROWS : noData ? '<li class="empty">Nessun dato: né il server né il Baltico rispondono.</li>'
     : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
-    const sog = validSog(r.sog) ? r.sog.toFixed(1).replace('.', ',') + ' kn' : 'velocità n.d.', age = ageWords(r.p, now);
+    const sog = validSog(r.sog) ? fmtSpeed(r.sog, unitPrefs) : 'velocità n.d.', age = ageWords(r.p, now);
     return `<li><button type="button" class="row" data-mmsi="${r.mmsi}">`
       + `${ageDot(r.p, now)}<b>${esc(r.name || 'Senza nome')}</b><small>${esc(`${r.type ?? typeOf().label} · ${sog}${age ? ' · ' + age : ''}`)}</small></button></li>`;
   }).join('');
@@ -3620,7 +3679,7 @@ function openObject(o) {
     autoPanPaddingTopLeft: pad.topLeft, autoPanPaddingBottomRight: pad.bottomRight })
     .setLatLng([o.lat, o.lon])
     .setContent(`<div class="pick-list" role="group" aria-labelledby="${id}"><h3 class="pick-title" id="${id}">${esc(title)}</h3>`
-      + `<table class="obj-facts"><tbody>${objectWords(o, clock.now()).map(([k, v]) =>
+      + `<table class="obj-facts"><tbody>${objectWords(o, clock.now(), unitPrefs).map(([k, v]) =>
         `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`
       + (alarm ? '<p class="obj-help">Possibile persona o mezzo in pericolo. Se sei in mare avvisa la Guardia costiera: VHF canale 16, numero 1530.</p>' : '')
       + `<button type="button" class="pickrow obj-center" data-center="${o.lat},${o.lon}">Centra</button></div>`);
@@ -4220,7 +4279,7 @@ function computeLabels() {
       const cls = labelClass({ selected: sel, fav: !!fav, length, shipType: v?.shipType, moving: validSog(p.sog) && p.sog > 0.5 });
       if (cls !== 'always' && zoom < LABEL.zoomRequired) continue;
       const lines = labelLines({ mmsi, name: v?.name, fav: fav && favLabel(fav, v?.name), sog: p.sog, destination: v?.destination,
-        ts: fix.ts, imo: v?.imo, length, width: v?.width, always: cls === 'always' }, labels.fields, now);
+        ts: fix.ts, imo: v?.imo, length, width: v?.width, always: cls === 'always' }, labels.fields, now, unitPrefs);
       if (!lines.length) continue;
       // revisione 2: nave ferma (isStill) → la prua o 'tr', mai la rotta (rumore); revisione 4: larghezza misurata
       items.push({ mmsi, lines, cls, sel, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: labelSize(lines, sel),
@@ -5285,7 +5344,7 @@ function drawZones() {
 }
 // Righe della scheda «Zone» (al più 20: scritte solo se cambiano; il focus resta sullo stesso pulsante della stessa zona)
 const zoneShape = z => (z.kind === 'circle' ? `cerchio, raggio ${radiusWords(z.r)}` : `poligono, ${z.pts.length} punti`);
-const radiusWords = r => (r >= 1000 ? `${String(Math.round(r / 100) / 10).replace('.', ',')} km` : `${Math.round(r)} m`);
+const radiusWords = r => fmtDist(r, unitPrefs);   // gruppo 5, punto 59: nell'unità di distanza scelta
 function renderZones() {
   $('zone-count').textContent = String(zones.list.length);
   $('zone-show').checked = zones.show;
@@ -5364,7 +5423,14 @@ $('alerts-rules').addEventListener('click', () => renderZones());   // «Togli»
 
 // Disegno di una zona
 const zoneSay = text => { $('zone-live').textContent = ''; setTimeout(() => { $('zone-live').textContent = text; }, 50); };
-$('zone-radius').innerHTML = ZONE.radii.map(r => `<option value="${r}">${radiusWords(r)}</option>`).join('');
+// gruppo 5, punto 59: le opzioni del raggio si riscrivono al cambio delle unità, con il valore scelto
+function zoneRadiusOptions() {
+  const v = $('zone-radius').value;
+  $('zone-radius').innerHTML = ZONE.radii.map(r => `<option value="${r}">${radiusWords(r)}</option>`).join('');
+  if (v) $('zone-radius').value = v;
+}
+zoneRadiusOptions();
+
 // mirino al centro dell'area libera della mappa (su telefono sopra la barra), in coordinate della pagina
 function zoneCrossPoint() {
   const { size, top, bottom, right } = freeArea();
@@ -5621,7 +5687,6 @@ renderZones();
 const { restoreAt } = AisLogic;
 
 async function tick() {
-
   roundBusy++;   // lotto C: giri in corso (periodicTick)
   try { await loadLocations(); }
   catch (err) {

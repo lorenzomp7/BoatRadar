@@ -196,7 +196,7 @@ test('pagina: gruppi in <tbody> con <th scope="rowgroup">: Viaggio subito dopo i
   assert.deepEqual(keys(g[1].slice(1)), ['Prossimo porto', 'ETA', 'Pescaggio']);
   assert.equal(g[1][0], 'Viaggio (dichiarato dalla nave, 1 h fa)');
   assert.equal(g[2][0], 'Movimento');
-  assert.deepEqual(keys(g[2].slice(1)), ['Velocità / Rotta', 'Prua', 'Stato', 'Posizione', 'Ultimo segnale', 'Fonte', 'Scia']);
+  assert.deepEqual(keys(g[2].slice(1)), ['Velocità / Rotta', 'Prua', 'Stato', 'Posizione', 'Coordinate', 'Ultimo segnale', 'Fonte', 'Scia']);   // gruppo 5, punto 59: riga «Coordinate»
   // con carico pericoloso la riga «Carico» è nel gruppo «Viaggio»
   const hz = card(page, LIBERIA, { name: 'MONROVIA', shipType: 71, destination: 'GENOVA', staticTs: T0 });
   const gh = groups(table(hz));

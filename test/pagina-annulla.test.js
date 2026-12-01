@@ -65,7 +65,6 @@ test('togli una preferita e tocca «Annulla» mentre l\'avviso c\'è → torna a
   assert.equal(page.el('toast').style.display, 'none');
   assert.deepEqual(saved(page).ships, before, 'stesso indice, alias, emoji, data');
   assert.equal(saved(page).ships[1].alias, 'Barca di Marco');
-
   assert.deepEqual(savedRules(page).map(r => r.id).sort(), ['r1', 'r2']);
   assert.equal(page.el('fav').attributes['aria-pressed'], 'true');
   assert.equal(page.get(`favs.get(${A}).emoji`), '⛵');
@@ -105,7 +104,6 @@ test('aggiunta: «Salvata in Le mie navi.» [Apri] → scheda «Le mie navi» de
   // il DOM finto trova le righe solo per data-mmsi: qui il focus va sulla scheda «Le mie navi» (nel browser sulla riga,
   // undo_check dello smoke)
   assert.equal(page.document.activeElement, page.el('tab-favs'));
-
   // telefono: il pannello a metà (setStop(1)) e la scheda chiusa
   const phone = await ready({ media: { '(max-width: 640px)': true } });
   phone.get(`select(${C})`);

@@ -731,7 +731,7 @@
     unknown: 'stato non dichiarato: trattato come attivo' });
   const decimalComma = x => String(Math.round(x * 10) / 10).replace('.', ',');
   // Righe del popup di un oggetto: [[etichetta, valore]] in testo semplice (la pagina le passa da esc())
-  function objectWords(o, now) {
+  function objectWords(o, now, units) {
     if (!o || typeof o !== 'object' || !OBJECT_KINDS.includes(o.kind)) return [];
     const out = [];
     if (o.kind === 'aton') {
@@ -742,7 +742,7 @@
     else if (o.kind === 'air') {
       out.push(['Tipo', 'Aereo o elicottero di soccorso (SAR)']);
       out.push(['Quota', !Number.isInteger(o.alt) || o.alt < 0 || o.alt > 4094 ? 'n.d.' : o.alt === 4094 ? '4.094 m o più' : `${dotThousands(o.alt)} m`]);
-      if (finite(o.sog)) out.push(['Velocità', `${decimalComma(o.sog)} kn` + (finite(o.cog) ? ` · rotta ${Math.round(o.cog)}°` : '')]);
+      if (finite(o.sog)) out.push(['Velocità', (units ? fmtSpeed(o.sog, units) : `${decimalComma(o.sog)} kn`) + (finite(o.cog) ? ` · rotta ${Math.round(o.cog)}°` : '')]);
     } else {
       out.push(['Tipo', MMSI_KIND_LABEL[o.sub] || 'Radiofaro di emergenza']);
       out.push(['Stato', STATE_WORDS[o.state] || STATE_WORDS.unknown]);
@@ -2225,6 +2225,80 @@
     return out;
   }
 
+  // Punto 59: unità di misura e coordinate, una sola formattazione per scheda, elenco, popup, etichette, annunci e zone
+  // (e per il lotto C: vicine, «Dove», vento). u = { speed, dist, coord } di parseUnits; mancante o sconosciuta = nodi,
+  // miglia nautiche, gradi decimali. Soglie di filtri e avvisi restano in nodi; pescaggio e dimensioni in metri.
+  const UNITS = Object.freeze({
+    speed: Object.freeze([{ key: 'kn', label: 'nodi (kn)', unit: 'kn', per: 1 }, { key: 'kmh', label: 'km/h', unit: 'km/h', per: 1.852 },
+      { key: 'mph', label: 'mph', unit: 'mph', per: 1.852 / 1.609344 }]),
+    dist: Object.freeze([{ key: 'nm', label: 'miglia nautiche (NM)', unit: 'NM', m: 1852, small: 'm', smallM: 1 },
+      { key: 'km', label: 'chilometri (km)', unit: 'km', m: 1000, small: 'm', smallM: 1 },
+      { key: 'mi', label: 'miglia terrestri (mi)', unit: 'mi', m: 1609.344, small: 'ft', smallM: 0.3048 }]),
+    coord: Object.freeze([{ key: 'dec', label: 'gradi decimali (45,43120°)' }, { key: 'dm', label: 'gradi e primi (45° 25,872′)' }]),
+  });
+  const unitOf = (kind, key) => UNITS[kind].find(x => x.key === key) || UNITS[kind][0];
+  // localStorage['boatradar:unita'] → { v: 1, speed, dist, coord }: ogni campo una chiave di UNITS, altrimenti il default
+  function parseUnits(raw) {
+    let v = null;
+    try { v = JSON.parse(raw); } catch { v = null; }
+    const ok = v && typeof v === 'object' && !Array.isArray(v) && v.v === 1;
+    const pick = kind => (ok && typeof v[kind] === 'string' && UNITS[kind].some(x => x.key === v[kind]) ? v[kind] : UNITS[kind][0].key);
+    return { v: 1, speed: pick('speed'), dist: pick('dist'), coord: pick('coord') };
+  }
+  // velocità in nodi → «12,3 kn», «22,8 km/h», «14,2 mph» (un decimale); non valida → null
+  function fmtSpeed(kn, u) {
+    if (!finite(kn) || kn < 0) return null;
+    const s = unitOf('speed', u?.speed);
+    return oneDecimal(kn * s.per) + ' ' + s.unit;
+  }
+  // distanza in metri → sotto 0,1 unità metri (o piedi con le miglia terrestri) interi, sotto 10 un decimale, poi intero
+  function fmtDist(m, u) {
+    if (!finite(m) || m < 0) return null;
+    const d = unitOf('dist', u?.dist), v = m / d.m;
+    if (v < 0.1 - 1e-9) return dotThousands(m / d.smallM) + ' ' + d.small;
+    const r1 = Math.round(v * 10) / 10;
+    return (r1 < 10 ? oneDecimal(r1) : dotThousands(v)) + ' ' + d.unit;
+  }
+  // parti di una coordinata: [assoluto, emisfero] con lo zero (dopo l'arrotondamento) a N/E e −180 = 180 E
+  function coordParts(lat, lon, u) {
+    if (!finite(lat) || !finite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    const dm = unitOf('coord', u?.coord).key === 'dm';
+    const one = (x, pos, neg) => {
+      if (dm) {
+        const t = Math.round(Math.abs(x) * 60000), deg = Math.floor(t / 60000), min = (t % 60000) / 1000;
+        return { deg, min: min.toFixed(3).replace('.', ','), hemi: t === 0 || x > 0 ? pos : neg };
+      }
+      const t = Math.round(Math.abs(x) * 1e5);
+      return { dec: (t / 1e5).toFixed(5).replace('.', ','), hemi: t === 0 || x > 0 ? pos : neg };
+    };
+    const a = one(lat, 'N', 'S'), b = one(lon, 'E', 'O');
+    if (b.deg === 180 || b.dec === '180,00000') b.hemi = 'E';
+    return { dm, a, b };
+  }
+  // «45,43120° N 12,33550° E» o «45° 25,872′ N 12° 20,130′ E»; non valida → null
+  function fmtCoord(lat, lon, u) {
+    const c = coordParts(lat, lon, u);
+    if (!c) return null;
+    const one = p => (c.dm ? `${p.deg}° ${p.min}′ ${p.hemi}` : `${p.dec}° ${p.hemi}`);
+    return one(c.a) + ' ' + one(c.b);
+  }
+  // la stessa coordinata per esteso, per i lettori di schermo: «45 gradi 25,872 primi nord, 12 gradi 20,130 primi est»
+  const HEMI_WORDS = { N: 'nord', S: 'sud', E: 'est', O: 'ovest' };
+  function coordWords(lat, lon, u) {
+    const c = coordParts(lat, lon, u);
+    if (!c) return null;
+    const one = p => (c.dm ? `${p.deg} gradi ${p.min} primi ${HEMI_WORDS[p.hemi]}` : `${p.dec} gradi ${HEMI_WORDS[p.hemi]}`);
+    return one(c.a) + ', ' + one(c.b);
+  }
+  // direzione in gradi → { word: 'nord-est', abbr: 'NE' } (8 settori da 45° centrati sulle direzioni); non valida → null
+  const COMPASS8 = Object.freeze([['nord', 'N'], ['nord-est', 'NE'], ['est', 'E'], ['sud-est', 'SE'], ['sud', 'S'], ['sud-ovest', 'SO'],
+    ['ovest', 'O'], ['nord-ovest', 'NO']]);
+  function compass8(deg) {
+    if (!finite(deg)) return null;
+    const [word, abbr] = COMPASS8[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+    return { word, abbr };
+  }
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -2602,7 +2676,7 @@
   // length, width, always } con i campi fields accesi: nome («⛵ Prova» per le mie navi), «12,3 kn», «→ GENOVA», «5 min
   // fa», «MMSI 247123450», «IMO 9074729», «150 × 22 m»; un campo senza dato è saltato. Senza nome nessuna etichetta ([]),
   // salvo le «sempre visibili» (always): «MMSI …». Ogni riga al più LABEL.maxChars caratteri.
-  function labelLines(s, fields, now) {
+  function labelLines(s, fields, now, units) {
     if (!s || typeof s !== 'object') return [];
     const on = new Set(Array.isArray(fields) ? fields : []), name = cleanText(s.fav) || cleanText(s.name);
     const first = name || (s.always && validMmsiNum(s.mmsi) ? `MMSI ${s.mmsi}` : null);
@@ -2611,7 +2685,7 @@
     const len = finite(s.length) && s.length > 0 ? Math.round(s.length) : null, wid = finite(s.width) && s.width > 0 ? Math.round(s.width) : null;
     for (const { key } of LABEL_FIELDS) {
       if (key === 'name' || !on.has(key)) continue;
-      const line = key === 'speed' ? (validSog(s.sog) ? knots(s.sog) : null)
+      const line = key === 'speed' ? (validSog(s.sog) ? (units ? fmtSpeed(s.sog, units) : knots(s.sog)) : null)
         : key === 'dest' ? (dest ? '→ ' + dest : null)
         : key === 'age' ? age
         : key === 'mmsi' ? (validMmsiNum(s.mmsi) && first !== `MMSI ${s.mmsi}` ? `MMSI ${s.mmsi}` : null)
@@ -2653,7 +2727,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
-    restoreAt,
+    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
