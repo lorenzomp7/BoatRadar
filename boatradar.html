@@ -423,6 +423,15 @@
   #map:focus-visible ~ #map-cross { display:block; }
   #map:focus-visible { outline:3px solid #7cc4ff; outline-offset:-3px; }
   .pick .pickrow .psym { vertical-align:-3px; margin-right:6px; }   /* punto 78: simbolo della nave nella riga del popup */
+  @media (prefers-reduced-motion: no-preference) {
+    /* punto 82: avviso in basso e avviso sotto l'header compaiono con una dissolvenza di 150 ms (il popup «N navi qui» la
+       ha già da Leaflet, leaflet-fade-anim) */
+    #toast { animation:br-fade 150ms ease-out; }
+    #notice { animation:br-fade 150ms ease-out; }
+  }
+  /* punto 82: con prefers-reduced-motion anche la dissolvenza dei popup di Leaflet si ferma */
+  @media (prefers-reduced-motion: reduce) { .leaflet-fade-anim .leaflet-popup { transition:none; } }
+  @keyframes br-fade { from { opacity:0; } to { opacity:1; } }
   #panel-head:focus { outline:none; }
   #panel-head:focus-visible { outline:2px solid #7cc4ff; outline-offset:2px; border-radius:4px; }
   @media (max-width: 640px) {
@@ -2218,7 +2227,7 @@ function select(mmsi, props) {
   selected = mmsi;
   const m = markers.get(mmsi);
   selectedProps = m?.props || props || null;
-  if (m) { m.marker.setStyle(markerStyle(m.props, true)).bringToFront(); }
+  if (m) { m.marker.setStyle(markerStyle(m.props, true)).bringToFront(); pulseMarker(m, mmsi); }   // gruppo 5, punto 82: battito
   // punto 76: la richiesta dei dati statici parte prima di render, che così mostra già le barre grigie
   const detail = meta.get(mmsi)?.staticTs ? null : loadDetail(mmsi, true);
   render(mmsi);
@@ -2266,7 +2275,7 @@ function pick(point, touch = TOUCH) {
   if (st) { openPick(point, [...new Set([...near.map(n => n.mmsi), ...st.mmsi])]); return; }
   if (!near.length && pickObject(point, r)) return;   // lotto A (media-4, punto 17): oggetti degli strati accesi
   if (!near.length && pickGhost(point, r)) return;   // lotto A (punto 45): navi sparite, dopo le vive
-  if (near.length === 1) select(near[0].mmsi);
+  if (near.length === 1) { select(near[0].mmsi); haptic(touch); }   // gruppo 5, punto 82: vibrazione per una scelta col dito
   else if (near.length > 1) openPick(point, near.map(n => n.mmsi));
 }
 map.on('click', e => pick(e.originalEvent ? map.mouseEventToContainerPoint(e.originalEvent) : e.containerPoint,
@@ -2327,7 +2336,7 @@ map.on('popupopen', e => {
   const el = e.popup.getElement();
   el.addEventListener('click', ev => {
     const row = ev.target.closest('[data-pick]');
-    if (row) { map.closePopup(); select(Number(row.dataset.pick)); return; }
+    if (row) { map.closePopup(); select(Number(row.dataset.pick)); haptic(pickTouch(ev, TOUCH)); return; }   // gruppo 5, punto 82
     if (!ev.target.closest('[data-more]')) return;
     const center = pickCenter;
     map.closePopup();
@@ -2990,6 +2999,7 @@ $('list').addEventListener('click', e => {
   if (!m) return;
   if (isPhone() && map.getZoom() < 11) map.setView(m.marker.getLatLng(), 11, { animate: false });
   select(mmsi);
+  haptic(pickTouch(e, TOUCH));   // gruppo 5, punto 82: riga toccata col dito
 });
 // «Legenda e filtri»: apre la legenda con il focus sul titolo (da aperto il pannello scende a metà: la legenda è sopra)
 $('list-legend').addEventListener('click', () => {
@@ -6003,6 +6013,43 @@ function drawStacks() {
   for (const p of pills) stacks.layer.addLayer(new StackMarker([p.lat, p.lng], { renderer: stacks.renderer, pane: 'stacks', interactive: false,
     radius: 9, stroke: false, fill: false, n: p.n }));
 }
+// Punto 82: vibrazione e animazioni leggere. haptic(touch): navigator.vibrate(10) solo per una scelta fatta col dito (pick,
+// riga del popup o dell'elenco) e senza prefers-reduced-motion (Safari su iPhone non ha vibrate: niente). pulseMarker: il
+// raggio base della selezionata 8 → 11 → 8 in PULSE_MS con requestAnimationFrame, poi markerStyle; niente con
+// prefers-reduced-motion (letto a ogni chiamata: vale anche se cambia a pagina aperta) o senza requestAnimationFrame.
+const PULSE_MS = 240, PULSE_GROW = 3;
+const pulse = { mmsi: null, t0: 0, raf: 0, stats: { started: 0 } };
+function haptic(touch) {
+  if (!touch || reducedMotion() || typeof navigator.vibrate !== 'function') return;
+  try { navigator.vibrate(10); } catch { /* niente */ }
+}
+function pulseMarker(m, mmsi) {
+  if (pulse.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pulse.raf);
+  pulse.raf = 0;
+  if (reducedMotion() || typeof requestAnimationFrame !== 'function') return;
+  Object.assign(pulse, { mmsi, t0: perfNow() });
+  pulse.stats.started++;
+  const base = STYLE.selected.radius;
+  const step = () => {
+    pulse.raf = 0;
+    const cur = markers.get(mmsi);
+    if (selected !== mmsi || !cur) return;
+    const p = (perfNow() - pulse.t0) / PULSE_MS;
+    if (p >= 1) { cur.marker.setStyle(markerStyle(cur.props, true)); return; }
+    cur.marker.setStyle({ radius: base + PULSE_GROW * Math.sin(Math.PI * Math.max(0, p)) });
+    pulse.raf = requestAnimationFrame(step);
+  };
+  pulse.raf = requestAnimationFrame(step);
+}
+// con la mappa in movimento (keepVisible, «Segui», trascinamento) il battito si ferma al raggio della selezionata
+map.on('movestart', () => {
+  if (!pulse.raf) return;
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pulse.raf);
+  pulse.raf = 0;
+  const cur = markers.get(pulse.mmsi);
+  if (cur && selected === pulse.mmsi) cur.marker.setStyle(markerStyle(cur.props, true));
+});
+
 // pila sotto il punto (px del contenitore), entro STACK.hitPx o il raggio r del dito o del mouse
 function stackAt(point, r = 0) {
   const lim = Math.max(STACK.hitPx, r);
