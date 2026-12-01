@@ -74,6 +74,17 @@
 #      entrata in «Laguna»» e la voce «Oggi» nello storico; «Nuova zona» ed Esc → nessuna zona in più e focus su «Nuova zona»;
 #      a 1280 anche a 1024 px con l'elenco aperto un clic vero su «Salva» della barra (non coperto dall'elenco, screenshot
 #      $name-zone-1024.png); «Elimina» → zona e regola tolte; alla fine localStorage pulito;
+#   3b quinquies. (solo con il server locale, gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78) undo_check: ☆ → «Salvata in
+#      Le mie navi.» [Apri], ★ → «Tolta da Le mie navi.» e un clic vero su «Annulla» (≥ 44 px a 390) la rimette;
+#      units_check: clic veri su «km/h» e «gradi e primi» → scheda in km/h con la riga «Coordinate» in gradi e primi
+#      ($name-unita.png); views_check: scheda «Viste», nome con tasti veri e «Salva questa vista», mappa altrove da script,
+#      clic vero su «Vai» → la vista salvata ($name-viste.png); saver_check: clic vero su «Risparmio dati», mappa spostata
+#      fuori dall'area e 2 periodi senza nessuna /locations?bbox, «Aggiorna quest'area» (≥ 44 px a 390) con un clic vero →
+#      una ($name-risparmio.png); keys_check: Maiusc+Tab vero dal pulsante «Ingrandisci» → focus sulla mappa col mirino,
+#      freccia destra → #map-live «… a est · N navi in vista», «+» → «Zoom 13 di 18 …», LAGUNA PRIMA sotto il mirino e Invio
+#      → scheda col focus sul titolo (#panel-head), Esc → focus sulla mappa; stack_check: 30 navi finte nello stesso punto →
+#      una pila da 30 ($name-pila.png), clic vero sulla pastiglia → «30 navi qui» con 15 righe col simbolo
+#      ($name-pila-popup.png); localStorage pulito. La vibrazione (punto 82) non si prova nel browser di prova;
 #   3c. (solo con il server locale, punti 13, 63, 42) a zoom 14 su LAGUNA PRIMA (247123450, che smoke-server fa avanzare
 #      coerente con velocità e rotta) 6 letture della posizione mostrata in 3 s: distanza dal primo fix mai in calo, nave
 #      in movimento, stima entro il suo limite; #smooth spento con un clic vero sulla sua riga (≥ 44 px a 390) e la nave
@@ -295,8 +306,8 @@ sheet_phone() {
   [ "$(js "document.elementFromPoint($rx, $ry)?.closest('.row')?.dataset.mmsi")" = '"247123450"' ] || fail "$name: sopra la riga di 247123450 ($rx $ry) c'è altro"
   click_at "$rx" "$ry"
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === 247123450
-    && document.activeElement?.id === 'close' && document.getElementById('sheet').inert" >/dev/null \
-    || fail "$name: il clic sulla riga non apre la scheda di 247123450 con il focus sulla × e l'elenco inert (focus su $(js "document.activeElement?.id"))"
+    && document.activeElement?.id === 'panel-head' && document.getElementById('sheet').inert" >/dev/null \
+    || fail "$name: il clic sulla riga non apre la scheda di 247123450 con il focus sul titolo (#panel-head, gruppo 5 punto 80) e l'elenco inert (focus su $(js "document.activeElement?.id"))"
   "${AB[@]}" wait 700 >/dev/null   # spostamento animato della mappa
   local vis
   vis=$(js "(() => { const m = document.getElementById('map').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect();
@@ -349,8 +360,8 @@ sheet_desktop() {
     const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
   click_at "$rx" "$ry"
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === 247123450
-    && document.activeElement?.id === 'close' && document.getElementById('sheet').inert" >/dev/null \
-    || fail "$name: il clic sulla riga non apre la scheda con il focus sulla × e l'elenco inert"
+    && document.activeElement?.id === 'panel-head' && document.getElementById('sheet').inert" >/dev/null \
+    || fail "$name: il clic sulla riga non apre la scheda con il focus sul titolo (#panel-head, gruppo 5 punto 80) e l'elenco inert"
   "${AB[@]}" wait 700 >/dev/null   # spostamento animato della mappa
   local side
   side=$(js "(() => { const m = document.getElementById('map').getBoundingClientRect(), p = document.getElementById('panel').getBoundingClientRect();
@@ -827,6 +838,195 @@ zones_check() {
   ok "$name: «Elimina» con un clic vero → zona e regola tolte"
   js "(document.getElementById('toast').style.display = 'none', setSheetTab('area'), ['boatradar:zone', 'boatradar:zone-mostra', 'boatradar:avvisi', 'boatradar:preferite', 'boatradar:storico-avvisi'].forEach(k => localStorage.removeItem(k)), favList = [], favsChanged($fav), alertRules = [], true)" >/dev/null
   if [ "$phone" = true ]; then js "(setStop(0), true)" >/dev/null; else js "(setList(false), true)" >/dev/null; fi
+}
+
+# --- mappa e uso (gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78) -----------------------------------------------------------
+# Solo con il server locale (LAGUNA PRIMA della fixture), a 1280 e 390, dopo zones_check. Ognuna pulisce localStorage e
+# lo stato in memoria che ha toccato. La vibrazione (punto 82) non si prova: agent-browser non la registra.
+b5_reset() {
+  "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
+  js "(document.getElementById('toast').style.display = 'none', document.getElementById('panel').style.display === 'block' && closePanel(), true)" >/dev/null
+}
+b5_legend() {   # legenda aperta (su telefono parte chiusa) e il riquadro $1 aperto
+  js "(document.getElementById('legend').open = true, document.getElementById('$1').open = true, true)" >/dev/null
+  "${AB[@]}" wait 200 >/dev/null
+}
+# Punto 81: ☆ su LAGUNA PRIMA → «Salvata in Le mie navi.» [Apri]; ★ → «Tolta da Le mie navi.» [Annulla] (≥ 44 px a 390),
+# clic vero → di nuovo tra le mie navi
+undo_check() {
+  local name="$1" fav=247123450
+  b5_reset
+  js "(localStorage.removeItem('boatradar:preferite'), favList = [], favsChanged($fav), select($fav), true)" >/dev/null
+  "${AB[@]}" wait 500 >/dev/null
+  click_el "$name" "#fav" 44 || fail "$name: annulla: ☆ $CLICK_WHY"
+  "${AB[@]}" wait --fn "favs.has($fav) && /Salvata in Le mie navi/.test(document.getElementById('toast').textContent) && !!document.getElementById('fav-open')" >/dev/null \
+    || fail "$name: annulla: ☆ non dice «Salvata in Le mie navi.» con «Apri»"
+  click_el "$name" "#fav" 44 || fail "$name: annulla: ★ $CLICK_WHY"
+  "${AB[@]}" wait --fn "!favs.has($fav) && /Tolta da Le mie navi/.test(document.getElementById('toast').textContent)" >/dev/null \
+    || fail "$name: annulla: ★ non toglie subito la nave con l'avviso «Tolta da Le mie navi.»"
+  click_el "$name" "#fav-undo" 44 || fail "$name: annulla: «Annulla» $CLICK_WHY"
+  "${AB[@]}" wait --fn "favs.has($fav) && JSON.parse(localStorage.getItem('boatradar:preferite') || '{}').ships?.length === 1
+    && getComputedStyle(document.getElementById('toast')).display === 'none'" >/dev/null \
+    || fail "$name: annulla: «Annulla» non rimette la nave tra le mie navi"
+  ok "$name: ☆ → «Salvata in Le mie navi.» [Apri]; ★ → «Tolta da Le mie navi.» e un clic vero su «Annulla» ($CLICK_WHY) la rimette"
+  js "(localStorage.removeItem('boatradar:preferite'), favList = [], favsChanged($fav), true)" >/dev/null
+  b5_reset
+}
+# Punto 59: clic veri su «km/h» e «gradi e primi» → scheda con la velocità in km/h e la riga «Coordinate» in gradi e primi
+units_check() {
+  local name="$1" fav=247123450 got
+  b5_reset
+  js "(document.getElementById('legend').open = true, document.getElementById('units-box').open = false, true)" >/dev/null
+  "${AB[@]}" wait 200 >/dev/null
+  # revisione 13: il titolo «Unità di misura» si apre con un clic vero ed è ≥ 44 px a 390
+  click_el "$name" "#units-box > summary" 44 || fail "$name: unità: «Unità di misura» $CLICK_WHY"
+  local sum="$CLICK_WHY"
+  "${AB[@]}" wait --fn "document.getElementById('units-box').open" >/dev/null || fail "$name: unità: il clic su «Unità di misura» non apre il riquadro"
+  click_el "$name" "label:has(#un-speed-kmh)" 44 || fail "$name: unità: «km/h» $CLICK_WHY"
+  click_el "$name" "label:has(#un-coord-dm)" 44 || fail "$name: unità: «gradi e primi» $CLICK_WHY"
+  "${AB[@]}" wait --fn "unitPrefs.speed === 'kmh' && unitPrefs.coord === 'dm' && JSON.parse(localStorage.getItem('boatradar:unita')).speed === 'kmh'" >/dev/null \
+    || fail "$name: unità: la scelta non si salva ($(js "localStorage.getItem('boatradar:unita')"))"
+  js "(select($fav), true)" >/dev/null
+  "${AB[@]}" wait --fn "/\\d+,\\d km\\/h/.test(document.getElementById('facts').textContent) && /\\d+° \\d+,\\d{3}′ N/.test(document.getElementById('coords')?.textContent || '')" >/dev/null \
+    || fail "$name: unità: scheda senza km/h o coordinate in gradi e primi («$(js "document.getElementById('coords')?.textContent")»)"
+  got=$(js "document.getElementById('facts').textContent.match(/\\d+,\\d km\\/h/)[0] + ' · ' + document.querySelector('#coords [aria-hidden]').textContent" | tr -d '"')
+  "${AB[@]}" screenshot "$OUT/$name-unita.png" >/dev/null
+  ok "$name: clic veri su «Unità di misura» ($sum), «km/h» e «gradi e primi» → scheda «$got» (screenshot $name-unita.png)"
+  js "(setUnits('speed', 'kn'), setUnits('coord', 'dec'), localStorage.removeItem('boatradar:unita'), document.getElementById('units-box').open = false,
+    matchMedia('(max-width: 640px)').matches && (document.getElementById('legend').open = false), true)" >/dev/null
+  b5_reset
+}
+# Punto 39: scheda «Viste», nome con tasti veri e «Salva questa vista»; la mappa altrove da script; «Vai» → la vista di prima
+views_check() {
+  local name="$1" fav=247123450 phone vid
+  phone=$(js "matchMedia('(max-width: 640px)').matches")
+  b5_reset
+  js "(localStorage.removeItem('boatradar:viste'), views.list = [], renderViews(), map.setView(markers.get($fav).marker.getLatLng(), 13, { animate: false }), true)" >/dev/null
+  if [ "$phone" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
+  "${AB[@]}" wait 400 >/dev/null
+  click_el "$name" "#tab-views" 44 || fail "$name: viste: scheda «Viste» $CLICK_WHY"
+  "${AB[@]}" wait --fn "!document.getElementById('sheet-views').hidden" >/dev/null || fail "$name: viste: la scheda non si apre"
+  click_el "$name" "#view-name" 44 || fail "$name: viste: campo del nome $CLICK_WHY"
+  "${AB[@]}" keyboard type "Laguna" >/dev/null
+  click_el "$name" "#view-new" 44 || fail "$name: viste: «Salva questa vista» $CLICK_WHY"
+  "${AB[@]}" wait --fn "views.list.length === 1 && views.list[0].name === 'Laguna' && !!document.querySelector('#view-list [data-vgo]')" >/dev/null \
+    || fail "$name: viste: la vista non si salva"
+  vid=$(js "views.list[0].id" | tr -d '"')
+  local h
+  h=$(js "views.list[0].h" | tr -d '"')
+  js "(map.setView([44.4, 8.9], 9, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait 300 >/dev/null
+  click_el "$name" "#view-list [data-vgo=\"$vid\"]" 44 || fail "$name: viste: «Vai» $CLICK_WHY"
+  "${AB[@]}" wait --fn "(() => { const c = map.getCenter(); return viewHash({ lat: c.lat, lon: c.lng, zoom: map.getZoom() }) === '$h'; })()" >/dev/null \
+    || fail "$name: viste: «Vai» non torna alla vista $h"
+  "${AB[@]}" screenshot "$OUT/$name-viste.png" >/dev/null
+  ok "$name: scheda «Viste»: «Laguna» con tasti veri e «Salva questa vista»; «Vai» con un clic vero → $h (screenshot $name-viste.png)"
+  js "(localStorage.removeItem('boatradar:viste'), views.list = [], renderViews(), setSheetTab('area'), true)" >/dev/null
+  if [ "$phone" = true ]; then js "(setStop(0), true)" >/dev/null; else js "(setList(false), true)" >/dev/null; fi
+  b5_reset
+}
+# Punto 79: clic vero su «Risparmio dati»; mappa spostata da script fuori dall'area → nessuna /locations?bbox in 2 periodi;
+# avviso con «Aggiorna quest'area» (≥ 44 px a 390), clic vero → una
+saver_check() {
+  local name="$1"
+  b5_reset
+  b5_legend legend
+  js "(() => { if (!window.__b5fetch) { const f = window.fetch; window.__b5fetch = f; window.fetch = (u, o) => { if (/\\/locations\\?bbox=/.test(String(u))) window.__b5views = (window.__b5views || 0) + 1; return f(u, o); }; } return true; })()" >/dev/null
+  click_el "$name" "label:has(#saver)" 44 || fail "$name: risparmio: «Risparmio dati» $CLICK_WHY"
+  "${AB[@]}" wait --fn "saver.on && localStorage.getItem('boatradar:risparmio') === '1'" >/dev/null || fail "$name: risparmio: non si accende"
+  js "(document.getElementById('legend').open = !matchMedia('(max-width: 640px)').matches, window.__b5views = 0, map.setView([54.3, 10.2], 9, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait 800 >/dev/null
+  js "(periodicTick(), periodicTick(), true)" >/dev/null
+  "${AB[@]}" wait 800 >/dev/null
+  [ "$(js "window.__b5views")" = 0 ] || fail "$name: risparmio: $(js "window.__b5views") viste chieste senza un tocco"
+  "${AB[@]}" wait --fn "!!document.getElementById('notice-refresh-area')" >/dev/null || fail "$name: risparmio: niente «Aggiorna quest'area» ($(js "document.getElementById('notice').textContent"))"
+  "${AB[@]}" screenshot "$OUT/$name-risparmio.png" >/dev/null
+  click_el "$name" "#notice-refresh-area" 44 || fail "$name: risparmio: «Aggiorna quest'area» $CLICK_WHY"
+  "${AB[@]}" wait --fn "window.__b5views === 1 && !document.getElementById('notice-refresh-area')" >/dev/null \
+    || fail "$name: risparmio: il clic non fa una sola vista ($(js "window.__b5views"))"
+  ok "$name: risparmio dati: mappa spostata e 2 periodi senza richieste; «Aggiorna quest'area» ($CLICK_WHY) con un clic vero → una vista (screenshot $name-risparmio.png)"
+  js "(setSaver(false), localStorage.removeItem('boatradar:risparmio'), matchMedia('(max-width: 640px)').matches && (document.getElementById('legend').open = false), true)" >/dev/null
+  "${AB[@]}" wait 500 >/dev/null
+  b5_reset
+}
+# Punto 80: focus sulla mappa con un Tab vero; freccia destra → #map-live «… a est»; «+» → «Zoom»; LAGUNA PRIMA sotto il
+# mirino, Invio → scheda col focus sul titolo; Esc → focus sulla mappa
+keys_check() {
+  local name="$1" fav=247123450
+  b5_reset
+  js "(document.activeElement?.blur?.(), map.setView([45.4312, 12.3355], 12, { animate: false }), tick(), true)" >/dev/null
+  "${AB[@]}" wait --fn "markers.has($fav) && !roundBusy" >/dev/null || fail "$name: tastiera: LAGUNA PRIMA non torna in mappa"
+  # Maiusc+Tab vero dal pulsante «Ingrandisci» (il primo dentro la mappa): il focus da tastiera va alla mappa
+  js "(document.querySelector('.leaflet-control-zoom-in').focus(), true)" >/dev/null
+  "${AB[@]}" press Shift+Tab >/dev/null
+  "${AB[@]}" wait --fn "document.activeElement?.id === 'map'" >/dev/null || fail "$name: tastiera: Maiusc+Tab non va sulla mappa (focus su $(js "document.activeElement?.id || document.activeElement?.className"))"
+  [ "$(js "getComputedStyle(document.getElementById('map-cross')).display")" = '"block"' ] || fail "$name: tastiera: mirino non visibile col focus da tastiera"
+  "${AB[@]}" press ArrowRight >/dev/null
+  "${AB[@]}" wait --fn "/^Mappa spostata.* a est · \\d+ nav[ei] in vista$/.test(document.getElementById('map-live').textContent)" >/dev/null \
+    || fail "$name: tastiera: dopo la freccia destra #map-live dice «$(js "document.getElementById('map-live').textContent")»"
+  local said
+  said=$(js "document.getElementById('map-live').textContent" | tr -d '"')
+  "${AB[@]}" press "+" >/dev/null
+  "${AB[@]}" wait --fn "/^Zoom 13 di 18 · /.test(document.getElementById('map-live').textContent)" >/dev/null \
+    || fail "$name: tastiera: dopo «+» #map-live dice «$(js "document.getElementById('map-live').textContent")»"
+  ok "$name: tastiera: Maiusc+Tab vero → mappa col mirino; freccia destra → «$said»; «+» → «$(js "document.getElementById('map-live').textContent" | tr -d '"')»"
+  # LAGUNA PRIMA sotto il mirino (centro dell'area libera), Invio → scheda col focus sul titolo
+  js "(() => { map.setView(markers.get($fav).marker.getLatLng(), 15, { animate: false }); const p = mapCrossPoint(), s = map.getSize();
+    map.panBy([s.x / 2 - p.x, s.y / 2 - p.y], { animate: false }); return true; })()" >/dev/null
+  "${AB[@]}" wait 300 >/dev/null
+  js "(document.getElementById('map').focus(), true)" >/dev/null
+  "${AB[@]}" press Enter >/dev/null
+  "${AB[@]}" wait --fn "selected === $fav && getComputedStyle(document.getElementById('panel')).display !== 'none' && document.activeElement?.id === 'panel-head'" >/dev/null \
+    || fail "$name: tastiera: Invio sulla mappa non apre la scheda di LAGUNA PRIMA col focus sul titolo (scelta $(js "selected"), focus $(js "document.activeElement?.id"))"
+  "${AB[@]}" press Escape >/dev/null
+  "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display === 'none' && document.activeElement?.id === 'map'" >/dev/null \
+    || fail "$name: tastiera: Esc non riporta il focus sulla mappa ($(js "document.activeElement?.id"))"
+  ok "$name: tastiera: Invio con LAGUNA PRIMA sotto il mirino → scheda col focus sul titolo; Esc → focus sulla mappa"
+  b5_reset
+}
+# Punto 78: 30 navi finte nello stesso punto → una pila da 30; clic vero sulla pastiglia → «30 navi qui»
+stack_check() {
+  local name="$1" geo
+  b5_reset
+  js "(document.activeElement?.blur?.(), map.setView([44.42005, 8.9], 13, { animate: false }), true)" >/dev/null
+  # il giro dello spostamento finito prima delle navi finte (un giro toglie i marker che la vista non ha)
+  "${AB[@]}" wait 600 >/dev/null
+  "${AB[@]}" wait --fn "!roundBusy" >/dev/null || fail "$name: pila: il giro non finisce"
+  geo=$(js "(() => { const c = map.latLngToContainerPoint([44.42005, 8.9]), ll = map.containerPointToLatLng([c.x + 140, c.y + 80]);
+    for (let i = 0; i < 30; i++) {
+      const mmsi = 990000200 + i;
+      meta.set(mmsi, { name: 'PILA ' + i, shipType: 70 });
+      const marker = new ShipMarker(ll, { renderer, ...STYLE.normal, fillColor: '#888', fillOpacity: 0.9 }).setSymbol({ heading: null }).addTo(map);
+      markers.set(mmsi, { marker, props: { mmsi, sog: 0 }, track: [] });
+    }
+    computeStacks();
+    const s = stacks.items.find(x => x.n === 30), m = document.getElementById('map').getBoundingClientRect();
+    return s ? Math.round(m.left + s.x) + ' ' + Math.round(m.top + s.y) : 'nessuna pila da 30: ' + JSON.stringify(stacks.items.map(x => x.n)); })()" | tr -d '"')
+  case "$geo" in [0-9]*) ;; *) fail "$name: pila: $geo" ;; esac
+  "${AB[@]}" wait 200 >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-pila.png" >/dev/null
+  # shellcheck disable=SC2086
+  click_at $geo
+  "${AB[@]}" wait --fn "/^30 navi qui/.test(document.querySelector('.leaflet-popup.pick .pick-title')?.textContent || '')
+    && document.querySelectorAll('.leaflet-popup.pick .pickrow[data-pick] svg.psym').length === 15" >/dev/null \
+    || fail "$name: pila: il clic sulla pastiglia ($geo) non apre «30 navi qui» con 15 righe col simbolo"
+  "${AB[@]}" screenshot "$OUT/$name-pila-popup.png" >/dev/null
+  ok "$name: 30 navi nello stesso punto → pila da 30 (screenshot $name-pila.png); clic vero sulla pastiglia → «30 navi qui» con 15 righe col simbolo"
+  "${AB[@]}" press Escape >/dev/null
+  # revisione 11: una nave della pila scelta → la pastiglia (29) si sposta di STACK.clearPx: la selezionata resta scoperta
+  geo=$(js "(() => { select(990000203); computeStacks();
+    const s = stacks.items.find(x => x.n === 29), c = map.latLngToContainerPoint(markers.get(990000203).marker.getLatLng());
+    if (!s) return 'nessuna pila da 29: ' + JSON.stringify(stacks.items.map(x => x.n));
+    const pill = stacks.layer.getLayers().find(l => l.options.n === 29), p = pill && map.latLngToContainerPoint(pill.getLatLng());
+    const d = p ? Math.hypot(p.x - c.x, p.y - c.y) : -1;
+    return d >= STACK.clearPx - 1 ? 'ok ' + Math.round(d) : 'pastiglia a ' + Math.round(d) + ' px dalla selezionata'; })()" | tr -d '"')
+  case "$geo" in ok*) ;; *) fail "$name: pila: $geo" ;; esac
+  "${AB[@]}" wait 200 >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-pila-scelta.png" >/dev/null
+  ok "$name: nave della pila scelta → pastiglia «29» a ${geo#ok } px dalla selezionata, che resta scoperta (screenshot $name-pila-scelta.png)"
+  js "(closePanel(), true)" >/dev/null
+  js "(() => { for (let i = 0; i < 30; i++) { const m = markers.get(990000200 + i); if (m) { m.marker.remove(); markers.delete(990000200 + i); } } map.closePopup(); computeStacks(); return true; })()" >/dev/null
+  b5_reset
 }
 
 # --- avviso offline (lotto B, punto 75) ------------------------------------
@@ -1867,6 +2067,9 @@ check() {
 
   # zone (lotto B, media-4, punto 47): solo con il server locale (LAGUNA PRIMA in moto verso est)
   [ -n "${SMOKE_URL:-}" ] || zones_check "$name"
+
+  # mappa e uso (gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78): solo con il server locale
+  if [ -z "${SMOKE_URL:-}" ]; then undo_check "$name"; units_check "$name"; views_check "$name"; saver_check "$name"; keys_check "$name"; stack_check "$name"; fi
 
   # link condivisibili (punto 25): solo con il server locale (la nave della fixture)
   [ -n "${SMOKE_URL:-}" ] || link_check "$name"

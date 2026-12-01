@@ -251,7 +251,8 @@ test('scheda nascosta: alertTick valuta le regole di zona delle mie navi, non qu
   assert.equal(only.requests.length, n);
 });
 
-test('schede dell\'elenco: frecce a giro sulle tre schede, Home e Fine', async () => {
+// gruppo 5, lotto B, punto 39: dopo «Zone» c'è la quarta scheda «Viste»
+test('schede dell\'elenco: frecce a giro sulle quattro schede, Home e Fine', async () => {
   const page = startPage({ routes: makeRoutes({ pos: {} }) });
   await sleep(20);
   const key = k => page.dispatch('sheet-tabs', 'keydown', { key: k });
@@ -261,13 +262,18 @@ test('schede dell\'elenco: frecce a giro sulle tre schede, Home e Fine', async (
   assert.equal(page.get('sheet.tab'), 'zones');
   assert.equal(page.document.activeElement, page.el('tab-zones'));
   key('ArrowRight');
+  assert.equal(page.get('sheet.tab'), 'views');
+  key('ArrowRight');
   assert.equal(page.get('sheet.tab'), 'area');
+  key('ArrowLeft');
+  assert.equal(page.get('sheet.tab'), 'views');
   key('ArrowLeft');
   assert.equal(page.get('sheet.tab'), 'zones');
   key('Home');
   assert.equal(page.get('sheet.tab'), 'area');
   key('End');
-  assert.equal(page.get('sheet.tab'), 'zones');
+  assert.equal(page.get('sheet.tab'), 'views');
+  key('ArrowLeft');
   assert.equal(page.el('tab-zones').getAttribute('tabindex'), '0');
   assert.equal(page.el('tab-area').getAttribute('tabindex'), '-1');
 });

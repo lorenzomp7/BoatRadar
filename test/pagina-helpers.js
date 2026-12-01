@@ -29,7 +29,8 @@ async function until(fn, what, ms = 5000) {
 // timeScale: quante volte l'ora e i timer della pagina corrono più veloci di quelli veri (TIME_SCALE; di più per i test
 // che devono far passare minuti, come il ritorno al server principale dopo 5 min).
 // media: risposte di matchMedia per query (es. { '(pointer: coarse)': true }); size e project: dimensioni e proiezione
-// della mappa finta (punto 10, scelta tra navi sovrapposte).
+// della mappa finta (punto 10, scelta tra navi sovrapposte); unproject (facoltativo): l'inversa, per containerPointToLatLng
+// (senza, { lat: null, lng: null }: gruppo 5, revisione 11, la pastiglia di una pila spostata dalla selezionata).
 // local: contenuto iniziale di localStorage (page.local, Map), oppure 'throw' per un localStorage che lancia (punto 9,
 // filtri salvati). Gli elementi registrano i loro listener (addEventListener) e page.fireEl(id, type, event) li chiama;
 // setAttribute li scrive in el.attributes.
@@ -69,7 +70,7 @@ async function until(fn, what, ms = 5000) {
 function startPage({ eventSource = false, notification = null, routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
   size = { x: 1000, y: 800 }, project = ll => ({ x: 500 + (ll.lng - 11) * 1e5, y: 400 - (ll.lat - 44) * 1e5 }),
   manualTime = null, raf = manualTime != null, zoom = 6, bounds = { w: 10, s: 43, e: 12, n: 45 }, canvas = () => ({}),
-  viewport = { w: size.x, h: size.y }, rects = {}, href = null, nav = {}, trackView = false }) {
+  viewport = { w: size.x, h: size.y }, rects = {}, href = null, nav = {}, trackView = false, unproject = null }) {
   const realStart = Date.now();
   let manual = manualTime;
   const pageNow = () => (manual != null ? manual : realStart + (Date.now() - realStart) * timeScale);
@@ -173,7 +174,7 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     getSize: () => ({ x: size.x, y: size.y }),
     latLngToContainerPoint: ll => project(Array.isArray(ll) ? { lat: ll[0], lng: ll[1] } : ll),
     mouseEventToContainerPoint: ev => ({ x: ev.clientX, y: ev.clientY }),
-    containerPointToLatLng: p => ({ lat: null, lng: null, point: p }),
+    containerPointToLatLng: p => (unproject ? unproject(Array.isArray(p) ? { x: p[0], y: p[1] } : p) : { lat: null, lng: null, point: p }),
     _popup: null,
     closePopup() { const p = this._popup; if (p) { this._popup = null; this.fire('popupclose', { popup: p }); } return this; } };
   const canvasOptions = [];

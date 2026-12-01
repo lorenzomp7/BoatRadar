@@ -731,7 +731,7 @@
     unknown: 'stato non dichiarato: trattato come attivo' });
   const decimalComma = x => String(Math.round(x * 10) / 10).replace('.', ',');
   // Righe del popup di un oggetto: [[etichetta, valore]] in testo semplice (la pagina le passa da esc())
-  function objectWords(o, now) {
+  function objectWords(o, now, units) {
     if (!o || typeof o !== 'object' || !OBJECT_KINDS.includes(o.kind)) return [];
     const out = [];
     if (o.kind === 'aton') {
@@ -742,7 +742,7 @@
     else if (o.kind === 'air') {
       out.push(['Tipo', 'Aereo o elicottero di soccorso (SAR)']);
       out.push(['Quota', !Number.isInteger(o.alt) || o.alt < 0 || o.alt > 4094 ? 'n.d.' : o.alt === 4094 ? '4.094 m o più' : `${dotThousands(o.alt)} m`]);
-      if (finite(o.sog)) out.push(['Velocità', `${decimalComma(o.sog)} kn` + (finite(o.cog) ? ` · rotta ${Math.round(o.cog)}°` : '')]);
+      if (finite(o.sog)) out.push(['Velocità', (units ? fmtSpeed(o.sog, units) : `${decimalComma(o.sog)} kn`) + (finite(o.cog) ? ` · rotta ${Math.round(o.cog)}°` : '')]);
     } else {
       out.push(['Tipo', MMSI_KIND_LABEL[o.sub] || 'Radiofaro di emergenza']);
       out.push(['Stato', STATE_WORDS[o.state] || STATE_WORDS.unknown]);
@@ -1135,11 +1135,14 @@
   const knots = n => oneDecimal(n) + ' kn';
   const lowerFirst = t => t.charAt(0).toLowerCase() + t.slice(1);
   // Riga «Stato»: il dichiarato; se contrasta «Dichiara: ormeggiata · in realtà in moto a 8,0 kn» (o «ferma (0,0 kn)»)
-  function statusWords(navStat, sog) {
+  // gruppo 5, lotto B, punto 59 (emendamento del coordinatore): units in coda, la velocità nell'unità scelta (fmtSpeed);
+  // senza, come prima (nodi)
+  function statusWords(navStat, sog, units) {
     const { declared, mismatch } = effectiveStatus(navStat, sog);
     if (!declared) return null;
     if (!mismatch) return declared;
-    return `Dichiara: ${lowerFirst(declared)} · in realtà ${mismatch === 'moving' ? 'in moto a ' + knots(sog) : `ferma (${knots(sog)})`}`;
+    const v = units ? fmtSpeed(sog, units) : knots(sog);
+    return `Dichiara: ${lowerFirst(declared)} · in realtà ${mismatch === 'moving' ? 'in moto a ' + v : `ferma (${v})`}`;
   }
 
   // Punto 46: categoria del carico pericoloso o inquinante dal tipo di nave AIS (IMO: X, Y, Z, OS = unità 1-4 delle decine
@@ -1645,7 +1648,8 @@
   // alarms i radiofari visti, per MMSI e per la sessione; la X rossa resta sulla mappa).
   // Punto 19: s.lowSignal (lowSignal) → tipo 'low-signal' ultimo, dopo le mappe vuote, con [Mostra la copertura] [Ho capito].
   const NOTICE_ACTIONS = { retry: 'Riprova', 'clear-filters': 'Togli filtri', 'zoom-out': 'Allarga la vista', 'show-alarm': 'Mostra',
-    'dismiss-alarm': 'Ho capito', coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito' };
+    'dismiss-alarm': 'Ho capito', coverage: 'Mostra la copertura', 'dismiss-signal': 'Ho capito',
+    'refresh-area': 'Aggiorna quest\'area' };   // gruppo 5, lotto B, punto 79: risparmio dati
   // ora locale HH:MM (come l'ora della riga di stato, del browser); null se t non è una data valida
   function clockText(t) {
     const d = new Date(t);
@@ -1677,6 +1681,12 @@
         const wider = s.zoom >= 4 && !s.nothingOn ? ['zoom-out'] : [];
         if (s.filtersOn) return out('empty-filters', 'Nessuna nave in quest\'area con questi filtri.', ['clear-filters', ...wider]);
         if (wider.length) return out('empty', 'Nessuna nave in quest\'area.', wider);
+      }
+      // gruppo 5, lotto B, punto 79: s.saver = { on, stale, at } (risparmio dati acceso: nessun giro senza un tocco); il
+      // pulsante quando la vista esce dall'area chiesta o i dati hanno più di 2 min (stale)
+      if (s.saver?.on) {
+        const at = clockText(s.saver.at);
+        return out('saver', at ? `Risparmio dati: navi delle ${at}.` : 'Risparmio dati: nessuna nave scaricata ancora.', s.saver.stale ? ['refresh-area'] : []);
       }
       if (s.lowSignal) return out('low-signal', 'Qui BoatRadar riceve pochi segnali: navi assenti o posizioni vecchie.', ['coverage', 'dismiss-signal']);
       return null;
@@ -2284,6 +2294,210 @@
   }
   const zoneQuote = ev => (cleanText(ev?.zoneName) ? `«${cleanText(ev.zoneName)}»` : 'una zona');
 
+  // Lotto B (gruppo 5, punti 81, 59, 39, 79, 80, 78): funzioni pure della pagina «Mappa e uso».
+  // Punto 81 (togliere senza conferma, con «Annulla»): restoreAt rimette item all'indice di prima in una copia della lista,
+  // mai oltre la fine (la lista può essere cambiata nel frattempo; indice non intero o negativo = in fondo); se c'è già
+  // (same, default ===) la lista resta com'è.
+  function restoreAt(list, item, index, same = (a, b) => a === b) {
+    const out = Array.isArray(list) ? list.slice() : [];
+    if (out.some(x => same(x, item))) return out;
+    const i = Number.isInteger(index) && index >= 0 ? Math.min(index, out.length) : out.length;
+    out.splice(i, 0, item);
+    return out;
+  }
+
+  // Punto 59: unità di misura e coordinate, una sola formattazione per scheda, elenco, popup, etichette, annunci e zone
+  // (e per il lotto C: vicine, «Dove», vento). u = { speed, dist, coord } di parseUnits; mancante o sconosciuta = nodi,
+  // miglia nautiche, gradi decimali. Soglie di filtri e avvisi restano in nodi; pescaggio e dimensioni in metri.
+  const UNITS = Object.freeze({
+    speed: Object.freeze([{ key: 'kn', label: 'nodi (kn)', unit: 'kn', per: 1 }, { key: 'kmh', label: 'km/h', unit: 'km/h', per: 1.852 },
+      { key: 'mph', label: 'mph', unit: 'mph', per: 1.852 / 1.609344 }]),
+    dist: Object.freeze([{ key: 'nm', label: 'miglia nautiche (NM)', unit: 'NM', m: 1852, small: 'm', smallM: 1 },
+      { key: 'km', label: 'chilometri (km)', unit: 'km', m: 1000, small: 'm', smallM: 1 },
+      { key: 'mi', label: 'miglia terrestri (mi)', unit: 'mi', m: 1609.344, small: 'ft', smallM: 0.3048 }]),
+    coord: Object.freeze([{ key: 'dec', label: 'gradi decimali (45,43120°)' }, { key: 'dm', label: 'gradi e primi (45° 25,872′)' }]),
+  });
+  const unitOf = (kind, key) => UNITS[kind].find(x => x.key === key) || UNITS[kind][0];
+  // localStorage['boatradar:unita'] → { v: 1, speed, dist, coord }: ogni campo una chiave di UNITS, altrimenti il default
+  function parseUnits(raw) {
+    let v = null;
+    try { v = JSON.parse(raw); } catch { v = null; }
+    const ok = v && typeof v === 'object' && !Array.isArray(v) && v.v === 1;
+    const pick = kind => (ok && typeof v[kind] === 'string' && UNITS[kind].some(x => x.key === v[kind]) ? v[kind] : UNITS[kind][0].key);
+    return { v: 1, speed: pick('speed'), dist: pick('dist'), coord: pick('coord') };
+  }
+  // velocità in nodi → «12,3 kn», «22,8 km/h», «14,2 mph» (un decimale); non valida → null
+  function fmtSpeed(kn, u) {
+    if (!finite(kn) || kn < 0) return null;
+    const s = unitOf('speed', u?.speed);
+    return oneDecimal(kn * s.per) + ' ' + s.unit;
+  }
+  // distanza in metri → sotto 0,1 unità metri (o piedi con le miglia terrestri) interi, sotto 10 un decimale, poi intero
+  function fmtDist(m, u) {
+    if (!finite(m) || m < 0) return null;
+    const d = unitOf('dist', u?.dist), v = m / d.m;
+    if (v < 0.1 - 1e-9) return dotThousands(m / d.smallM) + ' ' + d.small;
+    const r1 = Math.round(v * 10) / 10;
+    return (r1 < 10 ? oneDecimal(r1) : dotThousands(v)) + ' ' + d.unit;
+  }
+  // parti di una coordinata: [assoluto, emisfero] con lo zero (dopo l'arrotondamento) a N/E e −180 = 180 E
+  function coordParts(lat, lon, u) {
+    if (!finite(lat) || !finite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    const dm = unitOf('coord', u?.coord).key === 'dm';
+    const one = (x, pos, neg) => {
+      if (dm) {
+        const t = Math.round(Math.abs(x) * 60000), deg = Math.floor(t / 60000), min = (t % 60000) / 1000;
+        return { deg, min: min.toFixed(3).replace('.', ','), hemi: t === 0 || x > 0 ? pos : neg };
+      }
+      const t = Math.round(Math.abs(x) * 1e5);
+      return { dec: (t / 1e5).toFixed(5).replace('.', ','), hemi: t === 0 || x > 0 ? pos : neg };
+    };
+    const a = one(lat, 'N', 'S'), b = one(lon, 'E', 'O');
+    if (b.deg === 180 || b.dec === '180,00000') b.hemi = 'E';
+    return { dm, a, b };
+  }
+  // «45,43120° N 12,33550° E» o «45° 25,872′ N 12° 20,130′ E»; non valida → null
+  function fmtCoord(lat, lon, u) {
+    const c = coordParts(lat, lon, u);
+    if (!c) return null;
+    const one = p => (c.dm ? `${p.deg}° ${p.min}′ ${p.hemi}` : `${p.dec}° ${p.hemi}`);
+    return one(c.a) + ' ' + one(c.b);
+  }
+  // la stessa coordinata per esteso, per i lettori di schermo: «45 gradi 25,872 primi nord, 12 gradi 20,130 primi est»
+  const HEMI_WORDS = { N: 'nord', S: 'sud', E: 'est', O: 'ovest' };
+  function coordWords(lat, lon, u) {
+    const c = coordParts(lat, lon, u);
+    if (!c) return null;
+    const one = p => (c.dm ? `${p.deg} gradi ${p.min} primi ${HEMI_WORDS[p.hemi]}` : `${p.dec} gradi ${HEMI_WORDS[p.hemi]}`);
+    return one(c.a) + ', ' + one(c.b);
+  }
+  // direzione in gradi → { word: 'nord-est', abbr: 'NE' } (8 settori da 45° centrati sulle direzioni); non valida → null
+  const COMPASS8 = Object.freeze([['nord', 'N'], ['nord-est', 'NE'], ['est', 'E'], ['sud-est', 'SE'], ['sud', 'S'], ['sud-ovest', 'SO'],
+    ['ovest', 'O'], ['nord-ovest', 'NO']]);
+  function compass8(deg) {
+    if (!finite(deg)) return null;
+    const [word, abbr] = COMPASS8[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+    return { word, abbr };
+  }
+
+  // Punto 80: annunci della mappa per chi usa tastiera e lettore di schermo. moveWords: dal centro di prima a quello di
+  // adesso, distanza (fmtDist) e direzione (compass8 della rotta iniziale sul cerchio massimo, longitudini dal lato corto);
+  // sotto 1/20 della larghezza della vista (viewWidthM) solo «Mappa spostata». zoomWords: «Zoom 11 di 18».
+  function moveWords(from, to, units, viewWidthM) {
+    if (!from || !to || ![from.lat, from.lon, to.lat, to.lon].every(finite)) return null;
+    const p1 = from.lat * RAD, p2 = to.lat * RAD, dl = ((((to.lon - from.lon) % 360) + 540) % 360 - 180) * RAD;
+    const a = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    const d = 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(a)));
+    if (!(d >= (finite(viewWidthM) ? viewWidthM / 20 : 0)) || d === 0) return 'Mappa spostata';
+    const brg = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / RAD;
+    return `Mappa spostata di ${fmtDist(d, units)} a ${compass8(brg).word}`;
+  }
+  const zoomWords = (z, max = 18) => (finite(z) && finite(max) ? `Zoom ${Math.round(z)} di ${Math.round(max)}` : null);
+
+  // Punto 78: pile di navi sovrapposte. points = [{ x, y, mmsi }] in px. Niente catene (revisione 1: a catena una vista
+  // mondo diventava pile da centinaia di navi su 100 px): una pila è un seme e le navi ancora libere entro nearPx da lui,
+  // cioè sta in un cerchio di raggio nearPx; semi dalla nave con più vicine (a pari numero l'ordine d'ingresso), ogni nave
+  // in una pila sola, pile di almeno min. Vicine cercate in una griglia di celle da cellPx (≥ nearPx: le 9 celle attorno),
+  // con lo stesso risultato del calcolo a coppie. → [{ x, y, n, mmsi }] con x, y la media dei punti.
+  function stackGroups(points, { cellPx = 12, nearPx = 6, min = 3 } = {}) {
+    const pts = (Array.isArray(points) ? points : []).filter(p => p && finite(p.x) && finite(p.y)), n = pts.length;
+    const cell = Math.max(cellPx, nearPx), near2 = nearPx * nearPx;
+    // celle come liste concatenate in array tipizzati (head: chiave della cella → primo punto; next: punto seguente)
+    const cx = new Int32Array(n), cy = new Int32Array(n), next = new Int32Array(n).fill(-1), head = new Map();
+    const xs = new Float64Array(n), ys = new Float64Array(n), key = (x, y) => x * 65536 + y;
+    for (let i = 0; i < n; i++) {
+      xs[i] = pts[i].x; ys[i] = pts[i].y;
+      cx[i] = Math.floor(xs[i] / cell); cy[i] = Math.floor(ys[i] / cell);
+      const k = key(cx[i], cy[i]), h = head.get(k);
+      next[i] = h === undefined ? -1 : h;
+      head.set(k, i);
+    }
+    // ogni vicino entro nearPx (escluso il punto stesso) → visit(j)
+    const around = (i, visit) => {
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const h = head.get(key(cx[i] + dx, cy[i] + dy));
+        for (let j = h === undefined ? -1 : h; j >= 0; j = next[j]) {
+          if (j === i) continue;
+          const ex = xs[i] - xs[j], ey = ys[i] - ys[j];
+          if (ex * ex + ey * ey <= near2) visit(j);
+        }
+      }
+    };
+    const nb = new Int32Array(n);
+    for (let i = 0; i < n; i++) around(i, () => { nb[i]++; });
+    const order = [];
+    for (let i = 0; i < n; i++) if (nb[i] + 1 >= min) order.push(i);
+    order.sort((a, b) => nb[b] - nb[a] || a - b);
+    const used = new Uint8Array(n), out = [];
+    for (const s of order) {
+      if (used[s]) continue;
+      const g = [s];
+      around(s, j => { if (!used[j]) g.push(j); });
+      if (g.length < min) continue;
+      let sx = 0, sy = 0;
+      for (const j of g) { used[j] = 1; sx += xs[j]; sy += ys[j]; }
+      out.push({ x: sx / g.length, y: sy / g.length, n: g.length, mmsi: g.map(j => pts[j].mmsi) });
+    }
+    return out;
+  }
+  // Revisione 1: pastiglie che non si toccano. Riquadri di w × h px attorno al centro di ogni pila, tenuti dalla pila più
+  // grande (a pari numero l'ordine d'ingresso) se non toccano uno già tenuto; le pile tolte non finiscono in altre (niente
+  // catene) e le loro navi restano senza pastiglia. Griglia di celle w × h: un riquadro tocca solo quelli delle 9 attorno.
+  // → le pile tenute nell'ordine d'ingresso.
+  function stackSpread(items, { w = 28, h = 20 } = {}) {
+    const list = (Array.isArray(items) ? items : []).filter(s => s && finite(s.x) && finite(s.y));
+    const order = list.map((s, i) => i).sort((a, b) => (list[b].n || 0) - (list[a].n || 0) || a - b);
+    const cells = new Map(), keep = new Uint8Array(list.length), key = (x, y) => x * 65536 + y;
+    for (const i of order) {
+      const s = list[i], cx = Math.floor(s.x / w), cy = Math.floor(s.y / h);
+      let free = true;
+      for (let dx = -1; dx <= 1 && free; dx++) for (let dy = -1; dy <= 1 && free; dy++) {
+        for (const k of cells.get(key(cx + dx, cy + dy)) || []) {
+          if (Math.abs(k.x - s.x) < w && Math.abs(k.y - s.y) < h) { free = false; break; }
+        }
+      }
+      if (!free) continue;
+      keep[i] = 1;
+      const c = key(cx, cy);
+      if (cells.has(c)) cells.get(c).push(s); else cells.set(c, [s]);
+    }
+    return list.filter((s, i) => keep[i]);
+  }
+
+  // Punto 79: risparmio dati proposto (una volta per sessione) con navigator.connection: saveData o rete 2G (solo Chrome e
+  // Android lo danno; altrove niente)
+  const saverSuggested = c => !!c && typeof c === 'object' && (c.saveData === true || c.effectiveType === '2g' || c.effectiveType === 'slow-2g');
+
+  // Punto 39: viste salvate, localStorage['boatradar:viste'] = { v: 1, views: [{ id, name, h, created }] }; h = viewHash del
+  // punto 25 (validato con parseLink e riscritto normalizzato), nome cleanText ≤ 32 (vuoto «Vista N», N = posizione), id
+  // /^v[a-z0-9]{1,24}$/ senza doppioni, al più VIEW_MAX. Mai eccezioni. parseLink e viewHash sono più avanti nel modulo:
+  // queste funzioni li chiamano solo dopo il caricamento.
+  const VIEW_MAX = 20, VIEW_NAME_MAX = 32, VIEW_ID = /^v[a-z0-9]{1,24}$/;
+  function normView(x, i) {
+    if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !VIEW_ID.test(x.id) || typeof x.h !== 'string') return null;
+    const view = parseLink('', x.h).view;
+    if (!view) return null;
+    const name = [...cleanText(x.name)].slice(0, VIEW_NAME_MAX).join('').trim() || `Vista ${i + 1}`;
+    return { id: x.id, name, h: viewHash(view), created: finite(x.created) ? x.created : null };
+  }
+  function normViews(list) {
+    const out = [], ids = new Set();
+    for (const x of Array.isArray(list) ? list : []) {
+      if (out.length >= VIEW_MAX) break;
+      const v = normView(x, out.length);
+      if (!v || ids.has(v.id)) continue;
+      ids.add(v.id); out.push(v);
+    }
+    return out;
+  }
+  function parseViews(raw) {
+    try {
+      const d = typeof raw === 'string' ? JSON.parse(raw) : null;
+      return d && typeof d === 'object' && d.v === 1 && Array.isArray(d.views) ? normViews(d.views) : [];
+    } catch { return []; }
+  }
+  const saveViews = list => JSON.stringify({ v: 1, views: normViews(list) });
+
   // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area (test in
   // test/pannello-logica.test.js). Altezze in px del pannello: [chiuso, metà, aperto], sempre crescenti e intere; chiuso
   // = peek ma mai sotto 56 (maniglia da 44 px più il bordo), metà = metà dello schermo, aperto = fino a 8 px sotto
@@ -2661,7 +2875,7 @@
   // length, width, always } con i campi fields accesi: nome («⛵ Prova» per le mie navi), «12,3 kn», «→ GENOVA», «5 min
   // fa», «MMSI 247123450», «IMO 9074729», «150 × 22 m»; un campo senza dato è saltato. Senza nome nessuna etichetta ([]),
   // salvo le «sempre visibili» (always): «MMSI …». Ogni riga al più LABEL.maxChars caratteri.
-  function labelLines(s, fields, now) {
+  function labelLines(s, fields, now, units) {
     if (!s || typeof s !== 'object') return [];
     const on = new Set(Array.isArray(fields) ? fields : []), name = cleanText(s.fav) || cleanText(s.name);
     const first = name || (s.always && validMmsiNum(s.mmsi) ? `MMSI ${s.mmsi}` : null);
@@ -2670,7 +2884,7 @@
     const len = finite(s.length) && s.length > 0 ? Math.round(s.length) : null, wid = finite(s.width) && s.width > 0 ? Math.round(s.width) : null;
     for (const { key } of LABEL_FIELDS) {
       if (key === 'name' || !on.has(key)) continue;
-      const line = key === 'speed' ? (validSog(s.sog) ? knots(s.sog) : null)
+      const line = key === 'speed' ? (validSog(s.sog) ? (units ? fmtSpeed(s.sog, units) : knots(s.sog)) : null)
         : key === 'dest' ? (dest ? '→ ' + dest : null)
         : key === 'age' ? age
         : key === 'mmsi' ? (validMmsiNum(s.mmsi) && first !== `MMSI ${s.mmsi}` ? `MMSI ${s.mmsi}` : null)
@@ -2713,6 +2927,7 @@
     SILENT_HOURS, portMatch, pushHistory, parseHistory, historyGroups, dotThousands,
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
+    restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested, moveWords, zoomWords, stackGroups, stackSpread,
     sheetStops, snapStop, listRows, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,

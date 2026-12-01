@@ -405,6 +405,52 @@
     body.zone-drawing #legend { visibility:hidden; }   /* solo durante il disegno: niente Tab né clic sulla legenda */
     body.zone-drawing .leaflet-container .leaflet-bottom { bottom:calc(var(--sheet-h) + var(--zone-bar-h, 0px)); }
   }
+  /* gruppo 5, lotto B «Mappa e uso» (punti 81, 59, 39, 79, 80, 78, 82) */
+  #alerts-rules li.ruleundo span { font-style:italic; color:var(--muted); }   /* punto 81: «Avviso tolto.» (#8b9bb0, 5,8:1) */
+  /* punto 59: «Unità di misura» in legenda, come «Righe dei nomi» */
+  #units-box summary { cursor:pointer; color:var(--muted); min-height:24px; display:flex; align-items:center; }
+  #units-box fieldset { border:0; margin:2px 0 4px; padding:0 0 0 18px; }
+  #units-box legend { padding:0; font-size:12px; color:var(--muted); margin-top:4px; }
+  #units-box label { display:flex; align-items:center; gap:6px; min-height:24px; cursor:pointer; }
+  #units-box summary:focus-visible, #units-box input:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* punto 39: scheda «Viste», righe come quelle delle zone */
+  #sheet-views[hidden] { display:none; }
+  #view-name { flex:1 1 140px; min-width:0; min-height:32px; background:#0f1720; border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:4px 8px; font:inherit; }
+  #view-list { list-style:none; margin:8px 0 0; padding:0; }
+  #view-list li.zrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 4px; padding:6px 10px; background:#0f1720;
+    border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:8px; font-size:13px; }
+  #view-list .zinfo { flex:1 1 140px; min-width:0; overflow-wrap:anywhere; }
+  #view-list .zinfo small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #view-list .zbtns { display:flex; gap:4px; }
+  #view-list .hbtn, #view-new { min-height:32px; }
+  #view-list .empty { color:var(--muted); font-size:12.5px; padding:6px 2px; margin:0; line-height:1.4; }
+  #view-list .hbtn:focus-visible, #view-new:focus-visible, #view-name:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* punto 80: mirino della tastiera (come #zone-cross), solo con il focus da tastiera sulla mappa; contorno della mappa e
+     del titolo della scheda col focus */
+  #map-cross { display:none; position:fixed; z-index:400; width:28px; height:28px; margin:-14px 0 0 -14px; pointer-events:none;
+    background:linear-gradient(#ffc83d, #ffc83d) center / 2px 100% no-repeat, linear-gradient(#ffc83d, #ffc83d) center / 100% 2px no-repeat;
+    -webkit-mask:radial-gradient(circle, transparent 4px, #000 5px); mask:radial-gradient(circle, transparent 4px, #000 5px);
+    filter:drop-shadow(0 0 1px #0b1118) drop-shadow(0 0 1px #0b1118); }
+  #map:focus-visible ~ #map-cross { display:block; }
+  #map:focus-visible { outline:3px solid #7cc4ff; outline-offset:-3px; }
+  .pick .pickrow .psym { vertical-align:-3px; margin-right:6px; }   /* punto 78: simbolo della nave nella riga del popup */
+  @media (prefers-reduced-motion: no-preference) {
+    /* punto 82: avviso in basso e avviso sotto l'header compaiono con una dissolvenza di 150 ms (il popup «N navi qui» la
+       ha già da Leaflet, leaflet-fade-anim) */
+    #toast { animation:br-fade 150ms ease-out; }
+    #notice { animation:br-fade 150ms ease-out; }
+  }
+  /* punto 82: con prefers-reduced-motion anche la dissolvenza dei popup di Leaflet si ferma */
+  @media (prefers-reduced-motion: reduce) { .leaflet-fade-anim .leaflet-popup { transition:none; } }
+  @keyframes br-fade { from { opacity:0; } to { opacity:1; } }
+  #panel-head:focus { outline:none; }
+  #panel-head:focus-visible { outline:2px solid #7cc4ff; outline-offset:2px; border-radius:4px; }
+  @media (max-width: 640px) {
+    #units-box summary, #units-box label { min-height:44px; }
+    #view-list .hbtn, #view-new, #view-name { min-height:44px; }
+    #view-list .hbtn { min-width:44px; }
+  }
   /* punto 71: pannello con l'elenco delle navi in quest'area. Telefono: sempre in basso a tre altezze (--sheet-h; si
      trascina dalla maniglia, solo con transform). Computer: a destra con il pulsante «Elenco» dell'header. */
   #sheet { display:none; flex-direction:column; z-index:990; background:var(--panel); border:1px solid var(--line); }
@@ -550,7 +596,11 @@
 </style>
 </head>
 <body>
-<div id="map"></div>
+<div id="map" role="region" aria-roledescription="mappa" aria-label="Mappa delle navi" aria-describedby="map-help"></div>
+<!-- gruppo 5, lotto B, punto 80: mirino al centro dell'area libera, visibile solo col focus da tastiera sulla mappa (Invio o
+     Spazio = navi sotto il mirino), e guida per i lettori di schermo -->
+<div id="map-cross" aria-hidden="true"></div>
+<p id="map-help" class="sr-only">Frecce: sposta la mappa. + e −: zoom. Invio: navi sotto il mirino.</p>
 <header>
   <b>⚓ BoatRadar</b>
   <!-- punto 12: combobox con elenco dei risultati (frecce, Invio, Esc); aria-activedescendant = riga attiva -->
@@ -578,6 +628,8 @@
 <div id="notice-live" class="sr-only" role="status" aria-live="polite"></div>
 <!-- lotto A (media-4, punto 17): un annuncio per ogni radiofaro di emergenza attivo nuovo nella vista (syncAlarms) -->
 <div id="alarm-live" class="sr-only" role="alert"></div>
+<!-- gruppo 5, punto 80: annunci della mappa mossa da tastiera o dai pulsanti di zoom -->
+<div id="map-live" class="sr-only" aria-live="polite"></div>
 <iframe id="vf" title="Mappa VesselFinder"></iframe>
 <div id="toast"></div>
 <div id="toast-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -650,6 +702,14 @@
       <label><input type="checkbox" id="lf-dims"> Dimensioni</label>
     </fieldset>
   </details>
+  <!-- gruppo 5, lotto B, punto 59: unità di velocità, distanza e coordinate (localStorage['boatradar:unita']); le radio
+       le scrive lo script da UNITS di ais-logic.js. Soglie di filtri e avvisi restano in nodi -->
+  <details id="units-box">
+    <summary>Unità di misura</summary>
+  </details>
+  <!-- gruppo 5, lotto B, punto 79: risparmio dati, spento di default (localStorage['boatradar:risparmio']): nessun
+       aggiornamento senza un tocco su «Aggiorna quest'area» -->
+  <label class="smooth"><input type="checkbox" id="saver"> Risparmio dati: aggiorna solo quando lo chiedi</label>
   <!-- lotto A (media-3, punto 45): navi sparite (posizioni scadute delle ultime 48 h), spento di default, da zoom 7;
        localStorage['boatradar:fantasmi']. La nota dice se il server non le ha (pagina nuova con un server vecchio) -->
   <label class="smooth"><input type="checkbox" id="ghosts" aria-describedby="ghosts-note"> Navi sparite (ultime 48 h, zoom ≥ 7)</label>
@@ -739,6 +799,8 @@
       <button type="button" role="tab" id="tab-favs" aria-selected="false" aria-controls="sheet-favs" tabindex="-1">Le mie navi (<span id="fav-count">0</span>)</button>
       <!-- lotto B (media-4, punto 47): zone disegnate e i loro avvisi -->
       <button type="button" role="tab" id="tab-zones" aria-selected="false" aria-controls="sheet-zones" tabindex="-1">Zone (<span id="zone-count">0</span>)</button>
+      <!-- gruppo 5, lotto B, punto 39: viste salvate (centro e zoom), solo in questo browser -->
+      <button type="button" role="tab" id="tab-views" aria-selected="false" aria-controls="sheet-views" tabindex="-1">Viste (<span id="view-count">0</span>)</button>
     </div>
     <div id="sheet-area" role="tabpanel" aria-labelledby="tab-area">
     <p id="list-count"></p>
@@ -766,6 +828,13 @@
         <label class="zshow"><input type="checkbox" id="zone-show"> Mostra le zone sulla mappa</label></div>
       <ul id="zone-list" aria-label="Zone"></ul>
     </div>
+    <!-- gruppo 5, lotto B, punto 39: viste salvate; «Vai» porta la mappa lì, «Link» copia l'indirizzo, «Elimina» con «Annulla» -->
+    <div id="sheet-views" role="tabpanel" aria-labelledby="tab-views" hidden>
+      <div class="sheet-tools vtools"><label for="view-name">Nome</label>
+        <input id="view-name" maxlength="32" autocomplete="off" placeholder="Es. Porto di Genova">
+        <button type="button" id="view-new" class="hbtn">Salva questa vista</button></div>
+      <ul id="view-list" aria-label="Viste salvate"></ul>
+    </div>
   </div>
 </section>
 <!-- lotto B (media-4, punto 47): barra di disegno di una zona (fuori dalla mappa: i suoi clic non sono punti). Tocco o clic
@@ -788,7 +857,7 @@
 </section>
 <div id="zone-cross" aria-hidden="true" hidden></div>
 <div id="zone-live" class="sr-only" aria-live="polite"></div>
-<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span><span class="plabel"> Tra le mie navi</span></button><button type="button" id="alerts-btn" class="pbtn" hidden><span aria-hidden="true">🔔</span><span class="plabel"> Avvisi</span></button><button type="button" id="fav-edit-btn" class="pbtn" aria-expanded="false" aria-controls="fav-edit" hidden><span aria-hidden="true">✎</span><span class="plabel"> Nome e simbolo</span></button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
+<aside id="panel"><button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda"><span class="grip" aria-hidden="true"></span></button><button id="close" aria-label="Chiudi la scheda" title="Chiudi la scheda">×</button><div id="panel-head" tabindex="-1"></div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden><button type="button" id="follow" class="pbtn" aria-pressed="false" title="Tiene la nave al centro della mappa">Segui</button><button type="button" id="share" class="pbtn">Condividi</button><button type="button" id="fav" class="pbtn" aria-pressed="false"><span id="fav-icon" aria-hidden="true">☆</span><span class="plabel"> Tra le mie navi</span></button><button type="button" id="alerts-btn" class="pbtn" hidden><span aria-hidden="true">🔔</span><span class="plabel"> Avvisi</span></button><button type="button" id="fav-edit-btn" class="pbtn" aria-expanded="false" aria-controls="fav-edit" hidden><span aria-hidden="true">✎</span><span class="plabel"> Nome e simbolo</span></button></div><div id="fav-edit" hidden><label for="fav-alias">Nome personale</label><input id="fav-alias" maxlength="32" autocomplete="off" placeholder="Es. Barca di Marco"><div id="fav-emoji-l">Simbolo sulla mappa</div><div id="fav-emoji" role="radiogroup" aria-labelledby="fav-emoji-l"></div></div><div id="content"></div></aside>
 <!-- lotto B (media-3, punti 28, 48): regole degli avvisi. showModal (top layer, il resto della pagina inerte; dove manca
      hidden = false); Esc o «Annulla» chiudono senza salvare, il focus torna a chi l'ha aperto -->
 <dialog id="alerts-dialog" aria-labelledby="alerts-title" aria-describedby="alerts-desc" hidden>
@@ -1238,6 +1307,48 @@ const propsOf = mmsi => markers.get(mmsi)?.props || (mmsi === selected && select
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+// --- Unità di misura (gruppo 5, lotto B, punto 59) -------------------------------------------------------------------------
+// Velocità (kn, km/h, mph), distanze (NM, km, mi) e coordinate (gradi decimali o gradi e primi) scelte nel riquadro
+// «Unità di misura» (#units-box) della legenda, in localStorage['boatradar:unita'] (parseUnits: mai eccezioni, default kn,
+// NM, decimali). Una sola formattazione (fmtSpeed, fmtDist, fmtCoord di ais-logic.js) per scheda, elenco, popup «N navi
+// qui», etichette, popup degli oggetti, annunci della mappa e raggio delle zone; unitFmt() la dà al lotto C con la stessa
+// forma, e a ogni cambio l'evento boatradar:unita su document. Restano in nodi le soglie di filtri e avvisi, in metri
+// pescaggio e dimensioni. Qui, prima di ogni funzione che formatta (TDZ).
+const { UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords } = AisLogic;
+const UNITS_KEY = 'boatradar:unita';
+let unitPrefs = parseUnits((() => { try { return localStorage.getItem(UNITS_KEY); } catch { return null; } })());
+const unitFmt = () => ({ speed: k => fmtSpeed(k, unitPrefs), dist: m => fmtDist(m, unitPrefs), coord: (lat, lon) => fmtCoord(lat, lon, unitPrefs) });
+const UNIT_GROUPS = { speed: 'Velocità', dist: 'Distanze', coord: 'Coordinate' };
+// punto 79: stato del risparmio dati, qui perché giri, moveend e avviso lo leggono (TDZ); il resto in «Mappa e uso»
+const saver = { on: false };
+$('units-box').innerHTML = '<summary>Unità di misura</summary>' + Object.entries(UNIT_GROUPS).map(([kind, title]) =>
+  `<fieldset><legend>${title}</legend>` + UNITS[kind].map(u => `<label><input type="radio" name="un-${kind}" id="un-${kind}-${u.key}" `
+    + `value="${u.key}"${unitPrefs[kind] === u.key ? ' checked' : ''}> ${esc(u.label)}</label>`).join('') + '</fieldset>').join('');
+function setUnits(kind, key) {
+  if (!Object.hasOwn(UNIT_GROUPS, kind) || unitPrefs[kind] === key) return;
+  unitPrefs = parseUnits(JSON.stringify({ ...unitPrefs, [kind]: key }));
+  try { localStorage.setItem(UNITS_KEY, JSON.stringify(unitPrefs)); } catch { /* vale solo in memoria */ }
+  unitsChanged();
+}
+$('units-box').addEventListener('change', e => {
+  const m = /^un-(speed|dist|coord)-([a-z]+)$/.exec(e.target?.id || '');
+  if (m && e.target.checked !== false) setUnits(m[1], m[2]);
+});
+// unità cambiate: scheda, elenco, popup «N navi qui» aperto, etichette e raggio delle zone ridisegnati; poi l'evento
+function unitsChanged() {
+  if (selected != null && $('panel').style.display === 'block') render(selected);
+  renderList();
+  if (pickPopup && pickHtml && !String(pickPopup.options?.className || '').includes('obj')) {
+    const inside = pickPopup.getElement?.()?.contains?.(document.activeElement);
+    pickPopup.setContent(pickHtml = pickHtml.replace(/<button type="button" class="pickrow" data-pick="(\d+)">[\s\S]*?<\/button>/g, (_, m) => pickRow(Number(m))));
+    if (inside) pickPopup.getElement?.()?.querySelector?.('.pickrow')?.focus();
+  }
+  requestLabels();
+  zoneRadiusOptions();
+  renderZones();
+  if (typeof document.dispatchEvent === 'function' && typeof Event === 'function') document.dispatchEvent(new Event('boatradar:unita'));
+}
+
 // Punto 9: filtri. Legenda con un pulsante per tipo (acceso/spento, aria-pressed) e pannello «Filtri». Il filtro vale
 // sempre nella pagina (passesFilter di ais-logic.js su tutte le fonti unite, anche il Baltico) e, quando è attivo, va
 // anche al server (filterKey nella vista, applicato prima del campione: con lo zoom lontano tutte le petroliere, non un
@@ -1354,6 +1465,7 @@ function setFilter(f, none = {}) {
   syncLegendCounts();   // punto 18
   syncRibbon(); syncUrl();   // lotto C (media-3, punto 73): pillole del nastro e indirizzo (tipi=, moto=)
   syncNotice();   // punto 75: via subito un avviso del filtro di prima («con questi filtri», «vuota»); il giro dirà il nuovo
+  requestStacks();   // gruppo 5, punto 78: le pile senza le navi tolte dal filtro (anche «Solo le mie navi»)
   scheduleTick();
 }
 
@@ -1711,6 +1823,8 @@ function boxParam(a) {
 }
 function viewBox() { return boxParam(askedBox()); }
 
+// gruppo 5, punto 79: dati statici del Baltico ogni 10 min, mai a scheda nascosta né col risparmio dati
+function balticMetaTick() { if (!document.hidden && !saver.on) loadBalticMeta().catch(() => {}); }
 async function loadBalticMeta() {
   const res = await fetch(`${BALTIC}/vessels`);
   if (!res.ok) throw new Error('vessels ' + res.status);
@@ -1807,12 +1921,14 @@ function recheckPrimary(query, urgent, noView) {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (backends.current() !== API_LIST[0]) visibleAgain = true;
+  if (saver.on) { syncNotice(); return; }   // gruppo 5, punto 79: con il risparmio dati nessun giro senza un tocco
   tick();
 });
 
 // Rete tornata (evento online): dopo errori della rete dell'utente, che non contano e aspettano sempre di più (fino a
 // 60 s), la pagina riprova subito invece di aspettare il tentativo programmato (retryNow, come [Riprova] dell'avviso)
-window.addEventListener('online', () => retryNow());
+// gruppo 5, punto 79: con il risparmio dati la rete tornata aggiorna solo l'avviso (nessun giro senza un tocco)
+window.addEventListener('online', () => (saver.on ? syncNotice() : retryNow()));
 
 // --- Lotto C (punti 21, 66, 56): formato compatto, stato nella risposta, richieste della vista -------------------------
 // La vista si chiede con fmt=2 (decodeLocations accetta anche il GeoJSON di un server vecchio). Lo stato del server arriva
@@ -2089,6 +2205,7 @@ async function loadLocations() {
   if (fp.open) fpCount();   // lotto C (media-3, punto 74): numero del pannello dei filtri aperto
   syncNotice();   // punto 75: avviso sotto l'header
   requestLabels();   // lotto C (media-4, punto 30): etichette dopo il giro
+  requestStacks(); mapLiveRound();   // gruppo 5, lotto B: pile (punto 78) e annuncio della mappa che aspettava il giro (punto 80)
   // dati statici della nave aperta non ancora arrivati: li richiedo a ogni aggiornamento finché ci sono
   if (askSelected() && !meta.get(selected)?.staticTs) await loadDetail(selected);
   // scheda aggiornata a ogni giro (età), anche senza marker: con le ultime properties dice «posizione scaduta»
@@ -2108,6 +2225,7 @@ function deselect() {
   selectedProps = null;
   trailClear();   // lotto A (punto 20)
   requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
+  requestStacks();   // gruppo 5, punto 78: la nave torna nelle pile
 }
 
 // Scheda aperta e chiusa. La classe panel-open tiene l'header fuori dalla scheda su desktop (CSS). Alla chiusura il
@@ -2119,6 +2237,18 @@ function deselect() {
 // (data-mmsi). Aprendo la scheda si chiudono il popup «N navi qui» e, su telefono, la legenda (coprirebbe la nave).
 let opener = null;
 const focusable = x => !!x && x !== document.body && x.isConnected && x.getClientRects().length > 0;
+// Gruppo 5, revisione 3: la scheda che si apre prende il focus solo per un gesto dell'utente (tasto o puntatore nell'ultimo
+// secondo, gestureAt) e mai da un campo di testo (si continua a scrivere): non all'avvio con ?mmsi=, non dal clic su una
+// notifica, non quando la ricerca finisce dopo che l'utente ha ripreso a scrivere in #q
+const GESTURE_MS = 1000;
+let gestureAt = -Infinity;
+const markGesture = () => { gestureAt = perfNow(); };
+for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, markGesture, true);
+function panelFocusOk() {
+  const a = document.activeElement, tag = String(a?.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a?.isContentEditable || a === $('q')) return false;
+  return perfNow() - gestureAt < GESTURE_MS;
+}
 function openPanel() {
   if (pickPopup) map.closePopup();
   if (isPhone()) $('legend').open = false;
@@ -2128,7 +2258,9 @@ function openPanel() {
   document.body.classList.add('panel-open');
   if (!shown && isPhone()) setStop(1); else applySheet();
   // aperta da una riga dell'elenco, che ora sta sotto la scheda (inert): il focus passa alla × della scheda
-  if (!shown && $('sheet').contains(opener)) $('close').focus();
+  // gruppo 5, punto 80: aperta (non già aperta) il focus va al titolo: tastiera e lettori di schermo partono dal nome della
+  // nave (prima andava sulla × solo se aperta da una riga dell'elenco, che ora sta sotto la scheda)
+  if (!shown && panelFocusOk()) $('panel-head').focus();
 }
 function closePanel() {
   setFollow(false);   // punto 24
@@ -2157,7 +2289,7 @@ function select(mmsi, props) {
   selected = mmsi;
   const m = markers.get(mmsi);
   selectedProps = m?.props || props || null;
-  if (m) { m.marker.setStyle(markerStyle(m.props, true)).bringToFront(); }
+  if (m) { m.marker.setStyle(markerStyle(m.props, true)).bringToFront(); pulseMarker(m, mmsi); }   // gruppo 5, punto 82: battito
   // punto 76: la richiesta dei dati statici parte prima di render, che così mostra già le barre grigie
   const detail = meta.get(mmsi)?.staticTs ? null : loadDetail(mmsi, true);
   render(mmsi);
@@ -2170,6 +2302,7 @@ function select(mmsi, props) {
   rememberShip(mmsi);   // punto 72: navi aperte di recente
   trailOpen(mmsi);      // lotto A (punto 20): scia della nave, una richiesta
   requestLabels();      // lotto C (media-4, punto 77): etichetta sempre visibile della nave scelta
+  requestStacks();      // gruppo 5, punto 78: la selezionata esce dalla pila
   detail?.then(() => selected === mmsi && render(mmsi));
   $('panel-actions').hidden = false;   // punti 25 e 24: «Condividi» e «Segui»
   syncFavButton(true);   // lotto B (punto 26): ☆/★, nome personale e simbolo della nave scelta
@@ -2183,12 +2316,15 @@ function select(mmsi, props) {
 // (pointerType dell'evento; senza, il tipo di schermo), e per ogni marker almeno il doppio del suo simbolo (la nave
 // selezionata ha raggio 8: la punta della freccia è a 16 px dal centro). Durante l'animazione dello zoom i marker non
 // sono dove le proiezioni li mettono: niente scelta.
-let pickPopup = null, pickOpener = null, pickCenter = null, pickSeq = 0;
-function pick(point, touch = TOUCH) {
-  if (map._animatingZoom) return;
-  if (zoneDrawing()) return;   // lotto B (media-4, punto 47): durante il disegno di una zona un tocco è un punto, non una scelta
+let pickPopup = null, pickOpener = null, pickCenter = null, pickSeq = 0, pickHtml = '';
+// Gruppo 5, revisione 5 e 6: pick restituisce l'esito ('select' con la nave, 'popup', 'other' per radiofari, oggetti e navi
+// sparite, 'busy' senza scelta durante lo zoom o il disegno di una zona, null per niente); touch è il raggio del dito,
+// finger la vibrazione (solo un tocco vero col dito, mai la tastiera)
+function pick(point, touch = TOUCH, finger = false) {
+  if (map._animatingZoom) return 'busy';
+  if (zoneDrawing()) return 'busy';   // lotto B (media-4, punto 47): durante il disegno di una zona un tocco è un punto, non una scelta
   const r = pickRadius(touch), size = map.getSize(), items = [];
-  if (pickAlarm(point, r)) return;   // lotto A (media-4, punto 17): un radiofaro di emergenza attivo prima delle navi
+  if (pickAlarm(point, r)) return 'other';   // lotto A (media-4, punto 17): un radiofaro di emergenza attivo prima delle navi
   for (const [mmsi, m] of markers) {
     // lotto A: simbolo già calcolato dal marker (_spec, ricalcolato da _project a ogni zoom e ridisegno). Freccia e
     // punto: cerchio di raggio hit attorno al centro; sagoma: il poligono (poly, px dall'antenna) più il raggio r
@@ -2199,20 +2335,24 @@ function pick(point, touch = TOUCH) {
     items.push(sp?.shape === 'hull' ? { mmsi, x: c.x, y: c.y, poly: sp.poly } : { mmsi, x: p.x, y: p.y, r: mr });
   }
   const near = nearbyMarkers(point, items, r);
-  if (!near.length && pickObject(point, r)) return;   // lotto A (media-4, punto 17): oggetti degli strati accesi
-  if (!near.length && pickGhost(point, r)) return;   // lotto A (punto 45): navi sparite, dopo le vive
-  if (near.length === 1) select(near[0].mmsi);
-  else if (near.length > 1) openPick(point, near.map(n => n.mmsi));
+  // gruppo 5, punto 78: un tocco su una pila apre il popup con tutte le sue navi (le più vicine al punto per prime)
+  const st = stackAt(point, r);
+  if (st) { openPick(point, [...new Set([...near.map(n => n.mmsi), ...st.mmsi])]); return 'popup'; }
+  if (!near.length && pickObject(point, r)) return 'other';   // lotto A (media-4, punto 17): oggetti degli strati accesi
+  if (!near.length && pickGhost(point, r)) return 'other';   // lotto A (punto 45): navi sparite, dopo le vive
+  if (near.length === 1) { select(near[0].mmsi); haptic(finger); return 'select'; }   // gruppo 5, punto 82: vibrazione col dito
+  if (near.length > 1) { openPick(point, near.map(n => n.mmsi)); return 'popup'; }
+  return null;
 }
 map.on('click', e => pick(e.originalEvent ? map.mouseEventToContainerPoint(e.originalEvent) : e.containerPoint,
-  pickTouch(e.originalEvent, TOUCH)));
+  pickTouch(e.originalEvent, TOUCH), e.originalEvent?.pointerType === 'touch'));
 
 // Riga del popup: NOME, poi «tipo · 12,3 kn · MMSI …» (n.d. per i dati mancanti; l'MMSI distingue le navi omonime)
 function pickRow(mmsi) {
   const v = meta.get(mmsi) || {}, p = propsOf(mmsi);
   const type = v.shipType != null ? typeName(v.shipType) || typeOf(v.shipType).label : 'tipo n.d.';
-  const sog = validSog(p.sog) ? p.sog.toFixed(1).replace('.', ',') + ' kn' : 'velocità n.d.';
-  return `<button type="button" class="pickrow" data-pick="${mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
+  const sog = validSog(p.sog) ? fmtSpeed(p.sog, unitPrefs) : 'velocità n.d.';   // gruppo 5, punto 59: unità scelta
+  return `<button type="button" class="pickrow" data-pick="${mmsi}">${pickSymbol(v, p)}<b>${esc(v.name || 'Senza nome')}</b>`
     + `<small>${esc(`${type} · ${sog} · MMSI ${mmsi}`)}</small></button>`;
 }
 
@@ -2248,7 +2388,7 @@ function openPick(point, list) {
   pickPopup = L.popup({ className: 'pick', minWidth: 220, maxWidth: 320, maxHeight: pad.maxHeight,
     autoPanPaddingTopLeft: pad.topLeft, autoPanPaddingBottomRight: pad.bottomRight })
     .setLatLng(pickCenter)
-    .setContent(`<div class="pick-list" role="group" aria-labelledby="${id}"><p class="pick-title" id="${id}">${list.length} navi qui</p>`
+    .setContent(pickHtml = `<div class="pick-list" role="group" aria-labelledby="${id}"><p class="pick-title" id="${id}">${list.length} navi qui</p>`
       + shown.map(pickRow).join('')
       + (more ? `<button type="button" class="pickrow pickmore" data-more="${more}">e altre ${more}: avvicina la mappa</button>` : '')
       + '</div>');
@@ -2262,7 +2402,7 @@ map.on('popupopen', e => {
   const el = e.popup.getElement();
   el.addEventListener('click', ev => {
     const row = ev.target.closest('[data-pick]');
-    if (row) { map.closePopup(); select(Number(row.dataset.pick)); return; }
+    if (row) { map.closePopup(); select(Number(row.dataset.pick)); haptic(ev.pointerType === 'touch'); return; }   // gruppo 5, punto 82
     if (!ev.target.closest('[data-more]')) return;
     const center = pickCenter;
     map.closePopup();
@@ -2306,7 +2446,7 @@ function facts(mmsi) {
   const p = propsOf(mmsi);
   const imo = v.imo && v.imo > 0 ? v.imo : null;
   // decimali con la virgola in tutta la scheda (oneDecimal e knots di public/ais-logic.js)
-  const sog = p.sog != null && p.sog < 102.3 ? knots(p.sog) : null;
+  const sog = p.sog != null && p.sog < 102.3 ? fmtSpeed(p.sog, unitPrefs) : null;   // gruppo 5, punto 59: unità scelta
   const cog = p.cog != null && p.cog < 360 ? oneDecimal(p.cog) + '°' : null;
   const hdg = validHeading(p.heading);
   // punto 23: «n.d.» (non disponibile) per ogni valore mancante; row() passa i dati AIS da esc(), html() è markup nostro
@@ -2345,8 +2485,9 @@ function facts(mmsi) {
       ${group('Movimento', `
       ${html('Velocità / Rotta', sog || cog ? `${orNdHtml(sog)} / ${orNdHtml(cog)}` : ND_HTML)}
       ${row('Prua', hdg != null ? hdg + '°' : null)}
-      ${row('Stato', statusWords(p.navStat, p.sog))}
+      ${row('Stato', statusWords(p.navStat, p.sog, unitPrefs))}
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
+      <tr><td>Coordinate</td><td id="coords"></td></tr>
       <tr id="last-seen"></tr>
       ${row('Fonte', SOURCE_LABEL[p.source] && SOURCE_LABEL[p.source] + (p.rep ? ' · via ripetitore' : ''))}
       ${p.ghost || ageOf(p, now).gone ? '<tr><td>Perché non si vede</td><td id="why-gone"></td></tr>' : ''}
@@ -2388,10 +2529,17 @@ function liveParts(mmsi) {
   return { 'last-seen': `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`,
     'pos-mode': esc(positionWords(mmsi)), 'eta-val': eta ? esc(`${eta.date} (${eta.rel})`) : '',
     'voyage-title': esc(voyageTitle(v.staticTs, now)), 'trail-info': esc(trailText(mmsi, now)),
-    'why-gone': esc(whyGone(p, now)?.text || '') };
+    'why-gone': esc(whyGone(p, now)?.text || ''), coords: coordsHtml(mmsi) };
+}
+// gruppo 5, punto 59: coordinate dell'ultimo segnale (fix del marker, altrimenti la posizione nota della scheda) nel
+// formato scelto, con la copia per esteso per i lettori di schermo (alcuni non leggono «′»)
+function coordsHtml(mmsi) {
+  const m = markers.get(mmsi), f = m?.track?.length ? lastFix(m) : null, p = f || (mmsi === selected && selectedProps) || {};
+  const text = fmtCoord(p.lat, p.lon, unitPrefs);
+  return text ? `<span aria-hidden="true">${esc(text)}</span><span class="sr-only">${esc(coordWords(p.lat, p.lon, unitPrefs))}</span>` : ND_HTML;
 }
 // html di facts() con i segnaposto riempiti (replace con una funzione: i testi non diventano modelli come $&)
-const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title|trail-info|why-gone)"><\/\1>/g;
+const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title|trail-info|why-gone|coords)"><\/\1>/g;
 const fillLive = (html, parts) => html.replace(LIVE_RE, (_, tag, attrs, id) => `<${tag}${attrs} id="${id}">${parts[id]}</${tag}>`);
 // segnaposto della scheda aperta aggiornati a parte, solo quelli cambiati (only: solo quella chiave, es. 'pos-mode')
 function syncLive(mmsi, only = null) {
@@ -2589,15 +2737,21 @@ $('content').addEventListener('input', e => {
 // Avviso in basso per TOAST_MS. Il testo va anche in #toast-live (sr-only, role="status", sempre presente): una regione
 // che passa da display:none non viene annunciata. Con il focus dentro l'avviso (il campo del link di «Condividi», punto
 // 25) resta aperto; chiudendolo con il focus dentro (clic o Esc) il focus va su back (es. #share), se si vede.
+// Gruppo 5, lotto B, punto 81: action = { id, label, run, undo } aggiunge un solo pulsante d'azione (classe tbtn, l'id
+// voluto; data-undo="<undo>" per un «Annulla», altrimenti data-act="<id>") e un solo gestore del clic chiama l'azione
+// dell'avviso di adesso (toastAction): un avviso nuovo, o chiuso dopo TOAST_MS, la dimentica. 15 s, prolungati col focus
+// dentro (WCAG 2.2.1: 5 s sono pochi per chi usa un lettore di schermo).
 const TOAST_MS = 15000;
-let toastTimer, liveTimer, toastBack = null;
+let toastTimer, liveTimer, toastBack = null, toastAction = null;
 const toastHasFocus = () => { const a = document.activeElement; return !!a && a !== $('toast') && $('toast').contains(a); };
-function toast(html, { back = null } = {}) {
-  $('toast').innerHTML = html;
+function toast(html, { back = null, action = null } = {}) {
+  toastAction = action && typeof action.run === 'function' ? action : null;
+  const a = toastAction, attr = a ? (a.undo ? `data-undo="${esc(a.undo)}"` : `data-act="${esc(a.id)}"`) : '';
+  $('toast').innerHTML = html + (a ? ` <button type="button" class="tbtn" id="${esc(a.id)}" ${attr}>${esc(a.label)}</button>` : '');
   $('toast').style.display = 'block';
   toastBack = back;
   // testo dell'avviso (dal DOM; senza DOM vero, dall'HTML senza tag), svuotato e riscritto: lo stesso testo si riannuncia
-  const text = ($('toast').textContent || String(html).replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+  const text = ($('toast').textContent || String($('toast').innerHTML).replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
   $('toast-live').textContent = '';
   clearTimeout(liveTimer);
   liveTimer = setTimeout(() => { $('toast-live').textContent = text; }, 100);
@@ -2610,14 +2764,16 @@ function hideToast() {
   clearTimeout(toastTimer);
   $('toast').style.display = 'none';
   toastBack = null;
+  toastAction = null;
   if (inside && back && back.getClientRects().length) back.focus();
 }
-// un clic chiude l'avviso, ma non nel campo con il link da copiare (punto 25); Esc con il focus nell'avviso lo chiude
-// (prima degli altri Esc: la scheda resta aperta)
-// «Annulla» di «Recenti cancellati» (punto 72) rimette i recenti
+// un clic chiude l'avviso, ma non nel campo con il link da copiare (punto 25); un clic sul pulsante d'azione chiude e poi
+// chiama l'azione (che può aprire un altro avviso); Esc con il focus nell'avviso lo chiude (prima degli altri Esc: la
+// scheda resta aperta)
 $('toast').onclick = e => {
-  if (e?.target?.closest?.('[data-undo]')) undoClearRecent();
-  if (!e?.target?.closest?.('input')) hideToast();
+  const act = e?.target?.closest?.('[data-act], [data-undo]') ? toastAction : null;
+  if (act || !e?.target?.closest?.('input')) hideToast();
+  act?.run();
 };
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || !toastHasFocus()) return;
@@ -2867,7 +3023,7 @@ function renderList() {
     : (n ? `${n} ${n === 1 ? 'nave' : 'navi'} in quest'area` : 'Nessuna nave in quest\'area')
     + (sampled ? ` · ${worldShown} di ${worldTotal} nei dintorni: avvicina per vederle tutte` : '');
   if ($('sheet-count').textContent !== text) { $('sheet-count').textContent = text; $('list-count').textContent = text; }
-  if (!visible || sheet.tab === 'favs') return;   // lotto B (punto 26): righe solo con la scheda «In quest'area»
+  if (!visible || sheet.tab !== 'area') return;   // lotto B (punto 26): righe solo con la scheda «In quest'area» (anche zone e viste)
   if (sheet.press) { sheet.stale = true; return; }
   const items = inView.map(([mmsi, m]) => {
     const v = meta.get(mmsi);
@@ -2879,7 +3035,7 @@ function renderList() {
   $('list').setAttribute('aria-busy', String(!loadedOnce));
   const html = !loadedOnce ? SKELETON_ROWS : noData ? '<li class="empty">Nessun dato: né il server né il Baltico rispondono.</li>'
     : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
-    const sog = validSog(r.sog) ? r.sog.toFixed(1).replace('.', ',') + ' kn' : 'velocità n.d.', age = ageWords(r.p, now);
+    const sog = validSog(r.sog) ? fmtSpeed(r.sog, unitPrefs) : 'velocità n.d.', age = ageWords(r.p, now);
     return `<li><button type="button" class="row" data-mmsi="${r.mmsi}">`
       + `${ageDot(r.p, now)}<b>${esc(r.name || 'Senza nome')}</b><small>${esc(`${r.type ?? typeOf().label} · ${sog}${age ? ' · ' + age : ''}`)}</small></button></li>`;
   }).join('');
@@ -2909,6 +3065,7 @@ $('list').addEventListener('click', e => {
   if (!m) return;
   if (isPhone() && map.getZoom() < 11) map.setView(m.marker.getLatLng(), 11, { animate: false });
   select(mmsi);
+  haptic(e.pointerType === 'touch');   // gruppo 5, punto 82: riga toccata col dito (mai un clic da tastiera)
 });
 // «Legenda e filtri»: apre la legenda con il focus sul titolo (da aperto il pannello scende a metà: la legenda è sopra)
 $('list-legend').addEventListener('click', () => {
@@ -3409,7 +3566,7 @@ $('ghosts').addEventListener('change', () => {
   try { localStorage.setItem(GHOSTS_KEY, ghost.on ? '1' : '0'); } catch { /* vale solo in memoria */ }
   syncGhosts();
 });
-map.on('moveend', () => syncGhosts());
+map.on('moveend', () => { if (!saver.on) syncGhosts(); });   // gruppo 5, punto 79: niente con il risparmio dati
 
 // --- Oltre le navi (lotto A, media-4, punti 17, 19) -----------------------------------------------------------------
 // Punto 17: boe e fari (AtoN), aerei di soccorso e radiofari di emergenza in prova come strati della legenda («Oltre le
@@ -3653,7 +3810,7 @@ function openObject(o) {
     autoPanPaddingTopLeft: pad.topLeft, autoPanPaddingBottomRight: pad.bottomRight })
     .setLatLng([o.lat, o.lon])
     .setContent(`<div class="pick-list" role="group" aria-labelledby="${id}"><h3 class="pick-title" id="${id}">${esc(title)}</h3>`
-      + `<table class="obj-facts"><tbody>${objectWords(o, clock.now()).map(([k, v]) =>
+      + `<table class="obj-facts"><tbody>${objectWords(o, clock.now(), unitPrefs).map(([k, v]) =>
         `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`
       + (alarm ? '<p class="obj-help">Possibile persona o mezzo in pericolo. Se sei in mare avvisa la Guardia costiera: VHF canale 16, numero 1530.</p>' : '')
       + `<button type="button" class="pickrow obj-center" data-center="${o.lat},${o.lon}">Centra</button></div>`);
@@ -3752,8 +3909,8 @@ for (const k of [...Object.keys(LAYER_ZOOM), 'cov']) {
   box.checked = objects.on.has(k);
   box.addEventListener('change', () => setLayer(k, !!box.checked));
 }
-map.on('moveend', () => { syncObjects(); syncCoverage(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncObjects(); syncCoverage(); } });
+map.on('moveend', () => { if (!saver.on) { syncObjects(); syncCoverage(); } });   // gruppo 5, punto 79
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !saver.on) { syncObjects(); syncCoverage(); } });   // gruppo 5, punto 79
 
 // --- Diretta e salute (gruppo 5, lotto A, punti 54, 34) -------------------------------------------------------------------
 const { healthWords, sparkPath, liveDelayMs } = AisLogic;
@@ -3968,6 +4125,7 @@ function syncNotice() {
     worldFailed: lastRound.worldFailed, balticFailed: lastRound.balticFailed, retrying, waking: backends.waking(),
     canTry: backends.canTry(t), primary: backends.current() === API_LIST[0], backupName: backupName(),
     inView, filtersOn: filtersOn(), nothingOn, zoom: map.getZoom(), lastDataAt, now: t, loaded,
+    saver: saverNotice(t),   // gruppo 5, lotto B, punto 79: risparmio dati
     alarms: alarmSummary(t, [...alarms.values()].filter(a => !alarmDismissed(a))),   // revisione 9: senza quelli visti
     // lotto A (media-4, punto 19): pochi messaggi ricevuti nel riquadro chiesto, finché [Ho capito] non lo spegne
     lowSignal: !signalDismissed && lowSignal({ cov: viewCov, zoom: map.getZoom(), inView, loaded }) });
@@ -3997,6 +4155,7 @@ $('notice').addEventListener('click', e => {
   else if (key === 'dismiss-alarm') dismissAlarms();   // revisione 9
   else if (key === 'coverage') setLayer('cov', true);   // punto 19
   else if (key === 'dismiss-signal') { signalDismissed = true; syncNotice(); }
+  else if (key === 'refresh-area') tick();   // gruppo 5, punto 79: un giro sull'area di adesso
 });
 map.on('moveend', syncNotice);
 window.addEventListener('offline', syncNotice);
@@ -4418,7 +4577,7 @@ function computeLabels() {
       const cls = labelClass({ selected: sel, fav: !!fav, length, shipType: v?.shipType, moving: validSog(p.sog) && p.sog > 0.5 });
       if (cls !== 'always' && zoom < LABEL.zoomRequired) continue;
       const lines = labelLines({ mmsi, name: v?.name, fav: fav && favLabel(fav, v?.name), sog: p.sog, destination: v?.destination,
-        ts: fix.ts, imo: v?.imo, length, width: v?.width, always: cls === 'always' }, labels.fields, now);
+        ts: fix.ts, imo: v?.imo, length, width: v?.width, always: cls === 'always' }, labels.fields, now, unitPrefs);
       if (!lines.length) continue;
       // revisione 2: nave ferma (isStill) → la prua o 'tr', mai la rotta (rumore); revisione 4: larghezza misurata
       items.push({ mmsi, lines, cls, sel, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: labelSize(lines, sel),
@@ -4766,7 +4925,7 @@ function activateRecent(i) {
     recent = { q: [], ships: [] };
     saveRecent();
     // avviso con «Annulla» (annunciato da #toast-live); un clic sull'avviso lo chiude
-    toast('Recenti cancellati. <button type="button" class="tbtn" id="recent-undo" data-undo="recent">Annulla</button>');
+    toast('Recenti cancellati.', { action: { id: 'recent-undo', label: 'Annulla', undo: 'recent', run: undoClearRecent } });
     return;
   }
   const m = markers.get(it.mmsi);
@@ -4896,20 +5055,63 @@ function syncFavButton(fresh = false) {
     + `<span class="emo${e ? '' : ' none'}" aria-hidden="true">${e ? esc(e) : 'no'}</span>`
     + `<span class="sr-only">${e ? esc(FAV_EMOJI_NAMES[e]) : 'nessun simbolo (la stella)'}</span></label>`).join('');
 }
+// Gruppo 5, lotto B, punto 81: togliere senza conferma. ★ toglie subito (con le regole «Questa nave») e l'avviso «Tolta da
+// Le mie navi.» [Annulla] la rimette al suo posto (restoreAt: stesso indice, alias, emoji, data) con le sue regole, finché
+// l'avviso c'è; ☆ aggiunge e l'avviso «Salvata in Le mie navi.» [Apri] apre la scheda «Le mie navi» dell'elenco. Il focus
+// resta su ☆ (back: dopo «Annulla» ci torna). Revisione 4: ☆ di nuovo sulla stessa nave con quell'avviso ancora aperto è
+// «Annulla» (torna con alias, emoji, posto e regole, non un'aggiunta in fondo); il testo per i lettori di schermo lo dice.
 $('fav').addEventListener('click', () => {
   if (selected == null) return;
-  if (favs.has(selected)) {
-    favList = removeFav(favList, selected);
-    removeRules(r => r.scope === 'ship' && r.mmsi === selected);   // punto 28: i suoi avvisi non valgono più
-  } else {
-    const next = setFav(favList, { mmsi: selected, added: clock.now() });
-    if (!next) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
-    favList = next;
-    emojiKey = '';
+  const mmsi = selected;
+  const undo = toastAction?.id === 'fav-undo' && toastAction.mmsi === mmsi ? toastAction : null;
+  if (undo && !favs.has(mmsi)) {
+    hideToast();
+    undo.run();
+    if (favs.has(mmsi) && !toastAction) toast('Rimessa in Le mie navi.', { back: $('fav') });
+    return;
   }
-  favsChanged(selected);
-  if (favs.has(selected)) setFavEdit(true);   // appena aggiunta: nome e simbolo a portata
+  if (favs.has(mmsi)) {
+    const index = favList.findIndex(f => f.mmsi === mmsi), entry = favList[index];
+    const rules = alertRules.filter(r => r.scope === 'ship' && r.mmsi === mmsi);
+    favList = removeFav(favList, mmsi);
+    removeRules(r => r.scope === 'ship' && r.mmsi === mmsi);   // punto 28: i suoi avvisi non valgono più
+    favsChanged(mmsi);
+    toast('Tolta da Le mie navi.<span class="sr-only"> Premi di nuovo «Tra le mie navi» per annullare.</span>',
+      { back: $('fav'), action: { id: 'fav-undo', label: 'Annulla', undo: 'fav', mmsi, run: () => undoRemoveFav(entry, index, rules) } });
+    return;
+  }
+  const next = setFav(favList, { mmsi, added: clock.now() });
+  if (!next) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
+  favList = next;
+  emojiKey = '';
+  favsChanged(mmsi);
+  setFavEdit(true);   // appena aggiunta: nome e simbolo a portata
+  toast('Salvata in Le mie navi.', { back: $('fav'), action: { id: 'fav-open', label: 'Apri', run: () => openFavsTab(mmsi) } });
 });
+// «Annulla» della preferita tolta: di nuovo al suo posto, e le sue regole in coda finché ce ne stanno (ALERT.maxRules)
+function undoRemoveFav(entry, index, rules) {
+  if (!entry || favs.has(entry.mmsi)) return;
+  if (favList.length >= FAV_MAX) { toast(`Al massimo ${FAV_MAX} navi: togline una da «Le mie navi».`); return; }
+  favList = restoreAt(favList, entry, index, (a, b) => a.mmsi === b.mmsi);
+  const back = rules.filter(r => !alertRules.some(x => x.id === r.id));
+  if (back.length) {
+    const next = parseAlerts(saveAlerts([...alertRules, ...back]));
+    const lost = back.filter(r => !next.some(x => x.id === r.id)).length;
+    alertRules = next;
+    saveRules();
+    if (lost) toast(`Nave ripristinata, ma ${lost === 1 ? '1 avviso non è tornato' : lost + ' avvisi non sono tornati'}: al massimo ${ALERT.maxRules} avvisi.`);
+  }
+  emojiKey = '';
+  favsChanged(entry.mmsi);
+}
+// «Apri» della preferita aggiunta: scheda «Le mie navi» dell'elenco (telefono: scheda nave chiusa e pannello a metà;
+// computer: elenco a destra) con il focus sulla riga della nave
+function openFavsTab(mmsi) {
+  if (isPhone()) { if (selected != null) closePanel(); setStop(1); } else setList(true);
+  setSheetTab('favs');
+  const row = $('fav-list').querySelector?.(`[data-fav="${mmsi}"]`);
+  (row || $('tab-favs')).focus();
+}
 function saveAlias() {
   clearTimeout(aliasTimer); aliasTimer = null;
   const cur = favList.find(f => f.mmsi === selected);
@@ -4936,7 +5138,7 @@ $('fav-emoji').addEventListener('change', e => {
 // Schede dell'elenco: «In quest'area» (punto 71) e «Le mie navi»; le righe dell'area solo con la sua scheda (renderList)
 // Lotto B (media-4, punto 47): terza scheda «Zone» (renderZones solo con lei: prima dell'avvio la sezione delle zone non
 // c'è ancora); frecce a giro sulle tre schede, Home e Fine
-const SHEET_TABS = ['area', 'favs', 'zones'];
+const SHEET_TABS = ['area', 'favs', 'zones', 'views'];   // gruppo 5, lotto B, punto 39: quarta scheda «Viste»
 function setSheetTab(key, focus = false) {
   sheet.tab = SHEET_TABS.includes(key) ? key : 'area';
   for (const k of SHEET_TABS) {
@@ -4946,10 +5148,12 @@ function setSheetTab(key, focus = false) {
   $('sheet-area').hidden = sheet.tab !== 'area';
   $('sheet-favs').hidden = sheet.tab !== 'favs';
   $('sheet-zones').hidden = sheet.tab !== 'zones';
+  $('sheet-views').hidden = sheet.tab !== 'views';
   if (focus) $('tab-' + sheet.tab).focus();
   renderList();
   renderFavs();
   if (sheet.tab === 'zones') renderZones();
+  if (sheet.tab === 'views') renderViews();
 }
 $('sheet-tabs').addEventListener('click', e => {
   const t = e.target?.closest?.('[role="tab"]');
@@ -5180,10 +5384,18 @@ function areaState(r) {
   const n = viewShips(r.box).length;
   return n > ALERT.maxShips ? ` · sospesa: ${dotThousands(n)} navi > ${ALERT.maxShips}` : '';
 }
+// Gruppo 5, lotto B, punto 81: «Togli» toglie subito; la riga diventa «Avviso tolto.» [Annulla] (ruleUndo: id → { rule,
+// index }) fino alla chiusura del dialog (dentro il <dialog> modale l'avviso in basso non si può toccare)
+const ruleUndo = new Map();
 function renderRules() {
-  $('alerts-rules-box').hidden = !alertRules.length;
-  $('alerts-rules').innerHTML = alertRules.map(r => `<li><span>${esc(ruleWords(r) + areaState(r))}</span><button type="button" class="hbtn" data-rule="${esc(r.id)}">`
-    + `Togli<span class="sr-only"> l'avviso ${esc(ruleWords(r))}</span></button></li>`).join('');
+  const rows = alertRules.map(r => `<li><span>${esc(ruleWords(r) + areaState(r))}</span><button type="button" class="hbtn" data-rule="${esc(r.id)}">`
+    + `Togli<span class="sr-only"> l'avviso ${esc(ruleWords(r))}</span></button></li>`);
+  for (const [id, u] of [...ruleUndo].sort((a, b) => a[1].index - b[1].index)) {
+    rows.splice(Math.min(u.index, rows.length), 0, `<li class="ruleundo"><span>Avviso tolto.</span><button type="button" class="hbtn" id="ru-${esc(id)}" `
+      + `data-rule-undo="${esc(id)}">Annulla<span class="sr-only"> la rimozione di: ${esc(ruleWords(u.rule))}</span></button></li>`);
+  }
+  $('alerts-rules-box').hidden = !rows.length;
+  $('alerts-rules').innerHTML = rows.join('');
 }
 const PERM_TEXT = { unsupported: 'Notifiche di sistema non disponibili in questo browser: gli avvisi compaiono solo nella pagina.',
   granted: 'Notifiche di sistema attive: arrivano quando la scheda del browser è in secondo piano.',
@@ -5232,6 +5444,7 @@ function syncAreaCount() { const n = viewShips().length; $('al-area-n').textCont
 function closeAlerts() {
   if (!alertsOpen) return;
   alertsOpen = false;
+  ruleUndo.clear();   // gruppo 5, punto 81: chiuso il dialog, le regole tolte restano tolte
   const d = $('alerts-dialog'), back = alertsOpener;
   alertsOpener = null;
   if (typeof d.close === 'function') { try { d.close(); } catch { /* già chiuso */ } }
@@ -5276,12 +5489,32 @@ $('al-save').addEventListener('click', alertsSave);
 $('al-cancel').addEventListener('click', closeAlerts);
 $('al-notify').addEventListener('click', () => askNotify());
 $('alerts-rules').addEventListener('click', e => {
+  const undo = e.target?.closest?.('[data-rule-undo]')?.dataset.ruleUndo;
+  if (undo) { undoRemoveRule(undo); return; }
   const id = e.target?.closest?.('[data-rule]')?.dataset.rule;
-  if (!id) return;
+  const index = alertRules.findIndex(r => r.id === id);
+  if (index < 0) return;
+  ruleUndo.set(id, { rule: alertRules[index], index });
   removeRules(r => r.id === id);
   renderRules();
-  $('al-save').focus();
+  renderZones();   // «N avvisi» nelle righe delle zone
+  document.getElementById('ru-' + id)?.focus();   // la riga cambiata: il focus su «Annulla»
 });
+// «Annulla» di una regola tolta: di nuovo al suo posto (restoreAt), se ce ne stanno ancora (ALERT.maxRules)
+function undoRemoveRule(id) {
+  const u = ruleUndo.get(id);
+  if (!u) return;
+  if (!alertRules.some(r => r.id === id) && alertRules.length >= ALERT.maxRules) {
+    $('alerts-error').textContent = `Al massimo ${ALERT.maxRules} avvisi: togline uno.`;
+    return;
+  }
+  ruleUndo.delete(id);
+  alertRules = parseAlerts(saveAlerts(restoreAt(alertRules, u.rule, u.index, (a, b) => a.id === b.id)));
+  saveRules();
+  renderRules();
+  renderZones();
+  $('alerts-rules').querySelector?.(`[data-rule="${id}"]`)?.focus();
+}
 // Esc con il dialog aperto: prima di tutti gli altri Esc (capture, stopPropagation), chiude senza salvare; il cancel nativo
 // del dialog (Esc del browser) fa lo stesso, e un close da fuori allinea lo stato
 document.addEventListener('keydown', e => {
@@ -5334,11 +5567,9 @@ $('ah-clear').addEventListener('click', () => {
   alertHistory = [];
   writeHistory();
   renderHistory();
-  clearedRecent = null;   // l'«Annulla» di questo avviso riporta lo storico, non i recenti di un avviso di prima
-  toast('Storico degli avvisi cancellato. <button type="button" class="tbtn" id="history-undo" data-undo="history">Annulla</button>');
+  toast('Storico degli avvisi cancellato.', { action: { id: 'history-undo', label: 'Annulla', undo: 'history', run: undoClearHistory } });
   $('history-undo').focus();   // il pulsante cancellato sparisce: il focus va su «Annulla» (l'avviso resta finché è lì)
 });
-$('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="history"]')) undoClearHistory(); });
 renderHistory();
 
 // --- Zone (lotto B, media-4, punto 47) -------------------------------------------------------------------------------------
@@ -5422,7 +5653,11 @@ function drawZones() {
 }
 // Righe della scheda «Zone» (al più 20: scritte solo se cambiano; il focus resta sullo stesso pulsante della stessa zona)
 const zoneShape = z => (z.kind === 'circle' ? `cerchio, raggio ${radiusWords(z.r)}` : `poligono, ${z.pts.length} punti`);
-const radiusWords = r => (r >= 1000 ? `${String(Math.round(r / 100) / 10).replace('.', ',')} km` : `${Math.round(r)} m`);
+// gruppo 5, punto 59: nell'unità di distanza scelta; sotto 1 NM o 1 km in metri (sotto 1 mi in piedi): «250 m», non «0,1 NM»
+const radiusWords = r => {
+  const d = UNITS.dist.find(x => x.key === unitPrefs.dist) || UNITS.dist[0];
+  return r < d.m ? `${AisLogic.dotThousands(r / d.smallM)} ${d.small}` : fmtDist(r, unitPrefs);
+};
 function renderZones() {
   $('zone-count').textContent = String(zones.list.length);
   $('zone-show').checked = zones.show;
@@ -5468,8 +5703,7 @@ function deleteZone(id) {
   if (zones.focus === id) zones.focus = null;
   drawZones();
   renderZones();
-  clearedRecent = null;   // l'«Annulla» di questo avviso riporta la zona, non i recenti di un avviso di prima
-  toast('Zona eliminata. <button type="button" class="tbtn" id="zone-undo-del" data-undo="zone">Annulla</button>');
+  toast('Zona eliminata.', { action: { id: 'zone-undo-del', label: 'Annulla', undo: 'zone', run: undoDeleteZone } });
   $('zone-undo-del').focus();   // la riga sparisce: il focus va su «Annulla» (l'avviso resta finché è lì)
 }
 function undoDeleteZone() {
@@ -5491,7 +5725,6 @@ function undoDeleteZone() {
   // revisione 11: le regole che non ci stanno più non tornano senza dirlo
   if (lost) toast(`Zona «${esc(zone.name)}» ripristinata, ma ${lost === 1 ? '1 avviso non è tornato' : lost + ' avvisi non sono tornati'}: al massimo ${ALERT.maxRules} avvisi.`);
 }
-$('toast').addEventListener('click', e => { if (e?.target?.closest?.('[data-undo="zone"]')) undoDeleteZone(); });
 $('zone-list').addEventListener('click', e => {
   const t = e.target, view = t?.closest?.('[data-zview]'), al = t?.closest?.('[data-zalerts]'), del = t?.closest?.('[data-zdel]');
   if (view) viewZone(view.dataset.zview);
@@ -5503,7 +5736,14 @@ $('alerts-rules').addEventListener('click', () => renderZones());   // «Togli»
 
 // Disegno di una zona
 const zoneSay = text => { $('zone-live').textContent = ''; setTimeout(() => { $('zone-live').textContent = text; }, 50); };
-$('zone-radius').innerHTML = ZONE.radii.map(r => `<option value="${r}">${radiusWords(r)}</option>`).join('');
+// gruppo 5, punto 59: le opzioni del raggio si riscrivono al cambio delle unità, con il valore scelto
+function zoneRadiusOptions() {
+  const v = $('zone-radius').value;
+  $('zone-radius').innerHTML = ZONE.radii.map(r => `<option value="${r}">${radiusWords(r)}</option>`).join('');
+  if (v) $('zone-radius').value = v;
+}
+zoneRadiusOptions();
+
 // mirino al centro dell'area libera della mappa (su telefono sopra la barra), in coordinate della pagina
 function zoneCrossPoint() {
   const { size, top, bottom, right } = freeArea();
@@ -5755,10 +5995,388 @@ dropZoneFromRules(zid => !zoneById(zid));
 drawZones();
 renderZones();
 
+// --- Mappa e uso (gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78, 82) ------------------------------------------------------
+// Punto 81: restoreAt (public/ais-logic.js) per «Annulla» di preferite e regole (usata dai gestori qui sopra, dopo l'avvio).
+const { restoreAt, VIEW_MAX, parseViews, saveViews } = AisLogic;
+
+// Punto 39: viste salvate in localStorage['boatradar:viste'] (parseViews/saveViews: hash del punto 25, nome ≤ 32 sempre
+// passato da esc(), al più VIEW_MAX). Ogni modifica rilegge le viste salvate (due schede del browser non si cancellano),
+// come le zone. Scheda «Viste (N)» di #sheet: «Nome» e «Salva questa vista» (anche Invio nel campo); righe con «Vai»
+// (setView senza animazione con prefers-reduced-motion, focus sulla mappa), «Link» (indirizzo della vista senza nave:
+// appunti o il campo da copiare, come «Condividi») ed «Elimina» (punto 81: «Vista eliminata.» [Annulla]).
+const VIEWS_KEY = 'boatradar:viste';
+const views = { list: [], html: null, seq: 0 };
+const storedViews = () => parseViews((() => { try { return localStorage.getItem(VIEWS_KEY); } catch { return null; } })());
+function writeViews(list) {
+  views.list = parseViews(saveViews(list));
+  try { views.list.length ? localStorage.setItem(VIEWS_KEY, saveViews(views.list)) : localStorage.removeItem(VIEWS_KEY); }
+  catch { /* valgono solo in memoria */ }
+  renderViews();
+}
+const viewOf = v => parseLink('', v.h).view;
+// riga sotto il nome (il lotto C aggiunge il mare)
+const viewLine = v => `zoom ${viewOf(v)?.zoom ?? 'n.d.'}`;
+function renderViews() {
+  $('view-count').textContent = String(views.list.length);
+  const html = !views.list.length
+    ? '<li class="empty">Nessuna vista. Porta la mappa su un porto o una zona, dai un nome e tocca «Salva questa vista».</li>'
+    : views.list.map(v => {
+      const name = esc(v.name), id = esc(v.id);
+      return `<li class="zrow"><div class="zinfo"><b>${name}</b><small>${esc(viewLine(v))}</small></div>`
+        + `<div class="zbtns"><button type="button" class="hbtn" data-vgo="${id}">Vai<span class="sr-only"> ${name}</span></button>`
+        + `<button type="button" class="hbtn" data-vlink="${id}">Link<span class="sr-only"> di ${name}</span></button>`
+        + `<button type="button" class="hbtn" data-vdel="${id}">Elimina<span class="sr-only"> ${name}</span></button></div></li>`;
+    }).join('');
+  if (html === views.html) return;
+  const a = document.activeElement, inList = a && a !== $('view-list') && $('view-list').contains(a);
+  const keep = inList ? Object.entries(a.dataset || {}).find(([k]) => k.startsWith('v')) : null;
+  $('view-list').innerHTML = views.html = html;
+  if (inList) {
+    const again = keep && $('view-list').querySelector?.(`[data-${keep[0]}="${keep[1]}"]`);
+    (focusable(again) ? again : $('view-new')).focus();
+  }
+}
+function saveView() {
+  const base = storedViews();
+  if (base.length >= VIEW_MAX) { toast(`Al massimo ${VIEW_MAX} viste: eliminane una.`); return; }
+  const c = map.getCenter(), h = viewHash({ lat: c.lat, lon: c.lng, zoom: map.getZoom() });
+  if (!h) return;
+  const id = 'v' + clock.now().toString(36) + (views.seq++).toString(36);
+  writeViews([...base, { id, name: $('view-name').value, h, created: clock.now() }]);
+  $('view-name').value = '';
+}
+$('view-new').addEventListener('click', saveView);
+$('view-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveView(); } });
+function goView(id) {
+  const v = views.list.find(x => x.id === id), to = v && viewOf(v);
+  if (!to) return;
+  map.setView([to.lat, to.lon], to.zoom, { animate: !reducedMotion() });
+  $('map').focus();
+}
+async function copyViewLink(id) {
+  const v = views.list.find(x => x.id === id), to = v && viewOf(v);
+  if (!to) return;
+  const url = linkUrl(LOC ? LOC.href.split(/[?#]/)[0] : '', { view: to });
+  try {
+    if (typeof navigator.clipboard?.writeText !== 'function') throw new Error('appunti non disponibili');
+    await navigator.clipboard.writeText(url);
+    toast(`Link della vista «${esc(v.name)}» copiato`);
+  } catch {
+    const back = $('view-list').querySelector?.(`[data-vlink="${id}"]`) || $('view-new');
+    toast(`Copia il link: <input id="share-url" readonly aria-label="Link della vista da copiare" value="${esc(url)}">`, { back });
+    const input = $('share-url');
+    input?.focus?.();
+    input?.select?.();
+    input?.setSelectionRange?.(0, url.length);
+  }
+}
+function deleteView(id) {
+  const base = storedViews(), index = base.findIndex(v => v.id === id);
+  if (index < 0) return;
+  const view = base[index];
+  writeViews(base.filter(v => v.id !== id));
+  toast('Vista eliminata.', { action: { id: 'view-undo-del', label: 'Annulla', undo: 'view', run: () => {
+    const now = storedViews();
+    if (now.length >= VIEW_MAX) { toast(`Al massimo ${VIEW_MAX} viste: eliminane una.`); return; }
+    writeViews(restoreAt(now, view, index, (a, b) => a.id === b.id));
+  } } });
+  $('view-undo-del').focus();   // la riga sparisce: il focus su «Annulla» (l'avviso resta finché è lì)
+}
+$('view-list').addEventListener('click', e => {
+  const t = e.target, go = t?.closest?.('[data-vgo]'), ln = t?.closest?.('[data-vlink]'), del = t?.closest?.('[data-vdel]');
+  if (go) goView(go.dataset.vgo);
+  else if (ln) return copyViewLink(ln.dataset.vlink);
+  else if (del) deleteView(del.dataset.vdel);
+});
+views.list = storedViews();
+renderViews();
+
+// Punto 79: risparmio dati (#saver, localStorage['boatradar:risparmio'] '1'/'0', spento di default). Acceso: niente giri
+// periodici (periodicTick), né a moveend né tornando sulla scheda, niente navi sparite, oggetti e copertura a moveend;
+// restano alertTick (le regole di avviso scelte dall'utente) e le tile della mappa (Leaflet, dalla cache del browser quando
+// può). Avviso (kind 'saver' di noticeState) con [Aggiorna quest'area] quando la vista esce dall'area chiesta (viewWanted)
+// o i dati hanno più di SAVER_STALE_MS: un tocco = un giro. Spegnendolo un giro subito. Proposto una volta per sessione
+// della scheda (sessionStorage['boatradar:risparmio-proposto']) se navigator.connection dice saveData o 2G (saverSuggested).
+const { saverSuggested } = AisLogic;
+const SAVER_KEY = 'boatradar:risparmio', SAVER_ASKED = 'boatradar:risparmio-proposto', SAVER_STALE_MS = 120000;
+saver.on = (() => { try { return localStorage.getItem(SAVER_KEY) === '1'; } catch { return false; } })();
+$('saver').checked = saver.on;
+function saverNotice(t) {
+  if (!saver.on) return null;
+  const stale = !lastAsked || viewWanted() || lastDataAt == null || t - lastDataAt > SAVER_STALE_MS;
+  return { on: true, stale, at: lastDataAt };
+}
+function setSaver(on) {
+  saver.on = !!on;
+  $('saver').checked = saver.on;
+  try { localStorage.setItem(SAVER_KEY, saver.on ? '1' : '0'); } catch { /* vale solo in memoria */ }
+  if (saver.on) { clearTimeout(moveTimer); syncNotice(); } else tick();
+}
+$('saver').addEventListener('change', () => setSaver(!!$('saver').checked));
+// (proposta del risparmio dati: in fondo a questo blocco)
+
+// Punto 80: mappa con lettore di schermo e tastiera. #map è una regione «mappa» con la guida #map-help; Leaflet le dà il
+// focus (tabindex 0) e sposta la mappa con frecce, + e −. Dopo uno spostamento partito da lì (keydown sulla mappa stessa,
+// non sui pulsanti dentro) o dai pulsanti di zoom, 500 ms dopo l'ultimo moveend #map-live dice «Mappa spostata di 3 km a
+// nord · 120 navi in vista» o «Zoom 11 di 18 · 40 navi in vista» (moveWords/zoomWords, unità scelte); le navi contate
+// subito se la vista chiesta copre la mappa, altrimenti alla fine del giro (mapLiveRound). Mai per «Segui», animazioni,
+// trascinamenti o giri: senza un tasto o un pulsante nei 2 s prima nessun annuncio. Invio o Spazio sulla mappa = pick al
+// centro dell'area libera (#map-cross) col raggio del dito: una nave → scheda (focus sul titolo), più navi → popup (focus
+// sulla prima riga), nessuna → «Nessuna nave sotto il mirino». Liste dell'elenco: frecce su/giù, Home e Fine (listKeys).
+const { moveWords, zoomWords } = AisLogic;
+const MAP_LIVE_QUIET_MS = 500, MAP_KEYS_MS = 2000;
+const mapKeys = { from: null, zoom: null, at: -Infinity, moved: false, timer: null, waitRound: false, words: '', stats: { said: 0 } };
+const MAP_MOVE_KEY = /^(Arrow(Up|Down|Left|Right)|\+|-|=|_|Add|Subtract)$/;
+function mapKeysArm() {
+  if (perfNow() - mapKeys.at > MAP_KEYS_MS || !mapKeys.from) {
+    const c = map.getCenter();
+    mapKeys.from = { lat: c.lat, lon: c.lng };
+    mapKeys.zoom = map.getZoom();
+  }
+  mapKeys.at = perfNow();
+}
+function mapLiveSay(text) {
+  $('map-live').textContent = '';
+  setTimeout(() => { $('map-live').textContent = text; mapKeys.stats.said++; }, 0);
+}
+const shipsInView = () => {
+  const b = map.getBounds(), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
+  let n = 0;
+  for (const m of markers.values()) { const ll = m.marker.getLatLng(); if (inViewBox(box, ll.lat, ll.lng)) n++; }
+  return n;
+};
+function mapLiveFinish() {
+  const n = shipsInView();
+  mapLiveSay(`${mapKeys.words} · ${n} ${n === 1 ? 'nave' : 'navi'} in vista`);
+  mapKeys.words = '';
+  mapKeys.waitRound = false;
+}
+// la vista nuova arriva col giro: l'annuncio con le navi lo fa la fine del giro (loadLocations)
+function mapLiveRound() { if (mapKeys.waitRound) mapLiveFinish(); }
+map.on('moveend', () => {
+  if (perfNow() - mapKeys.at > MAP_KEYS_MS || !mapKeys.from) return;
+  mapKeys.at = perfNow();
+  clearTimeout(mapKeys.timer);
+  mapKeys.timer = setTimeout(() => {
+    const c = map.getCenter(), z = map.getZoom(), from = mapKeys.from, b = map.getBounds();
+    mapKeys.from = null;
+    mapKeys.at = -Infinity;
+    const widthM = Math.abs(b.getEast() - b.getWest()) * 111195 * Math.cos(c.lat * Math.PI / 180);
+    mapKeys.words = z !== mapKeys.zoom ? zoomWords(z, map.getMaxZoom?.() ?? 18) : moveWords(from, { lat: c.lat, lon: c.lng }, unitPrefs, widthM);
+    if (!mapKeys.words) return;
+    if (lastAsked && !saver.on && viewWanted()) mapKeys.waitRound = true;
+    else mapLiveFinish();
+  }, MAP_LIVE_QUIET_MS);
+});
+// mirino al centro dell'area libera (in coordinate del contenitore della mappa e della pagina)
+function mapCrossPoint() {
+  const { size, top, bottom, right } = freeArea(), m = $('map').getBoundingClientRect();
+  return { x: (size.x - right) / 2, y: (top + size.y - bottom) / 2, left: m.left || 0, top: m.top || 0 };
+}
+function syncMapCross() {
+  const p = mapCrossPoint();
+  $('map-cross').style.left = p.left + p.x + 'px';
+  $('map-cross').style.top = p.top + p.y + 'px';
+}
+$('map').addEventListener('keydown', e => {
+  if (e.target !== $('map')) return;   // i pulsanti e i popup dentro la mappa hanno i loro tasti
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    markGesture();
+    // revisione 5: con la scheda già aperta il cambio (o la stessa nave) si annuncia col nome; niente → lo dice
+    const wasOpen = $('panel').style.display === 'block', p = mapCrossPoint();
+    const res = pick({ x: p.x, y: p.y }, true, false);   // raggio del dito, mai la vibrazione (revisione 6)
+    if (!res) mapLiveSay('Nessuna nave sotto il mirino');
+    else if (res === 'select' && wasOpen) mapLiveSay('Scheda di ' + (shipName(selected) || 'MMSI ' + selected));
+    return;
+  }
+  if (MAP_MOVE_KEY.test(e.key)) mapKeysArm();
+});
+
+// Punto 78: pile di navi sovrapposte. Navi della vista (senza la selezionata) i cui simboli cadono entro STACK.nearPx l'una
+// dall'altra, almeno STACK.min (stackGroups, griglia di celle da 12 px): una pastiglia #e6edf3 col numero #0b1118 (16,3:1)
+// e il bordo scuro nel pane «stacks» (620, sopra navi ed etichette, non interattivo, canvas suo creato alla prima pila).
+// Ricalcolate a moveend, a fine giro e dopo una scelta (requestStacks, 50 ms di coda), mai con la mappa in movimento o a
+// scheda nascosta. La pastiglia è decorativa: le navi restano nell'elenco e nel popup; un tocco entro STACK.hitPx dal suo
+// centro (o il raggio del dito) apre «N navi qui» con tutte quelle della pila (pick, stackAt).
+const { stackGroups, stackSpread } = AisLogic;
+const STACK = { cellPx: 12, nearPx: 6, min: 3, hitPx: 14, minZoom: 8, clearPx: 28, pillW: 28, pillH: 20 };
+const stacks = { items: [], layer: null, renderer: null, timer: null, drawnKey: '', stats: { runs: 0, ms: 0, maxMs: 0 } };
+const StackMarker = (CAN_OBJECTS ? L.CircleMarker : { extend: () => null }).extend({
+  _updateBounds() {
+    const w = 8 + 4 * String(this.options.n).length + 2;
+    this._pxBounds = L.bounds(this._point.subtract([w + 14, 13]), this._point.add([w + 14, 13]));
+  },
+  _updatePath() {
+    const r = this._renderer;
+    if (!r._drawing || this._empty()) return;
+    drawStackPill(r._ctx, this._point, this.options.n);
+  },
+});
+function drawStackPill(ctx, p, n) {
+  const t = String(n);
+  ctx.save();
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  const w = Math.max(18, Math.ceil(ctx.measureText ? ctx.measureText(t).width : t.length * 7) + 10), h = 18;
+  const x = Math.round(p.x - w / 2), y = Math.round(p.y - h / 2), rr = h / 2;
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y); ctx.lineTo(x + w - rr, y); ctx.arc(x + w - rr, y + rr, rr, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(x + rr, y + h); ctx.arc(x + rr, y + rr, rr, Math.PI / 2, Math.PI * 3 / 2); ctx.closePath();
+  ctx.fillStyle = '#e6edf3'; ctx.fill();
+  if (ctx.setLineDash) ctx.setLineDash([]);
+  ctx.lineWidth = 2; ctx.strokeStyle = '#0b1118'; ctx.stroke();
+  ctx.fillStyle = '#0b1118'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(t, p.x, p.y + 0.5);
+  ctx.restore();
+}
+function requestStacks() { clearTimeout(stacks.timer); stacks.timer = setTimeout(() => { stacks.timer = null; computeStacks(); }, 50); }
+function computeStacks() {
+  if ((mapMoving && perfNow() - moveAt < MOVE_STUCK_MS) || document.hidden) return;
+  const t0 = perfNow(), size = map.getSize(), pts = [], pad = 20;
+  // revisione 1: pile solo da STACK.minZoom (più lontano le navi vicine sono tante e diverse: la pila non dice niente)
+  if (map.getZoom() >= STACK.minZoom) {
+    for (const [mmsi, m] of markers) {
+      if (mmsi === selected) continue;
+      const c = map.latLngToContainerPoint(m.marker.getLatLng());
+      if (c.x < -pad || c.y < -pad || c.x > size.x + pad || c.y > size.y + pad) continue;
+      pts.push({ x: c.x, y: c.y, mmsi });
+    }
+  }
+  // revisione 11: nessuna pastiglia sopra la selezionata (il pane delle pile sta sopra le navi): una pila che la tocca si
+  // sposta a STACK.clearPx da lei, dalla sua parte (in su se coincidono); tocco e disegno usano la posizione spostata
+  const sel = selected != null && markers.get(selected), sp = sel && map.latLngToContainerPoint(sel.marker.getLatLng());
+  // revisione 1: pastiglie mai sovrapposte (stackSpread, dalla pila più grande): con le navi fittissime di un porto a zoom 8-9
+  // le pastiglie non coprono la vista
+  stacks.items = stackSpread(stackGroups(pts, STACK).map(s => {
+    const d = sp ? Math.hypot(s.x - sp.x, s.y - sp.y) : Infinity;
+    if (d > STACK.clearPx) return s;
+    const ux = d > 0.5 ? (s.x - sp.x) / d : 0, uy = d > 0.5 ? (s.y - sp.y) / d : -1;
+    return { ...s, x: sp.x + ux * STACK.clearPx, y: sp.y + uy * STACK.clearPx, shifted: true };
+  }), { w: STACK.pillW, h: STACK.pillH });
+  const ms = perfNow() - t0;
+  stacks.stats.runs++;
+  Object.assign(stacks.stats, { ms, maxMs: Math.max(stacks.stats.maxMs, ms) });
+  drawStacks();
+}
+function drawStacks() {
+  if (!CAN_OBJECTS || (!stacks.items.length && !stacks.layer)) return;   // senza pane e canvas (contesti di test) niente
+  if (!stacks.layer) Object.assign(stacks, objectPane('stacks', 620));
+  // la pastiglia al centro delle sue navi: la media delle loro posizioni (pochi px: nessun problema all'antimeridiano)
+  const pills = stacks.items.map(s => {
+    const at = s.shifted ? map.containerPointToLatLng([s.x, s.y]) : null;
+    if (Number.isFinite(at?.lat) && Number.isFinite(at?.lng)) return { n: s.n, lat: at.lat, lng: at.lng };
+    const lls = s.mmsi.map(k => markers.get(k)?.marker.getLatLng()).filter(Boolean);
+    return { n: s.n, lat: lls.reduce((a, l) => a + l.lat, 0) / lls.length, lng: lls.reduce((a, l) => a + l.lng, 0) / lls.length };
+  });
+  const key = pills.map(p => `${p.n}@${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join('|');
+  if (key === stacks.drawnKey) return;
+  stacks.drawnKey = key;
+  stacks.layer.clearLayers();
+  for (const p of pills) stacks.layer.addLayer(new StackMarker([p.lat, p.lng], { renderer: stacks.renderer, pane: 'stacks', interactive: false,
+    radius: 9, stroke: false, fill: false, n: p.n }));
+}
+// Punto 82: vibrazione e animazioni leggere. haptic(touch): navigator.vibrate(10) solo per una scelta fatta col dito (pick,
+// riga del popup o dell'elenco) e senza prefers-reduced-motion (Safari su iPhone non ha vibrate: niente). pulseMarker: il
+// raggio base della selezionata 8 → 11 → 8 in PULSE_MS con requestAnimationFrame, poi markerStyle; niente con
+// prefers-reduced-motion (letto a ogni chiamata: vale anche se cambia a pagina aperta) o senza requestAnimationFrame.
+const PULSE_MS = 240, PULSE_GROW = 3;
+const pulse = { mmsi: null, t0: 0, raf: 0, stats: { started: 0 } };
+function haptic(touch) {
+  if (touch !== true || reducedMotion() || typeof navigator.vibrate !== 'function') return;
+  try { navigator.vibrate(10); } catch { /* niente */ }
+}
+function pulseMarker(m, mmsi) {
+  if (pulse.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pulse.raf);
+  pulse.raf = 0;
+  if (reducedMotion() || typeof requestAnimationFrame !== 'function') return;
+  Object.assign(pulse, { mmsi, t0: perfNow() });
+  pulse.stats.started++;
+  const base = STYLE.selected.radius;
+  const step = () => {
+    pulse.raf = 0;
+    const cur = markers.get(mmsi);
+    if (selected !== mmsi || !cur) return;
+    const p = (perfNow() - pulse.t0) / PULSE_MS;
+    if (p >= 1) { cur.marker.setStyle(markerStyle(cur.props, true)); return; }
+    cur.marker.setStyle({ radius: base + PULSE_GROW * Math.sin(Math.PI * Math.max(0, p)) });
+    pulse.raf = requestAnimationFrame(step);
+  };
+  pulse.raf = requestAnimationFrame(step);
+}
+// con la mappa in movimento (keepVisible, «Segui», trascinamento) il battito si ferma al raggio della selezionata
+map.on('movestart', () => {
+  if (!pulse.raf) return;
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pulse.raf);
+  pulse.raf = 0;
+  const cur = markers.get(pulse.mmsi);
+  if (cur && selected === pulse.mmsi) cur.marker.setStyle(markerStyle(cur.props, true));
+});
+
+// pila sotto il punto (px del contenitore), entro STACK.hitPx o il raggio r del dito o del mouse
+function stackAt(point, r = 0) {
+  const lim = Math.max(STACK.hitPx, r);
+  let best = null, bd = Infinity;
+  for (const s of stacks.items) {
+    const d = Math.hypot(s.x - point.x, s.y - point.y);
+    if (d <= lim && d < bd) { best = s; bd = d; }
+  }
+  return best;
+}
+map.on('moveend', requestStacks);
+// simbolo della nave nella riga del popup (punto 78): colore del tipo e freccia ruotata sulla prua o la rotta, punto
+// senza direzione; decorativo (il tipo è scritto nella riga)
+function pickSymbol(v, p) {
+  const color = typeOf(v.shipType ?? null)?.color || '#c9d4e0', h = AisLogic.heading(p || {});
+  const shape = h == null ? `<circle r="4" fill="${color}" stroke="#0b1118"/>`
+    : `<path d="M0,-7 L5,6 L0,3 L-5,6 Z" fill="${color}" stroke="#0b1118" transform="rotate(${Math.round(h)})"/>`;
+  return `<svg class="psym" aria-hidden="true" focusable="false" width="16" height="16" viewBox="-8 -8 16 16">${shape}</svg>`;
+}
+$('map').addEventListener('focus', syncMapCross);
+map.on('moveend resize', syncMapCross);
+// pulsanti di zoom di Leaflet: un clic arma l'annuncio come la tastiera (delegato sul loro contenitore)
+document.querySelector('.leaflet-control-zoom')?.addEventListener('click', e => {
+  if (e.target?.closest?.('.leaflet-control-zoom-in, .leaflet-control-zoom-out')) mapKeysArm();
+});
+// Liste dell'elenco: frecce su e giù, Home e Fine fra le righe. #list e «Le mie navi» (una riga = un pulsante) con il
+// tabindex mobile (un solo Tab entra nella lista, focusin e dopo ogni ridisegno); zone e viste (più pulsanti per riga) alla
+// riga sopra o sotto, nella stessa colonna.
+function listKeys(id, rowSel, roving) {
+  const box = $(id);
+  const rows = () => [...(box.querySelectorAll?.(rowSel) || [])];
+  const rove = cur => { const r = rows(); const c = r.includes(cur) ? cur : r[0]; for (const x of r) x.tabIndex = x === c ? 0 : -1; };
+  box.addEventListener('keydown', e => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const r = rows(), i = r.findIndex(x => x === e.target || x.contains?.(e.target));
+    if (i < 0) return;
+    e.preventDefault();
+    const j = e.key === 'Home' ? 0 : e.key === 'End' ? r.length - 1 : Math.max(0, Math.min(r.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    let t = r[j];
+    if (!roving) {
+      const col = [...(r[i].querySelectorAll?.('button') || [])].indexOf(e.target), bs = [...(t.querySelectorAll?.('button') || [])];
+      t = bs[col] || bs[0] || t;
+    }
+    t.focus();
+  });
+  if (!roving) return;
+  box.addEventListener('focusin', e => rove(e.target));
+  if (typeof MutationObserver === 'function') new MutationObserver(() => rove(document.activeElement)).observe(box, { childList: true });
+}
+listKeys('list', 'button.row', true);
+listKeys('fav-list', 'button.row', true);
+listKeys('zone-list', 'li.zrow', false);
+listKeys('view-list', 'li.zrow', false);
+
+if (!saver.on && saverSuggested(navigator.connection)) {
+  let asked = true;
+  try { asked = sessionStorage.getItem(SAVER_ASKED) === '1'; sessionStorage.setItem(SAVER_ASKED, '1'); } catch { asked = true; }
+  if (!asked) toast('Rete lenta: vuoi il risparmio dati?', { action: { id: 'saver-yes', label: 'Attiva', run: () => setSaver(true) } });
+}
+
 async function tick() {
   roundBusy++;   // lotto C: giri in corso (periodicTick)
   try { await loadLocations(); }
   catch (err) {
+    mapLiveRound();   // gruppo 5, punto 80: l'annuncio della mappa non resta in attesa di un giro fallito
     $('status').textContent = 'Errore dati AIS: ' + err.message;
     renderList();   // punto 76: niente più righe grigie (roundDone è già passato), «Nessun dato» nell'elenco
     syncNotice();   // punto 75: il testo tecnico resta nella riga di stato, l'avviso dice «nessun dato» o «offline»
@@ -5767,6 +6385,7 @@ async function tick() {
 }
 // Aggiornamento periodico (lotto C): saltato se un giro è ancora in corso (una richiesta della vista alla volta)
 function periodicTick() {
+  if (saver.on) { viewStats.saver = (viewStats.saver || 0) + 1; syncNotice(); return; }   // gruppo 5, punto 79
   if (roundBusy) { viewStats.busy++; return; }
   tick();
 }
@@ -5786,9 +6405,9 @@ function scheduleTick() { clearTimeout(moveTimer); moveTimer = setTimeout(tick, 
   map.on('moveend', () => {
     if (lastMoveFollow && viewCovered()) followStats.skipped++;
     else if (lastAsked && !viewWanted()) viewStats.skipped++;
-    else scheduleTick();
+    else if (!saver.on) scheduleTick();   // gruppo 5, punto 79: con il risparmio dati solo l'avviso (syncNotice a moveend)
   });
-  setInterval(() => loadBalticMeta().catch(() => {}), 10 * 60 * 1000);
+  setInterval(balticMetaTick, 10 * 60 * 1000);
 })();
 </script>
 </body>

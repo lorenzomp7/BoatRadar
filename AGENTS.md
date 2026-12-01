@@ -498,7 +498,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   ≤ 32). Pagina: `zones` (`{ list, layer, renderer, show, focus }`: `L.polygon`/`L.circle` nel pane `zones` zIndex 320 con
   `pointer-events: none` e canvas suo, bordo `#7cc4ff` 2 px, 3 px la zona appena vista, riempimento 0,08, non interattivi;
   `#zone-show` «Mostra le zone sulla mappa», `localStorage['boatradar:zone-mostra']`), scheda «Zone (N)» di `#sheet`
-  (`#tab-zones`, `#sheet-zones`; `setSheetTab` con `SHEET_TABS` e frecce a giro sulle tre schede, `renderZones` solo con
+  (`#tab-zones`, `#sheet-zones`; `setSheetTab` con `SHEET_TABS` e frecce a giro sulle schede (quattro con «Viste» del gruppo 5), `renderZones` solo con
   lei): «Nuova zona» (`#zone-new`), righe con nome (`esc()`), forma e «N avvisi», «Vedi» (`fitBounds` sull'area libera),
   «Avvisi…» (`openAlerts('zone', id)`), «Elimina» (`deleteZone`: toglie anche le sue regole; avviso «Zona eliminata.» con
   «Annulla», `undoDeleteZone`). Eliminando una zona (`dropZoneFromRules` con `withoutZone` di `public/ais-logic.js`) le
@@ -538,6 +538,92 @@ Lavora su `main_claude` salvo indicazione diversa.
   prima aperta in un'altra scheda scarta le regole con i tipi o lo scope di zona (`parseAlerts` di prima) e le voci di
   storico con `:z…` (`parseHistory` di prima), e un suo salvataggio cancellerebbe le une e le altre finché non si ricarica
   (`deploy/README.md`, «Compatibilità fra pagina e server»). Smoke: `zones_check` di `tools/smoke-browser.sh`.
+- Mappa e uso (gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78, 82; solo pagina; funzioni pure nella sezione «Lotto B
+  (gruppo 5…)» dopo `zoneQuote` in `public/ais-logic.js`, blocchi della pagina «Unità di misura» subito dopo `esc` e «Mappa
+  e uso» dopo `renderZones()`, prima di `tick()`). Punto 81 (togliere senza conferma): `restoreAt(list, item, index, same)`
+  (all'indice di prima, mai oltre la fine, senza doppioni); `toast(html, { back, action: { id, label, run, undo } })` con un
+  solo pulsante (`tbtn`, l'id voluto; `data-undo="<undo>"` per un «Annulla», altrimenti `data-act`) e un solo gestore
+  (`$('toast').onclick`: chiude e poi chiama l'azione dell'avviso di adesso, `toastAction`; un avviso nuovo o chiuso la
+  dimentica; `TOAST_MS` 15 s, prolungati col focus dentro). ★ toglie subito la preferita con le regole «Questa nave»:
+  «Tolta da Le mie navi.» [Annulla] (`#fav-undo`, `undoRemoveFav`: stesso posto, alias, emoji, data e regole fino a
+  `ALERT.maxRules`; revisione 4: ☆ di nuovo sulla stessa nave con quell'avviso aperto, `toastAction.mmsi`, è lo stesso
+  «Annulla», e il testo sr-only dell'avviso lo dice: «Premi di nuovo «Tra le mie navi» per annullare.»); ☆ → «Salvata in Le
+  mie navi.» [Apri] (`#fav-open`, `openFavsTab`: telefono scheda chiusa e
+  `setStop(1)`, computer `setList(true)`, scheda «Le mie navi» col focus sulla riga). «Togli» in «Avvisi attivi»: la riga
+  diventa «Avviso tolto.» [Annulla] (`ruleUndo`, `#ru-<id>`, `undoRemoveRule`) fino alla chiusura del dialog. Recenti
+  (`#recent-undo`), storico (`#history-undo`), zone (`#zone-undo-del`) e viste (`#view-undo-del`) usano `action`.
+  Punto 59 (unità): `UNITS`, `parseUnits` (`localStorage['boatradar:unita']` = `{ v: 1, speed, dist, coord }`, mai
+  eccezioni, default kn, NM, decimali), `fmtSpeed` («12,3 kn», «22,8 km/h», «14,2 mph»), `fmtDist` (sotto 0,1 unità metri
+  o piedi interi, sotto 10 un decimale, poi intero col punto delle migliaia), `fmtCoord` («45,43120° N 12,33550° E» o
+  «45° 25,872′ N 12° 20,130′ E», arrotondato al millesimo di primo, zero = N/E, −180 = 180 E), `coordWords` (per esteso
+  per i lettori di schermo), `compass8`; `labelLines` e `objectWords` con `units` in coda. Pagina: `unitPrefs`, `unitFmt()`
+  (`{ speed, dist, coord }` per il lotto C), `setUnits`, `unitsChanged` (scheda, elenco, popup «N navi qui» aperto riscritto
+  da `pickHtml`, etichette, raggio delle zone `zoneRadiusOptions`, poi l'evento `boatradar:unita` su `document`);
+  `<details id="units-box">` in legenda (radio `un-speed-…`, `un-dist-…`, `un-coord-…`, 44 px su telefono); riga
+  «Coordinate» dopo «Posizione» col segnaposto `coords` di `liveParts` (`coordsHtml`: ultimo fix o `selectedProps`, testo
+  `aria-hidden` più la copia sr-only); `statusWords(navStat, sog, units)` (revisione 7: `units` facoltativo in coda, senza
+  come prima); raggio delle zone sotto 1 km o 1 NM in metri («250 m», revisione 8). Restano in nodi le soglie di filtri e
+  avvisi, in metri pescaggio e dimensioni.
+  Punto 39 (viste): `VIEW_MAX` 20, `parseViews`/`saveViews` (`localStorage['boatradar:viste']` = `{ v: 1, views: [{ id, name,
+  h, created }] }`, `h` = `viewHash` validato con `parseLink` e riscritto, nome `cleanText` ≤ 32 o «Vista N», id
+  `/^v[a-z0-9]{1,24}$/`); quarta scheda «Viste (N)» di `#sheet` (`#tab-views`, `#sheet-views`, `SHEET_TABS` con quattro
+  voci, frecce a giro; `renderList` disegna le righe solo con «In quest'area»): «Nome» (`#view-name`, anche Invio),
+  «Salva questa vista» (`#view-new`; oltre 20 «Al massimo 20 viste: eliminane una.»), righe con «Vai» (`setView` senza
+  animazione con `prefers-reduced-motion`, focus sulla mappa), «Link» (`linkUrl` della sola vista: appunti o il campo da
+  copiare) ed «Elimina» (punto 81); ogni modifica rilegge le viste salvate (`storedViews`, due schede).
+  Punto 79 (risparmio dati): `saverSuggested` (`saveData` o `effectiveType` 2G/slow-2g); `noticeState` con `s.saver = { on,
+  stale, at }` → kind `saver` (dopo tutti gli altri, prima di `low-signal`) «Risparmio dati: navi delle HH:MM.» con
+  [Aggiorna quest'area] (`refresh-area`) solo con `stale`. Pagina: `saver` (dichiarato nel blocco delle unità per la TDZ),
+  `#saver` in legenda (`localStorage['boatradar:risparmio']`), `saverNotice` (stale = vista fuori dall'area chiesta,
+  `viewWanted()`, o dati di più di 2 min), `setSaver` (acceso: avviso subito; spento: un giro subito); acceso: `periodicTick`
+  conta `viewStats.saver` e aggiorna solo l'avviso, niente `scheduleTick` a `moveend`, niente giro tornando sulla scheda
+  (`visibilitychange`), niente navi sparite, oggetti e copertura a `moveend` né tornando visibile, l'evento `online` solo
+  `syncNotice()` (non `retryNow`), niente dati statici del Baltico (`balticMetaTick` ogni 10 min, mai neanche a scheda
+  nascosta; revisione 2); restano il primo giro, `alertTick` e le tile.
+  Proposta «Rete lenta: vuoi il risparmio dati?» [Attiva] una volta per sessione (`sessionStorage['boatradar:risparmio-proposto']`).
+  Dopo l'unione del lotto A: `streamWanted()` con `if (saver.on) return false;` in testa, `syncStream()` accendendolo e
+  `saver: saver.on` alla chiamata di `statusNote`.
+  Punto 80 (tastiera e lettore di schermo): `moveWords(from, to, units, viewWidthM)` («Mappa spostata di 3,0 km a nord»;
+  sotto 1/20 della larghezza della vista solo «Mappa spostata») e `zoomWords` («Zoom 11 di 18»). `#map` con `role="region"`,
+  `aria-roledescription="mappa"`, `aria-label`, `aria-describedby="map-help"` (sr-only); `#map-live` (sr-only, polite):
+  annuncio 500 ms dopo l'ultimo `moveend` partito da frecce, + o − con il focus sulla mappa stessa o dai pulsanti di zoom
+  (`mapKeysArm`, armato per 2 s), con le navi in vista (subito se la vista chiesta copre la mappa, altrimenti a fine giro,
+  `mapLiveRound`, anche nel `catch` di `tick`: revisione 10); mai per «Segui», trascinamenti o giri. `#map-cross` (mirino
+  giallo, solo con `#map:focus-visible`, al centro dell'area libera, `mapCrossPoint`); Invio o Spazio sulla mappa = `pick`
+  lì col raggio del dito e senza vibrazione. `pick(point, touch, finger)` dice com'è andata (revisione 5): 'select',
+  'popup', 'other' (radiofari, oggetti, navi sparite), 'busy' (zoom in corso, disegno di una zona) o null; con null
+  «Nessuna nave sotto il mirino», con 'select' e la scheda già aperta «Scheda di <nome>». Scheda aperta (non già aperta):
+  focus su `#panel-head` (`tabindex="-1"`, contiene titolo e sottotitolo; scostamento dal piano, che diceva l'`h2`: il
+  contenitore resta quando `writeHead` riscrive il titolo) solo se `panelFocusOk()` (revisione 3: mai da un campo di testo,
+  `INPUT`, `TEXTAREA`, `SELECT`, `contenteditable` o `#q`, e solo entro `GESTURE_MS` 1 s da un `pointerdown` o `keydown`,
+  `markGesture` in capture: niente focus con `?mmsi=` all'avvio, dal clic su una notifica o da un risultato arrivato dopo
+  un `await`), Esc la chiude e il focus torna a chi l'ha aperta (anche `#map`). Liste: `listKeys` (frecce su/giù, Home, Fine; tabindex
+  mobile con `focusin` e `MutationObserver` in `#list` e `#fav-list`; in `#zone-list` e `#view-list` stessa colonna). Ogni
+  pulsante con sola icona ha un nome (test che scorre l'HTML).
+  Punto 78 (pile): `stackGroups(points, { cellPx: 12, nearPx: 6, min: 3 })` (revisione 1: niente catene, una pila è un
+  seme, dalla nave con più vicine, e le navi ancora libere entro `nearPx` da lui, quindi dentro 12 × 12 px; griglia con
+  liste in array tipizzati, stesso risultato del confronto a coppie) e `stackSpread(items, { w: 28, h: 20 })` (pastiglie che
+  non si toccano, dalla pila più grande; le navi delle pile tolte restano senza pastiglia); `STACK` (`minZoom` 8: niente
+  pile più lontano; `clearPx` 28: una pila entro 28 px dalla selezionata si sposta a 28 px da lei, in su se coincidono,
+  `shifted`, e la pastiglia si disegna lì con `containerPointToLatLng`: revisione 11); `stacks` (`{ items, layer, renderer,
+  timer, drawnKey, stats }`), `StackMarker` (pastiglia `#e6edf3`, numero `#0b1118`, bordo scuro) nel pane `stacks` (620,
+  non interattivo, creato alla prima pila; niente senza `CAN_OBJECTS`), `requestStacks` (50 ms) a `moveend`, a fine giro
+  (riga dopo `requestLabels()` di `loadLocations`), in `select`, `deselect` e `setFilter` (anche «Solo le mie navi»,
+  revisione 9), mai con la mappa in movimento o a scheda nascosta; misure in `docs/prestazioni.md`, «Pile e risparmio
+  dati» (`tools/misura-pagina.sh` scrive `pile N (navi, calcolo ultimo/max ms)` a ogni misura);
+  `stackAt` in `pick` (entro 14 px o il raggio del dito: popup con tutte le navi della pila); `pickSymbol` (SVG col colore
+  del tipo e la freccia ruotata, `aria-hidden`) in ogni riga del popup.
+  Punto 82: `haptic(touch)` (`navigator.vibrate(10)` solo con `pointerType === 'touch'`, revisione 6: `pick` col dito, riga
+  del popup o dell'elenco; il raggio del dito di uno schermo touch non basta;
+  niente con `prefers-reduced-motion`), `pulseMarker` (raggio della selezionata 8 → 11 → 8 in 240 ms con
+  `requestAnimationFrame`, poi `markerStyle`; fermo con `prefers-reduced-motion`, senza `requestAnimationFrame` e a
+  `movestart`, `pulse.stats.started`); dissolvenza di 150 ms di `#toast` e `#notice` solo con `prefers-reduced-motion:
+  no-preference`, e con `reduce` niente dissolvenza dei popup di Leaflet. Test in `test/annulla-logica.test.js`,
+  `test/pagina-annulla.test.js`, `test/unita-logica.test.js`, `test/pagina-unita.test.js`, `test/viste-logica.test.js`,
+  `test/pagina-viste.test.js`, `test/pagina-risparmio.test.js` (e `test/messaggi-logica.test.js`),
+  `test/tastiera-logica.test.js`, `test/pagina-tastiera.test.js`, `test/pila-logica.test.js`, `test/pagina-pila.test.js`,
+  `test/pagina-vibrazione.test.js`. Misure in `docs/prestazioni.md`, «Pile e risparmio dati»; traffico in
+  `deploy/README.md`, in fondo a «Le mie navi: traffico di include=».
 - «Segui» (punto 24): `#follow` (`aria-pressed`, acceso = pieno giallo con «✓») in `#panel-actions`; `setFollow(on, why)`,
   `followCheck(force)`: con la nave selezionata fuori dalla zona centrale (25 % per lato) dell'area libera (`freeArea()`,
   estratta da `keepVisible`: sotto l'header, sopra la scheda su telefono, a sinistra della scheda su computer)
@@ -1062,6 +1148,20 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   entrata in «Laguna»» e «Oggi» nello storico; «Nuova zona» ed Esc → nessuna zona in più e focus su «Nuova zona»; «Elimina»
   → zona e regola tolte; a 1280 anche a 1024 px con l'elenco aperto: clic vero su «Salva» della barra (non coperto
   dall'elenco, screenshot `desktop-zone-1024.png`); alla fine `localStorage` pulito.
+- Mappa e uso (gruppo 5, lotto B, punti 81, 59, 39, 79, 80, 78; solo server locale, 1280 e 390, dopo `zones_check`):
+  `undo_check` (☆ → «Salvata in Le mie navi.» [Apri]; ★ → «Tolta da Le mie navi.», clic vero su «Annulla» ≥ 44 px a 390 →
+  di nuovo salvata), `units_check` (clic veri su «Unità di misura», ≥ 44 px a 390, «km/h» e «gradi e primi» → scheda con
+  «20,7 km/h» e «45° 25,…′ N»,
+  screenshot `<dim>-unita.png`), `views_check` (scheda «Viste», «Laguna» con tasti veri, «Salva questa vista», mappa altrove
+  da script, «Vai» → la vista salvata, `<dim>-viste.png`), `saver_check` (clic vero su «Risparmio dati», mappa spostata e
+  2 `periodicTick()` senza nessuna `/locations?bbox`, «Aggiorna quest'area» ≥ 44 px a 390, clic vero → una,
+  `<dim>-risparmio.png`), `keys_check` (Maiusc+Tab vero dal pulsante «Ingrandisci» → focus sulla mappa col mirino; freccia
+  destra → `#map-live` «… a est · N navi in vista»; «+» → «Zoom 13 di 18 …»; LAGUNA PRIMA sotto il mirino, Invio → scheda
+  col focus su `#panel-head`; Esc → focus sulla mappa), `stack_check` (30 navi finte nello stesso punto → pila da 30,
+  `<dim>-pila.png`; clic vero sulla pastiglia → «30 navi qui» con 15 righe col simbolo, `<dim>-pila-popup.png`; una nave
+  della pila scelta → pastiglia «29» ad almeno `STACK.clearPx` dalla selezionata, `<dim>-pila-scelta.png`);
+  `localStorage` pulito. La vibrazione non si prova nel browser di prova. Il clic su una riga dell'elenco apre la scheda
+  col focus su `#panel-head` (prima sulla ×).
 - Leaflet (punto 85): in ogni sessione del browser le richieste a `https://unpkg.com/**` sono bloccate
   (`agent-browser network route … --abort`, `block_unpkg`) e la verifica controlla `L.version === '1.9.4'`, il CSS
   applicato (`.leaflet-pane` con `position: absolute`) e nessuna richiesta a unpkg.com: la pagina usa solo

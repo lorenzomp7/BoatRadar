@@ -282,7 +282,8 @@ test('velocità oltre 5 kn sulla nave in moto → avviso al giro dopo e una voce
   assert.equal(again.local.has(HISTORY), false);
   assert.match(again.el('ah-list').innerHTML, /Nessun avviso/);
   assert.match(again.el('toast').innerHTML, /data-undo="history"/);
-  again.fireEl('toast', 'click', { target: { closest: sel => (sel === '[data-undo="history"]' ? {} : null) } });
+  // gruppo 5, punto 81: un solo gestore del clic su #toast (onclick) che chiama l'azione dell'avviso di adesso
+  again.el('toast').onclick({ target: { closest: sel => (sel.includes('data-undo') ? {} : null) } });
   assert.equal(JSON.parse(again.local.get(HISTORY)).events.length, 1, 'lo storico torna');
 });
 

@@ -212,7 +212,7 @@ test('pulsanti della scheda in #panel-actions dopo il titolo (#panel-head) e fuo
   assert.match(page.el('panel-head').innerHTML, /^<h2>Registri<\/h2>/);
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'boatradar.html'), 'utf8');
   // ordine nel DOM: × (prima, sempre libera), titolo e sottotitolo, pulsanti, dati
-  assert.match(html, /<button id="close"[^>]*>×<\/button><div id="panel-head"><\/div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden>[\s\S]*?<button type="button" id="share" class="pbtn">[\s\S]*?<\/div><div id="content"><\/div><\/aside>/);
+  assert.match(html, /<button id="close"[^>]*>×<\/button><div id="panel-head" tabindex="-1"><\/div><div id="panel-actions" role="group" aria-label="Azioni sulla nave" hidden>[\s\S]*?<button type="button" id="share" class="pbtn">[\s\S]*?<\/div><div id="content"><\/div><\/aside>/);
   assert.match(html, /#panel-actions \.pbtn \{[^}]*min-height:44px/, 'pulsanti da almeno 44 px');
 });
 
