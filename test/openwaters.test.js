@@ -312,3 +312,23 @@ test('revisione 1: radiofari esclusi, posizioni già scadute scartate, ore non c
     assert.equal((await t.s.getJson('/api/vessel?mmsi=970123456')), null, 'il radiofaro non crea una voce in vessels');
   } finally { await t.stop(); }
 });
+
+test('revisione 2: con Open Waters che risponde, l\'errore di aisstream (es. 429) non copre le navi nella riga di stato', async () => {
+  let feats = [];
+  const ow = await fakeOpenWaters(() => feats);
+  // chiave aisstream presente, ma il finto aisstream rifiuta l'apertura con 429
+  const s = await startServer({ OPENWATERS_REST: '1', OPENWATERS_URL: ow.url, OPENWATERS_TOKEN: '', OPENWATERS_CELL_MS: '300' },
+    { verifyClient: (info, cb) => cb(false, 429, 'Too Many Requests') }, { subscribe: false });
+  try {
+    await waitFor(async () => /429/.test((await s.getJson('/api/status')).error || ''), 'errore 429 di aisstream', 8000);
+    feats = [feat(247000105, 8.9, 44.3, 30_000)];
+    await s.getJson(`/api/locations?${BOX}`);
+    let st;
+    await waitFor(async () => (st = await s.getJson(`/api/locations?${BOX}&fmt=2`)).rows.length === 1, 'nave di Open Waters', 8000);
+    assert.equal(st.status.error, null);
+    assert.equal(st.status.connected, true);
+    const full = await s.getJson('/api/status');
+    assert.equal(full.error, null);
+    assert.match(full.aisstreamError, /429/, 'l\'errore di aisstream resta leggibile e le navi di Open Waters non lo cancellano');
+  } finally { await s.stop(); await ow.close(); }
+});

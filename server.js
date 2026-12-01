@@ -176,12 +176,14 @@ const ow = process.env.OPENWATERS_REST === '1' ? new OpenWatersPoller({
   },
 }) : null;
 if (ow) setInterval(() => ow.tick(Date.now()), 1000).unref();
-// Stato del mondo per la pagina: con Open Waters acceso «chiave» sì e «collegato» = una risposta riuscita negli ultimi 3 min;
-// l'errore di aisstream resta se aisstream ha una chiave, altrimenti quello di Open Waters.
+// Stato del mondo per la pagina: con Open Waters acceso «chiave» sì e «collegato» = una risposta riuscita negli ultimi 3 min.
+// Errore: nessuno se Open Waters risponde (revisione 2: con la chiave aisstream in uso altrove, 429, la riga di stato
+// mostrava l'errore di aisstream invece delle navi, che arrivavano da Open Waters; resta in health e nei log); altrimenti
+// quello di aisstream se ha una chiave, poi quello di Open Waters.
 function worldFlags() {
   const now = Date.now(), owOk = !!ow?.ok(now);
   return { hasKey: status.hasKey || !!ow, connected: status.connected || owOk,
-    error: status.hasKey ? status.error : ow && !owOk && ow.st.lastError ? 'Open Waters: ' + ow.st.lastError : status.error };
+    error: owOk ? null : status.hasKey ? status.error : ow?.st.lastError ? 'Open Waters: ' + ow.st.lastError : status.error };
 }
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
 // (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
@@ -271,7 +273,7 @@ function handle(msg, opts) {
     return;
   }
   status.messages++;
-  status.error = null;
+  if (!opts?.src) status.error = null;   // revisione 2: solo un messaggio di aisstream dice che aisstream va
   health.add('msg', Date.now());   // punto 34
   const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
   const tk = AIS_TYPES.has(type) ? type : 'other';
@@ -1158,7 +1160,8 @@ http.createServer((req, res) => {
   if (url === '/api/stream') return sendStream(req, res, query);     // gruppo 5, lotto A, punto 54
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
-  if (url === '/api/status') return json(req, res, { ...status, ...worldFlags(), openwaters: ow ? ow.stats(Date.now()) : null,
+  if (url === '/api/status') return json(req, res, { ...status, ...worldFlags(), aisstreamError: status.error,
+    openwaters: ow ? ow.stats(Date.now()) : null,
     vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,

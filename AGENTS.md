@@ -186,8 +186,9 @@ Lavora su `main_claude` salvo indicazione diversa.
   posizione in memoria, del candidato di `position-check.js` (la stessa feature riletta non conferma un salto) e della nave
   sparita; copertura, salute, ancore lasciate (`removedLog`) e `infoChanged` usano l'ora di arrivo, così una posizione con
   l'ora vera nel passato arriva nei delta (`since=`); `src` nella posizione, in `shipFeature` e in coda a `LOC_COLS`; `worldFlags()` (`hasKey`/`connected`/`error` di
-  `statusBody` e `/api/status`: con Open Waters «chiave» sì, «collegato» = risposta negli ultimi 3 min); `openwaters` in
-  `/api/status`. Pagina: «Fonte: Open Waters AIS» (`SOURCE_LABEL.openwaters`) e attribuzione. Test in
+  `statusBody` e `/api/status`: con Open Waters «chiave» sì, «collegato» = risposta negli ultimi 3 min; revisione 2: errore
+  null finché Open Waters risponde, e una nave di Open Waters non azzera `status.error` di aisstream, che resta in
+  `aisstreamError` di `/api/status` e negli avvisi di salute); `openwaters` in `/api/status`. Pagina: «Fonte: Open Waters AIS» (`SOURCE_LABEL.openwaters`) e attribuzione. Test in
   `test/openwaters.test.js` (finto Open Waters locale). Va nella `COPY` del `Dockerfile`, nei `paths` di
   `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml` e in `node --check` di `test.yml` (lo controlla
   il test). Dettagli e limiti in `deploy/README.md`, «Due backend».
