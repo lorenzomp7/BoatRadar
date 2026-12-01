@@ -565,14 +565,21 @@ link_check() {
 # con $3 = 44 su telefono almeno 44×44 px. Restituisce 1 con il motivo in $CLICK_WHY.
 CLICK_WHY=""
 click_el() {
-  local name="$1" sel="$2" min="${3:-0}" geo
+  local name="$1" sel="$2" min="${3:-0}" geo prev="" try
+  # posizione misurata finché due letture a 150 ms di distanza coincidono: in CI a 390 px un clic è caduto su un altro
+  # controllo della legenda che si stava ancora spostando (filtro «Ferme» acceso al posto di «Solo le mie navi» spento)
+  for try in 1 2 3 4 5; do
   geo=$(js "(() => { const el = document.querySelector('$sel'); if (!el) return 'manca $sel';
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y);
     if (matchMedia('(max-width: 640px)').matches && $min && (b.width < $min || b.height < $min)) return '$sel ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px';
     if (!hit || !(hit === el || el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL')) return 'sopra $sel c\\'è ' + (hit?.id || hit?.className || hit?.tagName);
     return 'ok ' + Math.round(x) + ' ' + Math.round(y) + ' ' + Math.round(b.width) + 'x' + Math.round(b.height); })()" | tr -d '"')
   case "$geo" in ok*) ;; *) CLICK_WHY="$geo"; return 1 ;; esac
+  [ "$geo" = "$prev" ] && break
+  prev="$geo"
+  "${AB[@]}" wait 150 >/dev/null
+  done
   local x y
   read -r x y _ <<<"${geo#ok }"
   click_at "$x" "$y"
@@ -658,13 +665,9 @@ favs_check() {
     || fail "$name: «Solo le mie navi»: stato «$(js "document.getElementById('status').textContent")»"
   ok "$name: «Solo le mie navi» con un clic vero → in mappa solo $fav, nessuna /locations?bbox in 2 giri, «$(js "document.getElementById('status').textContent" | tr -d '"')»"
   click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi» (spegnere): $CLICK_WHY"
-  # in CI a 390 px il clic vero è andato perso una volta (legenda che scorreva dopo scrollIntoView): un secondo clic vero
-  # se dopo 1,5 s è ancora acceso
-  "${AB[@]}" wait 1500 >/dev/null
-  if [ "$(js "favOnly")" = true ]; then
-    click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi» (spegnere, secondo clic): $CLICK_WHY"
-  fi
-  "${AB[@]}" wait --fn "favOnly === false" >/dev/null || fail "$name: «Solo le mie navi» non si spegne"
+  "${AB[@]}" wait --fn "favOnly === false" >/dev/null \
+    || fail "$name: «Solo le mie navi» non si spegne (filtri «$(js "activeFilterKey()" | tr -d '"')»)"
+  [ "$(js "activeFilterKey()")" = '""' ] || fail "$name: dopo «Solo le mie navi» spento restano i filtri «$(js "activeFilterKey()" | tr -d '"')»"
   # legenda e «Filtri» di nuovo chiusi, come prima (anche su computer: con il nastro dei filtri l'header è più alto e
   # il trascinamento vero di «Segui», più avanti, cadrebbe sulla legenda aperta)
   js "(document.getElementById('filters').open = false, document.getElementById('legend').open = false, true)" >/dev/null
