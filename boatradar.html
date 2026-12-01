@@ -4293,11 +4293,14 @@ $('label-fields').addEventListener('change', e => {
 // renderAround(mmsi) da render() (a ogni scelta e a ogni giro): la struttura una volta per scheda (around.el: l'elemento
 // #around appena creato da render), poi solo le parti il cui HTML cambia (around.html), così focus, lettori di schermo e
 // scorrimento non si perdono. Testi esterni sempre con esc(). Test in test/pagina-intorno.test.js.
-const { C_FMT, nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime, decodeSeas, placeWords } = AisLogic;
+const { C_FMT, nearShips, nearWords, circleInBox, shipTimeWords, locodeZone, portTimeWords, etaTime, decodeSeas, placeWords,
+  wxCell, weatherWords } = AisLogic;
 const NEAR_M = 9260, NEAR_MAX = 10;   // punto 57: entro 5 NM, al più 10 righe
 // unità di misura: il formattatore di ripiego C_FMT finché il lotto B (unitFmt) non è unito
 const aroundFmt = () => C_FMT;
-const around = { mmsi: null, el: null, seq: 0, ctl: null, wx: null, sea: null, near: null, html: {} };
+// wx: cella del meteo chiesta o in attesa ({ key }), wxTimer e wxAt: attesa di WX_WAIT_MS dopo la scelta, ctl: richieste
+// del meteo in corso (annullate da aroundClear), sea: ultima risposta marine mostrata
+const around = { mmsi: null, el: null, seq: 0, ctl: null, wx: null, wxTimer: null, wxAt: 0, sea: null, near: null, html: {} };
 // posizione dell'ultimo segnale (lastFix, non quella animata) o del risultato di ricerca
 function aroundPos(mmsi) {
   const m = markers.get(mmsi), f = m && lastFix(m);
@@ -4315,6 +4318,7 @@ const AROUND_HTML = `<h3 id="around-title">Intorno</h3>
   <h4>Dove si trova</h4><p id="around-where"></p>
   <p class="src">Mari e porti: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> (pubblico dominio)</p>
   <h4>Ora</h4><p id="around-time"></p>
+  <h4>Meteo e mare</h4><div id="wx"></div>
   <h4 id="near-title">Navi vicine</h4><p class="note" id="near-note"></p><ul id="near-list" aria-labelledby="near-title"></ul>`;
 function aroundPart(id, html) {
   if (around.html[id] === html) return false;
@@ -4370,6 +4374,60 @@ function renderWhere(pos, fmt) {
     : seaData.state === 'failed' ? 'Non disponibile ora: mari e porti non scaricati.' : null;
   aroundPart('around-where', text == null ? SK_HTML : esc(text));
 }
+// Punto 51: meteo e onde di Open-Meteo (decisione 12 del piano: dal browser, così i limiti per IP sono di ogni utente e il
+// server non fa niente). Solo con la scheda aperta e la scheda del browser visibile, WX_WAIT_MS dopo la scelta (scorrendo
+// l'elenco non parte niente), per il centro della cella di 0,25° della nave (wxCell). Cache in memoria per cella: dati per
+// WX_MS, un errore per WX_FAIL_MS (nessun nuovo tentativo prima), al più WX_MAX celle. Con la scheda aperta si richiede solo
+// se la nave cambia cella o la voce scade. Una scelta nuova o la chiusura annullano (aroundClear); around.seq scarta le
+// risposte di una scelta superata.
+const WX_MS = 30 * 60000, WX_FAIL_MS = 5 * 60000, WX_WAIT_MS = 600, WX_TIMEOUT_MS = 8000, WX_MAX = 50;
+const WX_FORECAST = 'https://api.open-meteo.com/v1/forecast?', WX_MARINE = 'https://marine-api.open-meteo.com/v1/marine?';
+const WX_SRC = '<p class="src">Dati meteo: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)</p>';
+const wxCache = new Map();   // cella → { at, f, m, failed }
+const wxStats = { requests: 0, cached: 0 };
+const wxFresh = c => !!c && clock.now() - c.at < (c.failed ? WX_FAIL_MS : WX_MS);
+function renderWx(mmsi, pos, fmt) {
+  const cell = pos && wxCell(pos.lat, pos.lon);
+  if (!cell) { aroundPart('wx', '<p>Meteo non disponibile: posizione della nave non nota.</p>'); return; }
+  const c = wxCache.get(cell.key);
+  if (!wxFresh(c)) { scheduleWx(mmsi, cell); if (!c || around.html.wx == null) aroundPart('wx', `<p>${SK_HTML}</p>`); if (!c) return; }
+  const lines = c.failed ? [] : weatherWords(c.f, c.m, fmt, pos.lon);
+  aroundPart('wx', c.failed ? '<p>Meteo non disponibile ora.</p>'
+    : lines.length ? `<p>${lines.map(esc).join('<br>')}</p>${WX_SRC}` : `<p>Nessun dato meteo per questo punto.</p>${WX_SRC}`);
+}
+function scheduleWx(mmsi, cell) {
+  if (around.wx?.key === cell.key || document.hidden) return;   // già in attesa o in corso per questa cella
+  clearTimeout(around.wxTimer);
+  around.ctl?.abort();
+  around.wx = { key: cell.key };
+  around.wxAt = clock.now();
+  const seq = around.seq;
+  around.wxTimer = setTimeout(() => fetchWx(mmsi, cell, seq), WX_WAIT_MS);
+}
+async function fetchWx(mmsi, cell, seq) {
+  around.wxTimer = null;
+  // scheda chiusa, nave cambiata o scheda del browser nascosta nel frattempo: niente (tornando visibile si riprova)
+  if (seq !== around.seq || selected !== mmsi || $('panel').style.display !== 'block' || document.hidden) { if (seq === around.seq) around.wx = null; return; }
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  around.ctl = ctl;
+  const q = `latitude=${cell.lat.toFixed(3)}&longitude=${cell.lon.toFixed(3)}`;
+  const get = url => fetchApi(url, WX_TIMEOUT_MS, ctl?.signal).then(r => (r.ok ? r.json() : Promise.reject(new Error('meteo ' + r.status))));
+  wxStats.requests++;
+  const [f, m] = await Promise.allSettled([
+    get(`${WX_FORECAST}${q}&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility`
+      + '&daily=sunrise,sunset&forecast_days=1&wind_speed_unit=kn&timezone=GMT'),
+    get(`${WX_MARINE}${q}&current=wave_height,wave_direction,wave_period,swell_wave_height,sea_surface_temperature&cell_selection=sea`)]);
+  if (ctl?.signal.aborted) return;   // annullata da una scelta nuova o dalla chiusura: la sua risposta non conta
+  const entry = { at: clock.now(), f: f.status === 'fulfilled' ? f.value : null, m: m.status === 'fulfilled' ? m.value : null };
+  entry.failed = !entry.f && !entry.m;
+  wxCache.delete(cell.key);
+  wxCache.set(cell.key, entry);
+  while (wxCache.size > WX_MAX) wxCache.delete(wxCache.keys().next().value);
+  if (seq !== around.seq) return;
+  around.ctl = null; around.wx = null; around.sea = entry.m;
+  renderAround(mmsi);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && selected != null && around.mmsi === selected) renderAround(selected); });
 // Punto 52: ora a bordo nel fuso nautico (dalla longitudine dell'ultimo segnale) e, se la destinazione dichiarata è un
 // UN/LOCODE di un paese con un solo fuso, l'ETA nell'ora del porto (con l'ora legale); a ogni giro
 function renderTime(mmsi, pos) {
@@ -4386,11 +4444,13 @@ function renderAround(mmsi) {
   const fmt = aroundFmt(), pos = aroundPos(mmsi);
   renderWhere(pos, fmt);
   renderTime(mmsi, pos);
+  renderWx(mmsi, pos, fmt);
   renderNear(mmsi, pos, fmt);
 }
 function aroundClear() {
   around.ctl?.abort();
-  Object.assign(around, { mmsi: null, el: null, ctl: null, wx: null, sea: null, near: null, html: {} });
+  clearTimeout(around.wxTimer);
+  Object.assign(around, { mmsi: null, el: null, ctl: null, wx: null, wxTimer: null, sea: null, near: null, html: {} });
   around.seq++;
 }
 // riga di una vicina → la sua scheda (select la tiene in vista con keepVisible)

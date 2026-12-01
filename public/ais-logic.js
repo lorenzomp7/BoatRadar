@@ -2876,6 +2876,47 @@
     return sea;
   }
 
+  // Punto 51: meteo e onde di Open-Meteo (API gratuita per uso non commerciale, senza chiave, dati CC BY 4.0), chiesti dal
+  // browser per il centro della cella di WX_CELL gradi della nave: nessuna posizione esatta esce dalla pagina e le navi
+  // vicine condividono la cache. wxCell → { key, lat, lon } (longitudini riportate in ±180, latitudine entro ±89,875).
+  const WX_CELL = 0.25;
+  function wxCell(lat, lon) {
+    if (!finite(lat) || !finite(lon) || Math.abs(lat) > 90) return null;
+    const i = Math.min(Math.floor(lat / WX_CELL), Math.round(90 / WX_CELL) - 1), j = Math.floor(normLon(lon) / WX_CELL);
+    return { key: `${i}:${j}`, lat: (i + 0.5) * WX_CELL, lon: (j + 0.5) * WX_CELL };
+  }
+  // Codici WMO del tempo presente usati da Open-Meteo (weather_code), in italiano
+  const WMO_IT = Object.freeze({ 0: 'sereno', 1: 'prevalentemente sereno', 2: 'poco nuvoloso', 3: 'coperto', 45: 'nebbia',
+    48: 'nebbia con brina', 51: 'pioviggine debole', 53: 'pioviggine', 55: 'pioviggine intensa', 56: 'pioviggine gelata',
+    57: 'pioviggine gelata intensa', 61: 'pioggia debole', 63: 'pioggia', 65: 'pioggia forte', 66: 'pioggia gelata',
+    67: 'pioggia gelata forte', 71: 'neve debole', 73: 'neve', 75: 'neve forte', 77: 'granuli di neve', 80: 'rovesci deboli',
+    81: 'rovesci', 82: 'rovesci violenti', 85: 'rovesci di neve', 86: 'rovesci di neve forti', 95: 'temporale',
+    96: 'temporale con grandine', 99: 'temporale con grandine forte' });
+  const objOf = x => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+  // ora GMT di Open-Meteo («2026-12-01T06:42», timezone=GMT) → ms, o null
+  const gmtMs = s => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s) ? Date.parse(s + ':00Z') : null);
+  // Righe del meteo da f (forecast) e m (marine): vento, onde, mare lungo, acqua, cielo e aria, alba e tramonto nell'ora a
+  // bordo (fuso nautico di lon; senza, in UTC). Ogni dato mancante o non numerico è saltato; mai eccezioni.
+  function weatherWords(f, m, fmt = C_FMT, lon = null) {
+    const fc = objOf(objOf(f).current), mc = objOf(objOf(m).current), daily = objOf(objOf(f).daily), out = [];
+    const from = d => (finite(d) ? ' da ' + compassWords(d) : '');
+    if (finite(fc.wind_speed_10m)) out.push(`Vento ${fmt.speed(fc.wind_speed_10m)}${from(fc.wind_direction_10m)}`
+      + (finite(fc.wind_gusts_10m) ? `, raffiche ${fmt.speed(fc.wind_gusts_10m)}` : ''));
+    if (finite(mc.wave_height)) out.push(`Onde ${oneDecimal(mc.wave_height)} m${from(mc.wave_direction)}`
+      + (finite(mc.wave_period) ? `, periodo ${Math.round(mc.wave_period)} s` : ''));
+    if (finite(mc.swell_wave_height)) out.push(`Mare lungo ${oneDecimal(mc.swell_wave_height)} m`);
+    if (finite(mc.sea_surface_temperature)) out.push(`Acqua ${Math.round(mc.sea_surface_temperature)} °C`);
+    const sky = [Object.hasOwn(WMO_IT, fc.weather_code) ? 'Cielo: ' + WMO_IT[fc.weather_code] : null,
+      finite(fc.temperature_2m) ? `aria ${Math.round(fc.temperature_2m)} °C` : null,
+      finite(fc.visibility) && fc.visibility >= 0 ? `visibilità ${fmt.dist(fc.visibility)}` : null].filter(Boolean);
+    if (sky.length) { const t = sky.join(' · '); out.push(t[0] === 'C' ? t : t[0].toUpperCase() + t.slice(1)); }
+    const z = nauticalZone(lon), shift = (z ?? 0) * HOUR_MS, first = a => (Array.isArray(a) ? gmtMs(a[0]) : null);
+    const rise = first(daily.sunrise), set = first(daily.sunset);
+    const sun = [rise != null ? 'Alba ' + hhmmUTC(rise + shift) : null, set != null ? 'tramonto ' + hhmmUTC(set + shift) : null].filter(Boolean);
+    if (sun.length) { const t = sun.join(' · '); out.push((t[0] === 't' ? 'T' + t.slice(1) : t) + (z == null ? ' (UTC)' : ' (ora a bordo)')); }
+    return out;
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
@@ -2903,5 +2944,5 @@
     LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
     C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox,
     nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, locodeZone, portTimeWords,
-    decodeSeas, seaAt, nearestPort, placeWords };
+    decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords };
 });

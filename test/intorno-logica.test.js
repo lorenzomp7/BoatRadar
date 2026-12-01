@@ -184,3 +184,54 @@ test('punto 52: portTimeWords con l\'ora legale (ETA di luglio a Roma → UTC+2,
   assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2), null), null);
   assert.equal(L.portTimeWords(Date.UTC(2026, 11, 2), { code: 'XXABC', cc: 'XX', zone: 'Non/Esiste' }), null);
 });
+
+// --- Punto 51: meteo e onde (Open-Meteo) ----------------------------------------------------------------------------------
+// Risposte ridotte scritte a mano dal formato di forecast.yml e marine.yml di open-meteo/open-meteo-website (commit 33d24ca)
+const FORECAST = { latitude: 44.125, longitude: 8.375, current_units: { wind_speed_10m: 'kn' },
+  current: { time: '2026-12-01T13:15', interval: 900, temperature_2m: 14.6, weather_code: 2, wind_speed_10m: 13.6,
+    wind_direction_10m: 315, wind_gusts_10m: 19.8, visibility: 24140 },
+  daily: { time: ['2026-12-01'], sunrise: ['2026-12-01T06:42'], sunset: ['2026-12-01T16:05'] } };
+const MARINE = { current: { time: '2026-12-01T13:00', wave_height: 1.24, wave_direction: 272, wave_period: 6.1,
+  swell_wave_height: 0.8, sea_surface_temperature: 17.6 } };
+
+test('punto 51: wxCell = centro della cella di 0,25° (bordi, ±180, poli)', () => {
+  assert.deepEqual(L.wxCell(44.1, 8.35), { key: '176:33', lat: 44.125, lon: 8.375 });
+  assert.deepEqual(L.wxCell(44.0, 8.25), { key: '176:33', lat: 44.125, lon: 8.375 });   // bordo basso e sinistro dentro
+  assert.equal(L.wxCell(43.9999, 8.25).key, '175:33');
+  assert.deepEqual(L.wxCell(-40, 179.99), { key: '-160:719', lat: -39.875, lon: 179.875 });
+  assert.deepEqual(L.wxCell(-40, 180), { key: '-160:-720', lat: -39.875, lon: -179.875 });
+  assert.deepEqual(L.wxCell(-40, -180), L.wxCell(-40, 180));
+  assert.equal(L.wxCell(90, 0).lat, 89.875);
+  assert.equal(L.wxCell(NaN, 0), null);
+  assert.equal(L.wxCell(91, 0), null);
+});
+
+test('punto 51: weatherWords con risposte vere ridotte (vento, onde, mare lungo, acqua, cielo, alba e tramonto)', () => {
+  assert.deepEqual(L.weatherWords(FORECAST, MARINE, undefined, 8.35), [
+    'Vento 13,6 kn da NO, raffiche 19,8 kn',
+    'Onde 1,2 m da O, periodo 6 s',
+    'Mare lungo 0,8 m',
+    'Acqua 18 °C',
+    'Cielo: poco nuvoloso · aria 15 °C · visibilità 13 NM',
+    'Alba 07:42 · tramonto 17:05 (ora a bordo)',
+  ]);
+  // unità del lotto B: vento e visibilità passano da fmt
+  const fmt = { speed: kn => `${(kn * 1.852).toFixed(1).replace('.', ',')} km/h`, dist: m => `${Math.round(m / 1000)} km` };
+  const w = L.weatherWords(FORECAST, MARINE, fmt, 8.35);
+  assert.equal(w[0], 'Vento 25,2 km/h da NO, raffiche 36,7 km/h');
+  assert.match(w[4], /visibilità 24 km/);
+});
+
+test('punto 51: weatherWords salta i dati mancanti, null, NaN, testi e codici WMO sconosciuti; mai eccezioni', () => {
+  const f = { current: { temperature_2m: null, weather_code: 1234, wind_speed_10m: 'x', wind_direction_10m: 90, visibility: NaN },
+    daily: { sunrise: ['non è un\'ora'], sunset: [] } };
+  assert.deepEqual(L.weatherWords(f, { current: { wave_height: null, sea_surface_temperature: 12.4 } }), ['Acqua 12 °C']);
+  assert.deepEqual(L.weatherWords(null, null), []);
+  assert.deepEqual(L.weatherWords({ current: 'x', daily: 5 }, { current: [] }), []);
+  // vento senza direzione e senza raffiche; onde senza direzione né periodo; senza longitudine alba e tramonto in UTC
+  assert.deepEqual(L.weatherWords({ current: { wind_speed_10m: 0, weather_code: 0 }, daily: { sunrise: ['2026-12-01T06:42'] } },
+    { current: { wave_height: 0.04 } }), ['Vento 0,0 kn', 'Onde 0,0 m', 'Cielo: sereno', 'Alba 06:42 (UTC)']);
+  assert.equal(L.WMO_IT[95], 'temporale');
+  assert.equal(L.WMO_IT[45], 'nebbia');
+  assert.equal(L.WMO_IT[61], 'pioggia debole');
+});

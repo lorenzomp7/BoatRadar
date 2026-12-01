@@ -149,3 +149,94 @@ test('punto 50: mari.json in errore → «non disponibile» e nessun nuovo tenta
   await sleep(20);
   assert.equal(mariRequests(page).length, 1);
 });
+
+// --- Punto 51: meteo e onde (Open-Meteo, dal browser, solo a scheda aperta e visibile) ------------------------------------
+// vento = 10 + latitudine del centro della cella chiesta: risposte di celle diverse si riconoscono
+const WX_SHIPS = [[247400001, 44.1, 8.35], [247400002, 43.6, 9.6], [247400003, 43.2, 9.9], [247400004, 42.7, 10.6], [247400005, 42.2, 11.1]];
+const wxRoutes = (opts = {}) => (url, now) => {
+  const lat = Number(/latitude=([-\d.]+)/.exec(url)?.[1]);
+  if (url.startsWith('https://api.open-meteo.com/v1/forecast?')) return opts.fail ? { fail: true } : { delay: opts.delay?.(lat) || 0,
+    body: { current: { temperature_2m: 14.6, weather_code: 2, wind_speed_10m: 10 + lat, wind_direction_10m: 315, wind_gusts_10m: 30, visibility: 24140 },
+      daily: { time: ['2026-12-01'], sunrise: ['2026-12-01T06:42'], sunset: ['2026-12-01T16:05'] } } };
+  if (url.startsWith('https://marine-api.open-meteo.com/v1/marine?')) return opts.fail ? { status: 400 } : { delay: opts.delay?.(lat) || 0,
+    body: { current: { wave_height: 1.24, wave_direction: 272, wave_period: 6.1, swell_wave_height: 0.8, sea_surface_temperature: 17.6 } } };
+  if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: WX_SHIPS.length, features: WX_SHIPS.map(([mmsi, lat, lon]) =>
+    ship(mmsi, lat, lon, { name: 'N' + mmsi, shipType: 70, sog: 10, cog: 90, navStat: 0, timestampExternal: now() - 1000 })) }) };
+  return seaRoutes()(url, now);
+};
+const wxRequests = page => page.requests.filter(r => r.url.includes('open-meteo.com'));
+const withShips = async page => { await until(() => page.markers().size === WX_SHIPS.length, 'navi'); return page; };
+
+test('punto 51: la scheda di una nave in mare mostra onde e vento, chiesti per il centro della cella dopo 600 ms', async () => {
+  const page = await withShips(startPage({ routes: wxRoutes() }));
+  await page.tick();
+  assert.equal(wxRequests(page).length, 0, 'nessuna richiesta senza scheda aperta');
+  page.get('select(247400001)');
+  assert.match(page.el('wx').innerHTML, /class="sk"/, 'barre grigie mentre arriva');
+  await until(() => /Onde/.test(page.el('wx').innerHTML), 'meteo');
+  const html = page.el('wx').innerHTML;
+  assert.match(html, /Vento 54,1 kn da NO, raffiche 30,0 kn/);
+  assert.match(html, /Onde 1,2 m da O, periodo 6 s/);
+  assert.match(html, /Alba 07:42 · tramonto 17:05 \(ora a bordo\)/);
+  assert.match(html, /<a href="https:\/\/open-meteo\.com\/" target="_blank" rel="noopener">Open-Meteo\.com<\/a> \(CC BY 4\.0\)/);
+  const reqs = wxRequests(page);
+  assert.equal(reqs.length, 2);
+  for (const r of reqs) assert.match(r.url, /latitude=44\.125&longitude=8\.375&/, 'centro della cella, non la posizione');
+  assert.ok(reqs.every(r => r.at - page.get('around.wxAt') >= 550), 'dopo 600 ms di quiete (clock della pagina corretto: qualche ms di scarto)');
+  assert.match(reqs.find(r => r.url.includes('/forecast?')).url, /wind_speed_unit=kn/);
+  assert.match(reqs.find(r => r.url.includes('/marine?')).url, /cell_selection=sea/);
+});
+
+test('punto 51: una seconda apertura (stessa cella entro 30 min) è servita dalla cache; un giro non richiede', async () => {
+  const page = await withShips(startPage({ routes: wxRoutes() }));
+  page.get('select(247400001)');
+  await until(() => /Onde/.test(page.el('wx').innerHTML), 'meteo');
+  await page.tick();
+  page.get('closePanel()');
+  page.get('select(247400001)');
+  await sleep(150);   // oltre i 600 ms della pagina
+  assert.match(page.el('wx').innerHTML, /Onde/, 'subito, dalla cache');
+  assert.equal(wxRequests(page).length, 2);
+});
+
+test('punto 51: scelta rapida di 5 navi → al più due richieste, per l\'ultima', async () => {
+  const page = await withShips(startPage({ routes: wxRoutes() }));
+  for (const [mmsi] of WX_SHIPS) page.get(`select(${mmsi})`);
+  await until(() => /Onde/.test(page.el('wx').innerHTML), 'meteo');
+  await sleep(150);
+  const reqs = wxRequests(page);
+  assert.equal(reqs.length, 2);
+  assert.ok(reqs.every(r => r.url.includes('latitude=42.125&longitude=11.125')), reqs.map(r => r.url).join(' '));
+});
+
+test('punto 51: scheda del browser nascosta → nessuna richiesta; tornando visibile sì', async () => {
+  const page = await withShips(startPage({ routes: wxRoutes() }));
+  page.setHidden(true);
+  page.get('select(247400001)');
+  await sleep(150);
+  assert.equal(wxRequests(page).length, 0);
+  page.setHidden(false);
+  await until(() => /Onde/.test(page.el('wx').innerHTML), 'meteo dopo il ritorno');
+});
+
+test('punto 51: errore → «Meteo non disponibile ora.» e nessun nuovo tentativo nella stessa cella per 5 min', async () => {
+  const page = await withShips(startPage({ routes: wxRoutes({ fail: true }) }));
+  page.get('select(247400001)');
+  await until(() => /Meteo non disponibile ora\./.test(page.el('wx').innerHTML), 'errore');
+  await page.tick();
+  await sleep(150);
+  assert.equal(wxRequests(page).length, 2);
+});
+
+test('punto 51: risposta vecchia ignorata (nave cambiata mentre arrivava)', async () => {
+  // la prima cella (44,125) risponde dopo 300 ms veri, le altre subito
+  const page = await withShips(startPage({ routes: wxRoutes({ delay: lat => (lat > 44 ? 300 : 0) }) }));
+  page.get('select(247400001)');
+  await until(() => wxRequests(page).length === 2, 'richieste della prima');
+  page.get('select(247400002)');
+  await until(() => /Onde/.test(page.el('wx').innerHTML), 'meteo della seconda');
+  assert.match(page.el('wx').innerHTML, /Vento 53,6 kn/);
+  await sleep(400);
+  assert.match(page.el('wx').innerHTML, /Vento 53,6 kn/, 'la risposta della prima non la sostituisce');
+  assert.ok(wxRequests(page).slice(0, 2).every(r => r.outcome === 'annullata'));
+});

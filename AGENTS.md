@@ -687,6 +687,19 @@ Lavora su `main_claude` salvo indicazione diversa.
   (`vendor/naturalearth/mari.json?v=${MARI_V}`, una volta; in errore di nuovo dopo `SEAS_RETRY_MS`, 5 min), parte «Dove si
   trova» `#around-where` (barra grigia mentre arriva) con la fonte «Mari e porti: Natural Earth (pubblico dominio)». Limiti:
   confini dei mari non IHO (Livorno nel Tirreno), porti mancanti (Genova), niente ZEE né acque territoriali.
+  Punto 51: `WX_CELL` (0,25°), `wxCell(lat, lon)` (`{ key, lat, lon }` del centro della cella, longitudini in ±180),
+  `WMO_IT` (codici WMO di Open-Meteo in italiano) e `weatherWords(f, m, fmt, lon)` («Vento 13,6 kn da NO, raffiche 19,8
+  kn», «Onde 1,2 m da O, periodo 6 s», «Mare lungo 0,8 m», «Acqua 18 °C», «Cielo: poco nuvoloso · aria 15 °C · visibilità
+  13 NM», «Alba 07:42 · tramonto 17:05 (ora a bordo)» nel fuso nautico; ogni dato mancante o non numerico saltato, mai
+  eccezioni). Pagina (decisione 12 del piano: dal browser, non dal server, perché i limiti di Open-Meteo sono per IP):
+  `renderWx`/`scheduleWx`/`fetchWx`, solo con la scheda aperta e la scheda del browser visibile, `WX_WAIT_MS` (600 ms)
+  dopo la scelta (una scelta nuova riparte da capo: 5 navi di fila = 2 richieste), due `fetchApi` in parallelo
+  (`WX_TIMEOUT_MS` 8 s; forecast con `wind_speed_unit=kn`, `timezone=GMT`, `daily=sunrise,sunset`; marine con
+  `cell_selection=sea`) per il centro della cella (mai la posizione esatta); `wxCache` per cella (dati `WX_MS` 30 min,
+  errore `WX_FAIL_MS` 5 min senza nuovi tentativi, al più `WX_MAX` 50), richiesta solo se la nave cambia cella o la voce
+  scade; `aroundClear` annulla (`around.ctl`) e `around.seq` scarta le risposte di una scelta superata; tornando visibile
+  `renderAround`. Parte «Meteo e mare» `#wx`: barre grigie, i dati con «Dati meteo: Open-Meteo.com (CC BY 4.0)» con link
+  `rel="noopener"`, «Meteo non disponibile ora.». Vento con `fmt.speed`, visibilità con `fmt.dist`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
