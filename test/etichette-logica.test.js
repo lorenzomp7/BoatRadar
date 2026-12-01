@@ -24,7 +24,8 @@ const placed = res => [...res.values()].map(v => v.rect);
 
 test('punto 30: costanti del piano (decisione 9)', () => {
   assert.equal(LABEL.zoomOptional, 13);
-  assert.equal(LABEL.charW, 6.6);
+  // revisione 4: 7,2 (nomi AIS tutti maiuscoli ≈ 7-7,5 px a 11 px); solo prima della misura vera della pagina
+  assert.equal(LABEL.charW, 7.2);
   assert.equal(LABEL.lineH, 13);
   assert.equal(LABEL.maxChars, 24);
   assert.deepEqual(LABEL.cell, { w: 80, h: 20 });
@@ -32,14 +33,14 @@ test('punto 30: costanti del piano (decisione 9)', () => {
   assert.equal(LABEL.maxItems, 1500);
 });
 
-test('punto 30: estimateLabelSize, righe × 13 + 4 e caratteri × 6,6 + 6 (al più 24 caratteri)', () => {
-  assert.deepEqual(estimateLabelSize(['ABCDEFGHIJ']), { w: Math.ceil(10 * 6.6 + 6), h: 17 });
+test('punto 30: estimateLabelSize, righe × 13 + 4 e caratteri × 7,2 + 6 (al più 24 caratteri)', () => {
+  assert.deepEqual(estimateLabelSize(['ABCDEFGHIJ']), { w: Math.ceil(10 * 7.2 + 6), h: 17 });
   // nome lungo: contato al più 24 caratteri
-  assert.deepEqual(estimateLabelSize(['X'.repeat(40)]), { w: Math.ceil(24 * 6.6 + 6), h: 17 });
+  assert.deepEqual(estimateLabelSize(['X'.repeat(40)]), { w: Math.ceil(24 * 7.2 + 6), h: 17 });
   // tre righe: la più lunga decide la larghezza
-  assert.deepEqual(estimateLabelSize(['LAGUNA PRIMA', '11,2 kn', '→ VENEZIA']), { w: Math.ceil(12 * 6.6 + 6), h: 3 * 13 + 4 });
+  assert.deepEqual(estimateLabelSize(['LAGUNA PRIMA', '11,2 kn', '→ VENEZIA']), { w: Math.ceil(12 * 7.2 + 6), h: 3 * 13 + 4 });
   // emoji contate come un carattere (codepoint), mai eccezioni
-  assert.equal(estimateLabelSize(['⛵ Prova']).w, Math.ceil(7 * 6.6 + 6));
+  assert.equal(estimateLabelSize(['⛵ Prova']).w, Math.ceil(7 * 7.2 + 6));
   assert.deepEqual(estimateLabelSize([]), { w: 0, h: 0 });
   assert.deepEqual(estimateLabelSize(null), { w: 0, h: 0 });
 });
@@ -271,4 +272,48 @@ test('punto 77: navi nello stesso punto (simboli sovrapposti) → un solo nome, 
   // lontane quanto basta da non toccarsi: tutte e due
   const c = { ...b, y: 320 }, oc = [a, c].map(s => ({ x: s.x - 5, y: s.y - 5, w: 10, h: 10, mmsi: s.mmsi }));
   assert.equal(declutter([a, c], { obstacles: oc }).size, 2);
+});
+
+// --- revisione del lotto C ----------------------------------------------------------------------------------------------
+test('revisione 1: selezionata e mia nave sovrapposte → la selezionata ha lo z più alto (disegnata per ultima, sopra)', () => {
+  const sel = at(1, 100, 100, 'always', 1000), fav = at(2, 103, 101, 'always', 5), fav2 = at(3, 106, 99, 'always', 7);
+  for (const strategy of ['pairs', 'grid']) {
+    const res = declutter([fav, sel, fav2, at(4, 400, 400, 'optional', 1)], { zoom: 14, strategy });
+    assert.equal(res.size, 4);
+    const z = m => res.get(m).z;
+    assert.ok(z(1) > z(2) && z(1) > z(3), `selezionata ${z(1)} sopra le mie navi ${z(2)}, ${z(3)} (${strategy})`);
+    assert.ok(z(3) > z(2), 'fra le «sempre», più importante = più in alto');
+    assert.ok(z(2) > z(4), 'le «sempre» sopra le altre');
+    assert.equal(new Set([...res.values()].map(v => v.z)).size, 4, 'z tutti diversi');
+  }
+});
+
+test('revisione 2: nave ferma → la prua se nota, altrimenti in alto a destra; la rotta rumorosa non conta', () => {
+  for (const cog of [85, 95, 80, 359, null]) assert.deepEqual(labelCandidates(cog, null, true), ['tr', 'br', 'bl', 'tl'], `rotta ${cog}`);
+  for (const cog of [85, 95, 200]) assert.deepEqual(labelCandidates(cog, 100, true), ['tl', 'tr', 'br', 'bl'], `prua 100, rotta ${cog}`);
+  assert.deepEqual(labelCandidates(85, 511, true)[0], 'tr', 'prua 511 = n.d.');
+  // in moto la rotta come prima
+  assert.equal(labelCandidates(85, 300, false)[0], 'bl');
+  assert.equal(labelCandidates(95, 300)[0], 'tl');
+});
+
+test('revisione 2: declutter preferisce la posizione del calcolo prima, se è ancora libera', () => {
+  const size = estimateLabelSize(['NAVE']), it = { mmsi: 1, x: 300, y: 300, r: 6, size, score: 1, candidates: labelCandidates(45) };
+  assert.equal(declutter([it]).get(1).pos, 'bl');
+  assert.equal(declutter([it], { prev: new Map([[1, 'tr']]) }).get(1).pos, 'tr', 'la posizione di prima, libera');
+  // la posizione di prima occupata da un simbolo: l'ordine normale (bl)
+  const obstacles = [{ ...labelRect('tr', it, size), mmsi: 9 }];
+  assert.equal(declutter([it], { prev: new Map([[1, 'tr']]), obstacles }).get(1).pos, 'bl');
+  // posizione sconosciuta o prev non valido: nessun effetto, mai eccezioni
+  assert.equal(declutter([it], { prev: new Map([[1, 'xx']]) }).get(1).pos, 'bl');
+  assert.equal(declutter([it], { prev: 'boh' }).get(1).pos, 'bl');
+  // porto affollato: con le posizioni del calcolo prima e tutte le navi spostate di 1 px, stesse posizioni
+  const { items, obstacles: ob } = harbour(500, 7);
+  const cands = items.map((i, k) => ({ ...i, candidates: labelCandidates((k * 47) % 360) }));
+  const first = declutter(cands, { obstacles: ob });
+  const prev = new Map([...first].map(([k, v]) => [k, v.pos]));
+  const moved = declutter(cands.map(i => ({ ...i, x: i.x + 1 })), { obstacles: ob.map(o => ({ ...o, x: o.x + 1 })), prev });
+  let same = 0;
+  for (const [k, v] of first) if (moved.get(k)?.pos === v.pos) same++;
+  assert.equal(same, first.size, `${same} su ${first.size} nella stessa posizione`);
 });

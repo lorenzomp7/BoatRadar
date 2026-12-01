@@ -4041,11 +4041,15 @@ syncRibbon();
 // ostacoli, poi setLabel solo dove il risultato cambia (labels.sig). Coda con la sola ultima richiesta (requestLabels):
 // un calcolo dopo LABEL_QUIET_MS di quiete, mai con la mappa in movimento (fra movestart e moveend) né a scheda nascosta.
 // Interruttore #labels, salvato in localStorage['boatradar:etichette'] = { v: 1, on, fields }.
-const { LABEL, estimateLabelSize, declutter, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore } = AisLogic;
+const { LABEL, estimateLabelSize, declutter, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
+  isStill } = AisLogic;
 const LABELS_KEY = 'boatradar:etichette', LABEL_QUIET_MS = 50, LABEL_STUCK_MS = 5000, LABEL_TIMES = 200;
 const LABEL_FONT = `${LABEL.font}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
-const labels = { on: true, fields: ['name'], timer: 0, moving: false, movingAt: 0, sig: new Map(),
-  stats: { runs: 0, skipped: 0, requests: 0, sets: 0, items: 0, shown: 0, ms: 0, maxMs: 0, times: [] } };
+// pos = Map mmsi → posizione del calcolo prima (revisione 2: declutter la prova per prima); widths = larghezze misurate
+// (revisione 4) per testo e carattere, al più LABEL_WIDTHS_MAX (via le più vecchie)
+const labels = { on: true, fields: ['name'], timer: 0, moving: false, movingAt: 0, sig: new Map(), pos: new Map(), widths: new Map(),
+  stats: { runs: 0, skipped: 0, requests: 0, sets: 0, items: 0, obstacles: 0, shown: 0, measured: 0, ms: 0, maxMs: 0, times: [] } };
+const LABEL_WIDTHS_MAX = 5000;
 {   // punto 60: { v: 1, on, fields } (parseLabelPrefs: mai eccezioni); localStorage che lancia: accese con il solo nome
   let raw = null;
   try { raw = localStorage.getItem(LABELS_KEY); } catch { /* vale solo in memoria */ }
@@ -4063,8 +4067,30 @@ function labelBox(l) {
   return { x0: l.x - h, y0: l.y - h, x1: l.x + l.w + h, y1: l.y + l.h + h };
 }
 ShipMarker.prototype.setLabel = function (l) { this.options.label = l || null; return this.redraw(); };
-// testo con l'alone (strokeText, poi fillText) dentro il rettangolo: maxWidth stringe il testo se la stima (charW) è
-// corta, così niente esce dal rettangolo calcolato. Selezionata: giallo e grassetto. (x, y) = angolo del rettangolo
+// Larghezza dell'etichetta (revisione 4): la prima volta la stima (estimateLabelSize, charW 7,2); quando l'immagine
+// dell'etichetta si crea (labelSprite) il testo si misura una volta con measureText, nel carattere giusto (grassetto per
+// la selezionata), e da lì in poi il rettangolo usa la larghezza vera (labels.widths, per testo e carattere).
+const widthKey = (lines, bold) => (bold ? 'b' : 'n') + lines.join('\n');
+function labelSize(lines, bold) {
+  const est = estimateLabelSize(lines), w = labels.widths.get(widthKey(lines, bold));
+  return w ? { w, h: est.h } : est;
+}
+function measureLabel(g, l, bold) {
+  const k = widthKey(l.lines, bold);
+  if (labels.widths.has(k) || typeof g.measureText !== 'function') return;
+  g.font = (bold ? 'bold ' : '') + LABEL_FONT;
+  let max = 0;
+  for (const t of l.lines) max = Math.max(max, Number(g.measureText(t)?.width) || 0);
+  if (!(max > 0)) return;
+  const w = Math.ceil(max) + 2 * LABEL.pad;
+  if (labels.widths.size >= LABEL_WIDTHS_MAX) labels.widths.delete(labels.widths.keys().next().value);
+  labels.widths.set(k, w);
+  labels.stats.measured++;
+  if (w !== l.w) requestLabels();   // rettangolo stimato diverso dal vero: un altro calcolo con la misura
+}
+// testo con l'alone (strokeText, poi fillText) dentro il rettangolo: maxWidth stringe il testo solo la prima volta, se la
+// stima è corta (poi il rettangolo ha la larghezza misurata), così niente esce dal rettangolo calcolato. Selezionata:
+// giallo e grassetto. (x, y) = angolo del rettangolo
 function paintLabelText(ctx, l, sel, x, y) {
   const maxW = Math.max(1, l.w - 2 * LABEL.pad);
   if (ctx.setLineDash) ctx.setLineDash([]);
@@ -4084,21 +4110,27 @@ function paintLabelText(ctx, l, sel, x, y) {
 }
 // Misura (docs/prestazioni.md, «Etichette»): strokeText e fillText a ogni ridisegno del canvas costavano troppo (ridisegno
 // dei dati p95 da 1,2 a 7 ms a Rotterdam z13 con un centinaio di nomi). Il testo si disegna una volta in un'immagine
-// (canvas fuori dallo schermo, alla densità dello schermo, tenuta nell'oggetto dell'etichetta: una nuova a ogni setLabel,
-// una per stato selezionata/no) e ogni ridisegno fa solo drawImage, a coordinate intere (niente sfocatura). Senza
-// document.createElement (test vm) o se il canvas non si crea: il testo direttamente.
+// (canvas fuori dallo schermo, tenuta nell'oggetto dell'etichetta: una nuova a ogni setLabel, una per stato
+// selezionata/no) e ogni ridisegno fa solo drawImage, a coordinate intere (niente sfocatura). Scala dell'immagine = quella
+// del canvas delle navi (revisione 3): Leaflet 1.9.4 lo fa a L.Browser.retina ? 2 : 1, non a devicePixelRatio (con densità
+// 1,25 o 1,5 il canvas è 2× e un'immagine a 1,5× si sfocherebbe); un'immagine fatta a un'altra scala si rifà. Creandola
+// misura il testo (measureLabel). Senza document.createElement (test vm) o se il canvas non si crea: il testo direttamente.
+const labelScale = () => (L.Browser?.retina ? 2 : 1);
 function labelSprite(l, sel) {
-  const key = sel ? '_spriteSel' : '_sprite';
-  if (l[key] !== undefined) return l[key];
+  const key = sel ? '_spriteSel' : '_sprite', k = labelScale();
+  if (l[key] !== undefined && (l[key] === null || l[key].scale === k)) return l[key];
   let c = null;
   try {
     if (typeof document.createElement === 'function') {
-      const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1)), w = l.w + 2 * SPRITE_PAD, h = l.h + 2 * SPRITE_PAD;
+      const w = l.w + 2 * SPRITE_PAD, h = l.h + 2 * SPRITE_PAD;
       c = document.createElement('canvas');
-      c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr);
+      c.width = Math.ceil(w * k); c.height = Math.ceil(h * k);
       const g = c.getContext('2d');
       if (!g) c = null;
-      else { g.scale(dpr, dpr); paintLabelText(g, l, sel, SPRITE_PAD, SPRITE_PAD); c.cssW = w; c.cssH = h; }
+      else {
+        measureLabel(g, l, sel);
+        g.scale(k, k); paintLabelText(g, l, sel, SPRITE_PAD, SPRITE_PAD); c.cssW = w; c.cssH = h; c.scale = k;
+      }
     }
   } catch { c = null; }
   Object.defineProperty(l, key, { value: c, enumerable: false, configurable: true });   // fuori da JSON e da labelKey
@@ -4130,8 +4162,10 @@ function requestLabels() {
   clearTimeout(labels.timer);
   labels.timer = setTimeout(computeLabels, LABEL_QUIET_MS);
 }
-// firma di un'etichetta: setLabel (e quindi un ridisegno) solo se cambia
-const labelKey = l => `${l.lines.join('\n')}|${l.x}|${l.y}|${l.w}|${l.h}`;
+// firma di un'etichetta: setLabel (e quindi un ridisegno) solo se cambia (bold: carattere della larghezza misurata)
+const labelKey = l => `${l.lines.join('\n')}|${l.x}|${l.y}|${l.w}|${l.h}|${l.bold ? 1 : 0}`;
+// distanza in longitudine, anche attraverso l'antimeridiano
+const lonGap = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
 function computeLabels() {
   labels.timer = 0;
   const st = labels.stats;
@@ -4142,9 +4176,23 @@ function computeLabels() {
   if (labels.on && zoom >= LABEL.zoomAlways && (zoom >= LABEL.zoomRequired || selected != null || favs.size)) {
     const b = map.getBounds().pad(0.05), box = boundsBox(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
     const now = clock.now(), items = [], obstacles = [], at = new Map();
+    // revisione 6: sotto zoom 12 ci sono solo le «sempre visibili» (selezionata e mie navi): ostacoli solo le navi entro
+    // LABEL.near px da loro (riquadro in gradi dalla scala locale della proiezione), non tutta la vista
+    let near = null;
+    if (zoom < LABEL.zoomRequired) {
+      near = [];
+      for (const mmsi of new Set([selected, ...favs.keys()])) {
+        const mk = markers.get(mmsi)?.marker, ll = mk?.getLatLng();
+        if (!ll || !inViewBox(box, ll.lat, ll.lng)) continue;
+        const a = map.latLngToContainerPoint(ll), q = map.latLngToContainerPoint([ll.lat + 0.01, ll.lng + 0.01]);
+        const kx = Math.abs(q.x - a.x) / 0.01, ky = Math.abs(q.y - a.y) / 0.01;
+        near.push(kx > 0 && ky > 0 ? { lat: ll.lat, lng: ll.lng, dLat: LABEL.near / ky, dLon: LABEL.near / kx } : { all: true });
+      }
+    }
     for (const [mmsi, m] of markers) {
       const mk = m.marker, ll = mk.getLatLng(), sp = mk._spec;
       if (!sp || !inViewBox(box, ll.lat, ll.lng)) continue;
+      if (near && !near.some(n => n.all || (Math.abs(ll.lat - n.lat) <= n.dLat && lonGap(ll.lng, n.lng) <= n.dLon))) continue;
       const c = map.latLngToContainerPoint(ll), sb = symbolBox(sp);
       at.set(mmsi, c);
       obstacles.push({ x: c.x + sb.x0, y: c.y + sb.y0, w: sb.x1 - sb.x0, h: sb.y1 - sb.y0, mmsi });
@@ -4161,18 +4209,21 @@ function computeLabels() {
       const lines = labelLines({ mmsi, name: v?.name, fav: fav && favLabel(fav, v?.name), sog: p.sog, destination: v?.destination,
         ts: fix.ts, imo: v?.imo, length, width: v?.width, always: cls === 'always' }, labels.fields, now);
       if (!lines.length) continue;
-      items.push({ mmsi, lines, cls, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: estimateLabelSize(lines),
-        candidates: labelCandidates(p.cog, p.heading), score: labelScore(fix, v, now, sel) });
+      // revisione 2: nave ferma (isStill) → la prua o 'tr', mai la rotta (rumore); revisione 4: larghezza misurata
+      items.push({ mmsi, lines, cls, sel, x: c.x + sb.cx, y: c.y + sb.cy, r: sb.r, size: labelSize(lines, sel),
+        candidates: labelCandidates(p.cog, p.heading, isStill(p)), score: labelScore(fix, v, now, sel) });
     }
-    const res = declutter(items, { obstacles, zoom });
+    const res = declutter(items, { obstacles, zoom, prev: labels.pos });
+    labels.pos = new Map();
     for (const it of items) {
       const r = res.get(it.mmsi), c = at.get(it.mmsi);
       if (!r) continue;
-      want.set(it.mmsi, { lines: it.lines, x: Math.round(r.rect.x - c.x), y: Math.round(r.rect.y - c.y), w: r.rect.w, h: r.rect.h });
+      labels.pos.set(it.mmsi, r.pos);
+      want.set(it.mmsi, { lines: it.lines, x: Math.round(r.rect.x - c.x), y: Math.round(r.rect.y - c.y), w: r.rect.w, h: r.rect.h, bold: it.sel });
       if (it.cls === 'always') always.push({ mmsi: it.mmsi, z: r.z });
     }
-    st.items = items.length;
-  }
+    st.items = items.length; st.obstacles = obstacles.length;
+  } else { labels.pos.clear(); st.items = 0; st.obstacles = 0; }
   let raise = false;
   for (const [mmsi, l] of want) {
     const mk = markers.get(mmsi).marker, k = labelKey(l);
@@ -4188,8 +4239,9 @@ function computeLabels() {
     const mk = markers.get(mmsi)?.marker;
     if (mk?.options.label) { mk.setLabel(null); st.sets++; }
   }
-  // punto 77: le «sempre visibili» disegnate per ultime (sopra simboli ed etichette), nell'ordine z: la selezionata, che
-  // ha il punteggio più alto, in cima; solo quando qualcosa è cambiato (bringToFront ridisegna)
+  // punto 77: le «sempre visibili» disegnate per ultime (sopra simboli ed etichette), in ordine di z crescente: la
+  // selezionata, z più alto (revisione 1), per ultima e quindi in cima; solo quando qualcosa è cambiato (bringToFront
+  // ridisegna)
   if (raise) for (const a of always.sort((x, y) => x.z - y.z)) markers.get(a.mmsi).marker.bringToFront();
   const ms = perfNow() - t0;
   st.runs++; st.shown = want.size; st.ms = ms; st.maxMs = Math.max(st.maxMs, ms);

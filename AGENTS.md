@@ -595,39 +595,58 @@ Lavora su `main_claude` salvo indicazione diversa.
   `test/pagina-etichette.test.js` e un caso in `test/pagina-confini.test.js`). Le disegna `ShipMarker` nel canvas delle navi
   (`options.label` = `{ lines, x, y, w, h }` in px dal punto del marker, `setLabel`, `_drawLabel` dopo simbolo e distintivo:
   testo `LABEL.text` `#e6edf3` di 11 px con l'alone `#0b1118` di 3 px, `strokeText` poi `fillText` con `maxWidth` = rettangolo
-  meno il margine, così una stima corta stringe il testo invece di uscire; selezionata `#ffc83d` in grassetto; ≥ 4,5:1
+  meno il margine, così la stima della prima volta, se corta, stringe il testo invece di uscire; selezionata `#ffc83d` in
+  grassetto (`bold` nell'etichetta e in `labelKey`); ≥ 4,5:1
   sull'alone, sul fondo e sulla mappa invertita; `labelBox` dentro `_updateBounds`): si muovono con l'animatore senza un
-  altro canvas né scie. Il testo si disegna una volta in un'immagine (`labelSprite`: canvas fuori dallo schermo alla
-  densità dello schermo, tenuto nell'oggetto dell'etichetta, uno per selezionata/no, `SPRITE_PAD`) e ogni ridisegno fa
+  altro canvas né scie. Il testo si disegna una volta in un'immagine (`labelSprite`: canvas fuori dallo schermo alla scala
+  del canvas delle navi, `labelScale()` = `L.Browser.retina ? 2 : 1` come Leaflet 1.9.4, non `devicePixelRatio` (revisione
+  3: con densità 1,25 o 1,5 un'immagine a 1,5× nel canvas a 2× era sfocata); un'immagine fatta a un'altra scala si rifà;
+  tenuto nell'oggetto dell'etichetta, uno per selezionata/no, `SPRITE_PAD`) e ogni ridisegno fa
   `drawImage` a coordinate intere (con `strokeText`/`fillText` a ogni ridisegno il ridisegno dei dati a Rotterdam z13 passava
   da 1,2 a 7 ms); senza `document.createElement` (test vm) il testo direttamente (`paintLabelText`). Il nome resta anche in tooltip, scheda ed elenco (nessuna informazione solo nell'etichetta).
-  Punto 30: `LABEL` (zoom 13/12/8, `charW` 6,6, `lineH` 13, `maxChars` 24, cella 80 × 20, `pairwiseMax` 200, `maxItems`
-  1500), `estimateLabelSize` (righe × 13 + 4, caratteri della riga più lunga × 6,6 + 6, senza misurare il testo),
+  Larghezza (revisione 4, scostamento dal piano, che diceva solo la stima con `charW` 6,6: i nomi AIS tutti maiuscoli
+  sono ≈ 7-7,5 px a 11 px e il grassetto di più, e `maxWidth` stringeva il testo del 5-15 %): la prima volta la stima
+  (`charW` 7,2); creando l'immagine `measureLabel` misura il testo una volta con `measureText` nel carattere giusto e la
+  tiene in `labels.widths` (testo e normale/grassetto → px, al più `LABEL_WIDTHS_MAX` 5000, via le più vecchie); se la
+  misura è diversa dal rettangolo chiede un altro calcolo, e da lì `labelSize` dà la larghezza vera.
+  Punto 30: `LABEL` (zoom 13/12/8, `charW` 7,2, `lineH` 13, `maxChars` 24, cella 80 × 20, `pairwiseMax` 200, `maxItems`
+  1500, `near` 300), `estimateLabelSize` (righe × 13 + 4, caratteri della riga più lunga × 7,2 + 6, senza misurare il testo),
   `labelRect(pos, { x, y, r }, size)` (angolo sulla diagonale fuori dal cerchio del simbolo più `gap`), `rectsOverlap`,
-  `declutter(items, { obstacles, strategy, zoom })` → Map mmsi → `{ pos, rect, z }`: nell'ordine delle classi, poi
-  punteggio e MMSI, ogni etichetta al primo candidato che non tocca etichette già messe (margine 1 px) né simboli di altre
+  `declutter(items, { obstacles, strategy, zoom, prev })` → Map mmsi → `{ pos, rect, z }`: nell'ordine delle classi, poi
+  punteggio e MMSI, ogni etichetta alla posizione del calcolo prima (`prev`, mmsi → posizione, `labels.pos` della pagina;
+  revisione 2: un vicino spostato di 1 px non fa saltare le etichette ogni 3 s) se è fra i candidati e ancora libera,
+  altrimenti al primo candidato che non tocca etichette già messe (margine 1 px) né simboli di altre
   navi (il proprio no; i distintivi sì, anche il proprio); navi una sopra l'altra (il simbolo tocca quello di una nave
   che ha già il nome, es. le due GEMELLA a 10 m) senza nome, salvo le «sempre visibili»; 'pairs' fino a 200 fra etichette
   e ostacoli, poi 'grid' con l'indice a celle (stesso risultato, test con seme fisso). Pagina: `labels` (`{ on, fields, timer, moving, movingAt, sig,
-  stats: { runs, skipped, requests, sets, items, shown, ms, maxMs, times } }`, gli ultimi 200 tempi), interruttore `#labels`
+  pos, widths, stats: { runs, skipped, requests, sets, items, obstacles, shown, measured, ms, maxMs, times } }`, gli ultimi
+  200 tempi), interruttore `#labels`
   «Nomi delle navi (zoom ≥ 13)» (`.smooth`, 44 px su telefono), `requestLabels()` (coda con la sola ultima richiesta: un
   `setTimeout` di 50 ms, ogni richiesta lo riparte), `computeLabels()` (niente fra `movestart`/`zoomstart` e `moveend`,
   oltre 5 s non conta più, né a scheda nascosta: `skipped`; navi in mappa nella vista allargata del 5 %, ostacoli =
   `symbolBox` dal `_spec` (freccia 2 r, punto r, sagoma il riquadro del poligono con l'ancora al centro dello scafo) e i
-  distintivi `badgeAt`; `setLabel` solo dove la firma `labelKey` cambia). Chiamata a fine giro (dopo `syncNotice`), a ogni
+  distintivi `badgeAt`; sotto zoom 12, dove ci sono solo le «sempre visibili», solo le navi entro `LABEL.near` px da loro,
+  con un riquadro in gradi dalla scala locale della proiezione controllato prima di proiettare (revisione 6); `setLabel`
+  solo dove la firma `labelKey` cambia). Chiamata a fine giro (dopo `syncNotice`), a ogni
   scelta dell'animatore (`pickAnim`, ogni 3 s), a `moveend`, tornando visibile, da `select`, `deselect` e `favsChanged`.
-  Punto 60: `labelCandidates(cog, heading)` (come ShipXplorer, dalla parte opposta alla rotta: 0-90° `bl`, 90-180° `tl`,
-  180-270° `tr`, 270-360° `br`, poi a giro `bl → tl → tr → br`; rotta 360 = la prua; senza niente da `tr`), `LABEL_FIELDS`
+  Punto 60: `labelCandidates(cog, heading, still)` (come ShipXplorer, dalla parte opposta alla rotta: 0-90° `bl`, 90-180°
+  `tl`, 180-270° `tr`, 270-360° `br`, poi a giro `bl → tl → tr → br`; rotta 360 = la prua; senza niente da `tr`; nave ferma,
+  `still` = `isStill` dalla pagina, solo la prua o `tr`: la rotta di un'ormeggiata è rumore, revisione 2), `LABEL_FIELDS`
   e `labelLines(s, fields, now)` (nome o `favLabel` delle mie navi, «12,3 kn», «→ GENOVA», «5 min fa», «MMSI …», «IMO …»,
   «150 × 22 m»; campo senza dato saltato; senza nome nessuna etichetta, salvo le «sempre visibili» con «MMSI …»),
   `parseLabelPrefs` (`localStorage['boatradar:etichette']` = `{ v: 1, on, fields }`, il nome sempre, mai eccezioni);
   in legenda `<details id="label-fields">` «Righe dei nomi» (`lf-<campo>`, il nome disattivato, 44 px su telefono).
   Punto 77: `labelClass` («sempre visibile» = selezionata e mie navi da zoom 8, mai nascoste: al primo posto libero o al
   primo candidato, possono sovrapporsi fra loro; «obbligatoria» = ≥ 120 m o passeggeri 60-69 in moto da zoom 12;
-  «facoltativa» le altre da zoom 13), `labelScore` (`animPriority` + 1 se in moto); le «sempre visibili» hanno `z` più
-  alto e la pagina le porta in cima con `bringToFront` (la selezionata per ultima) quando un'etichetta cambia. Nessun
+  «facoltativa» le altre da zoom 13), `labelScore` (`animPriority` + 1 se in moto); `z` tutti diversi: le «sempre
+  visibili» sopra le altre e fra loro decrescente nell'ordine di elaborazione, quindi la più importante (la selezionata)
+  ha lo z più alto (revisione 1: prima le mie navi le passavano sopra); la pagina le porta in cima con `bringToFront` in
+  ordine di z crescente, la selezionata per ultima, quando un'etichetta cambia. Nessun
   Web Worker: la misura non lo chiede (`docs/prestazioni.md`, «Etichette»). Misura: `MISURA_ETICHETTE=1` o
-  `MISURA_SOLO_ETICHETTE=1` di `tools/misura-pagina.sh` («Rotterdam z13/z15 etichette», spente/accese alternate). Smoke:
+  `MISURA_SOLO_ETICHETTE=1` di `tools/misura-pagina.sh` («Rotterdam z13/z15 etichette» e «Rotterdam z10 selezionata
+  etichette» con la nave più vicina al centro selezionata, spente/accese alternate). Test della revisione in fondo a
+  `test/etichette-logica.test.js` e `test/pagina-etichette.test.js` (`marker.front` di `test/pagina-helpers.js` = ordine
+  dell'ultimo `bringToFront`; canvas finti con `measureText`). Smoke:
   `labels_check` di `tools/smoke-browser.sh`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test

@@ -42,6 +42,8 @@
 # 30 % più di spente (più 0,5 ms: sotto il millisecondo il 30 % è rumore); ridisegni dell'animatore p95 ≤ 6 ms, fps ≥ 55
 # e nessun long task fuori dai dati come gli altri scenari. MISURA_SOLO_ETICHETTE=1: solo questi due scenari, senza i
 # ridisegni completi. Su una pagina senza #labels (es. MISURA_DIR della versione di prima) i due stati sono uguali.
+# In più «Rotterdam z10 selezionata etichette» (revisione 6): a zoom 10 con la nave più vicina al centro selezionata
+# (select), dove si calcola solo la sua etichetta ma, prima della revisione, con tutte le navi della vista come ostacoli.
 # Poi, con MISURA_RIDISEGNI > 0 e una pagina con #labels, 5 coppie alternate (spente, accese) di MISURA_RIDISEGNI
 # ridisegni completi del canvas delle navi a z13 e z15 (animazione spenta): mediana e p95 accese al massimo il 30 % più
 # di spente (+ 0,5 ms). Il confronto del «Ridisegno dati p95» vale solo con almeno 20 ridisegni dei dati per stato (in
@@ -316,6 +318,13 @@ label_redraws() {   # nome, lat, lon, zoom
 labels_scenarios() {
   scenario_labels "Rotterdam z13 etichette" 51.95 4.05 13
   scenario_labels "Rotterdam z15 etichette" 51.95 4.05 15
+  # revisione 6: zoom 8-11 con la selezionata (solo «sempre visibili»); la scheda si chiude alla fine
+  js "map.setView([51.95, 4.05], 10, { animate: false }), true" >/dev/null
+  js "(() => { const c = map.getCenter(); let best = null, d = Infinity;
+    for (const [k, m] of markers) { const ll = m.marker.getLatLng(), e = (ll.lat - c.lat) ** 2 + (ll.lng - c.lng) ** 2; if (e < d) { d = e; best = k; } }
+    if (best != null && typeof select === 'function') select(best); return best; })()" >/dev/null
+  scenario_labels "Rotterdam z10 selezionata etichette" 51.95 4.05 10
+  js "(typeof closePanel === 'function' && closePanel(), true)" >/dev/null
   if [ "$REDRAWS" -gt 0 ]; then
     label_redraws "Rotterdam z13 etichette" 51.95 4.05 13
     label_redraws "Rotterdam z15 etichette" 51.95 4.05 15

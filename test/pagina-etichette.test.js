@@ -182,3 +182,141 @@ test('punto 77: spostando la mappa velocemente con 3000 navi nessun calcolo dura
   const st = page.get('labels.stats');
   assert.ok(st.shown > 0 && st.shown < 3000, `${st.shown} etichette su ${st.items}`);
 });
+
+// --- revisione del lotto C ----------------------------------------------------------------------------------------------
+// disegno finto di tutte le etichette (come il ridisegno del canvas: _drawLabel crea l'immagine la prima volta)
+const drawLabels = page => page.get(`(() => { const g = { save() {}, restore() {}, drawImage() {} };
+  for (const m of markers.values()) if (m.marker.options.label) m.marker._drawLabel(g, { x: 0, y: 0 }); return true; })()`);
+// canvas finti con measureText: 7,5 px per carattere, 8 in grassetto (made = canvas creati, measured = testi misurati)
+function fakeCanvas(page) {
+  const made = [], measured = [];
+  page.document.createElement = tag => {
+    const g = { font: '', scale(x, y) { c.scaled = [x, y]; }, setLineDash() {}, strokeText() {}, fillText() {},
+      measureText(t) { measured.push(t); return { width: [...t].length * (this.font.startsWith('bold') ? 8 : 7.5) }; } };
+    const c = { tag, width: 0, height: 0, getContext: () => g };
+    made.push(c);
+    return c;
+  };
+  return { made, measured };
+}
+
+test('revisione 1: selezionata e mia nave nello stesso punto → la selezionata disegnata per ultima (sopra)', async () => {
+  const twin = now => [...world(now),
+    ship(247100009, 44.000, 11.000, { name: 'GEMELLA', shipType: 70, sog: 12, cog: 90, navStat: 0, timestampExternal: now() - 1000 })];
+  const r = (url, now) => (url.startsWith('/api/locations?') ? { body: () => ({ type: 'FeatureCollection', total: 4, features: twin(now) }) } : routes(url, now));
+  const favs = JSON.stringify({ v: 1, ships: [{ mmsi: 247100001, alias: 'Prova', emoji: '⛵' }] });
+  const page = startPage({ routes: r, zoom: 14, local: { 'boatradar:preferite': favs } });
+  await until(() => page.markers().size === 4, 'quattro navi');
+  await zoomTo(page, 14);
+  page.get('select(247100009)');
+  await settled(page);
+  assert.ok(label(page, 247100009) && label(page, 247100001), 'tutte e due con il nome');
+  const front = m => page.get(`markers.get(${m}).marker.front`);
+  assert.ok(front(247100009) > front(247100001), `selezionata ${front(247100009)} sopra la mia nave ${front(247100001)}`);
+  // un altro calcolo con qualcosa di cambiato: ancora sopra
+  page.setZoom(15); page.map.fire('moveend');
+  await settled(page);
+  assert.ok(front(247100009) > front(247100001));
+});
+
+test('revisione 2: nave ferma con la rotta che oscilla attorno a 90° → l\'etichetta non salta; navi spostate di 1 px → nessun setLabel', async () => {
+  let k = 0;
+  const cogs = [85, 95, 80, 92];
+  const moving = now => {
+    const i = k++, w = world(now), d = i * 1e-5;   // 1 px a giro
+    w[0].geometry.coordinates[0] += d; w[2].geometry.coordinates[1] += d;
+    Object.assign(w[1].properties, { sog: 0, cog: cogs[i % 4] });   // BRAVO ormeggiata, senza prua
+    return w;
+  };
+  const r = (url, now) => (url.startsWith('/api/locations?') ? { body: () => ({ type: 'FeatureCollection', total: 3, features: moving(now) }) } : routes(url, now));
+  const page = startPage({ routes: r, zoom: 14 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  await zoomTo(page, 14);
+  const b0 = label(page, 247100002);
+  assert.ok(b0.x > 0 && b0.y + b0.h < 0, `BRAVO ferma senza prua: in alto a destra ${JSON.stringify(b0)}`);
+  const sets = page.get('labels.stats.sets');
+  for (let i = 0; i < 4; i++) {
+    const r0 = runs(page);
+    await page.tick();
+    await until(() => runs(page) > r0, 'calcolo dopo il giro');
+    await settled(page);
+    const b = label(page, 247100002);
+    assert.deepEqual([b.x, b.y], [b0.x, b0.y], `giro ${i}: rotta ${page.get('markers.get(247100002).props.cog')}`);
+  }
+  assert.equal(page.get('labels.stats.sets'), sets, 'nessuna etichetta riscritta');
+});
+
+test('revisione 3: immagine dell\'etichetta alla scala del canvas di Leaflet (retina ? 2 : 1), non a devicePixelRatio', async () => {
+  const page = startPage({ routes, zoom: 14 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  await zoomTo(page, 14);
+  const { made } = fakeCanvas(page);
+  page.get('window.devicePixelRatio = 1.5; L.Browser = { retina: true }');
+  drawLabels(page);
+  assert.ok(made.length >= 3);
+  for (const c of made) {
+    assert.deepEqual(c.scaled, [2, 2], 'come il canvas di Leaflet con densità 1,5: 2×');
+    assert.equal(c.width, Math.ceil(c.cssW * 2));
+  }
+  // senza retina (densità ≤ 1 per Leaflet): 1×; e un'immagine fatta a un'altra scala si rifà
+  page.get('L.Browser = { retina: false }');
+  const n = made.length;
+  drawLabels(page);
+  assert.ok(made.length >= n + 3, 'immagini rifatte alla scala nuova');
+  for (const c of made.slice(n)) assert.deepEqual(c.scaled, [1, 1]);
+  drawLabels(page);
+  assert.equal(made.length, n + 3, 'stessa scala: nessuna immagine nuova');
+});
+
+test('revisione 4: larghezza misurata una volta (measureText), poi usata per il rettangolo; grassetto per la selezionata', async () => {
+  const page = startPage({ routes, zoom: 14 });
+  await until(() => page.markers().size === 3, 'tre navi');
+  const { measured } = fakeCanvas(page);
+  await zoomTo(page, 14);
+  // prima della misura: la stima (charW 7,2)
+  assert.equal(label(page, 247100003).w, Math.ceil(7 * 7.2 + 6));
+  drawLabels(page);   // il disegno misura e chiede un altro calcolo
+  await settled(page);
+  assert.equal(label(page, 247100003).w, Math.ceil(7 * 7.5) + 6, 'CHARLIE misurata');
+  assert.equal(label(page, 247100001).w, 4 * 7.5 + 6, 'ALFA misurata');
+  const n = measured.length;
+  drawLabels(page);
+  await page.tick();
+  await settled(page);
+  drawLabels(page);
+  assert.equal(measured.length, n, 'testi già misurati: nessun measureText');
+  // selezionata: grassetto, misurata col suo carattere
+  page.get('select(247100001)');
+  await settled(page);
+  drawLabels(page);
+  await settled(page);
+  let a = label(page, 247100001);
+  assert.equal(a.bold, true);
+  assert.equal(a.w, 4 * 8 + 6, 'ALFA in grassetto');
+  page.get('closePanel()');
+  await settled(page);
+  a = label(page, 247100001);
+  assert.equal(a.bold, false);
+  assert.equal(a.w, 4 * 7.5 + 6, 'di nuovo normale, dalla misura già fatta');
+});
+
+test('revisione 6: sotto zoom 12 solo le navi vicine alla selezionata sono ostacoli', async () => {
+  // 200 navi attorno a 44 N 11 E (± 150 px) e 2800 lontane (2000-4000 px)
+  const many = now => Array.from({ length: 3000 }, (_, i) => {
+    const near = i < 200, a = i * 2.4, d = near ? (i % 15) * 10 : 2000 + (i % 20) * 100;
+    return ship(247300000 + i, 44 + Math.sin(a) * d / 1e5, 11 + Math.cos(a) * d / 1e5,
+      { name: 'N' + i, shipType: 70, sog: 5, cog: 0, navStat: 0, timestampExternal: now() - 1000 });
+  });
+  const r = (url, now) => (url.startsWith('/api/locations?') ? { body: () => ({ type: 'FeatureCollection', total: 3000, features: many(now) }) } : routes(url, now));
+  const page = startPage({ routes: r, zoom: 10 });
+  await until(() => page.markers().size === 3000, '3000 navi', 20000);
+  page.get('select(247300000)');
+  await zoomTo(page, 10);
+  assert.ok(label(page, 247300000), 'la selezionata ha il nome');
+  const st = page.get('labels.stats');
+  assert.ok(st.obstacles >= 150 && st.obstacles <= 200, `${st.obstacles} ostacoli: solo le vicine`);
+  assert.equal(st.shown, 1);
+  // da zoom 12 tutte di nuovo
+  await zoomTo(page, 12);
+  assert.ok(page.get('labels.stats.obstacles') > 2900);
+});
