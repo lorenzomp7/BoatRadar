@@ -783,3 +783,22 @@ ridisegno fa `drawImage` a coordinate intere.
 p95 misurato è 1,8 ms (4 volte sotto; 2,7 ms dopo la revisione), anche il caso peggiore di 1500 navi resta sotto 3 ms, e nessun long task. Un
 Worker aggiungerebbe un passaggio dei dati e una risposta asincrona senza togliere niente di misurabile; si riconsidera
 (decisione 9 del piano, worker da un `Blob`) se una misura su un porto vero supera la soglia.
+
+### Pile e risparmio dati (gruppo 5, lotto B, punti 78, 79)
+
+`stackGroups` (pile di navi sovrapposte: griglia di celle da 12 px con liste in array tipizzati e union-find) misurato in
+node il 1/12/2026 su questa macchina di lavoro (condivisa, tempi rumorosi), 50 ripetizioni dopo 5 di riscaldamento:
+
+| Caso | p50 | p95 | Pile |
+|---|---|---|---|
+| 6.000 navi sparse su 1280 × 800 px | 3,8 ms | 6,4-7,6 ms | 404 |
+| 6.000 navi in un porto (400 × 300 px) | 6,7-7,0 ms | 7,3-8,6 ms | 29 |
+
+Il calcolo parte solo a `moveend`, a fine giro (ogni 15 s) e dopo una scelta, con 50 ms di coda (`requestStacks`), mai
+nei fotogrammi dell'animatore: anche il caso del porto resta sotto un long task (50 ms). Il test `test/pila-logica.test.js`
+tiene 6.000 navi sparse sotto 5 ms (migliore di 10 dopo 3 giri di riscaldamento). La pastiglia si ridisegna solo quando
+cambiano le pile (`stacks.drawnKey`). La misura nel browser con `tools/misura-pagina.sh` (Rotterdam z9 con le pile, ridisegno
+dati p95 entro il 10 % di prima) non è stata fatta in questo lotto: resta da fare.
+
+Risparmio dati: nessun costo di calcolo; con il risparmio acceso `periodicTick` aggiorna solo l'avviso (`viewStats.saver`)
+e la sola richiesta della vista è quella di «Aggiorna quest'area» (smoke: `saver_check`).
