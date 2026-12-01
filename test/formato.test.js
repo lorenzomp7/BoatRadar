@@ -49,7 +49,7 @@ test('fmt=2: corpo compatto con le stesse navi del GeoJSON, time, boot, status',
   assert.equal(b.sampled, false);
   assert.deepEqual(b.cols, AL.LOC_COLS);
   const st = await srv.getJson('/api/status');
-  assert.deepEqual(Object.keys(b.status).sort(), ['compression', 'connected', 'error', 'hasKey', 'limits', 'vessels']);
+  assert.deepEqual(Object.keys(b.status).sort(), ['compression', 'connected', 'error', 'hasKey', 'limits', 'stream', 'streamEveryMs', 'vessels']);
   assert.equal(b.status.hasKey, true);
   assert.equal(b.status.connected, true);
   assert.equal(b.status.vessels, st.vessels);
@@ -67,8 +67,21 @@ test('fmt=2: corpo compatto con le stesse navi del GeoJSON, time, boot, status',
   }
   assert.deepEqual(c[A].geometry.coordinates, [140.98765, -40.12346]);
   assert.equal(c[B].properties.heading, undefined, 'prua non disponibile omessa');
+  // gruppo 5, lotto A: con due navi la parte fissa (cols con rep e approx, status) pesa quanto le navi; quello che fmt=2
+  // promette è la riga di una nave più piccola della sua feature (vista mondo: docs/prestazioni.md, soglia del 70 %)
   const raw = await srv.get(ZONE + '&fmt=2');
-  assert.ok(raw.body.length < Buffer.byteLength(JSON.stringify(geo)), 'più piccolo del GeoJSON');
+  assert.ok(Buffer.byteLength(JSON.stringify(body(raw).rows)) < Buffer.byteLength(JSON.stringify(geo.features)) / 2, 'righe più piccole delle feature');
+});
+
+test('fmt=2 (revisione 7): con 20 navi tutto il corpo è più piccolo del GeoJSON, anche con cols, status, rep e approx', async () => {
+  const Z = '/api/locations?bbox=129,-41,131,-39';
+  const msgs = [];
+  for (let i = 0; i < 20; i++) msgs.push(pos(247920000 + i, -40.5 + i * 0.01, 130.1 + i * 0.03));
+  await sendAll(...msgs);
+  const geo = await srv.get(Z);
+  const raw = await srv.get(Z + '&fmt=2');
+  assert.equal(body(raw).rows.length, 20);
+  assert.ok(raw.body.length < geo.body.length, `corpo fmt=2 ${raw.body.length} B < GeoJSON ${geo.body.length} B`);
 });
 
 test('fmt=2: voce della cache separata; al secondo giro hit con la stessa time e X-Server-Time di adesso', async () => {

@@ -11,7 +11,9 @@ const { startServer, waitFor } = require('./helpers');
 const AL = require('../public/ais-logic');
 
 const FIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'aisstream-oltre.json'), 'utf8')).messaggi;
-const EXTRA = ['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport', 'SafetyBroadcastMessage'];
+// gruppo 5, lotto A (punto 32): in coda il tipo 27 a lungo raggio
+const EXTRA = ['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport', 'SafetyBroadcastMessage',
+  'LongRangeAisBroadcastMessage'];
 const BASE_TYPES = ['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'ShipStaticData', 'StaticDataReport'];
 const GZ = { 'Accept-Encoding': 'gzip' };
 let srv;

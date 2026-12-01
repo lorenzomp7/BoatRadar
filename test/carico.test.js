@@ -145,3 +145,19 @@ test('--oltre e --copertura (lotto A, media-4): opzioni, oggetti sintetici ripet
   assert.match(out, /\/api\/coverage senza cache: porto/);
   assert.match(out, /Copertura con 3000 celle in più: \{"cells":\d+/);
 });
+
+test('gruppo 5, lotto A: --stream C (--durata S) e --salute misurano diretta contro polling e costo della salute', async () => {
+  assert.equal(args(['--stream', '50']).stream, 50);
+  assert.equal(args([]).stream, 0);
+  assert.equal(args(['--salute', '--navi', '5']).navi, 5, '--salute non prende un valore');
+  assert.throws(() => args(['--stream', '-1']), /--stream/);
+  assert.throws(() => args(['--stream', '5', '--durata', '1']), /--durata/);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '600', '--richieste', '2', '--stream', '2', '--durata', '5', '--salute'],
+    { timeout: 45000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  assert.match(out, /Diretta \(5 s = [\d.]+ h vere, .* 3 connessioni in 2 gruppi\)/);
+  assert.match(out, /porto 2 client: diretta [\d.]+ KB\/h, polling [\d.]+ KB\/h \(\d+ richieste\), rapporto [\d.]+/);
+  assert.match(out, /regione 1 client: diretta/);
+  assert.match(out, /push per gruppo [\d.]+ \/ [\d.]+ ms/);
+  assert.match(out, /Salute: FlowHealth\.add [\d.]+ ns per messaggio · navi uniche \(30\.000 \+ 100\.000\) [\d.]+ \/ [\d.]+ ms/);
+});

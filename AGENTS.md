@@ -138,6 +138,37 @@ Lavora su `main_claude` salvo indicazione diversa.
   collegata salvo al più 5 min).
   Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`,
   in `node --check` di `test.yml` e nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/objects.test.js`).
+- `health.js` (gruppo 5, lotto A, punto 34): salute del flusso di aisstream, classe pura `FlowHealth({ now, silentMs })`
+  senza timer: anelli `Uint32Array` per minuto (62: messaggi, posizioni accettate e scartate, riconnessioni) e per ora (24,
+  messaggi), avanzati per differenza di minuto e di ora (un'ora che torna indietro conta nel minuto in corso, ore non finite
+  ignorate); `add(kind, now)` (`msg`, `accepted`, `rejected`), `reconnect(now)` (inizio della disconnessione),
+  `stats(now, { uptime, unique24h, status })` → `{ lastMin, thisMin, avg60, avg24h, minutes: [60], hours: [24], unique24h,
+  unique24hPartial, availability24h, reconnects1h, rejectRate1h, alerts }` (medie solo sui minuti completi dall'avvio,
+  disponibilità da `UptimeLog`), `alerts(now, ctx)` → `[{ code, since, text }]` nell'ordine `no-key`, `disconnected` (oltre
+  90 s, `since` = inizio), `silent` (connesso, nessun messaggio da 90 s, `since` = `lastMessage`), `low-rate` (ultimo minuto
+  completo sotto metà della media dei minuti con messaggi dei 60 prima, con almeno 30 e media ≥ 100), `uncompressed`,
+  `rejects` (oltre il 5 % con almeno 50 posizioni: scostamento dal piano, 3 su 3 non dicono niente), `reconnects` (oltre 6);
+  `since` stabile fra due chiamate; `check(now, ctx)` → `{ started, ended }` con isteresi (revisione 4: un avviso attivo,
+  `held`, finisce solo sotto l'80 % della soglia, `clearNow`, o dopo 2 controlli di fila senza la condizione; `alerts` per
+  `/api/status` = condizioni di adesso più quelle tenute, senza cambiare lo stato). `HEALTH_DEFAULTS`. `server.js`: `health.add` accanto a `status.messages++`, alla posizione
+  accettata e agli scarti, `reconnect` in `close`; controllo ogni `HEALTH_CHECK_MS` (30 s) con `console.warn('salute: inizia
+  <codice>: <testo>')` / `'salute: finisce <codice>'`; `unique24h` = posizioni e navi sparite con `ts` delle ultime 24 h, in
+  cache per `HEALTH_UNIQUE_MS` (60 s); `health` in `/api/status`. `HEALTH_SILENT_MS`, `HEALTH_CHECK_MS`, `HEALTH_UNIQUE_MS`
+  solo per i test. Test in `test/salute.test.js`, `test/salute-server.test.js`. Va nella `COPY` del `Dockerfile`, nei `paths`
+  di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node --check` di `test.yml` e
+  nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/salute.test.js`).
+- `stream.js` (gruppo 5, lotto A, punto 54): diretta con Server-Sent Events, parte pura senza timer. `sseFrame(event, data,
+  id)` (righe `event:`, `id:`, `data:` con il JSON su una riga) e `StreamHub({ max, maxGroups, pushMs, pingMs, maxMs, budgetMs, perfNow })`
+  (`STREAM_DEFAULTS` 200, 20, 10 s, 25 s, 30 min, 25 ms; revisione 1: erano 50 e 5 s): gruppi per chiave della vista (`params.key` di `locationsParams`),
+  `canAdd(key)` (oltre `max` connessioni o, per una vista nuova, oltre `maxGroups` gruppi: no), `add(key, params, conn, now)`
+  (il gruppo nuovo parte da `now`: il primo delta l'ha già scritto il server), `remove(conn, why)`, `tick(now, compute,
+  status)` (gruppi dovuti dal `lastT` più vecchio, fermandosi quando il calcolo del giro supera `budgetMs` misurato con
+  `perfNow`, salvo il primo: gli altri al giro dopo, `deferred`; per gruppo ogni `pushMs` un solo `compute(params, lastT, now)`: null → `sampled` e chiusura del gruppo; righe o
+  tolte → un solo `sseFrame('delta', …)` scritto a tutte; `upTo` = now; poi `bye` oltre `maxMs` e `ping` con `{ time: upTo,
+  status }` alle connessioni ferme da `pingMs`; le lente, `conn.slow()`, chiuse), `stats()` → `{ conns, groups, pushes,
+  events, bytes, pings, deferred, closed: { sampled, bye, slow, client } }`. Test in `test/stream.test.js` e
+  `test/stream-server.test.js`. Va negli stessi elenchi di `health.js` (lo controlla `test/stream.test.js`, che controlla anche
+  `stream_close_delay` nel sito di Caddy e `STREAM_MAX` "0" in `render.yaml`).
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
 - `public/ais-logic.js`: funzioni pure della pagina (tipi di nave, ETA, ricerca locale, età della posizione, filtri…), modulo UMD
   (`window.AisLogic` nel browser, `require` in Node) con test in `test/ais-logic.test.js` (filtri: `test/filtri-logica.test.js`).
@@ -808,6 +839,62 @@ Lavora su `main_claude` salvo indicazione diversa.
   Misure: `tools/carico.js --oltre` e `--copertura C` (`docs/prestazioni.md`, «Oltre le navi»).
   Memoria, banda da misurare e come togliere un tipo in `deploy/README.md`, «Oltre le navi: memoria e traffico».
   Smoke: sezione «oltre» di `tools/smoke-browser.sh` con `tools/smoke-server.js --oltre`.
+- Diretta e salute (gruppo 5, lotto A, punti 54, 34, 32, 33; funzioni pure nella sezione «Lotto A (gruppo 5, …)» dopo
+  `decodeAlarms` in `public/ais-logic.js`, sezione della pagina «Diretta e salute» dopo «Oltre le navi»; test in
+  `test/salute.test.js`, `test/salute-server.test.js`, `test/pagina-salute.test.js`, `test/lungo-raggio.test.js`,
+  `test/pagina-lungo-raggio.test.js`, `test/diretta-logica.test.js`, `test/stream.test.js`, `test/stream-server.test.js`,
+  `test/pagina-stream.test.js`; fixture scritta a mano `test/fixtures/aisstream-lungo-raggio.json`). Punto 34: `healthWords(h)`
+  → `{ lines, alerts, chart }` (righe con il punto delle migliaia e le percentuali con la virgola, «n.d.» per una media che
+  non c'è, testi degli avvisi del server, descrizione del grafico; senza `health` «Il server non dà questi dati.») e
+  `sparkPath(values, w, h, avg)` → `{ d, max, avgY }`. Pagina: `<details id="health-box">` «Stato del server» in legenda dopo
+  `#layers-box`; `health` (`{ open, timer, busy, html, stats }`, `open` dall'evento `toggle`, mai da `element.open`);
+  aperto e a scheda visibile `/status` subito e ogni `HEALTH_MS` (60 s, `setTimeout` a catena), chiuso o nascosto niente
+  (`syncHealth` da `toggle` e `visibilitychange`); `#health-body` riscritto solo se cambia: riga di testo, `<svg
+  id="health-chart" role="img" aria-label="Messaggi al minuto nell'ultima ora: da … a …, ultimo …">` (linea `#7cc4ff`, media
+  tratteggiata `#c9d4e0`), avvisi in `<ul id="health-alerts">` con `esc()`; server non raggiungibile: detto.
+  Punto 33: `REPEAT_MS` (60 s) e `repeatOk(prev, now, ms)`; `handle()`: `RepeatIndicator` > 0 con un fix diretto (`p.dts`) di
+  meno di `REPEAT_WINDOW_MS` → `status.repeatIgnored++` e niente posizione (i dati statici del messaggio sì); accettata,
+  `rep: true` (e `dts` di prima), un diretto scrive `dts` e toglie `rep`; vale anche per il tipo 27 ritrasmesso (revisione 5); `rep: 1` in `shipFeature`, colonna `rep` in coda a
+  `LOC_COLS`; «Fonte: aisstream.io · via ripetitore» in scheda. Punto 32: `LongRangeAisBroadcastMessage` in `EXTRA_TYPES`
+  (`AISSTREAM_EXTRA_TYPES` lo toglie), `LONG_RANGE_MAX_MS` (10 min) e `longRangeOk(prev, now, maxMs)` (regola di
+  AIS-catcher: ultimo fix assente o già `approx`, oppure più vecchio di min(maxMs, 0,25 NM alla sua velocità valida > 0);
+  revisione 5: con `PositionLatency` (posizione di oltre 5 s fa, `{ latency: true }`) mai al posto di un fix di meno di
+  `LONG_RANGE_LATE_MS`, 3 min, nemmeno approssimato);
+  fix con velocità intera 0-62 (63 → 102,3), rotta 0-359 (511 → 360), niente prua né accostata, `approx: true`; ignorato →
+  `status.longRangeIgnored++`; accettato passa da `step()`, `coverage.add`, ancora e delta come gli altri, mai `tracks.add`,
+  `dts` di prima; `approx: 1` in `shipFeature`, colonna `approx` in coda a `LOC_COLS` (dopo `rep`). Pagina: `markerStyle` con
+  `props.approx` → `dashArray: '1 3'` (anche la selezionata), « · approssimata» nel tooltip, «approssimata (AIS a lungo
+  raggio, circa 200 m)» in testa a `positionWords`, riga `.sym` in legenda. `REPEAT_MS` e `LONG_RANGE_MAX_MS` hanno le
+  variabili omonime solo per i test. Punto 54: server in `stream.js` qui sopra e `server.js`: `STREAM_MAX` (200, 0 = spenta),
+  `STREAM_GROUPS_MAX` (20, scostamento dal piano dopo la misura; revisione 1), `STREAM_PUSH_MS` (10 s), `STREAM_BUDGET_MS`
+  (25 ms per giro), `STREAM_PING_MS` (25 s),
+  `STREAM_MAX_MS` (30 min); `statusBody()` con `stream: STREAM_MAX > 0`; `sendStream`: spenta → 503; `include`, `fmt` diverso
+  da 2, `since`/`boot` non validi (come il delta) → 409; senza posto (`canAdd`) → 503 con `Retry-After: 60`; primo corpo
+  `deltaLocations` (null → 409 `campione`); `text/event-stream`, `Cache-Control: no-store, no-transform`,
+  `X-Accel-Buffering: no`, CORS, gzip a stream (`windowBits` 13, `memLevel` 6, `Z_SYNC_FLUSH` a ogni evento), `retry:
+  60000`; `setInterval` (al più ogni secondo) con `hub.tick(…, streamCompute, statusBody)`; `stream` in `/api/status` (`stats()`,
+  `max`, `maxGroups`, `budgetMs`, `pushEveryMs`, `opened`, `wireBytes`, `rejected`, `tickMs`, `computeMs` p50/p95 degli ultimi 200
+  calcoli). Caddy: `stream_close_delay 5m` nel sito; Render: `STREAM_MAX` "0". Logica della pagina: `STREAM_DELAY_MS` (7 s) e
+  `delayStep(cur, target, dtMs)` (al più 0,5 s per secondo); `statusNote` con `live` (« · in diretta») e `saver` (« ·
+  risparmio dati: aggiorna a mano», per il lotto B). Pagina: il corpo del ciclo dei marker di `loadLocations` è
+  `placeShip(mmsi, f, now, T, hidden)` (spostato senza cambiarlo); `live` (`{ es, server, query, boot, state: 'off' |
+  'opening' | 'on', lastAt, fails, retryAt, blockedQuery, status, last, total, stats }`), `liveOffer` (server →
+  `status.stream` della sua ultima vista, scritto da `takeView`), `streamWanted()` (pura lettura: `EventSource`, scheda
+  visibile, filtri che chiedono la vista, `worldView` fmt=2 senza campione del server attivo che non ha `sleeps` e offre la
+  diretta, stessa `viewQuery()` e nessuna vista nuova da chiedere, `retryAt` passato, vista diversa da `blockedQuery`),
+  `syncStream()` (fine di `loadLocations` e `visibilitychange`: chiude dopo `STREAM_SILENT_MS` (60 s) senza eventi, apre o
+  chiude); eventi `delta` → `decodeLocations`, stesso `boot` e stessa vista → `applyLocations(worldView.store)`,
+  `worldView.time`, `streamRound` (righe con `placeShip` e `source: 'aisstream'`, tolte del server solo se sue, mai la
+  selezionata né le mie navi, stile delle toccate, legenda, elenco, etichette, animatore, `syncLive`; niente riga di stato né
+  annunci); `ping` → `worldView.time`; `sampled` → `blockedQuery`; `bye` → subito di nuovo; errore → `streamFailed`
+  (`retryAt` 30 s × 2^(fails−1) fino a 10 min; revisione 6: risposta rifiutata, `readyState` 2 dopo un 503 con
+  `Retry-After: 60` o un 409, almeno `STREAM_REFUSED_MS` 60 s, `live.stats.refused`). Con la diretta attiva per la vista del giro `worldRequests` dà `liveView()`
+  (`applied: true`, nessuna richiesta) e `takeView` non la riapplica. Ritardo: `anim.delay` (`delayTarget` `liveDelayMs(streamEveryMs)`, 12 s con il push di 10 s, con la
+  diretta `on`, 15 s senza) in `playNow` con `delayStep`; «in differita di N s» col valore di adesso.
+  `test/pagina-helpers.js`: `eventSource` di `startPage` (EventSource finto, `page.sources`, `source.emit`, `source.fail`).
+  Misure: `tools/carico.js --stream C [--durata S] [--viste V]` e `--salute` (`docs/prestazioni.md`, «Diretta e salute»);
+  `tools/smoke-server.js --stream-ms N` (default 2000). Variabili, Caddy e come spegnerla in `deploy/README.md`, «Diretta
+  (SSE) e salute del flusso».
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
   `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`
   (`{url, name, sleeps}`, prima la VM poi Render) e il primo in `window.BOATRADAR_API`. Servito vuoto da
@@ -950,6 +1037,13 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   laterale di sinistra» (screenshot `<dim>-oltre.png`); clic vero su «Copertura» (riga ≥ 44 px a 390) a Genova → una
   `/api/coverage`, celle nel pane `coverage` sopra le tile e il quadrato della stazione base (screenshot
   `<dim>-copertura.png`); nessun errore JavaScript; `localStorage` pulito.
+- Diretta e salute (gruppo 5, lotto A, punti 54, 34; `stream_check` e `health_check`, solo server locale, a 1280 e 390,
+  dopo l'avviso offline): diretta aperta su `/api/stream` dopo un giro, un evento delta che sposta LAGUNA PRIMA entro 25 s
+  (`STREAM_PUSH_MS` 2000 di `tools/smoke-server.js`), 2 giri senza `/locations?bbox` (`window.fetch` avvolto) e « · in
+  diretta»; `/api/stream` bloccato (`network route --abort`) e la connessione chiusa come un errore → il giro dopo chiede
+  `/locations?…&since=`; clic vero su «Stato del server» (≥ 44 px a 390) → una `/api/status`, grafico `role="img"` e
+  «messaggi al minuto» (screenshot `<dim>-salute.png`), chiuso → nessuna `/api/status` in 2 giri. La sezione «traffico»
+  misura il polling: il suo init script toglie `EventSource`.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48): `favs_check` (solo server locale, 1280 e 390) dopo il
   pannello: clic vero su «☆ Tra le mie navi» nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; «Prova» con tasti veri

@@ -11,11 +11,14 @@ const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
-  dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects } = require('./public/ais-logic');
+  dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects, REPEAT_MS,
+  repeatOk, LONG_RANGE_MAX_MS, longRangeOk } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
 const { TrackStore, ghostSelect } = require('./track');
 const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
+const { FlowHealth } = require('./health');
+const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
@@ -87,8 +90,10 @@ const tracks = new TrackStore({ maxSlots: envPositive('TRACK_MAX_SLOTS', 2_000_0
 // AISSTREAM_EXTRA_TYPES: tipi in più della sottoscrizione, separati da virgola, solo fra EXTRA_TYPES (assente = tutti e
 // quattro, vuoto = nessuno): toglie per esempio BaseStationReport, il più frequente, senza un deploy di codice
 // (deploy/README.md, «Oltre le navi: memoria e traffico»).
+// Gruppo 5, lotto A, punto 32: anche LongRangeAisBroadcastMessage (tipo 27, posizioni approssimate a lungo raggio; canali 75
+// e 76: probabilmente pochi o nessuno, lo dice msgTypes), che si toglie allo stesso modo.
 const EXTRA_TYPES = Object.freeze(['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport',
-  'SafetyBroadcastMessage']);
+  'SafetyBroadcastMessage', 'LongRangeAisBroadcastMessage']);
 const extraWanted = process.env.AISSTREAM_EXTRA_TYPES == null ? null
   : new Set(process.env.AISSTREAM_EXTRA_TYPES.split(',').map(x => x.trim()));
 const SUBSCRIBED_TYPES = Object.freeze(['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport',
@@ -117,6 +122,13 @@ const AIS_TYPES = new Set(['PositionReport', 'UnknownMessage', 'AddressedSafetyM
   'LongRangeAisBroadcastMessage', 'MultiSlotBinaryMessage', 'SafetyBroadcastMessage', 'ShipStaticData', 'SingleSlotBinaryMessage',
   'StandardClassBPositionReport', 'StandardSearchAndRescueAircraftReport', 'StaticDataReport']);
 const msgTypes = {};
+// Salute del flusso (gruppo 5, lotto A, punto 34; health.js): messaggi per minuto e per ora, posizioni accettate e
+// scartate, riconnessioni e avvisi in health di /api/status; ogni avviso che inizia o finisce scrive una riga «salute: …»
+// (sulla VM docker logs è l'unico posto dei log). HEALTH_SILENT_MS (90 s), HEALTH_CHECK_MS (30 s, controllo che scrive le
+// righe) e HEALTH_UNIQUE_MS (60 s, cache del conteggio delle navi uniche delle 24 h) corti solo per i test.
+const health = new FlowHealth({ silentMs: envPositive('HEALTH_SILENT_MS', 90000) });
+const HEALTH_CHECK_MS = envPositive('HEALTH_CHECK_MS', 30000);
+const HEALTH_UNIQUE_MS = envNumber('HEALTH_UNIQUE_MS', 60000);
 
 const positions = new Map(); // mmsi -> { lat, lon, sog, cog, heading, rot, navStat, ts, classA, staticScore, [alat, alon] (ancora se diversa, delta.js) }
 // Navi sparite (lotto A, punto 45): alla pulizia la posizione scaduta passa da positions a ghosts (lo stesso oggetto, con
@@ -129,7 +141,15 @@ const GHOSTS_MAX = envPositive('GHOSTS_MAX', 100_000);
 const ghostStats = { evicted: 0 };
 const candidates = new Map(); // mmsi -> posizione dopo un salto, in attesa di conferma (position-check.js)
 const vessels = new Map();   // mmsi -> { mmsi, name, imo, callSign, shipType, destination, draught, aisClass, … }
-const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0 };
+const status = { hasKey: false, connected: false, error: null, messages: 0, rejected: 0, repeatIgnored: 0, longRangeIgnored: 0 };
+// Punto 33: un messaggio ritrasmesso (RepeatIndicator > 0) non sposta una nave con un fix diretto (p.dts) da meno di
+// REPEAT_WINDOW_MS (60 s, REPEAT_MS di public/ais-logic.js; la variabile REPEAT_MS solo per i test): repeatIgnored in
+// /api/status. Accettato, la posizione ha rep: true (rep: 1 nelle risposte, «via ripetitore» nella scheda).
+const REPEAT_WINDOW_MS = envPositive('REPEAT_MS', REPEAT_MS);
+// Punto 32: tipo 27 (LongRangeAisBroadcastMessage, posizione approssimata) ignorato se l'ultimo fix preciso è più recente di
+// min(LONG_RANGE_WINDOW_MS, 0,25 NM alla sua velocità) (longRangeOk; 10 min, la variabile LONG_RANGE_MAX_MS solo per i test):
+// longRangeIgnored in /api/status. Accettato: approx (approx: 1 nelle risposte), in copertura, mai nella scia.
+const LONG_RANGE_WINDOW_MS = envPositive('LONG_RANGE_MAX_MS', LONG_RANGE_MAX_MS);
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
 // (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
 // Identità di questo avvio del processo (lotto C): un since= di un altro avvio non vale (punto 66). Ora + caso, in base 36.
@@ -215,6 +235,7 @@ function handle(msg) {
   }
   status.messages++;
   status.error = null;
+  health.add('msg', Date.now());   // punto 34
   const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
   const tk = AIS_TYPES.has(type) ? type : 'other';
   msgTypes[tk] = (msgTypes[tk] || 0) + 1;
@@ -236,19 +257,41 @@ function handle(msg) {
   // classe AIS dall'ultimo messaggio (in /api/vessel): la scheda spiega che le navi di classe B non mandano i dati di viaggio
   if (m.PositionReport || m.ShipStaticData) v.aisClass = 'A';
   else if (m.StandardClassBPositionReport || m.ExtendedClassBPositionReport || m.StaticDataReport) v.aisClass = 'B';
-  if (pos) {
+  // punto 32: posizione approssimata a lungo raggio (tipo 27): stesso percorso delle altre, con approx e senza la scia
+  const lr = m.LongRangeAisBroadcastMessage;
+  if (pos || lr) {
     if (m.ExtendedClassBPositionReport) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
+    const src = pos || lr, ts = Date.now();
     // heading e rot fanno parte del fix: passano anche per candidato e conferma di position-check.js
-    const fix = { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, cog: pos.Cog,
-      heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts: Date.now(),
-      classA: !!m.PositionReport, staticScore: staticImportance(v) };   // per il campione (sample.js), non vanno nella risposta
+    // tipo 27: velocità intera 0-62 (63 = n.d. → 102,3), rotta intera 0-359 (511 = n.d. → 360), niente prua né accostata,
+    // precisione 1/10 di primo (~185 m); dalla classe A (ITU-R M.1371)
+    const fix = pos ? { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, cog: pos.Cog,
+      heading: hdg(pos.TrueHeading), rot: rotOf(pos.RateOfTurn), navStat: pos.NavigationalStatus, ts,
+      classA: !!m.PositionReport, staticScore: staticImportance(v),   // per il campione (sample.js), non vanno nella risposta
+      dts: null, rep: false, approx: false }
+      : { lat: lr.Latitude, lon: lr.Longitude, sog: intIn(lr.Sog, 0, 62) ?? 102.3, cog: intIn(lr.Cog, 0, 359) ?? 360,
+        heading: null, rot: null, navStat: lr.NavigationalStatus, ts, classA: true, staticScore: staticImportance(v),
+        dts: null, rep: false, approx: true };
+    // revisione 8: dts, rep e approx sempre nel letterale (stessa forma per tutte le posizioni: V8 non cambia la classe
+    // nascosta a ogni nave ritrasmessa o approssimata; misura in docs/prestazioni.md, «Diretta e salute»)
     // scarto posizioni non valide e salti impossibili (un salto confermato due volte è accettato)
-    if (!isValidFix(pos)) status.rejected++;
+    // punto 33: copia ritrasmessa con un fix diretto recente → niente posizione (i dati statici del messaggio sì)
+    // (revisione 5: anche il tipo 27 ritrasmesso)
+    const repeated = Number.isInteger(src.RepeatIndicator) && src.RepeatIndicator > 0;
+    if (repeated && isValidFix(src) && !repeatOk(positions.get(mmsi), ts, REPEAT_WINDOW_MS)) status.repeatIgnored++;
+    // punto 32: tipo 27 solo se l'ultimo fix preciso è abbastanza vecchio (longRangeOk) o era già approssimato
+    // (revisione 5: con PositionLatency, posizione di oltre 5 s fa, mai al posto di un fix di meno di 3 min)
+    else if (lr && isValidFix(src) && !longRangeOk(positions.get(mmsi), ts, LONG_RANGE_WINDOW_MS,
+      { latency: lr.PositionLatency === true || lr.PositionLatency === 1 })) status.longRangeIgnored++;
+    else if (!isValidFix(src)) { status.rejected++; health.add('rejected', ts); }
     else {
-      coverage?.add(pos.Latitude, pos.Longitude, fix.ts);   // punto 19: ricevuta, anche se poi è un salto scartato
+      coverage?.add(src.Latitude, src.Longitude, ts);   // punto 19: ricevuta, anche se poi è un salto scartato
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
       if (r.accept) {
         const next = r.moving ? { ...fix, moving: true } : fix, old = positions.get(mmsi);
+        // punto 33: dts = ora dell'ultimo fix diretto (resta quella di prima per un ritrasmesso e per un tipo 27), rep solo
+        // per i ritrasmessi
+        if (repeated || lr) { if (repeated) next.rep = true; if (old?.dts != null) next.dts = old.dts; } else next.dts = fix.ts;
         // revisione 1 (delta.js): ancora lasciata = la pagina che aveva la nave lì la deve togliere, ovunque sia ora
         // (ancora in due numeri sulla posizione, alat e alon, solo se diversa dalla posizione stessa: niente oggetto in più
         // per nave e niente numeri in più per le navi ferme e appena ancorate)
@@ -258,9 +301,11 @@ function handle(msg) {
         positions.set(mmsi, next);
         ghosts.delete(mmsi);   // punto 45: di nuovo viva
         moved = true;
-        // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer)
-        tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
-      } else status.rejected++;
+        health.add('accepted', fix.ts);   // punto 34
+        // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer); punto 32:
+        // mai una posizione approssimata (~185 m: una scia a zig-zag)
+        if (!lr) tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
+      } else { status.rejected++; health.add('rejected', fix.ts); }
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
   }
@@ -393,6 +438,7 @@ function connect() {
     if (!received && !status.error) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
     status.connected = false;
     uptime.down(Date.now());   // revisione 8
+    health.reconnect(Date.now());   // punto 34
     dataVersion++;
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 5 * 60000);
@@ -406,6 +452,26 @@ setInterval(() => {
     current.terminate();
   }
 }, 30000);
+
+// Punto 34: stato della connessione per gli avvisi di health.js; navi uniche delle 24 h = posizioni e navi sparite con una
+// posizione delle ultime 24 h (scansione di positions e ghosts, ~130.000 voci, al più ogni HEALTH_UNIQUE_MS: nessuna memoria
+// in più); partial = alcune navi sparite sono uscite per il tetto GHOSTS_MAX (allora «almeno»).
+const healthCtx = () => ({ hasKey: status.hasKey, connected: status.connected, compression: status.compression, lastMessage });
+let uniqueCache = null;
+function unique24h(now) {
+  if (uniqueCache && now - uniqueCache.t < HEALTH_UNIQUE_MS) return uniqueCache;
+  const from = now - 24 * 3600e3;
+  let n = 0;
+  for (const p of positions.values()) if (p.ts > from) n++;
+  for (const p of ghosts.values()) if (p.ts > from) n++;
+  return (uniqueCache = { t: now, n, partial: ghostStats.evicted > 0 });
+}
+const healthBody = now => health.stats(now, { uptime, unique24h: unique24h(now), status: healthCtx() });
+setInterval(() => {
+  const { started, ended } = health.check(Date.now(), healthCtx());
+  for (const a of started) console.warn(`salute: inizia ${a.code}: ${a.text}`);
+  for (const code of ended) console.warn(`salute: finisce ${code}`);
+}, HEALTH_CHECK_MS).unref();
 
 setInterval(() => {
   const now = Date.now();
@@ -524,7 +590,8 @@ function shipFeature(mmsi, p, { dim = false, voyage = false } = {}) {
   return { type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
       rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
-      cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined,
+      cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined, rep: p.rep ? 1 : undefined,
+      approx: p.approx ? 1 : undefined,
       ...(voyage && { destination: v.destination || undefined, draught: v.draught ?? undefined, eta: v.eta ?? undefined,
         aisClass: v.aisClass ?? undefined }) } };
 }
@@ -628,8 +695,11 @@ const deltaStatus = () => ({ ...deltaStats, logEntries: removedLog.size, logShip
 const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Control-Expose-Headers': 'X-Cache, X-Server-Time' });
 // Stato del server nelle risposte fmt=2 (lotto C): quello che la pagina legge di /api/status, senza serverTime (la risposta
 // può venire dalla cache: l'ora va nell'intestazione X-Server-Time) e senza i contatori interni
+// Gruppo 5, lotto A (punto 54): stream = la diretta /api/stream è accesa (STREAM_MAX > 0), streamEveryMs = ogni quanto manda
+// i cambi (la pagina ci regola il ritardo della riproduzione: + 2 s); un server vecchio o con la diretta
+// spenta non lo dice e la pagina non la apre mai
 const statusBody = () => ({ hasKey: status.hasKey, connected: status.connected, error: status.error, vessels: positions.size,
-  compression: status.compression, limits: LIMITS });
+  compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0, ...(STREAM_MAX > 0 && { streamEveryMs: STREAM_PUSH_MS }) });
 
 // Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
 // gli MMSI da togliere (uscite dalla vista o dal filtro, scadute, tolte dalla pulizia: removedLog). null se la vista
@@ -647,6 +717,89 @@ function deltaLocations({ box, limit, filter, dim, since }, now) {
   deltaStats.rows += body.rows.length; deltaStats.removed += body.removed.length;
   return body;
 }
+
+// --- Diretta con Server-Sent Events (gruppo 5, lotto A, punto 54; stream.js) -------------------------------------------
+// /api/stream?<parametri della vista fmt=2>&since=T&boot=B: primo evento il delta da since (come /api/locations), poi ogni
+// STREAM_PUSH_MS (10 s dalla revisione; 5 s nel piano) il delta del gruppo di connessioni con la stessa vista (un calcolo per gruppo), ping ogni
+// STREAM_PING_MS (25 s) senza altri eventi, bye dopo STREAM_MAX_MS (30 min), sampled se la vista diventa un campione.
+// STREAM_MAX connessioni al massimo (200; 0 = diretta spenta: 503 e status.stream falso; Render: 0 in render.yaml), oltre:
+// 503 con Retry-After 60 e la pagina resta al polling. include, fmt diverso da 2, since o boot non validi, vista campionata
+// → 409. Gzip a stream per connessione (windowBits 13, memLevel 6: ~64 KB l'una) con un flush a ogni evento; la
+// connessione con più di STREAM_SLOW_BYTES in coda (lenta) si chiude. Byte scritti (prima e dopo il gzip) in stream di
+// /api/status.
+const STREAM_MAX = Math.floor(envNumber('STREAM_MAX', STREAM_DEFAULTS.max));
+const STREAM_PUSH_MS = envPositive('STREAM_PUSH_MS', STREAM_DEFAULTS.pushMs);
+const STREAM_PING_MS = envPositive('STREAM_PING_MS', STREAM_DEFAULTS.pingMs);
+const STREAM_MAX_MS = envPositive('STREAM_MAX_MS', STREAM_DEFAULTS.maxMs);
+const STREAM_SLOW_BYTES = envPositive('STREAM_SLOW_BYTES', 256 * 1024);   // la variabile solo per i test
+// STREAM_GROUPS_MAX (20): viste diverse aperte insieme, un calcolo ciascuna a ogni push (stream.js); oltre: 503 come piena.
+// STREAM_BUDGET_MS (25): calcolo massimo per giro della diretta; i gruppi rimasti al giro dopo (stream.deferred)
+const STREAM_GROUPS_MAX = envPositive('STREAM_GROUPS_MAX', STREAM_DEFAULTS.maxGroups);
+const STREAM_BUDGET_MS = envPositive('STREAM_BUDGET_MS', STREAM_DEFAULTS.budgetMs);
+const hub = new StreamHub({ max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, pushMs: STREAM_PUSH_MS, pingMs: STREAM_PING_MS, maxMs: STREAM_MAX_MS,
+  budgetMs: STREAM_BUDGET_MS });
+// computeMs: durata degli ultimi 200 calcoli di un gruppo (un deltaLocations), per p50/p95 (soglia: p95 ≤ 10 ms con 30.000
+// navi, docs/prestazioni.md); computeTotalMs: tempo di CPU del server speso nei push dall'avvio
+const streamStats = { opened: 0, wireBytes: 0, rejected: { off: 0, full: 0, invalid: 0, sampled: 0 }, pushMs: { last: 0, max: 0 },
+  compute: [], computeTotalMs: 0 };
+const pct = (xs, p) => { if (!xs.length) return null; const v = [...xs].sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.floor(p * v.length))]; };
+const streamStatus = () => ({ ...hub.stats(), max: STREAM_MAX, maxGroups: STREAM_GROUPS_MAX, budgetMs: STREAM_BUDGET_MS, pushEveryMs: STREAM_PUSH_MS, opened: streamStats.opened,
+  wireBytes: streamStats.wireBytes, rejected: { ...streamStats.rejected }, tickMs: { ...streamStats.pushMs },
+  computeMs: { n: streamStats.compute.length, p50: pct(streamStats.compute, 0.5), p95: pct(streamStats.compute, 0.95),
+    total: Math.round(streamStats.computeTotalMs) } });
+function streamCompute(params, since, now) {
+  const t0 = performance.now(), body = deltaLocations({ ...params, since }, now), ms = Math.round((performance.now() - t0) * 100) / 100;
+  streamStats.compute.push(ms);
+  if (streamStats.compute.length > 200) streamStats.compute.shift();
+  streamStats.computeTotalMs += ms;
+  return body;
+}
+function sendStream(req, res, query) {
+  if (STREAM_MAX <= 0) { streamStats.rejected.off++; return json(req, res, { error: 'diretta spenta' }, timeHeaders(), 503); }
+  const params = locationsParams(query), t = Date.now();
+  if (params.include || params.fmt !== 2 || params.since == null || params.boot !== BOOT || t - params.since > DELTA_MAX_MS
+    || params.since > t + DELTA_FUTURE_MS) {
+    streamStats.rejected.invalid++;
+    return json(req, res, { error: 'parametri della diretta non validi' }, timeHeaders(), 409);
+  }
+  if (!hub.canAdd(params.key)) {
+    streamStats.rejected.full++;
+    return json(req, res, { error: 'diretta piena' }, { ...timeHeaders(), 'Retry-After': '60' }, 503);
+  }
+  const first = deltaLocations(params, t);
+  if (!first) { streamStats.rejected.sampled++; return json(req, res, { error: 'campione' }, timeHeaders(), 409); }
+  const gzip = acceptsGzip(req);
+  const headers = { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform',
+    'X-Accel-Buffering': 'no', 'Access-Control-Allow-Origin': CORS_ORIGIN, Vary: CORS_ORIGIN === '*' ? 'Accept-Encoding' : 'Origin, Accept-Encoding',
+    ...timeHeaders(), ...(gzip && { 'Content-Encoding': 'gzip' }) };
+  res.writeHead(200, headers);
+  const gz = gzip ? zlib.createGzip({ windowBits: 13, memLevel: 6 }) : null;
+  if (gz) { gz.on('data', c => { streamStats.wireBytes += c.length; }); gz.pipe(res); gz.on('error', () => res.destroy()); }
+  let open = true;
+  const conn = {
+    write(text) {
+      if (!open) return;
+      if (gz) { gz.write(text); gz.flush(zlib.constants.Z_SYNC_FLUSH); } else { streamStats.wireBytes += Buffer.byteLength(text); res.write(text); }
+    },
+    end() { if (!open) return; open = false; if (gz) gz.end(); else res.end(); },
+    // revisione 3: lenta o chiusa dal client → gzip e socket distrutti subito (i byte in coda non restano in memoria)
+    destroy() { open = false; gz?.destroy(); res.destroy(); },
+    slow: () => res.writableLength + (gz ? gz.writableLength : 0) > STREAM_SLOW_BYTES,
+  };
+  conn.write('retry: 60000\n\n' + sseFrame('delta', first, first.time));
+  streamStats.opened++;
+  hub.add(params.key, params, conn, t);
+  res.on('close', () => { hub.remove(conn); conn.destroy(); });
+}
+// un giro della diretta: push dei gruppi (deltaLocations, che conta già in deltaStats), ping e bye; tempo in tickMs
+setInterval(() => {
+  if (!hub.conns.size) return;
+  const t0 = performance.now();
+  hub.tick(Date.now(), streamCompute, statusBody);
+  const ms = performance.now() - t0;
+  streamStats.pushMs.last = Math.round(ms * 100) / 100;
+  if (ms > streamStats.pushMs.max) streamStats.pushMs.max = Math.round(ms * 100) / 100;
+}, Math.min(1000, STREAM_PUSH_MS, STREAM_PING_MS)).unref();
 
 function sendLocations(req, res, query) {
   const params = locationsParams(query);
@@ -961,6 +1114,7 @@ http.createServer((req, res) => {
   if (url === '/api/ghosts') return sendGhosts(req, res, query); // lotto A, punto 45
   if (url === '/api/objects') return sendObjects(req, res, query); // lotto A media-4, punto 17
   if (url === '/api/coverage') return sendCoverage(req, res, query); // lotto A media-4, punto 19
+  if (url === '/api/stream') return sendStream(req, res, query);     // gruppo 5, lotto A, punto 54
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, vessels: positions.size,
@@ -968,6 +1122,8 @@ http.createServer((req, res) => {
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
     // revisione 8: ms di connessione con aisstream nell'ultima ora completa (sotto 55 min cov.h è null)
     coverage: coverage ? { ...coverage.stats(), connectedLastHourMs: uptime.msIn(Math.floor(Date.now() / 3600e3) - 1, Date.now()) } : null,
+    health: healthBody(Date.now()),   // punto 34
+    stream: streamStatus(),           // punto 54
     serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server

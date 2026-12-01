@@ -98,6 +98,13 @@ Leggi `server.js` e `test/server.test.js` prima di cambiare qualcosa.
   `/api/coverage` con `roundBox`, poi `alignBox` per i passi 1 e 4 (chiave e calcolo), passo 0,25/1/4 scelto subito dal
   numero di celle e cache `COVERAGE_CACHE_MS`; `COVERAGE_MAX_CELLS=0` la spegne (404). Test di celle e bbox
   all'antimeridiano in `test/objects.test.js` e via HTTP in `test/oltre-server.test.js`.
+- Gruppo 5, lotto A (punti 32, 33, 54, 34): una posizione nuova passa sempre dal ramo unico di `handle()` (fix, `repeatOk` per
+  `RepeatIndicator` > 0, `longRangeOk` per il tipo 27, `isValidFix`, `coverage.add`, `step()`, ancora, `dts`, scia solo per i
+  fix precisi): un campo nuovo della posizione che la pagina deve vedere va in `shipFeature` (omesso se assente) e in coda a
+  `LOC_COLS` (dopo `approx`), mai in mezzo. La diretta `/api/stream` usa `deltaLocations` così com'è: un cambio del delta
+  vale anche per lei (`test/stream-server.test.js`). `statusBody()` è anche lo stato dei `ping` della diretta. Ogni messaggio
+  e ogni posizione accettata o scartata passa da `health.add` (salute del flusso, `health.js`): un percorso nuovo che
+  scarta posizioni conta anche lì.
 - Un endpoint nuovo sotto `/api/` che un server vecchio non ha: i server rispondono a ogni `/api/…` sconosciuto con un 404
   JSON con CORS, ma quelli già in giro no (da Pages = errore di rete): nella pagina trattalo come non disponibile dopo 404
   o dopo 2 errori di rete di fila (`apiNetError` di `boatradar.html`), mai riprovando a ogni giro.

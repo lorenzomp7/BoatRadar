@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { startServer, waitFor } = require('./helpers');
 const { isValidFix, step } = require('../position-check');
-const { beaconKind } = require('../public/ais-logic');
+const { beaconKind, repeatOk, longRangeOk } = require('../public/ais-logic');
 
 const DIR = path.join(__dirname, 'fixtures');
 const files = fs.readdirSync(DIR).filter(f => /^aisstream-.+\.json$/.test(f)).sort();
@@ -32,11 +32,19 @@ for (const file of files) {
       // posizione accettata di ogni nave: stessi controlli del server, con i messaggi arrivati a raffica
       const accepted = new Map(), candidates = new Map();
       fixture.messaggi.forEach((msg, i) => {
-        const pos = POSITION_TYPES.map(t => msg.Message?.[t]).find(Boolean);
+        // gruppo 5, lotto A (punto 32): anche il tipo 27 a lungo raggio, con approx
+        const lr = msg.Message?.LongRangeAisBroadcastMessage;
+        const pos = POSITION_TYPES.map(t => msg.Message?.[t]).find(Boolean) || lr;
         const mmsi = msg.MetaData?.MMSI;
         // lotto A (media-4, punto 17): le posizioni dei radiofari di emergenza (MMSI 970/972/974) non sono navi
         if (!pos || !mmsi || !isValidFix(pos) || beaconKind(mmsi)) return;
-        const fix = { lat: pos.Latitude, lon: pos.Longitude, sog: pos.Sog, ts: i };
+        // punti 33 e 32: messaggi a raffica, quindi un ritrasmesso dopo un diretto e un tipo 27 dopo un fix preciso sono ignorati
+        // (stesse funzioni del server: repeatOk e longRangeOk, con i in ms al posto dell'ora)
+        const prev = accepted.get(mmsi);
+        if (!lr && pos.RepeatIndicator > 0 && !repeatOk(prev, i)) return;
+        if (lr && !longRangeOk(prev, i)) return;
+        const fix = { lat: pos.Latitude, lon: pos.Longitude, sog: lr ? (pos.Sog <= 62 ? pos.Sog : 102.3) : pos.Sog, ts: i,
+          ...(lr ? { approx: true, dts: prev?.dts } : { dts: pos.RepeatIndicator > 0 ? prev?.dts : i }) };
         const r = step(accepted.get(mmsi), candidates.get(mmsi), fix);
         if (r.accept) accepted.set(mmsi, r.moving ? { ...fix, moving: true } : fix);
         if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);

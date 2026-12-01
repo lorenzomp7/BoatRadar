@@ -90,7 +90,9 @@ test('si abbona ad aisstream con la chiave e i tipi di messaggio attesi', async 
   }
   // lotto A (media-4, punto 17): boe e fari, stazioni base, aerei SAR e messaggi di sicurezza sulla stessa connessione;
   // mai AddressedSafetyMessage (comunicazione fra due stazioni)
-  for (const type of ['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport', 'SafetyBroadcastMessage']) {
+  // gruppo 5, lotto A (punto 32): anche il tipo 27 a lungo raggio, sempre sulla stessa connessione
+  for (const type of ['AidsToNavigationReport', 'BaseStationReport', 'StandardSearchAndRescueAircraftReport', 'SafetyBroadcastMessage',
+    'LongRangeAisBroadcastMessage']) {
     assert.ok(subscription.FilterMessageTypes.includes(type), type);
   }
   assert.ok(!subscription.FilterMessageTypes.includes('AddressedSafetyMessage'));

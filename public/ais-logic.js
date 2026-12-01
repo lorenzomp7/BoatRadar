@@ -832,6 +832,75 @@
     return out;
   }
 
+  // Lotto A (gruppo 5, punti 54, 34, 32, 33): salute del flusso, messaggi ritrasmessi e a lungo raggio, diretta.
+  // Punto 34 (test in test/salute.test.js): parole e grafico del riquadro «Stato del server» dalla voce health di /api/status
+  // (health.js del server). healthWords(h) → { lines, alerts, chart }: righe in italiano (numeri con il punto delle migliaia,
+  // percentuali con la virgola, «n.d.» per una media che non c'è ancora), testi degli avvisi del server e descrizione del
+  // grafico per il lettore di schermo (aria-label); senza health (server vecchio) il testo fisso. Mai eccezioni.
+  const pctWords = x => { const v = (x * 100).toFixed(1).replace('.', ','); return (v.endsWith(',0') ? v.slice(0, -2) : v) + ' %'; };
+  function healthWords(h) {
+    if (!h || typeof h !== 'object') return { lines: ['Il server non dà questi dati.'], alerts: [], chart: null };
+    const n = x => (finite(x) ? dotThousands(x) : 'n.d.');
+    const lines = [`${n(h.lastMin)} messaggi al minuto (media dell'ultima ora ${n(h.avg60)}, delle 24 h ${n(h.avg24h)})`];
+    if (finite(h.unique24h)) lines.push(`${h.unique24hPartial ? 'almeno ' : ''}${n(h.unique24h)} navi nelle ultime 24 h`);
+    if (finite(h.availability24h)) lines.push(`connessione ${pctWords(h.availability24h)} nelle 24 h`);
+    if (finite(h.rejectRate1h)) lines.push(`${pctWords(h.rejectRate1h)} delle posizioni scartate nell'ultima ora`);
+    if (finite(h.reconnects1h) && h.reconnects1h > 0) lines.push(`${n(h.reconnects1h)} riconnessioni nell'ultima ora`);
+    const alerts = Array.isArray(h.alerts) ? h.alerts.filter(a => a && typeof a.text === 'string').map(a => a.text) : [];
+    let chart = null;
+    if (Array.isArray(h.minutes) && h.minutes.length) {
+      const v = h.minutes.map(x => (finite(x) ? x : 0)), lo = Math.min(...v), hi = Math.max(...v);
+      chart = 'Messaggi al minuto nell\'ultima ora: ' + (hi === 0 ? 'nessun messaggio'
+        : `da ${dotThousands(lo)} a ${dotThousands(hi)}, ultimo ${dotThousands(v[v.length - 1])}`);
+    }
+    return { lines, alerts, chart };
+  }
+  // Percorso SVG (attributo d) dei valori in un riquadro w × h, dal più vecchio a sinistra; scala = il più alto fra i valori,
+  // la media avg (se data) e 1; 1 px di margine sopra e sotto; avgY = altezza della media (null senza). Valori non validi = 0.
+  function sparkPath(values, w, h, avg) {
+    const v = Array.isArray(values) ? values.map(x => (finite(x) ? x : 0)) : [];
+    const max = Math.max(1, ...v, finite(avg) ? avg : 0);
+    const r1 = x => Math.round(x * 10) / 10, y = x => r1(1 + (1 - x / max) * (h - 2));
+    const d = v.map((x, i) => `${i ? 'L' : 'M'}${r1(v.length > 1 ? i * w / (v.length - 1) : 0)},${y(x)}`).join('');
+    return { d, max, avgY: finite(avg) && v.length ? y(avg) : null };
+  }
+
+  // Punto 33 (test in test/lungo-raggio.test.js): messaggio ritrasmesso da un ripetitore (RepeatIndicator > 0). Ignorato per la
+  // posizione se la nave ha un fix diretto da meno di REPEAT_MS (prev.dts = ora dell'ultimo fix diretto accettato): una copia
+  // ritrasmessa arriva in ritardo e farebbe tornare indietro la nave. repeatOk(prev, now) → true = la si può accettare.
+  const REPEAT_MS = 60000;
+  const repeatOk = (prev, now, ms = REPEAT_MS) => !(prev && finite(prev.dts) && now - prev.dts < ms);
+
+  // Punto 32 (test in test/lungo-raggio.test.js): posizione approssimata del tipo 27 (AIS a lungo raggio, ~185 m), regola di
+  // AIS-catcher: la si prende solo se l'ultimo fix è già approssimato, manca, o è più vecchio di min(maxMs, 0,25 NM / velocità)
+  // (velocità valida > 0 dell'ultimo fix; n.d. o 0 → maxMs, 10 min). longRangeOk(prev, now) → true = la si può accettare.
+  // Revisione 5: latency (PositionLatency = 1, posizione più vecchia di 5 s) → mai al posto di un fix di meno di
+  // LONG_RANGE_LATE_MS (3 min), nemmeno approssimato.
+  const LONG_RANGE_MAX_MS = 600000, LONG_RANGE_LATE_MS = 180000;
+  function longRangeOk(prev, now, maxMs = LONG_RANGE_MAX_MS, { latency = false } = {}) {
+    if (latency && prev && finite(prev.ts) && finite(now) && now - prev.ts < LONG_RANGE_LATE_MS) return false;
+    if (!prev || prev.approx) return true;
+    if (!finite(prev.ts) || !finite(now)) return true;
+    const kn = finite(prev.sog) && prev.sog > 0 && prev.sog < 102.3 ? prev.sog : 0;
+    const limit = kn ? Math.min(maxMs, 0.25 / kn * 3600e3) : maxMs;
+    return now - prev.ts >= limit;
+  }
+
+  // Punto 54, decisione 5 (test in test/diretta-logica.test.js): ritardo della riproduzione. Con la diretta attiva la mappa
+  // può stare a STREAM_DELAY_MS (7 s = push di 5 s + 2 s) invece di ANIM_DELAY_MS (15 s); delayStep(cur, target, dtMs) sposta
+  // il ritardo verso target di al più 0,5 s per secondo (scendendo la riproduzione va a 1,5×, salendo a 0,5×: mai indietro,
+  // nessuna nave salta). dt non finito o negativo = fermo.
+  const STREAM_DELAY_MS = 7000;
+  // Revisione del lotto A: il server dice ogni quanto manda i cambi (status.streamEveryMs; 10 s di default): ritardo = quello
+  // + 2 s, mai oltre ANIM_DELAY_MS; senza il dato (server di prima della revisione) STREAM_DELAY_MS.
+  const liveDelayMs = everyMs => (finite(everyMs) && everyMs > 0 ? Math.min(ANIM_DELAY_MS, everyMs + 2000) : STREAM_DELAY_MS);
+  function delayStep(cur, target, dtMs) {
+    if (!finite(cur)) return finite(target) ? target : ANIM_DELAY_MS;
+    if (!finite(target) || !finite(dtMs) || dtMs <= 0) return cur;
+    const step = dtMs * 0.5;
+    return cur > target ? Math.max(target, cur - step) : Math.min(target, cur + step);
+  }
+
   // Punto 9: filtri su tipo, stato di navigazione, velocità, ricezione recente e movimento. Gli stessi in /api/locations
   // (parametri types, status, minSog, maxSog, seen, moving, applicati prima del campione) e nella pagina.
   // Test in test/filtri-logica.test.js e test/filtri.test.js.
@@ -1314,7 +1383,7 @@
   // ago = millisecondi fra time (ora del server della risposta) e timestampExternal, così la riga non dipende dall'orologio
   // del telefono; null per i campi mancanti, quelli in coda tolti. Il GeoJSON resta il formato di base (pagine vecchie).
   const LOC_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'heading', 'rot', 'navStat', 'ago', 'name', 'shipType',
-    'length', 'cls', 'dim']);
+    'length', 'cls', 'dim', 'rep', 'approx']);   // gruppo 5, lotto A: rep (punto 33) e approx (punto 32) in coda, mai in mezzo
   const DIM_ZOOM = 13;   // da questo zoom la pagina chiede anche le dimensioni A-D (dim=1, lotto A: sagome)
   const round5 = x => Math.round(x * 1e5) / 1e5 + 0;
   const validMmsi = n => Number.isInteger(n) && n > 0 && n <= 999999999;
@@ -1616,9 +1685,11 @@
   // Parte della riga di stato dopo «N in mappa · agg. HH:MM:SS» (stessi testi di prima del punto 75). viewFailed: vista
   // del giro non riuscita (allora waking, primary, canTry, retryInS, backupName del server attivo); altrimenti st
   // (/api/status), worldTotal e inMap, e fromBackup (nome del server di riserva da cui vengono i dati, o null).
+  // Gruppo 5, lotto A: live (diretta attiva, punto 54) → « · in diretta»; saver (risparmio dati del lotto B, punto 79) →
+  // « · risparmio dati: aggiorna a mano», tutti e due solo con la vista riuscita.
   function statusNote(opts) {
     const { viewFailed = false, waking = false, primary = true, canTry = false, retryInS = 0, backupName = 'server di riserva',
-      st = null, worldTotal = 0, inMap = 0, fromBackup = null } = opts && typeof opts === 'object' ? opts : {};
+      st = null, worldTotal = 0, inMap = 0, fromBackup = null, live = false, saver = false } = opts && typeof opts === 'object' ? opts : {};
     if (viewFailed) {
       return waking ? ` · Mondo: ${primary ? 'server' : 'server di riserva'} in avvio, circa un minuto…`
         : canTry ? ` · Mondo: provo il ${primary ? 'server principale' : backupName}…`
@@ -1632,7 +1703,7 @@
       : ` · ${st.vessels} nel mondo` + (worldTotal > inMap ? ' (zoom per vederle tutte)' : '')
         + (c?.confirmed === false || (c?.confirmed == null && c?.negotiated === false)
           ? ' · Mondo: connessione non compressa, alcuni messaggi possono essere scartati' : ''))
-      + (fromBackup ? ' · ' + fromBackup : '');
+      + (fromBackup ? ' · ' + fromBackup : '') + (live ? ' · in diretta' : '') + (saver ? ' · risparmio dati: aggiorna a mano' : '');
   }
 
   // Lotto B, punto 72 (test in test/recenti-logica.test.js): ricerche recenti e navi aperte di recente, solo nel browser
@@ -2627,6 +2698,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
+    healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, LONG_RANGE_LATE_MS, longRangeOk, STREAM_DELAY_MS, delayStep, liveDelayMs,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,
     MID_NAMES, MMSI_KIND_LABEL, mmsiKind, flagOf, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, NAV_STATUS_LABEL, effectiveStatus, statusWords, hazardCategory,

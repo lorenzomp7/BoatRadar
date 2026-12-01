@@ -3,7 +3,8 @@
 // senza chiave e senza rete: serve alla verifica nel browser (tools/smoke-browser.sh) e alla misura della pagina
 // (tools/misura-pagina.sh).
 //
-//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre]   (default 8799, test/fixtures/aisstream-esempio.json)
+//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--stream-ms N]
+//   (default 8799, test/fixtures/aisstream-esempio.json)
 //
 // I messaggi si ripetono ogni 20 s; le navi con velocità e rotta valide (punti 13, 42) si spostano coerenti con SOG e
 // COG (lossodromia, rhumbDestination di public/ais-logic.js) per il tempo passato dalla prima ripetizione, così la
@@ -16,6 +17,8 @@
 // --oltre (lotto A, media-4, punti 17 e 19): in più i messaggi di test/fixtures/aisstream-oltre.json (boe e fari, stazione
 // base, aereo SAR, AIS-SART attivo vicino a Venezia e in prova a Genova, messaggio «SART TEST») a ogni ripetizione, ogni
 // 5 s; l'aereo avanza lungo la rotta (oltreMessages).
+// --stream-ms N (gruppo 5, lotto A, punto 54): push della diretta ogni N ms (STREAM_PUSH_MS di server.js; default 2000 qui,
+// 5000 sul server vero); le altre STREAM_* dell'ambiente passano a server.js così come sono.
 // Scrive «pronto http://127.0.0.1:<porta>» quando la pagina ha dati; si ferma con Ctrl+C o SIGTERM.
 'use strict';
 const { spawn } = require('node:child_process');
@@ -66,6 +69,9 @@ function main() {
   const ol = argv.indexOf('--oltre'), oltre = ol >= 0;
   if (oltre) argv.splice(ol, 1);
   const oltreList = oltre ? JSON.parse(fs.readFileSync(OLTRE, 'utf8')).messaggi : [];
+  const sm = argv.indexOf('--stream-ms');
+  const streamMs = sm >= 0 ? Number(argv.splice(sm, 2)[1]) : 2000;
+  if (!(streamMs > 0)) { console.error('--stream-ms vuole un numero positivo'); process.exit(2); }
   const at = argv.indexOf('--navi');
   const navi = at >= 0 ? Number(argv.splice(at, 2)[1]) : 0;
   if (at >= 0 && !(navi > 0)) { console.error('--navi vuole un numero positivo'); process.exit(2); }
@@ -98,6 +104,7 @@ function main() {
   fakeAis.on('listening', () => {
     const env = { ...process.env, PORT: String(port), AISSTREAM_KEY: 'chiave-di-prova',
       AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...(storico && STORICO_ENV) };
+    if (sm >= 0 || !env.STREAM_PUSH_MS) env.STREAM_PUSH_MS = String(streamMs);
     delete env.NODE_USE_ENV_PROXY;
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
     for (const k of Object.keys(env)) if (/^SNAPSHOT_/i.test(k)) delete env[k];

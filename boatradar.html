@@ -117,6 +117,7 @@
   #legend-sym { border-top:1px solid var(--line); margin-top:6px; }   /* separatore fra tipi e simboli (riquadro apribile) */
   #legend svg { width:12px; height:16px; flex:none; fill:var(--text); stroke:#0b1118; stroke-width:1; }
   #legend svg .old { fill-opacity:.2; stroke:#c9d4e0; stroke-width:1.5; stroke-dasharray:3 2; }
+  #legend svg .approx { fill:#9fb4c8; fill-opacity:.6; stroke:#c9d4e0; stroke-width:1.5; stroke-dasharray:1 3; }   /* gruppo 5, lotto A (punto 32) */
   #legend svg .fading { fill-opacity:.5; stroke:#c9d4e0; stroke-width:1; }
   #legend svg .hollow { fill:#0b1118; stroke:var(--text); stroke-width:1.5; }
   #legend svg .vec { fill:none; stroke:#c9d4e0; stroke-width:1.5; }
@@ -153,6 +154,17 @@
   .covsw { display:inline-block; width:12px; height:12px; border:1px solid var(--line); }
   @media (max-width: 640px) {
     #layers-note, #cov-legend { margin-left:0; }
+  }
+  /* Gruppo 5, lotto A (punti 34, 32, 54): riquadro «Stato del server» nella legenda (linea dei messaggi al minuto #7cc4ff e
+     media tratteggiata #c9d4e0, ≥ 3:1 sul pannello), avvisi del server in testo */
+  #health-box { border-top:1px solid var(--line); margin-top:6px; }
+  #health-body p { margin:2px 0 4px; line-height:1.35; }
+  #health-chart { display:block; width:100%; height:48px; margin:4px 0; }
+  #health-chart .hline { fill:none; stroke:#7cc4ff; stroke-width:1.5; }
+  #health-chart .havg { fill:none; stroke:#c9d4e0; stroke-width:1; stroke-dasharray:3 3; }
+  #health-alerts { margin:2px 0 4px; padding-left:18px; color:#ffb4a8; }
+  @media (max-width: 640px) {
+    #health-chart { height:56px; }
   }
   /* scheda aperta (desktop): l'header (z-index 1100) non si allarga sopra la scheda (destra 12 px + 340 px) e va
      a capo; prima con una riga di stato lunga copriva la × e il clic arrivava al pulsante VesselFinder */
@@ -600,6 +612,8 @@
          tratteggiate dopo 30 min -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="fading"/></svg>sbiadita, bordo chiaro = posizione di qualche minuto fa</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="old"/></svg>sbiadita, tratteggiata = posizione vecchia (ferma)</div>
+    <!-- gruppo 5, lotto A (punto 32): posizione del tipo 27 (AIS a lungo raggio), precisione di circa 200 m -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="4" class="approx"/></svg>contorno a puntini = posizione approssimata (AIS a lungo raggio)</div>
     <!-- lotto C (media-4, punto 30): etichette con il nome (con «Nomi delle navi») -->
     <div class="sym"><span class="labelsym" aria-hidden="true">Ab</span>nome accanto alla nave (da vicino, senza sovrapposizioni)</div>
     <!-- lotto A (media-3, punto 20): scia della nave scelta, colorata per velocità (speedColor di ais-logic.js) -->
@@ -660,6 +674,12 @@
     <p class="tnote">I radiofari di emergenza attivi si vedono sempre, in rosso.</p>
     <p class="tnote" id="layers-note" hidden></p>
   </fieldset>
+  </details>
+  <!-- gruppo 5, lotto A (punto 34): salute del flusso di aisstream (health di /api/status), chiesta solo con il riquadro
+       aperto e la scheda visibile, subito e ogni 60 s; il contenuto lo scrive lo script -->
+  <details id="health-box">
+  <summary id="health-sum">Stato del server</summary>
+  <div id="health-body"><p class="tnote">Apri per vedere i dati del server.</p></div>
   </details>
   <!-- punto 9: filtri, salvati in localStorage['boatradar:filtri']; le opzioni delle tendine le scrive lo script -->
   <details id="filters">
@@ -1171,6 +1191,9 @@ const FADE = { fill: 0.95, oldFill: 0.2, selectedFill: 0.6, border: '#c9d4e0', b
 // Stile del marker: STYLE (normale o selezionata) combinato con l'età della posizione (ageOf: ora corretta e limiti
 // della sua fonte). La nave selezionata tiene il bordo giallo pieno e il riempimento almeno al 60 %.
 function markerStyle(props, sel, now = clock.now()) {
+  // gruppo 5, lotto A (punto 32): posizione approssimata (tipo 27, ~200 m) = contorno a puntini, diverso dal tratteggio delle
+  // posizioni vecchie, anche per la selezionata
+  if (props?.approx) return { ...markerStyle({ ...props, approx: undefined }, sel, now), dashArray: '1 3' };
   const a = ageOf(props, now), fill = Math.min(FADE.fill, a.opacity);
   // selected: il marker lo usa per il simbolo (lotto A: freccia anche da lontano, vettore di rotta)
   if (sel) return { ...STYLE.selected, selected: true, opacity: 1, fillOpacity: Math.max(fill, FADE.selectedFill), dashArray: a.dashed ? '6 3' : null };
@@ -1206,7 +1229,8 @@ function ageDot(props, now = clock.now()) {
 function tooltipText(mmsi) {
   const p = markers.get(mmsi)?.props || {}, words = ageWords(p);
   // lotto B (punto 26): con l'alias o l'emoji delle mie navi (favLabel); il contenuto del tooltip è HTML: esc()
-  return esc((favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : ''));
+  return esc((favLabel(favs.get(mmsi), meta.get(mmsi)?.name) || String(mmsi)) + (stopped(p) ? ' · ferma' : '') + (words ? ' · ' + words : '')
+    + (p.approx ? ' · approssimata' : ''));   // gruppo 5, lotto A (punto 32)
 }
 
 // Properties della posizione di una nave: dal marker, o le ultime della nave selezionata se il marker manca
@@ -1427,6 +1451,9 @@ const motionWanted = (() => {
   return saved === '1' || (saved !== '0' && !matchMedia(REDUCE_QUERY).matches);
 })();
 const anim = { enabled: HAS_RAF && motionWanted, set: new Set(), settle: new Map(), T: -Infinity,
+  // gruppo 5, lotto A (punto 54, decisione 5): ritardo della riproduzione di adesso, bersaglio (push + 2 s con la diretta,
+  // 12 s con 10 s, 15 s senza, scritto da «Diretta e salute») e ora dell'ultimo passo del ritardo
+  delay: ANIM_DELAY_MS, delayTarget: ANIM_DELAY_MS, delayAt: -Infinity,
   lastPick: -Infinity, lastStep: -Infinity, interval: ANIM_MIN_MS, redrawMs: 0, paused: false, raf: 0, timer: 0,
   // frames: fotogrammi del ciclo; wakes: risvegli con setTimeout; picks/candidates: scelte e navi in movimento nella
   // vista all'ultima scelta; steps/moved: passi e setLatLng dei passi; pickMoved: setLatLng delle scelte; settling: navi
@@ -1439,7 +1466,13 @@ const anim = { enabled: HAS_RAF && motionWanted, set: new Set(), settle: new Map
 const fixOf = (p, lat, lon) => ({ lat, lon, sog: p.sog, cog: p.cog, heading: p.heading, navStat: p.navStat, ts: toMs(p.timestampExternal) });
 // ora di riproduzione di adesso (mai indietro, salvo orologio corretto di più di 2 s: playbackTime). Una volta per
 // fotogramma o giro, e passata a chi ne ha bisogno (clock.now() per ogni marker non serve)
-const playNow = () => (anim.T = playbackTime(clock.now(), ANIM_DELAY_MS, anim.T));
+// gruppo 5, lotto A (punto 54): il ritardo va verso anim.delayTarget di al più 0,5 s per secondo (delayStep), senza salti
+const playNow = () => {
+  const now = clock.now();
+  anim.delay = AisLogic.delayStep(anim.delay, anim.delayTarget, now - anim.delayAt);
+  anim.delayAt = now;
+  return (anim.T = playbackTime(now, anim.delay, anim.T));
+};
 // distanza in px fra due posizioni allo zoom zoom (equirettangolare, lon dal lato corto)
 function pxBetween(a, b, zoom) {
   const dLon = ((b.lon - a.lon + 540) % 360) - 180, lat = (a.lat + b.lat) / 2;
@@ -1572,17 +1605,19 @@ function placeAll() {
 }
 // Riga «Posizione» della scheda: come è calcolata la posizione mostrata adesso (velocità, rotta ed età restano del fix)
 function positionWords(mmsi, now = clock.now()) {
+  // gruppo 5, lotto A (punto 32): l'ultimo segnale è del tipo 27, precisione di circa 1/10 di primo (~185 m)
+  if (propsOf(mmsi).approx) return 'approssimata (AIS a lungo raggio, circa 200 m)';
   const m = markers.get(mmsi);
   if (!anim.enabled || !m?.track?.length) return 'ultimo segnale';
   const pos = positionAt(m.track, playNow()), last = lastFix(m);
   if (pos.lat === last.lat && pos.lon === last.lon) return 'ultimo segnale';
-  if (pos.mode === 'interp') return `fra due segnali (in differita di ${ANIM_DELAY_MS / 1000} s)`;
+  if (pos.mode === 'interp') return `fra due segnali (in differita di ${Math.round(anim.delay / 1000)} s)`;
   if (pos.mode === 'estimate') {
     const age = formatAge(now - last.ts);
     return `stimata da velocità e rotta (ultimo segnale ${age === 'adesso' ? 'meno di 1 min fa' : age})`;
   }
   // riproduzione non ancora al secondo fix (prima del primo della traccia): la posizione mostrata è un segnale più vecchio
-  return `segnale precedente (in differita di ${ANIM_DELAY_MS / 1000} s)`;
+  return `segnale precedente (in differita di ${Math.round(anim.delay / 1000)} s)`;
 }
 // la riga della scheda aperta, aggiornata a ogni scelta (3 s) e quando cambia l'interruttore
 function syncPositionRow() {
@@ -1836,6 +1871,9 @@ async function fetchView(url, get, sample = true) {
 function takeView(d, server, fkey, sentKey, query) {
   if (!d) return [];
   if (d.status) inlineStatus.add(server); else inlineStatus.delete(server);
+  // gruppo 5, lotto A (punto 54): il server offre la diretta (status.stream della vista); vista della diretta già applicata
+  if (d.status && !d.applied) liveOffer.set(server, d.status.stream === true);
+  if (d.applied) { worldTotal = d.total; worldKey = fkey; askedSampled = false; worldShown = worldView.store.size; return [...worldView.store.values()]; }
   // server aggiornato o ripartito (boot nuovo): il filtro intero si riprova dal giro dopo
   if (filterRejected && filterRejected.server === server && filterRejected.boot !== d.boot) filterRejected = null;
   else if (sentKey && d.filter != null && d.filter !== sentKey)
@@ -1878,6 +1916,8 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   let view, wake = false, vc = null;
   if (noView) { worldTotal = worldShown = 0; worldKey = fkey; view = Promise.resolve(null); }
   else if (!world) view = skipped();
+  // gruppo 5, lotto A (punto 54): con la diretta attiva per questa vista nessuna richiesta, la vista tenuta (liveView)
+  else if (liveActive(server, query)) view = Promise.resolve(liveView());
   else if (probed?.url === viewUrl) view = Promise.resolve(probed.fc);
   else if (waking) {   // Render in avvio: la vista ha WAKE_TIMEOUT_MS (Render la tiene finché non è pronto), una alla volta
     wakeView = wake = true;
@@ -1905,6 +1945,44 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
 // Numero dell'ultimo giro avviato (punto 9): i giri possono sovrapporsi (spostamento della mappa o cambio dei filtri
 // mentre un giro aspetta ancora il Baltico o Render): uno più vecchio dell'ultimo avviato non tocca marker né riga di stato
 let roundSeq = 0;
+// Una nave di un giro (o, gruppo 5 lotto A, di un evento della diretta) nella mappa: meta, filtri, marker nuovo o fix in
+// più. Corpo del ciclo di loadLocations spostato qui senza cambiarlo (continue → return); hidden raccoglie i marker che i
+// filtri tolgono. now = ora corretta, T = ora di riproduzione del giro.
+function placeShip(mmsi, f, now, T, hidden) {
+    if (ageOf(f.properties, now).gone) return;
+    ghostAlive(mmsi);   // lotto A (punto 45): di nuovo viva, anche se un filtro la nasconde
+    const [lon, lat] = f.geometry.coordinates;
+    const { name, shipType, length, dim } = f.properties;
+    if (name || shipType != null || length != null || dim) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
+      ...(shipType != null && { shipType }), ...(length != null && { length }), ...(dim && { dim }) });   // lotto A: length, dim
+    if (name && recentMmsi.has(mmsi)) refreshRecentName(mmsi);   // punto 72: nome delle navi aperte di recente
+    const color = typeOf(meta.get(mmsi)?.shipType).color;
+    let m = markers.get(mmsi);
+    // posizione più vecchia di quella già in mappa (es. l'altra fonte è in ritardo): il marker resta dov'è
+    if (m && isNewer(m.props?.timestampExternal, f.properties.timestampExternal)) return;
+    // filtri (punto 9) con il filtro di adesso, anche su una risposta chiesta con il filtro di prima
+    if (hiddenByFilter(mmsi, f.properties, now)) { if (m) hidden.add(mmsi); return; }
+    const fx = fixOf(f.properties, lat, lon);
+    if (!m) {
+      // la nave selezionata (es. scelta dalla ricerca, arrivata con include=) nasce già con il bordo giallo
+      // posizione iniziale: quella dell'ora di riproduzione (punti 13, 42), o il fix ad animazione spenta
+      const sel = mmsi === selected, track = [fx], pos = anim.enabled ? positionAt(track, T) : fx;
+      const marker = new ShipMarker([pos.lat, pos.lon], { renderer, ...markerStyle(f.properties, sel, now), fillColor:color })
+        .setSymbol(symbolOf(mmsi, f.properties)).addTo(map);   // clic: map.on('click') → pick (punto 10)
+      if (sel) marker.bringToFront();
+      marker.bindTooltip(() => tooltipText(mmsi), { direction:'top' });
+      m = { marker, track, shown: pos, movedAt: perfNow() };
+      markers.set(mmsi, m);
+    } else {
+      m.track = pushFix(m.track, fx);
+      // le navi animate (o che scivolano alla loro posizione) le muove il ciclo, senza salti; le altre vanno subito alla
+      // posizione di adesso
+      if (!anim.enabled || (!anim.set.has(mmsi) && !anim.settle.has(mmsi))) draw(m, targetOf(m, T), undefined, true);
+      m.marker.setSymbol(symbolOf(mmsi, f.properties));   // colore, opacità e tratteggio dopo il ciclo, con un solo setStyle
+    }
+    m.props = f.properties;
+}
+
 async function loadLocations() {
   const urgent = firstRound || visibleAgain;
   firstRound = visibleAgain = false;
@@ -1974,40 +2052,7 @@ async function loadLocations() {
   // server) non entra in mappa
   const now = clock.now(), T = anim.enabled ? playNow() : 0;   // ora di riproduzione una volta per giro
   const hidden = new Set();   // marker che i filtri tolgono in questo giro (la loro posizione nuova non passa)
-  for (const [mmsi, f] of merged) {
-    if (ageOf(f.properties, now).gone) continue;
-    ghostAlive(mmsi);   // lotto A (punto 45): di nuovo viva, anche se un filtro la nasconde
-    const [lon, lat] = f.geometry.coordinates;
-    const { name, shipType, length, dim } = f.properties;
-    if (name || shipType != null || length != null || dim) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
-      ...(shipType != null && { shipType }), ...(length != null && { length }), ...(dim && { dim }) });   // lotto A: length, dim
-    if (name && recentMmsi.has(mmsi)) refreshRecentName(mmsi);   // punto 72: nome delle navi aperte di recente
-    const color = typeOf(meta.get(mmsi)?.shipType).color;
-    let m = markers.get(mmsi);
-    // posizione più vecchia di quella già in mappa (es. l'altra fonte è in ritardo): il marker resta dov'è
-    if (m && isNewer(m.props?.timestampExternal, f.properties.timestampExternal)) continue;
-    // filtri (punto 9) con il filtro di adesso, anche su una risposta chiesta con il filtro di prima
-    if (hiddenByFilter(mmsi, f.properties, now)) { if (m) hidden.add(mmsi); continue; }
-    const fx = fixOf(f.properties, lat, lon);
-    if (!m) {
-      // la nave selezionata (es. scelta dalla ricerca, arrivata con include=) nasce già con il bordo giallo
-      // posizione iniziale: quella dell'ora di riproduzione (punti 13, 42), o il fix ad animazione spenta
-      const sel = mmsi === selected, track = [fx], pos = anim.enabled ? positionAt(track, T) : fx;
-      const marker = new ShipMarker([pos.lat, pos.lon], { renderer, ...markerStyle(f.properties, sel, now), fillColor:color })
-        .setSymbol(symbolOf(mmsi, f.properties)).addTo(map);   // clic: map.on('click') → pick (punto 10)
-      if (sel) marker.bringToFront();
-      marker.bindTooltip(() => tooltipText(mmsi), { direction:'top' });
-      m = { marker, track, shown: pos, movedAt: perfNow() };
-      markers.set(mmsi, m);
-    } else {
-      m.track = pushFix(m.track, fx);
-      // le navi animate (o che scivolano alla loro posizione) le muove il ciclo, senza salti; le altre vanno subito alla
-      // posizione di adesso
-      if (!anim.enabled || (!anim.set.has(mmsi) && !anim.settle.has(mmsi))) draw(m, targetOf(m, T), undefined, true);
-      m.marker.setSymbol(symbolOf(mmsi, f.properties));   // colore, opacità e tratteggio dopo il ciclo, con un solo setStyle
-    }
-    m.props = f.properties;
-  }
+  for (const [mmsi, f] of merged) placeShip(mmsi, f, now, T, hidden);
   // se è fallita la richiesta include=, la nave selezionata non è sparita: manca solo la risposta, resta dov'è
   // (ma non oltre il limite della sua posizione). Ogni marker rimasto prende lo stile della sua età di adesso,
   // anche se in questo giro non si è spostato (un solo setStyle per marker: colore del tipo e stile dell'età).
@@ -2037,7 +2082,7 @@ async function loadLocations() {
   const t = clock.now(), primary = backends.current() === API_LIST[0], fromBackup = server !== API_LIST[0].url;
   const note = statusNote({ viewFailed: med.status === 'rejected', waking: backends.waking(), primary, canTry: backends.canTry(t),
     retryInS: Math.ceil(backends.retryIn(t) / 1000), backupName: backupName(), st, worldTotal, inMap: markers.size,
-    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null });
+    fromBackup: fromBackup ? backupName(API_LIST.find(b => b.url === server)) : null, live: live.state === 'on' });
   $('status').textContent = `${markers.size} in mappa${filtersNote(noneTypes, noneStatus)} · agg. ${new Date(clock.now()).toLocaleTimeString('it-IT')}${note}`;
   syncStatusReset();
   renderList();   // punto 71: conteggio ed elenco a ogni giro (le righe solo se l'elenco si vede)
@@ -2053,6 +2098,7 @@ async function loadLocations() {
   followCheck();   // punto 24: con l'animazione spenta «Segui» lavora solo qui, a ogni giro
   trailRound(); syncGhosts();   // lotto A (punti 20, 65, 45): scia (aggiornamento, Baltico) e navi sparite
   syncObjects(); syncCoverage();   // lotto A (media-4, punti 17, 19): strati «Oltre le navi» e copertura
+  syncStream();   // gruppo 5, lotto A (punto 54): diretta aperta, chiusa o lasciata com'è
 }
 
 // Nessuna nave scelta: tolgo il bordo giallo; senza selected la pagina non chiede più la nave con include=
@@ -2302,7 +2348,7 @@ function facts(mmsi) {
       ${row('Stato', statusWords(p.navStat, p.sog))}
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
       <tr id="last-seen"></tr>
-      ${row('Fonte', SOURCE_LABEL[p.source])}
+      ${row('Fonte', SOURCE_LABEL[p.source] && SOURCE_LABEL[p.source] + (p.rep ? ' · via ripetitore' : ''))}
       ${p.ghost || ageOf(p, now).gone ? '<tr><td>Perché non si vede</td><td id="why-gone"></td></tr>' : ''}
       <tr><td>Scia</td><td id="trail-info"></td></tr>`)}`;
 }
@@ -3708,6 +3754,171 @@ for (const k of [...Object.keys(LAYER_ZOOM), 'cov']) {
 }
 map.on('moveend', () => { syncObjects(); syncCoverage(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncObjects(); syncCoverage(); } });
+
+// --- Diretta e salute (gruppo 5, lotto A, punti 54, 34) -------------------------------------------------------------------
+const { healthWords, sparkPath, liveDelayMs } = AisLogic;
+// Punto 34: «Stato del server» nella legenda. Lo stato è in health.open (scritto dall'evento toggle del <details>), mai letto
+// da element.open all'avvio. Aperto e a scheda visibile: /status subito e poi ogni HEALTH_MS (setTimeout a catena); chiuso o
+// nascosto nessuna richiesta. Il contenuto si riscrive solo se cambia (health.html). I testi del server passano da esc().
+const HEALTH_MS = 60000;
+const HEALTH_W = 240, HEALTH_H = 48;
+const health = { open: false, timer: null, busy: false, html: '', stats: { requests: 0 } };
+function healthRender(st) {
+  let html;
+  if (!st) html = '<p class="tnote">Server non raggiungibile: riprovo tra un minuto.</p>';
+  else {
+    const w = healthWords(st.health);
+    html = `<p>${esc(w.lines.join(' · '))}</p>`;
+    if (w.chart) {
+      const sp = sparkPath(st.health.minutes, HEALTH_W, HEALTH_H, st.health.avg60);
+      html += `<svg id="health-chart" viewBox="0 0 ${HEALTH_W} ${HEALTH_H}" preserveAspectRatio="none" role="img" aria-label="${esc(w.chart)}">`
+        + (sp.avgY != null ? `<path class="havg" d="M0,${sp.avgY}H${HEALTH_W}"/>` : '') + `<path class="hline" d="${sp.d}"/></svg>`;
+    }
+    if (st.health && typeof st.health === 'object') {
+      html += w.alerts.length ? `<ul id="health-alerts">${w.alerts.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`
+        : '<p class="tnote">Nessun avviso sul flusso di aisstream.</p>';
+    }
+  }
+  if (html !== health.html) { health.html = html; $('health-body').innerHTML = html; }
+}
+async function healthFetch() {
+  health.timer = null;
+  if (!health.open || document.hidden) return;
+  health.timer = setTimeout(healthFetch, HEALTH_MS);
+  if (health.busy) return;
+  health.busy = true; health.stats.requests++;
+  try {
+    const res = await fetchApi(`${api()}/status`);
+    healthRender(res.ok ? await res.json() : null);
+  } catch { healthRender(null); } finally { health.busy = false; }
+}
+function syncHealth() {
+  const want = health.open && !document.hidden;
+  if (want && !health.timer) healthFetch();
+  else if (!want && health.timer) { clearTimeout(health.timer); health.timer = null; }
+}
+$('health-box').addEventListener('toggle', () => { health.open = !!$('health-box').open; syncHealth(); });
+document.addEventListener('visibilitychange', syncHealth);
+
+// Punto 54: diretta con Server-Sent Events (decisioni 1, 2 e 5). Solo dal server che la offre (status.stream della vista
+// fmt=2, liveOffer), mai da uno che dorme (Render, sleeps), solo per una vista fmt=2 senza campione e a scheda visibile:
+// /api/stream con i parametri della vista e since/boot di worldView. Ogni evento delta si applica a worldView.store e mette
+// in mappa le sue righe con placeShip (streamRound); i giri chiedono ancora Baltico, include= e il resto, ma non la vista
+// (liveView). Ritorno al polling (il giro dopo chiede il delta con since=, come prima): errore (nuovo tentativo dopo 30 s, poi
+// 60, 120… fino a 10 min; revisione 6: una risposta rifiutata, 503 con Retry-After: 60 o 409, lascia l'EventSource CLOSED e
+// il primo passo è almeno STREAM_REFUSED_MS, 60 s; un errore di rete lo lascia CONNECTING), nessun evento da STREAM_SILENT_MS, sampled (mai più per quella vista), bye (subito di nuovo),
+// scheda nascosta. Niente annunci per gli eventi (ogni STREAM_PUSH_MS, 10 s): « · in diretta» nella riga di stato.
+const STREAM_SILENT_MS = 60000, STREAM_RETRY_MS = 30000, STREAM_REFUSED_MS = 60000, STREAM_RETRY_MAX_MS = 600000,
+  LIVE_SINCE_MAX_MS = 600000;
+const liveOffer = new Map();   // server → l'ultima vista diceva status.stream === true
+const live = { es: null, server: null, query: null, boot: null, state: 'off', lastAt: 0, fails: 0, retryAt: 0, blockedQuery: null,
+  status: null, last: null, total: 0, stats: { opened: 0, events: 0, pings: 0, rows: 0, errors: 0, refused: 0, fallbacks: 0, rounds: 0 } };
+// la diretta si può aprire (o tenere) adesso: pura lettura di stato (il lotto B aggiunge il risparmio dati)
+function streamWanted() {
+  if (typeof EventSource !== 'function' || document.hidden) return false;
+  if (noTypes || noStatus || favOnly) return false;
+  const w = worldView, b = backends.current();
+  if (!w || w.format !== 2 || w.sampled || w.server !== b.url || b.sleeps || liveOffer.get(w.server) !== true) return false;
+  if (w.query !== viewQuery() || viewWanted()) return false;
+  // revisione 2: since più vecchio di DELTA_MAX_MS (10 min) = 409 del server: prima un giro con la vista
+  if (!(clock.now() - w.time < LIVE_SINCE_MAX_MS)) return false;
+  return clock.now() >= live.retryAt && w.query !== live.blockedQuery;
+}
+const liveActive = (server, query) => live.state === 'on' && !!live.es && live.server === server && live.query === query;
+// vista del giro con la diretta attiva: già applicata dagli eventi (takeView non la riapplica)
+function liveView() {
+  live.stats.rounds++;
+  return { format: 2, full: false, applied: true, time: worldView.time, boot: worldView.boot, filter: null, total: live.total,
+    sampled: false, features: [], removed: [], status: live.status, alarms: live.last?.alarms || [], cov: live.last?.cov || null };
+}
+function closeStream(fallback = false) {
+  if (live.es) { try { live.es.close(); } catch { /* già chiusa */ } }
+  if (fallback && live.state !== 'off') live.stats.fallbacks++;
+  live.es = null; live.state = 'off';
+  anim.delayTarget = ANIM_DELAY_MS;
+}
+function streamFailed(refused = false) {
+  live.stats.errors++; live.fails++;
+  if (refused) live.stats.refused++;
+  const wait = Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_MS * 2 ** (live.fails - 1));
+  live.retryAt = clock.now() + (refused ? Math.max(STREAM_REFUSED_MS, wait) : wait);
+  closeStream(true);
+}
+function openStream() {
+  const w = worldView;
+  Object.assign(live, { server: w.server, query: w.query, boot: w.boot, state: 'opening', lastAt: clock.now(), total: worldTotal,
+    last: null, status: null });
+  const es = live.es = new EventSource(`${w.server}/stream?${w.query}&since=${w.time}&boot=${encodeURIComponent(w.boot)}`);
+  live.stats.opened++;
+  const mine = fn => e => { if (live.es === es) fn(e); };   // eventi di una connessione già chiusa: niente
+  es.addEventListener('delta', mine(onStreamDelta));
+  es.addEventListener('ping', mine(onStreamPing));
+  es.addEventListener('sampled', mine(() => { live.blockedQuery = live.query; closeStream(true); }));
+  es.addEventListener('bye', mine(() => { live.retryAt = clock.now(); closeStream(true); }));
+  // readyState 2 (CLOSED): il browser non riprova da solo, cioè il server ha risposto con un errore (503 pieno, 409)
+  es.onerror = mine(() => streamFailed(es.readyState === 2));
+}
+const sameLiveView = w => !!w && w.server === live.server && w.query === live.query && w.boot === live.boot;
+function liveOn() { live.state = 'on'; live.lastAt = clock.now(); anim.delayTarget = liveDelayMs(live.status?.streamEveryMs); }
+function onStreamDelta(e) {
+  let d = null;
+  try { d = decodeLocations(JSON.parse(e.data)); } catch { /* non valido */ }
+  const w = worldView;
+  if (!d || d.full || d.boot !== live.boot || !sameLiveView(w)) { streamFailed(); return; }
+  applyLocations(w.store, d);
+  w.time = d.time;
+  live.fails = 0; live.last = d; live.total = d.total; worldTotal = d.total; worldShown = w.store.size;
+  if (d.status) live.status = d.status;
+  liveOn();
+  live.stats.events++; live.stats.rows += d.features.length;
+  streamRound(d);
+}
+function onStreamPing(e) {
+  let p = null;
+  try { p = JSON.parse(e.data); } catch { /* non valido */ }
+  if (!p || !Number.isFinite(p.time) || !sameLiveView(worldView)) { streamFailed(); return; }
+  worldView.time = Math.max(worldView.time, p.time);   // il server ha mandato tutti i cambi fino a p.time
+  if (p.status && typeof p.status === 'object') live.status = p.status;
+  live.stats.pings++;
+  liveOn();
+}
+// Righe di un evento in mappa (placeShip, come un giro) e navi tolte; niente riga di stato né avvisi (quelli a ogni giro)
+function streamRound(d) {
+  const now = clock.now(), T = anim.enabled ? playNow() : 0, hidden = new Set(), touched = new Set();
+  for (const f of d.features) {
+    placeShip(f.mmsi, { ...f, properties: { ...f.properties, source: 'aisstream' } }, now, T, hidden);
+    touched.add(f.mmsi);
+  }
+  const drop = mmsi => { const m = markers.get(mmsi); if (m) { m.marker.remove(); markers.delete(mmsi); } };
+  for (const mmsi of hidden) drop(mmsi);
+  // tolte dal server: solo le sue (non il Baltico), mai la selezionata né le mie navi (arrivano con include=)
+  for (const mmsi of d.removed) {
+    const m = markers.get(mmsi);
+    if (m && m.props?.source === 'aisstream' && mmsi !== selected && !favs.has(mmsi)) drop(mmsi);
+  }
+  for (const mmsi of touched) {
+    const m = markers.get(mmsi);
+    if (!m) continue;
+    if (mmsi === selected) selectedProps = m.props;
+    m.marker.setStyle({ ...markerStyle(m.props, mmsi === selected, now), fillColor: typeOf(meta.get(mmsi)?.shipType).color });
+  }
+  syncLegendCounts();
+  renderList();
+  requestLabels();
+  if (anim.enabled && !anim.set.size) anim.lastPick = -Infinity;
+  startAnim(!anim.set.size);
+  if (selected) syncLive(selected);
+}
+// Fine di ogni giro e scheda nascosta o visibile: apre, chiude o lascia la diretta. Controllo del silenzio nel giro (15 s)
+function syncStream() {
+  if (live.es && clock.now() - live.lastAt > STREAM_SILENT_MS) streamFailed();
+  const want = streamWanted();
+  if (live.es && (!want || !sameLiveView(worldView))) closeStream(false);
+  if (!live.es && want) openStream();
+}
+// revisione 2: nascosta → chiusa subito; di nuovo visibile la riapre syncStream a fine del primo giro, con il since della
+// vista appena chiesta (mai la diretta col since vecchio insieme alla vista del giro)
+document.addEventListener('visibilitychange', () => { if (document.hidden) syncStream(); });
 
 // --- Avviso sotto l'header (punto 75)-------------------------------------------------------------------------------
 // #notice (role="status") dice in parole perché la mappa è vuota o vecchia, con le azioni utili: offline (con l'ora
