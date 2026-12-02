@@ -335,9 +335,14 @@ di nuovo da `STANDBY_UP_MS` (2 min) chiude la connessione e non si ricollega (la
 backoff, al più 5 min). Stato in `standby` di `/api/status` (`active`, `takes`, `releases`…); in attesa nessun avviso di
 salute. Se il Blueprint non sincronizza da solo la variabile, la imposta il workflow *Staffetta aisstream su Render*
 (`staffetta-render.yml`, secret `RENDER_API_KEY`). Il workflow *Sentinella VM* (`sentinella.yml`, gratis
-perché la repo è pubblica) controlla la VM ogni 3 minuti: ogni esecuzione dura 5 h 40 min e alla fine avvia la
-successiva, perché GitHub non avviava mai da solo il vecchio cron «ogni 5 minuti» (0 esecuzioni dal 01/12 al 02/12/2026);
-il cron orario la fa solo ripartire se la catena si rompe. La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
+perché la repo è pubblica) controlla la VM ogni 3 minuti: ogni esecuzione dura 5 h 40 min e **già all'inizio** mette in
+coda la successiva, che il gruppo di concurrency tiene in attesa finché questa non finisce; così la catena non si rompe se
+un'esecuzione muore a metà (runner perso, timeout). La coda si ricontrolla ogni 30 min e alla fine, senza mai metterne due;
+un'esecuzione che sbaglia subito resta in piedi almeno 10 min, così un errore non crea una raffica di esecuzioni. Niente
+dipende dal cron: GitHub non ha mai avviato da solo né il vecchio «ogni 5 minuti» né l'orario «7 * * * *» (nessuna
+esecuzione «Scheduled» dal 01/12/2026), che resta solo come ultima riserva. Per controllare che giri: in *Actions →
+Sentinella VM* c'è sempre un'esecuzione «In progress» e una in attesa. Per spegnerla: «Disable workflow» (quella già in
+attesa può partire ancora una volta). La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
 svegli finché non torna, con una issue aperta e poi chiusa: le 750 ore al mese di Render Free sono **una sola quota per
 tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli altri progetti si aggiungono con una
 riga in `VM_APPS` e `RENDER_URLS` (la sentinella nomina i progetti, mai gli indirizzi della VM).

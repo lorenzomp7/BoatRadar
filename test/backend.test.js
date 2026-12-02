@@ -221,6 +221,40 @@ test('sentinella e staffetta ripartono quando cambia il loro file su main', () =
     /push:\s*\n\s*branches: \[main\]\s*\n\s*paths: \[\.github\/workflows\/staffetta-render\.yml\]/);
 });
 
+// La catena della sentinella non dipende dal cron (GitHub non l'ha mai avviato: nessuna esecuzione «Scheduled» dal
+// 01/12/2026): ogni esecuzione mette in coda la successiva all'inizio, prima dei controlli, così un runner perso, un
+// timeout o un passo finale saltato non la rompono. Il gruppo di concurrency tiene in attesa la successiva finché
+// questa non finisce.
+test('sentinella: la successiva va in coda all\'inizio, poi a controllo durante e alla fine', () => {
+  const sent = read('.github/workflows/sentinella.yml');
+  const steps = sent.split(/\n\s{6}- name: /).slice(1).map(s => ({ name: s.split('\n')[0], body: s }));
+  const names = steps.map(s => s.name);
+  const at = n => names.findIndex(x => x.startsWith(n));
+  const segreto = at('Controlla il secret VM_HOST');
+  const coda = at('Metti in coda la prossima esecuzione');
+  const controlli = at('Controlli fino alla prossima esecuzione');
+  const pausa = at('Pausa dopo un errore');
+  const fine = at('Controlla la coda alla fine');
+  assert.ok(segreto >= 0 && coda > segreto && controlli > coda && pausa > controlli && fine > pausa, names.join(' | '));
+  // senza il secret la catena si ferma (niente successiva in coda)
+  assert.doesNotMatch(steps[coda].body, /if:.*(always|failure)\(\)/, 'dopo un secret mancante non parte');
+  assert.doesNotMatch(steps[coda].body, /continue-on-error: true/, 'se la coda fallisce si vede');
+  // la funzione che mette in coda: solo se non c'è già un'esecuzione in attesa, con nuovi tentativi
+  assert.match(sent, /in_coda\(\)\s*\{[\s\S]*?gh run list --workflow sentinella\.yml[\s\S]*?queued[\s\S]*?pending[\s\S]*?\}/);
+  assert.match(sent, /accoda\(\)\s*\{[\s\S]*?in_coda[\s\S]*?gh workflow run sentinella\.yml --ref "\$GITHUB_REF_NAME"[\s\S]*?\}/);
+  assert.match(steps[controlli].body, /accoda/, 'durante i controlli la coda si ricontrolla');
+  // un errore subito non crea un giro di esecuzioni a raffica
+  assert.match(steps[pausa].body, /if: failure\(\) && steps\.segreto\.outcome == 'success'/);
+  assert.match(steps[fine].body, /if: \(success\(\) \|\| failure\(\)\) && steps\.segreto\.outcome == 'success'/);
+  assert.match(steps[fine].body, /accoda/);
+  // il vecchio passo che avviava la successiva solo alla fine non c'è più
+  assert.equal(at('Avvia la prossima esecuzione'), -1);
+  // timeout: oltre la durata dei controlli, entro il massimo di GitHub (360 min)
+  const timeout = Number(/timeout-minutes: (\d+)/.exec(sent)[1]);
+  const durata = Number(/DURATA: \$\{\{ inputs\.durata \|\| vars\.SENTINELLA_DURATA \|\| '(\d+)' \}\}/.exec(sent)[1]);
+  assert.ok(timeout <= 360 && timeout * 60 - durata >= 15 * 60, `timeout ${timeout} min, durata ${durata} s`);
+});
+
 test('render.yaml: servizio Docker Free, chiave aisstream segreta, CORS verso Pages', () => {
   const y = read('render.yaml');
   assert.match(y, /^\s*-\s*type:\s*web\s*$/m);

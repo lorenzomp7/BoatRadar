@@ -5,13 +5,16 @@
 # L'IP della VM viene solo dal secret VM_HOST (mai scritto nella repo): log, riepilogo e issue nominano i progetti, non
 # gli indirizzi della VM.
 #
-# Perché un giro lungo e non «ogni 5 minuti»: GitHub salta le pianificazioni frequenti (dal 01/12/2026 la vecchia
-# «*/5» non è mai partita da sola; l'oraria di QuantTradingSystem è partita 19 volte in 7 giorni). Ogni esecuzione
-# controlla per 5 h 40 min e alla fine avvia la successiva (workflow_dispatch con GITHUB_TOKEN, ammesso da GitHub):
-# una catena senza buchi. Il cron orario serve solo a far ripartire la catena se si rompe (runner perso, errore di
-# GitHub); il gruppo di concurrency tiene una sola esecuzione attiva e al più una in attesa. Per spegnerla:
-# Actions → Sentinella VM → «Disable workflow». Costo: 0 € (repo pubblica: minuti di Actions gratuiti); occupa
-# un job dei 20 che l'account può avere in contemporanea.
+# Perché un giro lungo e non «ogni 5 minuti»: GitHub salta le pianificazioni (la vecchia «*/5» e l'oraria qui sotto
+# non sono mai partite da sole dal 01/12/2026; l'oraria di QuantTradingSystem è partita 19 volte in 7 giorni). Ogni
+# esecuzione controlla per 5 h 40 min, e già all'inizio, prima dei controlli, mette in coda la successiva
+# (workflow_dispatch con GITHUB_TOKEN, ammesso da GitHub): il gruppo di concurrency la tiene in attesa finché questa
+# non finisce, poi parte subito. Così la catena non si rompe se questa esecuzione muore a metà (runner perso, timeout,
+# passo finale saltato). La coda si ricontrolla ogni 30 min e alla fine (ACCODA: una sola esecuzione in attesa, mai
+# doppioni). Il cron orario resta solo come ultima riserva, se GitHub un giorno lo avvia. Per spegnerla: Actions →
+# Sentinella VM → «Disable workflow» (l'esecuzione già in coda può ancora partire una volta, poi non riesce a mettere
+# in coda la successiva). Costo: 0 € (repo pubblica: minuti di Actions gratuiti); occupa un job dei 20 che l'account
+# può avere in contemporanea.
 name: Sentinella VM
 
 on:
@@ -20,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       durata:
-        description: "Secondi di controlli prima di avviare la prossima esecuzione (vuoto = 5 h 40 min; per le prove)"
+        description: "Secondi di controlli prima che parta la prossima esecuzione (vuoto = 5 h 40 min; per le prove)"
         required: false
         default: ""
   # un cambio di questo file su main riavvia subito la sentinella con il codice nuovo (ferma quella in corso)
@@ -41,7 +44,8 @@ concurrency:
 jobs:
   controlla:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    # 340 min di controlli più l'ultimo giro e i passi finali; massimo di GitHub 360
+    timeout-minutes: 355
     env:
       # ogni progetto sulla VM, uno per riga: nome sslip.io del progetto seguito dal percorso di stato
       # (https://<nome>.<IP con i trattini>.sslip.io/<percorso>)
@@ -57,14 +61,41 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       OWNER: ${{ github.repository_owner }}
+      # funzioni della coda, caricate con eval nei passi che le usano. in_coda: quante esecuzioni di questo workflow
+      # aspettano (concurrency) o sono in coda; accoda: mette in coda la successiva solo se non ce n'è già una, con 3
+      # tentativi; se non ci riesce lascia un avviso e non ferma i controlli (ci riprova dopo 30 min e alla fine)
+      ACCODA: |
+        in_coda() {
+          gh run list --workflow sentinella.yml --limit 20 --json status \
+            --jq '[.[] | select(.status == "queued" or .status == "pending" or .status == "waiting" or .status == "requested")] | length'
+        }
+        accoda() {
+          local n i
+          for i in 1 2 3; do
+            if n="$(in_coda)" && [ -n "$n" ]; then
+              if [ "$n" -gt 0 ]; then echo "Prossima esecuzione già in coda."; return 0; fi
+              if gh workflow run sentinella.yml --ref "$GITHUB_REF_NAME"; then echo "Prossima esecuzione messa in coda."; return 0; fi
+            fi
+            sleep $(( i * 20 ))
+          done
+          echo "::warning::Non riesco a mettere in coda la prossima esecuzione della sentinella: riprovo più tardi"
+          return 0
+        }
     steps:
       # senza il secret la catena si ferma qui (niente esecuzioni che falliscono una dopo l'altra); riparte col cron
       - name: Controlla il secret VM_HOST
         id: segreto
         run: |
           [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM) in Settings → Secrets and variables → Actions"; exit 1; }
+      # prima dei controlli: se questa esecuzione muore a metà, la successiva parte lo stesso
+      - name: Metti in coda la prossima esecuzione
+        run: |
+          echo "INIZIO=$(date +%s)" >> "$GITHUB_ENV"
+          eval "$ACCODA"
+          accoda
       - name: Controlli fino alla prossima esecuzione
         run: |
+          eval "$ACCODA"
           ip="${VM_HOST//./-}"
           echo "::add-mask::$ip"
           url_vm() { echo "https://${1%%/*}.$ip.sslip.io/${1#*/}"; }
@@ -104,7 +135,10 @@ jobs:
             fi
           }
           prima=x
+          coda_alle=$(( $(date +%s) + 1800 ))
           while :; do
+            # ogni 30 min: la successiva è ancora in coda? (se l'inizio non c'è riuscito, o se è sparita)
+            if [ "$(date +%s)" -ge "$coda_alle" ]; then accoda; coda_alle=$(( $(date +%s) + 1800 )); fi
             down="$(vm_giu)"
             if [ -n "$down" ]; then
               echo "::warning::$(date -u +%H:%M) non risponde: $down"
@@ -121,6 +155,14 @@ jobs:
             [ "$(date +%s)" -lt "$fine" ] || break
             sleep "$INTERVALLO"
           done
-      - name: Avvia la prossima esecuzione
+      # un errore subito non fa partire una raffica di esecuzioni: questa resta in piedi almeno 10 min dall'inizio
+      - name: Pausa dopo un errore
+        if: failure() && steps.segreto.outcome == 'success'
+        run: |
+          resto=$(( ${INIZIO:-0} + 600 - $(date +%s) ))
+          if [ "$resto" -gt 0 ]; then echo "Errore dopo pochi minuti: aspetto $resto s prima della prossima esecuzione"; sleep "$resto"; fi
+      - name: Controlla la coda alla fine
         if: (success() || failure()) && steps.segreto.outcome == 'success'
-        run: gh workflow run sentinella.yml --ref "$GITHUB_REF_NAME"
+        run: |
+          eval "$ACCODA"
+          accoda
