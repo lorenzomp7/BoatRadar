@@ -1,6 +1,7 @@
 # Imposta sul servizio BoatRadar di Render la variabile AISSTREAM_STANDBY_URL (staffetta di aisstream, standby.js) e lo
 # rideploya. Serve una volta sola se il Blueprint (render.yaml) non sincronizza da solo le variabili: con la variabile
-# Render usa la chiave aisstream solo quando la VM non risponde. Richiede il secret RENDER_API_KEY.
+# Render usa la chiave aisstream solo quando la VM non risponde. Richiede i secret RENDER_API_KEY e VM_HOST (IP della VM,
+# mai scritto nella repo: l'indirizzo della VM si ricava da lì, o dalla variabile API_HOST se c'è un dominio).
 name: Staffetta aisstream su Render
 
 on:
@@ -18,12 +19,17 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RENDER_SERVICE_ID: srv-dc7fa4mk1f9s73dk3320   # servizio «BoatRadar» (boatradar-685o, Francoforte), come chiavi-render.yml
-      STANDBY_URL: https://boatradar.ip-della-vm.sslip.io/api/status
+      VM_HOST: ${{ secrets.VM_HOST }}
+      API_HOST: ${{ vars.API_HOST }}
     steps:
       - name: Controlla il secret
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
+          if [ -z "$VM_HOST$API_HOST" ]; then
+            echo "::error::Manca il secret VM_HOST (IP della VM) in Settings → Secrets and variables → Actions → Secrets."
+            exit 1
+          fi
           if [ -z "$RENDER_API_KEY" ]; then
             echo "::error::Manca il secret RENDER_API_KEY: crealo in Render (Account Settings → API Keys) e aggiungilo in Settings → Secrets and variables → Actions → Secrets, poi rilancia questo workflow."
             exit 1
@@ -32,6 +38,8 @@ jobs:
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
+          echo "::add-mask::${VM_HOST//./-}"
+          STANDBY_URL="https://${API_HOST:-boatradar.${VM_HOST//./-}.sslip.io}/api/status"
           hdr="$(mktemp)"; trap 'rm -f "$hdr"' EXIT
           printf 'Authorization: Bearer %s\n' "$RENDER_API_KEY" > "$hdr"
           jq -n --arg v "$STANDBY_URL" '{value: $v}' \

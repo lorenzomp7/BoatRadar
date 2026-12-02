@@ -26,7 +26,7 @@ Tocca un’imbarcazione per vedere la scheda AIS. Quando trasmessi, mostra anche
   [deploy/README.md, sezione «Due backend»](deploy/README.md#due-backend-vm-oracle-e-render).
 
 Configurazione, una volta sola: segui [deploy/README.md](deploy/README.md) per la VM, poi in
-**Settings → Secrets and variables → Actions** aggiungi la variabile `VM_HOST`, i secret `VM_SSH_KEY` e
+**Settings → Secrets and variables → Actions** aggiungi i secret `VM_HOST` (l'IP della VM: secret, mai nei file della repo), `VM_SSH_KEY` e
 `AISSTREAM_KEY` (la chiave di aisstream.io), e in **Settings → Pages** scegli *GitHub Actions* come sorgente.
 Il server risponde su `https://boatradar.<IP con i trattini>.sslip.io` e la pagina lo usa in automatico.
 

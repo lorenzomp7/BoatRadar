@@ -1,5 +1,5 @@
 # Pubblica la pagina su GitHub Pages: https://lorenzomp7.github.io/BoatRadar/
-# config.js elenca i server della pagina: VM Oracle (variabili del repo VM_HOST o API_HOST) e Render
+# config.js elenca i server della pagina: VM Oracle (secret VM_HOST o variabile API_HOST) e Render
 # (RENDER_HOST), scritto da tools/config-pages.js.
 name: GitHub Pages
 
@@ -27,9 +27,11 @@ jobs:
       - name: Prepara il sito
         env:
           API_HOST: ${{ vars.API_HOST }}
-          VM_HOST: ${{ vars.VM_HOST || 'IP-DELLA-VM' }}   # VM creata il 01/12/2026 (deploy-backend.yml)
+          VM_HOST: ${{ secrets.VM_HOST }}   # IP della VM: secret, mai scritto nella repo (deploy-backend.yml)
           RENDER_HOST: ${{ vars.RENDER_HOST || 'boatradar-685o.onrender.com' }}   # servizio di riserva attuale (deploy/README.md)
         run: |
+          [ -n "$VM_HOST$API_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM): senza, config.js avrebbe solo Render"; exit 1; }
+          echo "::add-mask::${VM_HOST//./-}"
           mkdir _site
           cp boatradar.html _site/index.html
           # versione del modulo legata al commit: pagina e public/ais-logic.js non restano disallineati nella cache

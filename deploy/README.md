@@ -38,7 +38,7 @@ In **Settings → Secrets and variables → Actions**:
 
 | Tipo | Nome | Valore |
 |---|---|---|
-| Variable | `VM_HOST` | facoltativa per BoatRadar (*Deploy backend* usa `IP-DELLA-VM`, la VM creata il 01/12/2026, se manca). IP pubblico della VM, es. `130.61.10.20` (con un nome al posto dell'IP serve anche `API_HOST`: sslip.io funziona solo con un IP). Impostala solo quando la VM esiste e risponde (vedi «Due backend») |
+| Secret | `VM_HOST` | IP pubblico della VM, es. `130.61.10.20` (con un nome al posto dell'IP serve anche `API_HOST`: sslip.io funziona solo con un IP). **Secret e non variabile, e mai scritto nei file della repo** (pubblica): GitHub lo nasconde nei log, e i workflow nascondono anche la forma con i trattini del nome sslip.io (`::add-mask::`). Lo usano *Deploy backend*, *GitHub Pages*, *Sentinella VM* e *Staffetta aisstream su Render*, che senza si fermano con un errore. Impostalo solo quando la VM esiste e risponde (vedi «Due backend») |
 | Variable | `VM_USER` | facoltativa, di base `ubuntu` |
 | Secret | `VM_SSH_KEY` | chiave privata di deploy **solo di questo progetto**, autorizzata sulla VM con `deploy-gate-add-key` (sezione qui sopra) |
 | Variable | `API_HOST` | facoltativa: tuo dominio per il server, es. `api.miosito.it` |
@@ -287,6 +287,10 @@ all'IP della VM, con certificato HTTPS valido: `<app>.<IP con i trattini>.sslip.
 per esempio `boatradar.130-61-10-20.sslip.io`. Con un dominio tuo crea un record DNS `A`
 verso l'IP e mettilo in `API_HOST`.
 
+L'IP resta comunque leggibile da chi apre la pagina: è nel nome sslip.io e quindi nel `config.js` pubblicato su
+Pages, che deve dire alla pagina dove trovare la VM. Il secret `VM_HOST` lo tiene fuori dai file della repo, dai log
+e dalle issue; l'unico modo per non mostrarlo nemmeno nella pagina è un dominio tuo in `API_HOST`.
+
 ## Due backend: VM Oracle e Render
 
 BoatRadar può avere due server con lo stesso `Dockerfile`. `tools/config-pages.js` li scrive in
@@ -325,7 +329,8 @@ copia: su Render Open Waters va via REST con i limiti anonimi (si aggiunge a `CH
 **Staffetta di aisstream e sentinella** (dal 01/12/2026). Tutte le fonti girano su tutti e due i server: Open Waters
 (`OPENWATERS_REST=1` in `deploy/compose.yml` e in `render.yaml`) e aisstream con l'unica chiave, che aisstream accetta su
 una sola connessione. `standby.js`: Render ha `AISSTREAM_STANDBY_URL` (l'`/api/status` della VM) e controlla la VM ogni
-`STANDBY_CHECK_MS` (60 s); se non risponde da `STANDBY_DOWN_MS` (3 min) si collega ad aisstream, e quando la VM risponde
+`STANDBY_CHECK_MS` (60 s; su Render la variabile ha `sync: false` e la scrive *Staffetta aisstream su Render* dal secret
+`VM_HOST`, perché contiene l'IP); se non risponde da `STANDBY_DOWN_MS` (3 min) si collega ad aisstream, e quando la VM risponde
 di nuovo da `STANDBY_UP_MS` (2 min) chiude la connessione e non si ricollega (la VM riprende la chiave con il suo
 backoff, al più 5 min). Stato in `standby` di `/api/status` (`active`, `takes`, `releases`…); in attesa nessun avviso di
 salute. Se il Blueprint non sincronizza da solo la variabile, la imposta il workflow *Staffetta aisstream su Render*
@@ -335,7 +340,7 @@ successiva, perché GitHub non avviava mai da solo il vecchio cron «ogni 5 minu
 il cron orario la fa solo ripartire se la catena si rompe. La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
 svegli finché non torna, con una issue aperta e poi chiusa: le 750 ore al mese di Render Free sono **una sola quota per
 tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli altri progetti si aggiungono con una
-riga in `VM_URLS` e `RENDER_URLS`.
+riga in `VM_APPS` e `RENDER_URLS` (la sentinella nomina i progetti, mai gli indirizzi della VM).
 
 **Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
 chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua: ha la stessa della VM, usata a staffetta (sezione
@@ -372,7 +377,7 @@ window.BOATRADAR_API = window.BOATRADAR_APIS[0].url;
 La pagina usa il primo indirizzo e passa da sola al successivo quando il primo non risponde (vedi
 «Passaggio automatico nella pagina» qui sotto).
 
-**Non impostare `VM_HOST` (né `API_HOST`) finché la VM non esiste e non risponde.** Con la variabile
+**Non impostare `VM_HOST` (né `API_HOST`) finché la VM non esiste e non risponde.** Con il secret
 impostata `config.js` mette la VM al primo posto anche se non c'è: ogni scheda nuova la prova due volte
 (fino a circa 20 s senza navi del mondo se l'indirizzo non risponde) prima di passare a Render, ogni scheda
 su Render ci riprova ogni 5 min e *Deploy backend* fallisce a ogni esecuzione. Finché c'è solo Render imposta
@@ -583,7 +588,7 @@ Dopo, Render si aggiorna da solo a ogni push su `main` che tocca un file dell'im
 - **Ordine**: è in `backends()` di `tools/config-pages.js` (prima la VM). Per mettere Render per primo
   inverti i due `list.push` e aggiorna il test `test/backend.test.js`. Per usare solo Render basta
   spegnere la VM come sotto.
-- **Spegnere la VM**: togli le variabili `VM_HOST` e `API_HOST`. Così si ferma anche *Deploy backend*.
+- **Spegnere la VM**: togli il secret `VM_HOST` e la variabile `API_HOST`. Così si ferma anche *Deploy backend*.
   Poi rilancia *GitHub Pages*. Il container sulla VM resta acceso finché non lo fermi
   (`sudo docker compose -p boatradar -f /opt/apps/boatradar/deploy/compose.yml down`), e intanto
   usa la sua chiave aisstream.

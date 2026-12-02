@@ -165,7 +165,8 @@ test('pages.yml scrive config.js con tools/config-pages.js e passa RENDER_HOST',
   // la variabile del repo, se c'è, altrimenti il server attuale (VM creata il 01/12/2026, servizio Render attuale)
   assert.match(yml, /RENDER_HOST: \$\{\{ vars\.RENDER_HOST(?: \|\| '[a-z0-9.-]+') \}\}/);
   assert.match(yml, /API_HOST: \$\{\{ vars\.API_HOST \}\}/);
-  assert.match(yml, /VM_HOST: \$\{\{ vars\.VM_HOST(?: \|\| '[0-9.]+') \}\}/);
+  // l'IP della VM solo dal secret (test «l'IP della VM non è scritto nella repo»)
+  assert.match(yml, /VM_HOST: \$\{\{ secrets\.VM_HOST \}\}/);
   assert.ok(inlinePaths(yml, 'pages.yml').includes('tools/config-pages.js'), 'tools/config-pages.js nei paths di pages.yml');
   assert.doesNotMatch(yml, /printf 'window\.BOATRADAR_API/, 'il vecchio printf non c\'è più');
   // config.js con la versione dell'esecuzione e del tentativo: un nuovo RENDER_HOST non resta nella cache
@@ -175,6 +176,39 @@ test('pages.yml scrive config.js con tools/config-pages.js e passa RENDER_HOST',
   assert.match(yml, new RegExp(`grep -q[^\\n]*src="config\\.js${v}"[^\\n]*_site/index\\.html`));
   assert.doesNotMatch(yml, /config\.js\?v=\$\{GITHUB_RUN_ID\}"/, 'la versione senza il tentativo non c\'è più');
   assert.match(read('boatradar.html'), /<script src="config\.js"><\/script>/, 'la riga che sed sostituisce');
+});
+
+// La repo è pubblica: l'IP della VM sta solo nel secret VM_HOST. Nessun file tracciato da git lo scrive, né come IP
+// (al posto del secret o della variabile) né dentro un nome sslip.io; l'unico IP ammesso negli esempi è 130.61.10.20.
+test('l\'IP della VM non è scritto nella repo: solo il secret VM_HOST', () => {
+  const tracked = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(tracked.status, 0, 'git ls-files');
+  const files = tracked.stdout.split('\0').filter(f => /\.(ya?ml|md|js|json|sh|html)$/.test(f) || f === 'Dockerfile')
+    .filter(f => !f.startsWith('vendor/') && f !== 'package-lock.json' && fs.existsSync(path.join(ROOT, f)));
+  assert.ok(files.includes('render.yaml') && files.includes('.github/workflows/sentinella.yml'), 'file da controllare');
+  const examples = new Set(['130-61-10-20', '130.61.10.20']);
+  for (const f of files) {
+    const text = read(f);
+    for (const m of text.matchAll(/\b(\d{1,3}(?:-\d{1,3}){3})\.sslip\.io/g)) {
+      assert.ok(examples.has(m[1]), `${f}: nome sslip.io con un IP vero (${m[1].replace(/\d/g, '#')}): usa il secret VM_HOST`);
+    }
+    for (const m of text.matchAll(/VM_HOST\s*[:=]\s*\$\{\{([^}]*)\}\}/g)) {
+      assert.match(m[1].trim(), /^secrets\.VM_HOST$/, `${f}: VM_HOST va preso solo dal secret, senza IP di riserva`);
+    }
+  }
+  for (const f of files.filter(x => x.startsWith('.github/workflows/') || x === 'render.yaml')) {
+    for (const m of read(f).matchAll(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g)) {
+      assert.ok(examples.has(m[0]), `${f}: indirizzo IPv4 scritto nel file: usa il secret VM_HOST`);
+    }
+  }
+  // AISSTREAM_STANDBY_URL contiene l'IP: su Render la scrive staffetta-render.yml dal secret
+  assert.match(read('render.yaml'), /- key: AISSTREAM_STANDBY_URL\s*\n\s*sync: false/);
+  const staffetta = read('.github/workflows/staffetta-render.yml');
+  assert.match(staffetta, /STANDBY_URL="https:\/\/\$\{API_HOST:-boatradar\.\$\{VM_HOST\/\/\.\/-\}\.sslip\.io\}\/api\/status"/);
+  // i workflow nascondono nei log anche la forma con i trattini
+  for (const f of ['deploy-backend.yml', 'pages.yml', 'sentinella.yml', 'staffetta-render.yml']) {
+    assert.match(read(`.github/workflows/${f}`), /::add-mask::\$\{?(?:VM_HOST\/\/\.\/-\}|ip\b)/, `${f}: ::add-mask:: della forma con i trattini`);
+  }
 });
 
 test('render.yaml: servizio Docker Free, chiave aisstream segreta, CORS verso Pages', () => {

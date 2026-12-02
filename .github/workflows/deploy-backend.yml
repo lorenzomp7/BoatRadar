@@ -1,6 +1,6 @@
 # Aggiorna il server sulla VM Oracle Always Free a ogni push su main.
-# Serve: secret VM_SSH_KEY (chiave privata SSH di deploy) e secret AISSTREAM_KEY. VM_HOST è l'IP della VM:
-# la variabile del repo, se c'è, altrimenti l'IP della VM creata il 01/12/2026 (vm-progetti, Milano). Vedi deploy/README.md.
+# Serve: secret VM_SSH_KEY (chiave privata SSH di deploy), secret AISSTREAM_KEY e secret VM_HOST (IP della VM: secret e
+# non variabile, così GitHub lo nasconde nei log pubblici; mai scritto nella repo). Vedi deploy/README.md.
 # La chiave pubblica di VM_SSH_KEY è autorizzata sulla VM solo per BoatRadar (cancello delle chiavi, repo
 # lorenzomp7/GateVM): il passo «Chiave SSH» la stampa; si autorizza con deploy-gate-add-key.
 name: Deploy backend
@@ -25,7 +25,7 @@ jobs:
     env:
       APP: boatradar
       PORT: 8765
-      VM_HOST: ${{ vars.VM_HOST || 'IP-DELLA-VM' }}
+      VM_HOST: ${{ secrets.VM_HOST }}
       VM_USER: ${{ vars.VM_USER || 'ubuntu' }}
       API_HOST: ${{ vars.API_HOST }}
     steps:
@@ -34,6 +34,9 @@ jobs:
         env:
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
         run: |
+          [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM) in Settings → Secrets and variables → Actions"; exit 1; }
+          # anche la forma con i trattini del nome sslip.io resta nascosta nei log
+          echo "::add-mask::${VM_HOST//./-}"
           install -m 700 -d ~/.ssh
           [ -n "$VM_SSH_KEY" ] || { echo "::error::Manca il secret VM_SSH_KEY (Settings → Secrets and variables → Actions)"; exit 1; }
           printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_vm && chmod 600 ~/.ssh/id_vm
@@ -64,6 +67,7 @@ jobs:
           ssh -i "$HOME/.ssh/id_vm" -o BatchMode=yes -o ServerAliveInterval=30 "$VM_USER@$VM_HOST" deploy < "$RUNNER_TEMP/pacchetto.tgz"
       - name: Controllo
         run: |
+          echo "::add-mask::${VM_HOST//./-}"
           [ -n "$API_HOST" ] || API_HOST="$APP.${VM_HOST//./-}.sslip.io"
           for i in $(seq 1 20); do curl -fsS "https://$API_HOST/api/status" && exit 0; sleep 6; done
           echo "Il server non risponde su https://$API_HOST/api/status" && exit 1

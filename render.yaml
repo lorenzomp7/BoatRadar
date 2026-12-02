@@ -51,7 +51,9 @@ services:
       # (standby.js): Render si collega solo quando la VM non risponde da 3 min e la lascia quando torna. Mai scritta qui.
       - key: AISSTREAM_KEY
         sync: false
+      # l'/api/status della VM: contiene l'IP, quindi non sta qui (repo pubblica). Lo scrive su Render il workflow
+      # «Staffetta aisstream su Render» dal secret VM_HOST; con sync: false il Blueprint non lo tocca.
       - key: AISSTREAM_STANDBY_URL
-        value: https://boatradar.ip-della-vm.sslip.io/api/status
+        sync: false
       - key: CORS_ORIGIN
         value: https://lorenzomp7.github.io

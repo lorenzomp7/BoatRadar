@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Scrive config.js per GitHub Pages: l'elenco dei server della pagina (prima la VM Oracle, sempre
-// accesa, poi Render, che si addormenta) dalle variabili del repo API_HOST/VM_HOST e RENDER_HOST.
+// accesa, poi Render, che si addormenta) da API_HOST/RENDER_HOST (variabili del repo) e VM_HOST (secret).
 // Uso (in pages.yml): node tools/config-pages.js > _site/config.js
 // Esce con 1 se un indirizzo non è un nome di host valido (VM_HOST: IPv4 o nome, senza schema né porta):
 // non finisce nulla in config.js e il messaggio riporta il valore inserito.

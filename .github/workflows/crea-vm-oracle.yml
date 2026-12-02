@@ -74,16 +74,17 @@ jobs:
           VM_SIZE: ${{ steps.vm.outputs.vm_size }}
           OWNER: ${{ github.repository_owner }}
         run: |
+          # l'IP non va in chiaro né nell'issue né nel riepilogo (repo pubblica): si legge nella console Oracle
+          echo "::add-mask::$VM_IP"
           body="@$OWNER la VM Oracle è attiva${VM_SIZE:+ ($VM_SIZE)}.
 
-          **IP pubblico: \`$VM_IP\`**
-
-          Prossimo passo: in ogni repo (BoatRadar, DressIt, QuantTradingSystem) aggiungi in
-          Settings → Secrets and variables → Actions → Variables la variabile \`VM_HOST\` = \`$VM_IP\`.
+          Prossimo passo: prendi l'IP pubblico nella console Oracle (Compute → Instances → vm-progetti) e in ogni repo
+          (BoatRadar, DressIt, QuantTradingSystem) aggiungilo in Settings → Secrets and variables → Actions → Secrets
+          come secret \`VM_HOST\` (secret e non variabile: così non compare nei log pubblici).
 
           Il workflow *Crea VM Oracle* si è disattivato da solo."
           echo "$body" >> "$GITHUB_STEP_SUMMARY"
-          gh issue create --title "VM Oracle creata: $VM_IP" --body "$body" --assignee "$OWNER"
+          gh issue create --title "VM Oracle creata" --body "$body" --assignee "$OWNER"
           gh workflow disable crea-vm-oracle.yml
       - name: Avvisa se c'è un errore
         if: failure()

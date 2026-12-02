@@ -1104,7 +1104,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   `tools/smoke-server.js --stream-ms N` (default 2000). Variabili, Caddy e come spegnerla in `deploy/README.md`, «Diretta
   (SSE) e salute del flusso».
 - `config.js` (solo su Pages, scritto da `tools/config-pages.js` in `pages.yml` con le variabili
-  `API_HOST`/`VM_HOST` e `RENDER_HOST`): elenco dei server in `window.BOATRADAR_APIS`
+  `API_HOST` e `RENDER_HOST` e il secret `VM_HOST`, l'IP della VM, mai scritto nella repo): elenco dei server in `window.BOATRADAR_APIS`
   (`{url, name, sleeps}`, prima la VM poi Render) e il primo in `window.BOATRADAR_API`. Servito vuoto da
   `server.js` in locale. Test in `test/backend.test.js`. La pagina (punto 86) parte dal primo e passa al
   successivo solo quando sbaglia la richiesta della vista, dalla VM due volte di fila e mai per la rete

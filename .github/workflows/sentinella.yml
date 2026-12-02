@@ -1,7 +1,9 @@
 # Sentinella dei server: controlla i progetti sulla VM Oracle ogni 3 minuti. Se la VM non risponde sveglia i servizi
 # di riserva su Render e li tiene svegli (Render Free dorme dopo 15 min senza visite) finché la VM non torna: le 750
 # ore al mese di Render, condivise da tutti i servizi Free dell'account, si consumano solo durante i guasti. Apre una
-# issue quando la VM è giù e la chiude quando torna. Per aggiungere un progetto: una riga in VM_URLS e in RENDER_URLS.
+# issue quando la VM è giù e la chiude quando torna. Per aggiungere un progetto: una riga in VM_APPS e in RENDER_URLS.
+# L'IP della VM viene solo dal secret VM_HOST (mai scritto nella repo): log, riepilogo e issue nominano i progetti, non
+# gli indirizzi della VM.
 #
 # Perché un giro lungo e non «ogni 5 minuti»: GitHub salta le pianificazioni frequenti (dal 01/12/2026 la vecchia
 # «*/5» non è mai partita da sola; l'oraria di QuantTradingSystem è partita 19 volte in 7 giorni). Ogni esecuzione
@@ -36,9 +38,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
-      # /api/status (o la pagina di stato) di ogni progetto sulla VM, uno per riga
-      VM_URLS: |
-        https://boatradar.ip-della-vm.sslip.io/api/status
+      # ogni progetto sulla VM, uno per riga: nome sslip.io del progetto seguito dal percorso di stato
+      # (https://<nome>.<IP con i trattini>.sslip.io/<percorso>)
+      VM_APPS: |
+        boatradar/api/status
+      VM_HOST: ${{ secrets.VM_HOST }}
       # servizi di riserva su Render da svegliare, uno per riga
       RENDER_URLS: |
         https://boatradar-685o.onrender.com/api/status
@@ -49,26 +53,37 @@ jobs:
       GH_REPO: ${{ github.repository }}
       OWNER: ${{ github.repository_owner }}
     steps:
+      # senza il secret la catena si ferma qui (niente esecuzioni che falliscono una dopo l'altra); riparte col cron
+      - name: Controlla il secret VM_HOST
+        id: segreto
+        run: |
+          [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM) in Settings → Secrets and variables → Actions"; exit 1; }
       - name: Controlli fino alla prossima esecuzione
         run: |
+          ip="${VM_HOST//./-}"
+          echo "::add-mask::$ip"
+          url_vm() { echo "https://${1%%/*}.$ip.sslip.io/${1#*/}"; }
           fine=$(( $(date +%s) + DURATA ))
           vm_giu() {
-            local down="" u
-            for u in $VM_URLS; do
+            local down="" a u
+            for a in $VM_APPS; do
+              u="$(url_vm "$a")"
               # due tentativi: un errore isolato non sveglia Render
               if ! curl -fsS -o /dev/null --max-time 20 "$u" && { sleep 15; ! curl -fsS -o /dev/null --max-time 20 "$u"; }; then
-                down="$down $u"
+                down="$down ${a%%/*}"
               fi
             done
             echo "${down# }"
           }
           stato_server() {
-            local urls="$VM_URLS" u
-            [ -n "$1" ] && urls="$urls $RENDER_URLS"
-            for u in $urls; do
+            local a u nome
+            {
+              for a in $VM_APPS; do echo "${a%%/*}(VM) $(url_vm "$a")"; done
+              if [ -n "$1" ]; then for u in $RENDER_URLS; do echo "$u $u"; done; fi
+            } | while read -r nome u; do
               curl -fsS --max-time 20 "$u" 2>/dev/null \
-                | jq -c --arg u "$u" '{server: $u, aisstream: .connected, chiave: .hasKey, errore: .aisstreamError, navi: .vessels, openwaters: (.openwaters.ok // null), staffetta: (.standby.active // null)}' \
-                || echo "{\"server\":\"$u\",\"stato\":\"non risponde\"}"
+                | jq -c --arg u "$nome" '{server: $u, aisstream: .connected, chiave: .hasKey, errore: .aisstreamError, navi: .vessels, openwaters: (.openwaters.ok // null), staffetta: (.standby.active // null)}' \
+                || echo "{\"server\":\"$nome\",\"stato\":\"non risponde\"}"
             done
           }
           issue() {
@@ -102,5 +117,5 @@ jobs:
             sleep "$INTERVALLO"
           done
       - name: Avvia la prossima esecuzione
-        if: success() || failure()
+        if: (success() || failure()) && steps.segreto.outcome == 'success'
         run: gh workflow run sentinella.yml --ref "$GITHUB_REF_NAME"
