@@ -340,9 +340,15 @@ coda la successiva, che il gruppo di concurrency tiene in attesa finché questa 
 un'esecuzione muore a metà (runner perso, timeout). La coda si ricontrolla ogni 30 min e alla fine, senza mai metterne due;
 un'esecuzione che sbaglia subito resta in piedi almeno 10 min, così un errore non crea una raffica di esecuzioni. Niente
 dipende dal cron: GitHub non ha mai avviato da solo né il vecchio «ogni 5 minuti» né l'orario «7 * * * *» (nessuna
-esecuzione «Scheduled» dal 01/12/2026), che resta solo come ultima riserva. Per controllare che giri: in *Actions →
-Sentinella VM* c'è sempre un'esecuzione «In progress» e una in attesa. Per spegnerla: «Disable workflow» (quella già in
-attesa può partire ancora una volta). La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
+esecuzione «Scheduled» dal 01/12/2026), che resta solo come ultima riserva. Se un'esecuzione muore prima ancora di
+mettere in coda la successiva (per esempio fallisce già in «Set up job» durante un guasto di GitHub Actions), la riavvia
+il workflow *Guardia sentinella* (`guardia-sentinella.yml`): parte quando un'esecuzione della sentinella finisce, in
+qualunque modo, controlla ogni 5 min per al più un'ora che una sentinella sia in corso (di solito esce dopo un minuto),
+la riavvia se non c'è né in corso né in attesa (o se è in attesa da più di 15 min) e, se dopo un'ora non è ripartita,
+apre la issue «Sentinella ferma: non riparte da sola» e finisce in errore. Resta scoperto solo un guasto di GitHub
+Actions che blocca anche la guardia. Per controllare che giri: in *Actions → Sentinella VM* c'è sempre un'esecuzione
+«In progress» e una in attesa. Per spegnerla: «Disable workflow» su *Sentinella VM* e su *Guardia sentinella* (quella
+già in attesa può partire ancora una volta). La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
 svegli finché non torna, con una issue aperta e poi chiusa: le 750 ore al mese di Render Free sono **una sola quota per
 tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli altri progetti si aggiungono con una
 riga in `VM_APPS` e `RENDER_URLS` (la sentinella nomina i progetti, mai gli indirizzi della VM).

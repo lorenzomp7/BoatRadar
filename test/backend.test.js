@@ -255,6 +255,34 @@ test('sentinella: la successiva va in coda all\'inizio, poi a controllo durante 
   assert.ok(timeout <= 360 && timeout * 60 - durata >= 15 * 60, `timeout ${timeout} min, durata ${durata} s`);
 });
 
+// Guardia della sentinella: se un'esecuzione della sentinella muore prima di mettere in coda la successiva (es. fallisce
+// già in «Set up job»), la catena si fermerebbe. La guardia parte quando un'esecuzione della sentinella finisce, in
+// qualunque modo (workflow_run completed), e per un'ora controlla che ce ne sia una in corso; se no la riavvia, e se non
+// riparte apre una issue.
+test('guardia della sentinella: riparte da workflow_run e riavvia la catena ferma', () => {
+  const g = read('.github/workflows/guardia-sentinella.yml');
+  assert.match(g, /workflow_run:\s*\n\s*workflows: \[Sentinella VM\]\s*\n\s*types: \[completed\]/);
+  assert.match(g, /workflow_dispatch:/);
+  // nome uguale a quello della sentinella, altrimenti workflow_run non parte
+  assert.match(read('.github/workflows/sentinella.yml'), /^name: Sentinella VM$/m);
+  assert.match(g, /concurrency:\s*\n\s*group: guardia-sentinella\s*\n(?:\s*#.*\n)*\s*cancel-in-progress: true/);
+  assert.match(g, /actions: write/);
+  assert.match(g, /issues: write/);
+  // esce appena vede un'esecuzione in corso; riavvia solo senza esecuzioni in corso né in attesa (o in attesa da troppo)
+  assert.match(g, /gh run list --workflow sentinella\.yml/);
+  assert.match(g, /in_progress/);
+  assert.match(g, /gh workflow run sentinella\.yml --ref "\$RAMO"/);
+  assert.match(g, /RAMO: \$\{\{ github\.event\.repository\.default_branch \}\}/);
+  // un errore dell'API di GitHub non fa riavviare (niente doppioni durante un guasto)
+  assert.match(g, /\|\| \{[^}]*continue; \}/);
+  // se dopo un'ora non è ripartita: issue e passo fallito (si vede in Actions)
+  assert.match(g, /gh issue create/);
+  assert.match(g, /exit 1/);
+  const timeout = Number(/timeout-minutes: (\d+)/.exec(g)[1]);
+  assert.ok(timeout >= 65 && timeout <= 90, `timeout ${timeout}`);
+  assert.doesNotMatch(g, /VM_HOST/, 'la guardia non tocca la VM');
+});
+
 test('render.yaml: servizio Docker Free, chiave aisstream segreta, CORS verso Pages', () => {
   const y = read('render.yaml');
   assert.match(y, /^\s*-\s*type:\s*web\s*$/m);

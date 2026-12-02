@@ -11,9 +11,10 @@
 # (workflow_dispatch con GITHUB_TOKEN, ammesso da GitHub): il gruppo di concurrency la tiene in attesa finché questa
 # non finisce, poi parte subito. Così la catena non si rompe se questa esecuzione muore a metà (runner perso, timeout,
 # passo finale saltato). La coda si ricontrolla ogni 30 min e alla fine (ACCODA: una sola esecuzione in attesa, mai
-# doppioni). Il cron orario resta solo come ultima riserva, se GitHub un giorno lo avvia. Per spegnerla: Actions →
-# Sentinella VM → «Disable workflow» (l'esecuzione già in coda può ancora partire una volta, poi non riesce a mettere
-# in coda la successiva). Costo: 0 € (repo pubblica: minuti di Actions gratuiti); occupa un job dei 20 che l'account
+# doppioni). Se un'esecuzione muore prima ancora di mettere in coda la successiva (es. fallisce in «Set up job»), la
+# riavvia la Guardia sentinella (guardia-sentinella.yml), che parte quando ogni esecuzione di questa finisce. Il cron
+# orario resta solo come ultima riserva, se GitHub un giorno lo avvia. Per spegnerla: «Disable workflow» su Sentinella
+# VM e su Guardia sentinella (l'esecuzione già in coda può ancora partire una volta). Costo: 0 € (repo pubblica: minuti di Actions gratuiti); occupa un job dei 20 che l'account
 # può avere in contemporanea.
 name: Sentinella VM
 
