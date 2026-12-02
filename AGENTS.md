@@ -200,7 +200,13 @@ Lavora su `main_claude` salvo indicazione diversa.
   `/api/status`, nessun avviso di `health.js` in attesa (`ctx.standby`). Test in `test/standby.test.js`. Va nella `COPY`
   del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node
   --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. Sentinella dei server: `.github/workflows/sentinella.yml`
-  (`deploy/README.md`, «Staffetta di aisstream e sentinella»).
+  (catena di esecuzioni da 5 h 40 min, controllo ogni 3 min; `deploy/README.md`, «Staffetta di aisstream e sentinella»).
+- `vm/` (dal 02/12/2026): cancello delle chiavi di deploy della VM, in comune per tutti i progetti. Ogni chiave
+  (`VM_SSH_KEY` di ogni repo) pubblica solo il suo progetto: `cancello.sh` (comando forzato), `deploy.sh` (pubblica il
+  pacchetto tar.gz ricevuto su stdin), `cancello.py` (estrazione e controllo di `docker compose config`, elenco chiuso
+  di chiavi), `aggiungi-chiave.sh`, `installa.sh`, `progetti/<progetto>.conf` (indirizzo e container per Caddy),
+  `bootstrap.sh`. Workflow *Cancello VM* (`cancello-vm.yml`). Test in `test/cancello.test.js`. Dettagli in
+  `deploy/README.md`, «Cancello delle chiavi di deploy».
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).
 - `public/ais-logic.js`: funzioni pure della pagina (tipi di nave, ETA, ricerca locale, età della posizione, filtri…), modulo UMD
   (`window.AisLogic` nel browser, `require` in Node) con test in `test/ais-logic.test.js` (filtri: `test/filtri-logica.test.js`).

@@ -16,10 +16,47 @@ La parte statica del progetto è su **GitHub Pages**; il server gira su una VM O
    Se compare *Out of capacity*, riprova più tardi o scegli un altro *availability domain*.
 3. **Networking → Virtual cloud networks → (la tua VCN) → Security → Security List di default →
    Add Ingress Rules**: sorgente `0.0.0.0/0`, TCP, porte di destinazione `80,443`.
-   (Il firewall interno della VM lo apre da solo `deploy/bootstrap.sh`.)
+   (Il firewall interno della VM lo apre da solo `vm/bootstrap.sh`.)
 4. Annota l'**IP pubblico** della VM.
 
 Docker, firewall e Caddy (HTTPS automatico con Let's Encrypt) li installa il primo deploy.
+
+## Cancello delle chiavi di deploy (dal 02/12/2026)
+
+Ogni progetto pubblica sulla VM con una chiave SSH sua (secret `VM_SSH_KEY` della sua repo), e la chiave può pubblicare
+**solo quel progetto**: in `~/.ssh/authorized_keys` ha davanti `restrict,command="/usr/local/sbin/deploy-gate <progetto>"`,
+quindi non apre una shell, non inoltra porte e risponde solo a `check` e `deploy`. Il codice è in `vm/` di BoatRadar:
+
+- `vm/cancello.sh` (`/usr/local/sbin/deploy-gate`): accetta solo `check` («cancello: <progetto>») e `deploy`.
+- `vm/deploy.sh`: riceve il pacchetto (tar.gz) su stdin e lo pubblica con file della VM, mai con script del pacchetto.
+  Estrae senza uscire dalla cartella (`vm/cancello.py estrai`: niente percorsi assoluti, `..`, link, oltre 300 MB),
+  mette la cartella al posto di `/opt/apps/<progetto>` (root, leggibile solo dal gruppo `cg-<progetto>`), legge
+  `deploy/compose.yml` con `docker compose config` **come utente `cg-<progetto>`** (un `env_file` o un `extends`
+  verso i file di un altro progetto non si legge), controlla il risultato e avvia **esattamente quello**, con i limiti
+  del cancello (`vm/cancello.py prepara`). Se qualcosa non va rimette la cartella e la configurazione di prima.
+- Cosa rifiuta il controllo (elenco chiuso: una chiave nuova di compose va aggiunta a `cancello.py`): container
+  privilegiati, `cap_add`, dispositivi, rete/processi/utenti della VM (`network_mode`, `pid`, `userns_mode`…), porte
+  pubblicate (si passa solo da Caddy), cartelle della VM montate (`bind`, anche `docker.sock`), volumi e reti esterni o
+  con il nome di un altro progetto, `ipam`, alias o indirizzi fissi sulla rete `web`, servizi sulla rete `web` con il
+  nome di un altro progetto o `caddy`, `container_name` senza il prefisso del progetto, `build` fuori dalla cartella o
+  che dà all'immagine il nome di un'altra (`image` deve iniziare con `<progetto>-`, niente `build.tags`), `mem_limit`
+  oltre 3 GB, `ulimits`, etichette `com.docker.*`, segreti e config da file.
+- Cosa aggiunge (`rinforza`): `cap_drop: [NET_RAW]` (niente ARP spoofing sulla rete `web`), `pids_limit: 1024`,
+  `mem_limit` di 1 GB se manca, log ruotati (10 MB × 3).
+- L'indirizzo HTTPS e il resto di Caddy vengono da `/etc/deploy-gate/<progetto>.conf` (`vm/progetti/`), mai dal pacchetto;
+  Caddy si ricarica solo se la configurazione resta valida. Un deploy alla volta su tutta la VM; registro in
+  `/var/log/deploy-gate/<progetto>.log`; il deploy finisce anche se GitHub chiude la connessione a metà.
+- `vm/aggiungi-chiave.sh` (`/usr/local/sbin/deploy-gate-add-key`) autorizza la chiave di un progetto. Dal PC:
+  `Get-Content "$HOME\.ssh\freeway_deploy.pub" | ssh oracle "sudo deploy-gate-add-key freeway"`. Le chiavi senza limiti
+  presenti alla prima installazione (quella di Lorenzo) sono registrate in `/etc/deploy-gate/admin-keys`: non si legano
+  mai a un progetto e almeno una resta sempre senza limiti.
+- Installazione: workflow *Cancello VM* (`cancello-vm.yml`, una volta: installa e lega la chiave di BoatRadar). Per
+  aggiornare il cancello dopo una modifica di `vm/` serve la chiave personale (comando in `vm/installa.sh`); un progetto
+  nuovo: un file in `vm/progetti/` e di nuovo `vm/installa.sh`.
+
+Limiti noti: i progetti condividono Docker, Caddy e la rete `web` (un container può chiamare le porte interne di un altro
+progetto, come farebbe chiunque da Internet passando da Caddy); i build possono riempire il disco; la chiave dell'host
+della VM è presa con `ssh-keyscan` a ogni deploy.
 
 ## Per ogni repository
 
@@ -29,7 +66,7 @@ In **Settings → Secrets and variables → Actions**:
 |---|---|---|
 | Variable | `VM_HOST` | facoltativa per BoatRadar (*Deploy backend* usa `IP-DELLA-VM`, la VM creata il 01/12/2026, se manca). IP pubblico della VM, es. `130.61.10.20` (con un nome al posto dell'IP serve anche `API_HOST`: sslip.io funziona solo con un IP). Impostala solo quando la VM esiste e risponde (vedi «Due backend») |
 | Variable | `VM_USER` | facoltativa, di base `ubuntu` |
-| Secret | `VM_SSH_KEY` | contenuto della chiave privata scaricata al punto 2 |
+| Secret | `VM_SSH_KEY` | chiave privata di deploy **solo di questo progetto**, autorizzata sulla VM con `deploy-gate-add-key` (sezione qui sopra) |
 | Variable | `API_HOST` | facoltativa: tuo dominio per il server, es. `api.miosito.it` |
 
 Gli altri secret dipendono dal progetto (vedi il README principale).
@@ -121,7 +158,7 @@ restavano a lungo senza nome né destinazione. Con `SNAPSHOT_FILE` (`snapshot.js
 
 Sulla VM `deploy/compose.yml` imposta `SNAPSHOT_FILE: /data/vessels.json.gz` nel volume Docker `boatradar-data`
 (`/data`, creato nell'immagine per l'utente `node`), con `stop_grace_period: 20s` per l'ultimo salvataggio. Il volume
-resta fra un deploy e l'altro (`remote-deploy.sh` usa `up -d --build`); **`docker compose down -v` lo cancella** con i
+resta fra un deploy e l'altro (il cancello, `vm/deploy.sh`, usa `up -d --build`); **`docker compose down -v` lo cancella** con i
 dati salvati. Controllo: `curl -s https://<API_HOST>/api/status | jq .snapshot`. In locale:
 `SNAPSHOT_FILE=diagnosi/vessels.json.gz node server.js` (`diagnosi/` è ignorata da git).
 
@@ -318,8 +355,10 @@ una sola connessione. `standby.js`: Render ha `AISSTREAM_STANDBY_URL` (l'`/api/s
 di nuovo da `STANDBY_UP_MS` (2 min) chiude la connessione e non si ricollega (la VM riprende la chiave con il suo
 backoff, al più 5 min). Stato in `standby` di `/api/status` (`active`, `takes`, `releases`…); in attesa nessun avviso di
 salute. Se il Blueprint non sincronizza da solo la variabile, la imposta il workflow *Staffetta aisstream su Render*
-(`staffetta-render.yml`, secret `RENDER_API_KEY`). Il workflow *Sentinella VM* (`sentinella.yml`, ogni 5 min, gratis
-perché la repo è pubblica) controlla la VM e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
+(`staffetta-render.yml`, secret `RENDER_API_KEY`). Il workflow *Sentinella VM* (`sentinella.yml`, gratis
+perché la repo è pubblica) controlla la VM ogni 3 minuti: ogni esecuzione dura 5 h 40 min e alla fine avvia la
+successiva, perché GitHub non avviava mai da solo il vecchio cron «ogni 5 minuti» (0 esecuzioni dal 01/12 al 02/12/2026);
+il cron orario la fa solo ripartire se la catena si rompe. La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
 svegli finché non torna, con una issue aperta e poi chiusa: le 750 ore al mese di Render Free sono **una sola quota per
 tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli altri progetti si aggiungono con una
 riga in `VM_URLS` e `RENDER_URLS`.
