@@ -16,7 +16,7 @@ La parte statica del progetto è su **GitHub Pages**; il server gira su una VM O
    Se compare *Out of capacity*, riprova più tardi o scegli un altro *availability domain*.
 3. **Networking → Virtual cloud networks → (la tua VCN) → Security → Security List di default →
    Add Ingress Rules**: sorgente `0.0.0.0/0`, TCP, porte di destinazione `80,443`.
-   (Il firewall interno della VM lo apre da solo `bootstrap.sh` del cancello, repo VMGate.)
+   (Il firewall interno della VM lo apre da solo `bootstrap.sh` del cancello, repo GateVM.)
 4. Annota l'**IP pubblico** della VM.
 
 Docker, firewall e Caddy (HTTPS automatico con Let's Encrypt) li installa il primo deploy.
@@ -26,10 +26,10 @@ Docker, firewall e Caddy (HTTPS automatico con Let's Encrypt) li installa il pri
 Ogni progetto pubblica sulla VM con una chiave SSH sua (secret `VM_SSH_KEY` della sua repo), e la chiave può pubblicare
 **solo quel progetto**: in `~/.ssh/authorized_keys` ha davanti `restrict,command="/usr/local/sbin/deploy-gate <progetto>"`,
 quindi non apre una shell, non inoltra porte e risponde solo a `check` e `deploy`. Il cancello è in comune a tutti i
-progetti e sta nella sua repo, [lorenzomp7/VMGate](https://github.com/lorenzomp7/VMGate) (fino al 02/12/2026 era in
+progetti e sta nella sua repo, [lorenzomp7/GateVM](https://github.com/lorenzomp7/GateVM) (fino al 02/12/2026 era in
 `vm/` di questa repo): lì cosa controlla, cosa c'è sulla VM, come si installa o aggiorna (con la chiave personale) e
 come si aggiunge un progetto. L'indirizzo HTTPS di BoatRadar e il resto di Caddy (anche `stream_close_delay` per la
-diretta, punto 54) sono in `progetti/boatradar.conf` di VMGate. Se cambia `deploy/compose.yml`, in VMGate va
+diretta, punto 54) sono in `progetti/boatradar.conf` di GateVM. Se cambia `deploy/compose.yml`, in GateVM va
 ricopiato in `test/fixtures/boatradar/deploy/compose.yml`.
 
 ## Per ogni repository
@@ -132,7 +132,7 @@ restavano a lungo senza nome né destinazione. Con `SNAPSHOT_FILE` (`snapshot.js
 
 Sulla VM `deploy/compose.yml` imposta `SNAPSHOT_FILE: /data/vessels.json.gz` nel volume Docker `boatradar-data`
 (`/data`, creato nell'immagine per l'utente `node`), con `stop_grace_period: 20s` per l'ultimo salvataggio. Il volume
-resta fra un deploy e l'altro (il cancello, `deploy.sh` di VMGate, usa `up -d --build`); **`docker compose down -v` lo cancella** con i
+resta fra un deploy e l'altro (il cancello, `deploy.sh` di GateVM, usa `up -d --build`); **`docker compose down -v` lo cancella** con i
 dati salvati. Controllo: `curl -s https://<API_HOST>/api/status | jq .snapshot`. In locale:
 `SNAPSHOT_FILE=diagnosi/vessels.json.gz node server.js` (`diagnosi/` è ignorata da git).
 

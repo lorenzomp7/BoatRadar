@@ -202,7 +202,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. Sentinella dei server: `.github/workflows/sentinella.yml`
   (catena di esecuzioni da 5 h 40 min, controllo ogni 3 min; `deploy/README.md`, «Staffetta di aisstream e sentinella»).
 - Cancello delle chiavi di deploy della VM (dal 02/12/2026): ogni chiave (`VM_SSH_KEY` di ogni repo) pubblica solo il
-  suo progetto. In comune a tutti i progetti, sta nella repo [lorenzomp7/VMGate](https://github.com/lorenzomp7/VMGate)
+  suo progetto. In comune a tutti i progetti, sta nella repo [lorenzomp7/GateVM](https://github.com/lorenzomp7/GateVM)
   (fino al 02/12/2026 in `vm/` di questa repo); `deploy-backend.yml` gli manda il pacchetto. Rimandi in `deploy/README.md`,
   «Cancello delle chiavi di deploy».
 - `boatradar.html`: tutta l'interfaccia (mappa, scheda nave, ricerca proprietari).

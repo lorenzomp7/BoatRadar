@@ -13,7 +13,7 @@ COPY vendor/leaflet/images/ ./vendor/leaflet/images/
 COPY vendor/naturalearth/mari.json vendor/naturalearth/LICENSE ./vendor/naturalearth/
 # dati statici fra un riavvio e l'altro (punto 22): /data è il volume di deploy/compose.yml, dell'utente node
 RUN mkdir -p /data && chown node:node /data
-# file leggibili dall'utente node qualunque sia il loro modo sulla VM (il cancello della VM, repo VMGate, li tiene root e non leggibili
+# file leggibili dall'utente node qualunque sia il loro modo sulla VM (il cancello della VM, repo GateVM, li tiene root e non leggibili
 # dagli altri utenti della VM: senza questa riga server.js non si apre)
 RUN chmod -R a+rX /app
 USER node

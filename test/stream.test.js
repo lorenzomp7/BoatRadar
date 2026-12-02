@@ -172,7 +172,7 @@ test('stream.js è nell\'immagine Docker, nei paths dei workflow, nel buildFilte
 
 test('punto 54: niente flush_interval nel deploy; Render con STREAM_MAX "0"', () => {
   const ROOT = path.join(__dirname, '..');
-  // stream_close_delay di Caddy (decisione 1) è nel cancello della VM, repo VMGate (progetti/boatradar.conf e deploy.sh),
+  // stream_close_delay di Caddy (decisione 1) è nel cancello della VM, repo GateVM (progetti/boatradar.conf e deploy.sh),
   // e lì è controllato dai suoi test
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, '.github/workflows/deploy-backend.yml'), 'utf8'), /flush_interval/);
   const render = fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8');

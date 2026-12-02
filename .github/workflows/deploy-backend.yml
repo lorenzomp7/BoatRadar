@@ -2,7 +2,7 @@
 # Serve: secret VM_SSH_KEY (chiave privata SSH di deploy) e secret AISSTREAM_KEY. VM_HOST è l'IP della VM:
 # la variabile del repo, se c'è, altrimenti l'IP della VM creata il 01/12/2026 (vm-progetti, Milano). Vedi deploy/README.md.
 # La chiave pubblica di VM_SSH_KEY è autorizzata sulla VM solo per BoatRadar (cancello delle chiavi, repo
-# lorenzomp7/VMGate): il passo «Chiave SSH» la stampa; si autorizza con deploy-gate-add-key.
+# lorenzomp7/GateVM): il passo «Chiave SSH» la stampa; si autorizza con deploy-gate-add-key.
 name: Deploy backend
 
 on:
@@ -42,7 +42,7 @@ jobs:
           echo "Chiave pubblica di deploy: $pub"
           printf 'Chiave pubblica di deploy:\n\n```\n%s\n```\n' "$pub" >> "$GITHUB_STEP_SUMMARY"
           ssh-keyscan -T 15 -H "$VM_HOST" >> ~/.ssh/known_hosts
-          # la chiave passa dal cancello della VM (repo VMGate): risponde solo «check» e «deploy» di questo progetto
+          # la chiave passa dal cancello della VM (repo GateVM): risponde solo «check» e «deploy» di questo progetto
           out="$(ssh -i ~/.ssh/id_vm -o BatchMode=yes -o ConnectTimeout=20 "$VM_USER@$VM_HOST" check 2>&1)" || true
           if [ "$out" != "cancello: $APP" ]; then
             echo "::error::La chiave di deploy non è autorizzata per $APP sulla VM (risposta: $out). Dal PC: Get-Content \"\$HOME\.ssh\github-deploy.pub\" | ssh oracle \"sudo deploy-gate-add-key $APP\""
@@ -56,7 +56,7 @@ jobs:
           umask 077
           printf 'AISSTREAM_KEY=%s\nCORS_ORIGIN=%s\n' "$AISSTREAM_KEY" "${CORS_ORIGIN:-*}" > deploy/.env
           # l'indirizzo HTTPS e il resto di Caddy (anche stream_close_delay per la diretta, punto 54) li scrive il
-          # cancello dalla VM (progetti/boatradar.conf di VMGate), non questo workflow
+          # cancello dalla VM (progetti/boatradar.conf di GateVM), non questo workflow
       - name: Copia sulla VM e avvia
         run: |
           # pacchetto su stdin al cancello: estrae, controlla deploy/compose.yml, avvia, aggiorna Caddy
