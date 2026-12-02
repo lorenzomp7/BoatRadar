@@ -17,7 +17,7 @@ jobs:
   imposta:
     runs-on: ubuntu-latest
     env:
-      RENDER_SERVICE_ID: srv-dc7fa4mk1f9s73dk3320   # boatradar-685o (Francoforte), come chiave-render.yml
+      RENDER_SERVICE_ID: srv-dc7fa4mk1f9s73dk3320   # servizio «BoatRadar» (boatradar-685o, Francoforte), come chiavi-render.yml
       STANDBY_URL: https://boatradar.ip-della-vm.sslip.io/api/status
     steps:
       - name: Controlla il secret
@@ -32,14 +32,18 @@ jobs:
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
+          hdr="$(mktemp)"; trap 'rm -f "$hdr"' EXIT
+          printf 'Authorization: Bearer %s\n' "$RENDER_API_KEY" > "$hdr"
           jq -n --arg v "$STANDBY_URL" '{value: $v}' \
             | curl -sS --fail-with-body -o /dev/null -w 'Render: variabile aggiornata (HTTP %{http_code})\n' \
                 -X PUT "https://api.render.com/v1/services/$RENDER_SERVICE_ID/env-vars/AISSTREAM_STANDBY_URL" \
-                -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' --data @-
+                -H @"$hdr" -H 'Content-Type: application/json' --data @-
       - name: Nuovo deploy su Render
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
+          hdr="$(mktemp)"; trap 'rm -f "$hdr"' EXIT
+          printf 'Authorization: Bearer %s\n' "$RENDER_API_KEY" > "$hdr"
           curl -sS --fail-with-body -o /dev/null -w 'Render: deploy avviato (HTTP %{http_code})\n' \
             -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
-            -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' --data '{}'
+            -H @"$hdr" -H 'Content-Type: application/json' --data '{}'

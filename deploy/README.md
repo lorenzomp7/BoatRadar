@@ -298,12 +298,18 @@ id e indirizzo non cambiano). Cosa c'è su Render: workflow *Render, cosa c'è* 
 la regione di un servizio esistente: per spostarlo si cancella il servizio dalla dashboard, il Blueprint lo ricrea con un
 nome nuovo (`boatradar-xxxx`) e `RENDER_HOST` va aggiornata, poi si rilancia il workflow *GitHub Pages*.
 
-**Chiave aisstream su Render** (facoltativa, dal 01/12/2026): il workflow *Chiave aisstream su Render*
-(`.github/workflows/chiave-render.yml`) copia il secret `AISSTREAM_KEY` del repo nella variabile `AISSTREAM_KEY` del
-servizio e lo rideploya. Serve il secret `RENDER_API_KEY` (Render → Account Settings → API Keys; dopo si può cancellare).
-È la **stessa** chiave che *Deploy backend* manda alla VM: va bene finché la VM non esiste (`VM_HOST` vuota); dal 01/12/2026 la VM
-esiste e le due usano la chiave **a staffetta** (sezione «Staffetta di aisstream e sentinella» qui sotto). Con la
-chiave Render riceve tutto il mondo da aisstream (fino al 31/12/2026) e Open Waters resta acceso per le zone viste.
+**Chiavi su Render** (dal 02/12/2026): il workflow *Chiavi su Render* (`.github/workflows/chiavi-render.yml`, al posto
+del vecchio *Chiave aisstream su Render*) copia il secret `AISSTREAM_KEY` del repo nella variabile omonima del servizio
+«BoatRadar» e, solo se è cambiata, avvia un deploy. La VM la riceve da *Deploy backend*; Render prende il codice da GitHub
+senza passare dalle Actions e i secret non li vede: così la chiave si scrive una volta sola, su GitHub. Parte a mano (dopo
+aver cambiato la chiave) e da solo quando cambia il file su `main`; serve il secret `RENDER_API_KEY` (Render → Account
+Settings → API Keys), da tenere: lo usa anche *Staffetta aisstream su Render*. Prima di scrivere controlla che il servizio
+`srv-dc7fa4mk1f9s73dk3320` si chiami «BoatRadar» (la chiave API di Render vale per tutto l'account: un id sbagliato
+porterebbe la chiave nel servizio di un altro progetto); l'id è lo stesso di *Staffetta aisstream su Render*. Chiave API e
+valori passano solo da file temporanei del runner, mai negli argomenti dei comandi o nei log. `OPENWATERS_TOKEN` non si
+copia: su Render Open Waters va via REST con i limiti anonimi (si aggiunge a `CHIAVI` se un giorno serve anche lì);
+`BARENTSWATCH_*` si aggiungono quando il codice li usa. VM e Render usano la stessa chiave aisstream **a staffetta**
+(sezione qui sotto).
 
 **Staffetta di aisstream e sentinella** (dal 01/12/2026). Tutte le fonti girano su tutti e due i server: Open Waters
 (`OPENWATERS_REST=1` in `deploy/compose.yml` e in `render.yaml`) e aisstream con l'unica chiave, che aisstream accetta su
@@ -319,8 +325,8 @@ tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli
 riga in `VM_URLS` e `RENDER_URLS`.
 
 **Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
-chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua (`AISSTREAM_KEY` resta facoltativa, e se c'è deve
-essere diversa da quella della VM). Con `OPENWATERS_REST=1` (già in `render.yaml`) il server chiede a Open Waters
+chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua: ha la stessa della VM, usata a staffetta (sezione
+qui sopra; la copia *Chiavi su Render*). Con `OPENWATERS_REST=1` (già in `render.yaml`) il server chiede a Open Waters
 `GET /v1/vessels` solo per le aree che le pagine stanno guardando:
 
 - celle fisse da 10° × 10° (100 gradi quadrati, il massimo per le richieste anonime); una vista che ne copre più di 12
