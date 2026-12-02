@@ -211,6 +211,15 @@ test('l\'IP della VM non è scritto nella repo: solo il secret VM_HOST', () => {
   }
 });
 
+// Le sessioni di Claude non possono usare le API delle Actions: sentinella e staffetta si riavviano anche con
+// repository_dispatch, e solo quello ferma l'esecuzione in corso della sentinella (cron e catena aspettano la fine).
+test('sentinella e staffetta si avviano anche da repository_dispatch', () => {
+  const sent = read('.github/workflows/sentinella.yml');
+  assert.match(sent, /repository_dispatch:\s*\n\s*types: \[sentinella\]/);
+  assert.match(sent, /cancel-in-progress: \$\{\{ github\.event_name == 'repository_dispatch' \}\}/);
+  assert.match(read('.github/workflows/staffetta-render.yml'), /repository_dispatch:\s*\n\s*types: \[staffetta-render\]/);
+});
+
 test('render.yaml: servizio Docker Free, chiave aisstream segreta, CORS verso Pages', () => {
   const y = read('render.yaml');
   assert.match(y, /^\s*-\s*type:\s*web\s*$/m);

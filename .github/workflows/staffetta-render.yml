@@ -5,7 +5,10 @@
 name: Staffetta aisstream su Render
 
 on:
-  workflow_dispatch:   # solo a mano
+  workflow_dispatch:   # a mano
+  # o da fuori: POST /repos/lorenzomp7/BoatRadar/dispatches con {"event_type": "staffetta-render"}
+  repository_dispatch:
+    types: [staffetta-render]
 
 permissions:
   contents: read
