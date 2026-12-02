@@ -23,10 +23,10 @@ on:
         description: "Secondi di controlli prima di avviare la prossima esecuzione (vuoto = 5 h 40 min; per le prove)"
         required: false
         default: ""
-  # riavvio da fuori (es. una sessione di Claude, che non può usare le API delle Actions):
-  # POST /repos/lorenzomp7/BoatRadar/dispatches con {"event_type": "sentinella"}; ferma l'esecuzione in corso
-  repository_dispatch:
-    types: [sentinella]
+  # un cambio di questo file su main riavvia subito la sentinella con il codice nuovo (ferma quella in corso)
+  push:
+    branches: [main]
+    paths: [.github/workflows/sentinella.yml]
 
 permissions:
   contents: read
@@ -35,8 +35,8 @@ permissions:
 
 concurrency:
   group: sentinella
-  # solo il riavvio da fuori ferma l'esecuzione in corso; cron e catena aspettano la fine come prima
-  cancel-in-progress: ${{ github.event_name == 'repository_dispatch' }}
+  # solo il push del codice nuovo ferma l'esecuzione in corso; cron e catena aspettano la fine come prima
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   controlla:

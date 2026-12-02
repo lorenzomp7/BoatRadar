@@ -6,9 +6,10 @@ name: Staffetta aisstream su Render
 
 on:
   workflow_dispatch:   # a mano
-  # o da fuori: POST /repos/lorenzomp7/BoatRadar/dispatches con {"event_type": "staffetta-render"}
-  repository_dispatch:
-    types: [staffetta-render]
+  # e quando cambia questo file su main (riscrive la variabile con il codice nuovo)
+  push:
+    branches: [main]
+    paths: [.github/workflows/staffetta-render.yml]
 
 permissions:
   contents: read
