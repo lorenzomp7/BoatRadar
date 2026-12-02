@@ -16,6 +16,11 @@ on:
   schedule:
     - cron: "7 * * * *"
   workflow_dispatch:
+    inputs:
+      durata:
+        description: "Secondi di controlli prima di avviare la prossima esecuzione (vuoto = 5 h 40 min; per le prove)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -39,7 +44,7 @@ jobs:
         https://boatradar-685o.onrender.com/api/status
       TITLE: "Sentinella: VM Oracle non raggiungibile"
       INTERVALLO: ${{ vars.SENTINELLA_INTERVALLO || '180' }}
-      DURATA: ${{ vars.SENTINELLA_DURATA || '20400' }}
+      DURATA: ${{ inputs.durata || vars.SENTINELLA_DURATA || '20400' }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       OWNER: ${{ github.repository_owner }}
