@@ -59,7 +59,9 @@ rm -rf "$OLD"
 had_old=0
 if [ -d "$DIR" ]; then mv "$DIR" "$OLD"; had_old=1; fi
 mv "$STAGE" "$DIR"
-chgrp -R "$USR" "$DIR"; chmod -R g+rX,o-rwx "$DIR"; chmod 750 "$DIR"
+# solo la cartella principale è chiusa agli altri utenti (750): i file dentro tengono il loro modo, così le immagini
+# che girano con un utente non root (node, postgres…) li leggono dopo il COPY
+chgrp -R "$USR" "$DIR"; chmod -R g+rX "$DIR"; chmod 750 "$DIR"
 torna_indietro() {
   rm -rf "$DIR"
   if [ "$had_old" = 1 ]; then mv "$OLD" "$DIR"; fi
