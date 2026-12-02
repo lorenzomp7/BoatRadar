@@ -17,7 +17,12 @@ install -m 755 "$SRC/aggiungi-chiave.sh" /usr/local/sbin/deploy-gate-add-key
 install -m 755 "$SRC/deploy.sh" /usr/local/lib/deploy-gate/deploy.sh
 install -m 755 "$SRC/bootstrap.sh" /usr/local/lib/deploy-gate/bootstrap.sh
 install -m 644 "$SRC/cancello.py" /usr/local/lib/deploy-gate/cancello.py
-for f in "$SRC"/progetti/*.conf; do install -m 644 "$f" /etc/deploy-gate/; done
+for f in "$SRC"/progetti/*.conf; do
+  install -m 644 "$f" /etc/deploy-gate/
+  # utente senza accesso che legge il compose del suo progetto (deploy.sh): niente file degli altri progetti
+  u="cg-$(basename "$f" .conf)"
+  id "$u" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$u"
+done
 echo "installa: cancello installato ($(ls /etc/deploy-gate | tr '\n' ' '))"
 
 if [ "${1:-}" = "--lega" ]; then

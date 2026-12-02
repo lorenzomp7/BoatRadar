@@ -5,8 +5,8 @@
 # Scrive in ~ubuntu/.ssh/authorized_keys la chiave con davanti
 #   restrict,command="/usr/local/sbin/deploy-gate freeway"
 # (niente shell, terminale, inoltri: solo «check» e «deploy» di quel progetto). Se la chiave c'è già, anche senza
-# limiti, la riga viene sostituita. Rifiuta di limitare l'ultima chiave senza limiti rimasta (la tua: resteresti fuori).
-# AUTHORIZED_KEYS e GATE_CONF_DIR cambiano file e cartella (solo per i test).
+# limiti, la riga viene sostituita.
+# AUTHORIZED_KEYS, GATE_CONF_DIR e GATE_ADMIN_KEYS cambiano file e cartelle (solo per i test).
 set -euo pipefail
 APP="${1:-}"
 AK="${AUTHORIZED_KEYS:-/home/ubuntu/.ssh/authorized_keys}"
@@ -26,9 +26,23 @@ read -r type blob comment <<<"$line" || true
 comment="$(printf '%s' "${comment:-$APP-deploy}" | tr -cd 'A-Za-z0-9._@-' | head -c 64)"
 new="restrict,command=\"$GATE $APP\" $type $blob ${comment:-$APP-deploy}"
 
-# righe senza limiti (nessuna opzione davanti al tipo) che restano dopo la modifica
-free_after="$({ grep -E '^(ssh-|ecdsa-|sk-)' "$AK" || true; } | { grep -vF " $blob" || true; } | wc -l)"
-[ "$free_after" -ge 1 ] || fail "è l'ultima chiave senza limiti di $AK: limitarla ti chiuderebbe fuori dalla VM. Prima aggiungi la tua chiave personale."
+# Chiavi di amministrazione (quella di Lorenzo, «ssh oracle»): elenco in $ADMIN, creato la prima volta con le
+# chiavi senza limiti presenti, tranne quella da legare. Una chiave dell'elenco non si lega mai a un progetto, e
+# almeno una deve restare senza limiti: niente rischio di restare fuori dalla VM.
+ADMIN="${GATE_ADMIN_KEYS:-$CONF_DIR/admin-keys}"
+liberi() { awk '/^(ssh-|ecdsa-|sk-)/ {print $2}' "$AK"; }
+if [ ! -s "$ADMIN" ]; then
+  liberi | { grep -vxF "$blob" || true; } > "$ADMIN.tmp"
+  if [ ! -s "$ADMIN.tmp" ]; then
+    rm -f "$ADMIN.tmp"
+    fail "in $AK non c'è un'altra chiave senza limiti (la tua): legando questa resteresti fuori dalla VM"
+  fi
+  chmod 644 "$ADMIN.tmp"; mv "$ADMIN.tmp" "$ADMIN"
+  echo "deploy-gate-add-key: chiavi di amministrazione registrate in $ADMIN: $(wc -l < "$ADMIN")"
+fi
+grep -qxF "$blob" "$ADMIN" && fail "questa è una chiave di amministrazione (la tua): non si lega a un progetto"
+[ -n "$({ liberi || true; } | { grep -vxF "$blob" || true; } | { grep -xFf "$ADMIN" || true; })" ] \
+  || fail "nessuna chiave di amministrazione resterebbe senza limiti in $AK: rimetti la tua prima"
 
 cp -p "$AK" "$AK.bak-$(date +%Y%m%d-%H%M%S)"
 tmp="$(mktemp "$AK.XXXXXX")"
