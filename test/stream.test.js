@@ -172,9 +172,14 @@ test('stream.js è nell\'immagine Docker, nei paths dei workflow, nel buildFilte
 
 test('punto 54: Caddy con stream_close_delay (decisione 1), niente flush_interval; Render con STREAM_MAX "0"', () => {
   const ROOT = path.join(__dirname, '..');
-  const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy-backend.yml'), 'utf8');
-  assert.match(wf, /reverse_proxy %s:%s \{\\n\\t\\tstream_close_delay 5m\\n\\t\}/);
-  assert.doesNotMatch(wf, /flush_interval/);
+  // dal 02/12/2026 il sito di Caddy lo scrive il cancello della VM (vm/deploy.sh) da vm/progetti/boatradar.conf
+  const conf = fs.readFileSync(path.join(ROOT, 'vm/progetti/boatradar.conf'), 'utf8');
+  assert.match(conf, /^STREAM_CLOSE_DELAY=5m$/m);
+  const gate = fs.readFileSync(path.join(ROOT, 'vm/deploy.sh'), 'utf8');
+  assert.match(gate, /reverse_proxy %s \{\\n\\t\\tstream_close_delay %s\\n\\t\}/);
+  for (const f of [gate, fs.readFileSync(path.join(ROOT, '.github/workflows/deploy-backend.yml'), 'utf8')]) {
+    assert.doesNotMatch(f, /flush_interval/);
+  }
   const render = fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8');
   assert.match(render, /- key: STREAM_MAX\n\s+value: "0"/);
 });
