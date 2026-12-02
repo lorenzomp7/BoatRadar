@@ -162,8 +162,13 @@ jobs:
         run: |
           resto=$(( ${INIZIO:-0} + 600 - $(date +%s) ))
           if [ "$resto" -gt 0 ]; then echo "Errore dopo pochi minuti: aspetto $resto s prima della prossima esecuzione"; sleep "$resto"; fi
+      # anche se questa esecuzione è stata annullata o è scaduta: la coda si ricontrolla e la guardia controlla per un'ora
+      # che la successiva parta davvero (se muore in «Set up job» la riavvia). La guardia va avviata da qui: GitHub non
+      # crea workflow_run per le esecuzioni avviate con GITHUB_TOKEN, cioè per tutte quelle della catena.
       - name: Controlla la coda alla fine
-        if: (success() || failure()) && steps.segreto.outcome == 'success'
+        if: always() && steps.segreto.outcome == 'success'
         run: |
           eval "$ACCODA"
           accoda
+          gh workflow run guardia-sentinella.yml --ref "$GITHUB_REF_NAME" -f dopo="$GITHUB_RUN_ID" \
+            || echo "::warning::Non riesco ad avviare la guardia della sentinella"

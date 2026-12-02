@@ -245,8 +245,10 @@ test('sentinella: la successiva va in coda all\'inizio, poi a controllo durante 
   assert.match(steps[controlli].body, /accoda/, 'durante i controlli la coda si ricontrolla');
   // un errore subito non crea un giro di esecuzioni a raffica
   assert.match(steps[pausa].body, /if: failure\(\) && steps\.segreto\.outcome == 'success'/);
-  assert.match(steps[fine].body, /if: \(success\(\) \|\| failure\(\)\) && steps\.segreto\.outcome == 'success'/);
+  // alla fine anche se annullata o scaduta: coda e guardia (GitHub non crea workflow_run per le esecuzioni della catena)
+  assert.match(steps[fine].body, /if: always\(\) && steps\.segreto\.outcome == 'success'/);
   assert.match(steps[fine].body, /accoda/);
+  assert.match(steps[fine].body, /gh workflow run guardia-sentinella\.yml --ref "\$GITHUB_REF_NAME" -f dopo="\$GITHUB_RUN_ID"/);
   // il vecchio passo che avviava la successiva solo alla fine non c'è più
   assert.equal(at('Avvia la prossima esecuzione'), -1);
   // timeout: oltre la durata dei controlli, entro il massimo di GitHub (360 min)
@@ -262,7 +264,10 @@ test('sentinella: la successiva va in coda all\'inizio, poi a controllo durante 
 test('guardia della sentinella: riparte da workflow_run e riavvia la catena ferma', () => {
   const g = read('.github/workflows/guardia-sentinella.yml');
   assert.match(g, /workflow_run:\s*\n\s*workflows: \[Sentinella VM\]\s*\n\s*types: \[completed\]/);
-  assert.match(g, /workflow_dispatch:/);
+  assert.match(g, /workflow_dispatch:\s*\n\s*inputs:\s*\n\s*dopo:/);
+  // l'esecuzione che ha avviato la guardia (ancora nel suo ultimo passo) non conta come «in corso»
+  assert.match(g, /DOPO: \$\{\{ inputs\.dopo \|\| github\.event\.workflow_run\.id \|\| '' \}\}/);
+  assert.match(g, /select\(\(\.databaseId \| tostring\) != env\.DOPO\)/);
   // nome uguale a quello della sentinella, altrimenti workflow_run non parte
   assert.match(read('.github/workflows/sentinella.yml'), /^name: Sentinella VM$/m);
   assert.match(g, /concurrency:\s*\n\s*group: guardia-sentinella\s*\n(?:\s*#.*\n)*\s*cancel-in-progress: true/);

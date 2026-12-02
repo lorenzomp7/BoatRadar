@@ -342,8 +342,9 @@ un'esecuzione che sbaglia subito resta in piedi almeno 10 min, così un errore n
 dipende dal cron: GitHub non ha mai avviato da solo né il vecchio «ogni 5 minuti» né l'orario «7 * * * *» (nessuna
 esecuzione «Scheduled» dal 01/12/2026), che resta solo come ultima riserva. Se un'esecuzione muore prima ancora di
 mettere in coda la successiva (per esempio fallisce già in «Set up job» durante un guasto di GitHub Actions), la riavvia
-il workflow *Guardia sentinella* (`guardia-sentinella.yml`): parte quando un'esecuzione della sentinella finisce, in
-qualunque modo, controlla ogni 5 min per al più un'ora che una sentinella sia in corso (di solito esce dopo un minuto),
+il workflow *Guardia sentinella* (`guardia-sentinella.yml`): la avvia l'ultimo passo di ogni esecuzione della sentinella,
+anche annullata o scaduta (e `workflow_run` per le esecuzioni avviate da una persona: GitHub non crea `workflow_run` per
+quelle avviate con `GITHUB_TOKEN`, cioè per la catena), controlla ogni 5 min per al più un'ora che una sentinella sia in corso (di solito esce dopo un minuto),
 la riavvia se non c'è né in corso né in attesa (o se è in attesa da più di 15 min) e, se dopo un'ora non è ripartita,
 apre la issue «Sentinella ferma: non riparte da sola» e finisce in errore. Resta scoperto solo un guasto di GitHub
 Actions che blocca anche la guardia. Per controllare che giri: in *Actions → Sentinella VM* c'è sempre un'esecuzione

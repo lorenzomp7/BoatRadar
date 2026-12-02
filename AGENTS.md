@@ -201,7 +201,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node
   --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. Sentinella dei server: `.github/workflows/sentinella.yml`
   (catena di esecuzioni da 5 h 40 min, ognuna mette in coda la successiva all'inizio, non dal cron; se una muore prima, la
-  riavvia `guardia-sentinella.yml`, che parte da `workflow_run` a ogni fine; controllo ogni 3 min;
+  riavvia `guardia-sentinella.yml`, avviata dall'ultimo passo di ogni esecuzione (e da `workflow_run` per quelle avviate
+  da una persona: niente `workflow_run` per quelle con `GITHUB_TOKEN`); controllo ogni 3 min;
   `deploy/README.md`, «Staffetta di aisstream e sentinella»).
 - Cancello delle chiavi di deploy della VM (dal 02/12/2026): ogni chiave (`VM_SSH_KEY` di ogni repo) pubblica solo il
   suo progetto. In comune a tutti i progetti, sta nella repo [lorenzomp7/GateVM](https://github.com/lorenzomp7/GateVM)

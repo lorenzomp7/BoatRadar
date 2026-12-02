@@ -2,6 +2,9 @@
 # appena parte. Se un'esecuzione muore prima di farlo (per esempio fallisce già in «Set up job» durante un guasto di
 # GitHub Actions) la catena si ferma, e il cron di riserva della sentinella GitHub non l'ha mai avviato.
 # Questa guardia parte quando un'esecuzione della sentinella finisce, in qualunque modo (completata, fallita, annullata):
+# la avvia la sentinella stessa nel suo ultimo passo (workflow_dispatch con «dopo» = l'esecuzione che finisce, che non va
+# contata come «in corso»), e workflow_run per le esecuzioni avviate da una persona (GitHub non crea workflow_run per
+# quelle avviate con GITHUB_TOKEN, cioè per la catena).
 # per al più un'ora controlla ogni 5 min che una sentinella sia in corso. Appena ne vede una esce (di solito dopo un
 # minuto). Se non ce n'è nessuna, né in corso né in attesa, la riavvia; una in attesa da più di 15 min senza nessuna in
 # corso la rimpiazza. Se dopo un'ora non è ancora ripartita apre una issue (con la notifica al proprietario) e finisce
@@ -14,6 +17,11 @@ on:
     workflows: [Sentinella VM]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      dopo:
+        description: "Esecuzione della sentinella che sta finendo (non conta come in corso)"
+        required: false
+        default: ""
 
 permissions:
   actions: write
@@ -34,6 +42,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       OWNER: ${{ github.repository_owner }}
       RAMO: ${{ github.event.repository.default_branch }}
+      # l'esecuzione della sentinella che ha fatto partire questa guardia: se è ancora in corso non conta
+      DOPO: ${{ inputs.dopo || github.event.workflow_run.id || '' }}
       TITOLO: "Sentinella ferma: non riparte da sola"
       GIRI: ${{ vars.GUARDIA_GIRI || '12' }}
       PAUSA: ${{ vars.GUARDIA_PAUSA || '300' }}
@@ -41,8 +51,8 @@ jobs:
       - name: Controlla che la sentinella sia ripartita
         run: |
           stato() {
-            gh run list --workflow sentinella.yml --limit 20 --json status \
-              --jq '"\([.[] | select(.status == "in_progress")] | length) \([.[] | select(.status == "queued" or .status == "pending" or .status == "waiting" or .status == "requested")] | length)"'
+            gh run list --workflow sentinella.yml --limit 20 --json status,databaseId \
+              --jq '[.[] | select((.databaseId | tostring) != env.DOPO)] | "\([.[] | select(.status == "in_progress")] | length) \([.[] | select(.status == "queued" or .status == "pending" or .status == "waiting" or .status == "requested")] | length)"'
           }
           attesa_da=""
           riavvii=0
