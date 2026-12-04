@@ -3306,6 +3306,17 @@
     return out;
   }
 
+  // --- Gruppo 6, lotto B (Piano 89): Baltico dal server ------------------------------------------------------------------
+  // La pagina legge da sé il Baltico (meri.digitraffic.fi) salvo quando il server dichiara la fonte digitraffic attiva
+  // (st.sources di statusBody: nomi delle fonti con dati negli ultimi 3 min). st = stato del server (vista fmt=2 o /status);
+  // con /api/status, dove sources è un oggetto per fonte, conta .active. Senza stato, o con un server di prima: true.
+  function balticFromBrowser(st) {
+    const s = st && typeof st === 'object' ? st.sources : null;
+    if (Array.isArray(s)) return !s.includes('digitraffic');
+    if (s && typeof s === 'object' && !Array.isArray(s)) return !(s.digitraffic && s.digitraffic.active === true);
+    return true;
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, SRC_SOURCE, sourceKey,
     SOURCE_CREDIT, SOURCE_ORDER, creditNames, creditsHtml, sourcesLine, sourcesWords, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
@@ -3336,5 +3347,6 @@
     LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,
     C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox,
     nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, NOT_LOCODE, locodeZone, portTimeWords,
-    decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords };
+    decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
+    balticFromBrowser };
 });

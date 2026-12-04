@@ -3,7 +3,7 @@
 // senza chiave e senza rete: serve alla verifica nel browser (tools/smoke-browser.sh) e alla misura della pagina
 // (tools/misura-pagina.sh).
 //
-//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--stream-ms N]
+//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--digitraffic] [--stream-ms N]
 //   (default 8799, test/fixtures/aisstream-esempio.json)
 //
 // I messaggi si ripetono ogni 20 s; le navi con velocità e rotta valide (punti 13, 42) si spostano coerenti con SOG e
@@ -19,6 +19,9 @@
 // 5 s; l'aereo avanza lungo la rotta (oltreMessages).
 // --stream-ms N (gruppo 5, lotto A, punto 54): push della diretta ogni N ms (STREAM_PUSH_MS di server.js; default 2000 qui,
 // 5000 sul server vero); le altre STREAM_* dell'ambiente passano a server.js così come sono.
+// --digitraffic (gruppo 6, lotto B): in più un broker MQTT finto (test/finto-mqtt.js) nello stesso processo e server.js con
+// AIS_SOURCES=aisstream,digitraffic (senza semina REST): la nave BALTICA (MMSI 230000777, vicino a Helsinki) pubblicata come
+// Digitraffic ogni 5 s, così /api/status dichiara la fonte digitraffic attiva e la pagina non legge il Baltico da sola.
 // Scrive «pronto http://127.0.0.1:<porta>» quando la pagina ha dati; si ferma con Ctrl+C o SIGTERM.
 'use strict';
 const { spawn } = require('node:child_process');
@@ -45,6 +48,7 @@ function moved(m, ms) {
 }
 // Lotto A: messaggi della nave SPARITA (--storico), mandati solo alla prima ripetizione
 const SPARITA = 247000999;
+const BALTICA = 230000777;   // gruppo 6, lotto B: nave di Digitraffic (--digitraffic)
 const STORICO_ENV = Object.freeze({ STALE_MOVING_MS: '20000', POSITIONS_CLEANUP_MS: '2000', TRACK_MOVING_MS: '5000', TRACK_MIN_GAP_MS: '2000' });
 function storicoMessages() {
   return [{ MessageType: 'PositionReport', MetaData: { MMSI: SPARITA, ShipName: 'SPARITA' },
@@ -68,6 +72,8 @@ function main() {
   if (storico) argv.splice(st, 1);
   const ol = argv.indexOf('--oltre'), oltre = ol >= 0;
   if (oltre) argv.splice(ol, 1);
+  const dg = argv.indexOf('--digitraffic'), digitraffic = dg >= 0;
+  if (digitraffic) argv.splice(dg, 1);
   const oltreList = oltre ? JSON.parse(fs.readFileSync(OLTRE, 'utf8')).messaggi : [];
   const sm = argv.indexOf('--stream-ms');
   const streamMs = sm >= 0 ? Number(argv.splice(sm, 2)[1]) : 2000;
@@ -97,15 +103,34 @@ function main() {
     ws.on('close', () => clearInterval(timer));
   }));
 
-  const stop = code => { server?.kill(); fakeAis.close(); process.exit(code); };
+  // gruppo 6, lotto B: broker MQTT finto con BALTICA ogni 5 s (location e metadata di Digitraffic)
+  let broker = null, brokerTimer = null;
+  const brokerReady = digitraffic ? require('../test/finto-mqtt').startBroker().then(b => {
+    broker = b;
+    let lon = 24.95;
+    const pub = () => {
+      const t = Date.now();
+      lon += 0.0004;
+      b.publish(`vessels-v2/${BALTICA}/location`, { time: t / 1000, sog: 9.5, cog: 90, navStat: 0, rot: 0, posAcc: true, raim: false,
+        heading: 90, lon, lat: 60.15 });
+      b.publish(`vessels-v2/${BALTICA}/metadata`, { timestamp: t, name: 'BALTICA', type: 70, draught: 62, refA: 90, refB: 20,
+        refC: 8, refD: 8, destination: 'FIHEL', callSign: 'OJBT', imo: 9074729 });
+    };
+    brokerTimer = setInterval(pub, 5000);
+    const t0 = setInterval(() => { if (b.ready().length) { clearInterval(t0); pub(); } }, 100);
+    return b;
+  }) : Promise.resolve(null);
+  const stop = code => { server?.kill(); fakeAis.close(); clearInterval(brokerTimer); broker?.close(); process.exit(code); };
   process.on('SIGINT', () => stop(0));
   process.on('SIGTERM', () => stop(0));
 
-  fakeAis.on('listening', () => {
+  fakeAis.on('listening', async () => {
+    await brokerReady;
     const env = { ...process.env, PORT: String(port), AISSTREAM_KEY: 'chiave-di-prova',
       AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...(storico && STORICO_ENV) };
     if (sm >= 0 || !env.STREAM_PUSH_MS) env.STREAM_PUSH_MS = String(streamMs);
     delete env.NODE_USE_ENV_PROXY;
+    if (broker) Object.assign(env, { AIS_SOURCES: 'aisstream,digitraffic', DIGITRAFFIC_MQTT_URL: broker.url, DIGITRAFFIC_SEED: '0' });
     env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
     for (const k of Object.keys(env)) if (/^SNAPSHOT_/i.test(k)) delete env[k];
@@ -127,7 +152,10 @@ function main() {
         let body = '';
         res.on('data', c => { body += c; });
         res.on('end', () => {
-          try { if (JSON.parse(body).vessels >= expected) return console.log(`pronto http://127.0.0.1:${port}`); } catch { /* riprova */ }
+          try {
+            const st = JSON.parse(body);
+            if (st.vessels >= expected + (digitraffic ? 1 : 0) && (!digitraffic || st.sources?.digitraffic?.active)) return console.log(`pronto http://127.0.0.1:${port}`);
+          } catch { /* riprova */ }
           setTimeout(poll, 100);
         });
       }).on('error', () => setTimeout(poll, 100));
@@ -136,4 +164,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV, oltreMessages };
+module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV, oltreMessages, BALTICA };

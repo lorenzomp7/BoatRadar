@@ -1033,6 +1033,18 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 // dato del server nell'HTML). Anche la riga «Fonti» della legenda (#sources-line).
 // Revisioni 3 e 4: st.credits (fonti con dati entro la conservazione: le loro navi possono essere ancora in mappa) se c'è,
 // altrimenti st.sources (array della vista fmt=2, o oggetto di /api/status: i nomi con active).
+// Gruppo 6, lotto B (Piano 89): Baltico dal server. Con un server che dichiara la fonte digitraffic attiva (balticFromBrowser
+// di public/ais-logic.js su ogni suo stato: vista fmt=2 o /status) la pagina non chiede niente a meri.digitraffic.fi: né le
+// posizioni del giro né i dati statici. balticServer = url di quel server; azzerato quando la sua vista fallisce, e un altro
+// server (api() diverso, passaggio alla riserva) non conta: al giro dopo la pagina rilegge il Baltico da sola.
+let balticServer = null;
+// revisione 1: con il Baltico saltato la vista riuscita del giro fa da prova che la rete dell'utente c'è (al posto della
+// risposta del Baltico, balticOkAt): networkDown la usa come balticOkAt, così un guasto della rete dell'utente non fa passare
+// la pagina alla riserva
+let balticWitnessAt = null;
+const balticStats = { skipped: 0, metaSkipped: 0 };
+const serverHasBaltic = () => balticServer != null && balticServer === api();
+function noteServerSources(server, st) { if (st) balticServer = AisLogic.balticFromBrowser(st) ? null : server; }
 const credits = { html: '', line: '', sources: null };
 function creditSources(st) {
   if (!st || typeof st !== 'object') return null;
@@ -1042,14 +1054,15 @@ function creditSources(st) {
 }
 function syncCredits(st) {
   const active = creditSources(st);
-  const html = creditsHtml(active, { baltic: true }), ctl = map.attributionControl;
+  // gruppo 6, lotto B: Fintraffic dai credits del server o perché la pagina legge il Baltico da sé
+  const html = creditsHtml(active, { baltic: !serverHasBaltic() }), ctl = map.attributionControl;
   credits.sources = active;
   if (html !== credits.html && ctl && typeof ctl.addAttribution === 'function') {
     if (credits.html) ctl.removeAttribution(credits.html);
     if (html) ctl.addAttribution(html);
     credits.html = html;
   }
-  const line = sourcesLine(active, { baltic: true }), el = $('sources-line');
+  const line = sourcesLine(active, { baltic: !serverHasBaltic() }), el = $('sources-line');
   if (el && line !== credits.line) { credits.line = line; el.innerHTML = line; }
 }
 syncCredits(null);
@@ -1877,9 +1890,19 @@ function boxParam(a) {
 function viewBox() { return boxParam(askedBox()); }
 
 // gruppo 5, punto 79: dati statici del Baltico ogni 10 min, mai a scheda nascosta né col risparmio dati
-function balticMetaTick() { if (!document.hidden && !saver.on) loadBalticMeta().catch(() => {}); }
+function balticMetaTick() {
+  if (serverHasBaltic()) { balticStats.metaSkipped++; return; }   // gruppo 6, lotto B: il Baltico arriva dal server
+  if (!document.hidden && !saver.on) loadBalticMeta().catch(() => {});
+}
+// gruppo 6, lotto B: la prima volta che la pagina legge il Baltico da sola, anche i dati statici (prima partivano all'avvio,
+// prima di sapere se il server ha già il Baltico); poi ogni 10 min con balticMetaTick
+let balticMetaFirst = null;
+function balticMetaOnce() {
+  if (!balticMetaFirst) balticMetaFirst = loadBalticMeta().catch(err => console.warn(err));
+  return balticMetaFirst;
+}
 async function loadBalticMeta() {
-  const res = await fetch(`${BALTIC}/vessels`);
+  const res = await fetchApi(`${BALTIC}/vessels`, BALTIC_TIMEOUT_MS);   // gruppo 6, lotto B (revisione 6): con un tempo massimo
   if (!res.ok) throw new Error('vessels ' + res.status);
   for (const v of await res.json()) {
     // lotto A: distanze dell'antenna A-D (sagoma e centro dello scafo) con le regole del server (dimFields): dim solo
@@ -2108,7 +2131,7 @@ function worldRequests(probed, query, noView, fkey = '', seq = roundSeq) {
   if (world && !needStatus) viewStats.statusSkipped++;
   return { server, world, view, wake, vc, asked: !!ship,
     inc: !ship ? Promise.resolve([]) : world ? features(`${server}/locations?${ship}`, fetchApi) : skipped(),
-    status: world && needStatus ? loadStatus(server) : Promise.resolve(null) };
+    status: world && needStatus ? loadStatus(server).then(st => { noteServerSources(server, st); return st; }) : Promise.resolve(null) };
 }
 
 // Numero dell'ultimo giro avviato (punto 9): i giri possono sovrapporsi (spostamento della mappa o cambio dei filtri
@@ -2180,11 +2203,18 @@ async function loadLocations() {
   if (!clockReady) clockReady = Promise.race([status.catch(() => {}), new Promise(r => setTimeout(r, CLOCK_WAIT_MS))]);
   const balticGet = u => fetchApi(u, BALTIC_TIMEOUT_MS);
   // con «ricevute negli ultimi» più breve della finestra il Baltico manda solo quelle (risposta più leggera)
-  const balticReq = noView ? Promise.resolve([]) : clockReady.then(() => features(`${BALTIC}/locations?from=${
-    clock.now() - Math.min(WINDOW_MS, filter?.seen != null ? filter.seen * 60000 : Infinity)}`, balticGet));
+  // gruppo 6, lotto B: con il Baltico dal server (deciso dopo l'orologio: al primo giro c'è già lo stato) niente richiesta,
+  // null = saltata
+  const balticReq = noView ? Promise.resolve([]) : clockReady.then(() => (serverHasBaltic() ? (balticStats.skipped++, null)
+    : Promise.all([features(`${BALTIC}/locations?from=${
+      clock.now() - Math.min(WINDOW_MS, filter?.seen != null ? filter.seen * 60000 : Infinity)}`, balticGet), balticMetaOnce()])
+      .then(([f]) => f)));
   balticReq.catch(() => {});   // idem; e se worldPart lancia, l'errore del Baltico non resta senza gestione
   const { server, world, view, wake, vc, asked, inc: incReq } = await worldPart;
   const [med, inc, baltic, statusResult] = await Promise.allSettled([view, incReq, balticReq, status]);
+  // gruppo 6, lotto B: Baltico saltato perché lo ha il server; vista fallita → al giro dopo la pagina lo rilegge da sola
+  const balticSkipped = baltic.status === 'fulfilled' && baltic.value === null;
+  if (!noView && med.status === 'rejected' && !vc?.aborted) balticServer = null;
   // solo la richiesta della vista decide il passaggio a un altro server; dopo un errore un solo tentativo programmato.
   // Senza rete dalla parte dell'utente (offline, o anche il Baltico fallito con errore di rete) l'errore non conta.
   // (senza vista per i filtri nessun esito: né riuscita né errore; lotto C: una vista annullata da un giro più nuovo
@@ -2192,24 +2222,33 @@ async function loadLocations() {
   const counted = world && !noView && !vc?.aborted;
   if (counted && med.status === 'fulfilled') backends.ok(server, clock.now());
   else if (counted) {
-    const down = networkDown({ onLine: navigator.onLine, viewNetwork: med.reason?.network === true,
-      balticNetwork: baltic.status === 'rejected' && baltic.reason?.network === true, balticOkAt, t: clock.now() });
+    // gruppo 6, lotto B (revisione 1): con il Baltico saltato non c'è una seconda richiesta che dica se manca la rete
+    // dell'utente: un errore di rete della vista in quel giro non conta; al giro dopo decide il Baltico letto dal browser,
+    // con la vista riuscita di prima come prova della rete (balticWitnessAt)
+    const okAt = Math.max(balticOkAt ?? -Infinity, balticWitnessAt ?? -Infinity);
+    const down = (balticSkipped && med.reason?.network === true) || networkDown({ onLine: navigator.onLine,
+      viewNetwork: med.reason?.network === true, balticNetwork: baltic.status === 'rejected' && baltic.reason?.network === true,
+      balticOkAt: Number.isFinite(okAt) ? okAt : null, t: clock.now() });
     backends.fail(server, clock.now(), { counts: !down });
     worldView = null;   // fase C2: dopo una vista fallita la prossima è completa
     clearTimeout(retryTimer);
     retryTimer = setTimeout(tick, backends.retryIn(clock.now()) + RETRY_SLACK_MS);
   }
-  if (baltic.status === 'fulfilled' && !noView) balticOkAt = clock.now();
+  if (baltic.status === 'fulfilled' && !noView && !balticSkipped) balticOkAt = clock.now();
+  if (balticSkipped && med.status === 'fulfilled') balticWitnessAt = clock.now();   // revisione 1
   // giro superato da uno più recente: l'esito delle richieste conta (sopra), la mappa no. Se era la vista lunga a Render
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }
-  roundDone(seq, noView, med.status === 'rejected', baltic.status === 'rejected', fkey);   // punto 75: esito per l'avviso
+  // gruppo 6, lotto B: Baltico saltato con la vista fallita = nessun dato in questo giro (come vista e Baltico in errore)
+  const balticDown = baltic.status === 'rejected' || (balticSkipped && med.status === 'rejected');
+  roundDone(seq, noView, med.status === 'rejected', balticDown, fkey);   // punto 75: esito per l'avviso
   // lotto A (media-4, revisione 2): anche un giro tutto in errore conta come giro senza vista per i radiofari attivi, che
   // dopo 2 giri così si tolgono (senza rete l'avviso del radiofaro non copre «Sei offline» per 30 min)
-  if (med.status === 'rejected' && baltic.status === 'rejected') { syncAlarms(null); throw med.reason; }
+  if (med.status === 'rejected' && balticDown) { syncAlarms(null); throw med.reason; }
   const viewList = med.status === 'fulfilled' ? takeView(med.value, server, fkey, sentKey, query) : undefined;
   // stato del server: quello della vista (fmt=2) o di /status (server vecchio, primo giro)
   const st = (med.status === 'fulfilled' && med.value?.status) || (statusResult.status === 'fulfilled' ? statusResult.value : null);
+  if (st) noteServerSources(server, st);   // gruppo 6, lotto B: il server ha il Baltico?
   if (st) { serverLimits = normLimits(st.limits); syncCredits(st); }   // gruppo 6: attribuzione e riga «Fonti»
   syncAlarms(med.status === 'fulfilled' ? med.value : null);   // lotto A (media-4, punto 17): radiofari attivi della vista
   // stessa nave in più fonti: tengo la posizione più recente (properties.source dice da dove viene); la nave
@@ -6716,7 +6755,7 @@ let moveTimer = null;
 function scheduleTick() { clearTimeout(moveTimer); moveTimer = setTimeout(tick, 300); }
 
 (async () => {
-  await loadBalticMeta().catch(err => console.warn(err));
+  // gruppo 6, lotto B: i dati statici del Baltico non più qui ma con la prima lettura del Baltico (balticMetaOnce)
   // punto 25: la nave del link si apre prima del primo giro, che la chiede già con include= (niente giro in più di select)
   if (LINK.mmsi) { select(LINK.mmsi); clearTimeout(moveTimer); }
   await tick();   // la nave del link: linkRound alla fine di ogni giro, finché non arriva

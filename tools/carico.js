@@ -7,7 +7,7 @@
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
 //                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S] [--viste V]] [--salute]
-//                        [--barentswatch N [--durata S]]
+//                        [--barentswatch N [--durata S]] [--digitraffic N [--durata S]]
 //
 // --barentswatch N (gruppo 6, lotto C, Piano 91): dopo le viste un finto BarentsWatch locale (test/finto-barentswatch.js,
 // token e flusso NDJSON) manda N oggetti «Full» al secondo per --durata S secondi (default 60) di navi sintetiche in Norvegia
@@ -15,6 +15,12 @@
 // come in produzione (fetch e lettura a stream). Stampa CPU per messaggio del server (CPU del processo meno il tempo del
 // generatore, misurato, e meno la CPU di fondo di una finestra senza messaggi lunga min(S, 10) s subito prima: limite
 // superiore, client HTTP e server nello stesso processo), % di un core, accettati/doppioni, RSS e heap in più.
+// --digitraffic N (gruppo 6, lotto B, Piano 89): server.js con AIS_SOURCES=aisstream,digitraffic contro un broker MQTT finto
+// (test/finto-mqtt.js) nello stesso processo, senza semina REST. Dopo le viste due finestre di --durata S secondi: la prima
+// con il solo aisstream a 95 messaggi/s (posizioni delle navi caricate), la seconda con in più N messaggi/s di Digitraffic
+// (80 % location, 20 % metadata, N × 20 navi del Baltico: ognuna circa ogni 20 s). Stampa CPU del processo (% di un core) e
+// RSS di ciascuna finestra e la CPU in più per messaggio di Digitraffic (µs); generatore e broker sono nello stesso
+// processo: un limite superiore.
 //
 // --stream C (gruppo 5, lotto A, punto 54): diretta SSE contro polling dei delta, a tempo compresso 10 volte (STREAM_PUSH_MS
 // di STREAM_DEFAULTS / 10, 1 s = 10 s veri dalla revisione 1, e ping 2,5 s = 25 s veri; polling ogni 1,5 s = 15 s veri). C client SSE sulla vista porto e C/5 sulla regione
@@ -87,12 +93,14 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
-    scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false, barentswatch: 0 };
+    scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false, barentswatch: 0,
+    digitraffic: 0 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
     if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute'].includes(k)) { o[k] = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste', 'barentswatch'].includes(k) ? Number(argv[++i]) : argv[++i];
+    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste', 'barentswatch',
+      'digitraffic'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -107,6 +115,7 @@ function args(argv) {
   if (!(Number.isInteger(o.viste) && o.viste >= 0 && o.viste <= 100)) throw new Error('--viste vuole il numero di viste in più, da 0 a 100');
   if (o.viste && !o.stream) throw new Error('--viste vale con --stream');
   if (!(Number.isInteger(o.barentswatch) && o.barentswatch >= 0 && o.barentswatch <= 2000)) throw new Error('--barentswatch vuole i messaggi al secondo, da 1 a 2000');
+  if (!(Number.isInteger(o.digitraffic) && o.digitraffic >= 0 && o.digitraffic <= 2000)) throw new Error('--digitraffic vuole i messaggi al secondo, da 1 a 2000 (0 o assente = spento)');
   return o;
 }
 
@@ -563,6 +572,57 @@ async function barentswatchTimes(port, bw, o) {
     cpuPercento: round(serverMs / wallMs * 100, 2), rssMb: mb(mem1.rss - mem0.rss), heapMb: mb(mem1.heapUsed - mem0.heapUsed),
     rssTotaleMb: mb(mem1.rss), vessels: st.vessels };
 }
+// Gruppo 6, lotto B, --digitraffic N: finestra di dur s con aisstream a 95 msg/s e, se dtRate, Digitraffic a dtRate msg/s;
+// → CPU (ms e % di un core), RSS e heap a fine finestra, messaggi mandati
+const AIS_RATE = 95;
+async function sendWindow(ws, list, broker, dtRate, dur, state) {
+  const r = rng(20261204), pool = Math.max(1, dtRate * 20);
+  // revisione del QA: dopo gc() 3 s di quiete, così lo sweep concorrente del GC (altri thread, contati da cpuUsage) non
+  // finisce dentro la finestra (con la sola gc() la seconda finestra prendeva a volte 40-50 MB di RSS liberati e 2-4 volte la CPU)
+  global.gc?.();
+  await new Promise(res => setTimeout(res, 3000));
+  const cpu0 = process.cpuUsage(), t0 = Date.now();
+  let ais = 0, dt = 0, tick = 0;
+  await new Promise(resolve => {
+    const timer = setInterval(() => {
+      tick++;
+      const wantAis = Math.round(AIS_RATE * tick / 10) - ais, wantDt = Math.round(dtRate * tick / 10) - dt;
+      for (let i = 0; i < wantAis; i++, ais++) {
+        const sh = list[(state.aisAt++) % list.length], m = JSON.parse(JSON.stringify(sh.position));
+        m.Message.PositionReport.Longitude = Math.max(-180, Math.min(180, m.Message.PositionReport.Longitude + (state.step += 1e-6) % 0.001));
+        ws.send(JSON.stringify(m));
+      }
+      for (let i = 0; i < wantDt; i++, dt++) {
+        const k = state.dtAt++ % pool, mmsi = 230000000 + k, now = Date.now();
+        if (r() < 0.8) {
+          broker.publish(`vessels-v2/${mmsi}/location`, { time: now / 1000, sog: Math.round(r() * 150) / 10, cog: Math.round(r() * 3599) / 10,
+            navStat: 0, rot: 0, posAcc: true, raim: false, heading: Math.floor(r() * 360), lon: 10 + (k % 200) / 10 + (now % 100000) / 1e7,
+            lat: 54 + Math.floor(k / 200) / 10 });
+        } else {
+          broker.publish(`vessels-v2/${mmsi}/metadata`, { timestamp: now, name: `BALTICO ${k}`, type: 70, draught: 60, refA: 80, refB: 20,
+            refC: 8, refD: 8, destination: 'FIHEL', callSign: `OH${k}`, imo: 0, eta: (12 << 16) | (5 << 11) | (8 << 6) });
+        }
+      }
+      if (Date.now() - t0 >= dur * 1000) { clearInterval(timer); resolve(); }
+    }, 100);
+  });
+  await new Promise(res => setTimeout(res, 300));   // gli ultimi messaggi elaborati
+  const c = process.cpuUsage(cpu0), ms = Date.now() - t0, cpuMs = (c.user + c.system) / 1000;
+  const mem = process.memoryUsage();
+  return { s: round(ms / 1000), aisstream: ais, digitraffic: dt, cpuMs: Math.round(cpuMs), cpuPercento: round(cpuMs / ms * 100),
+    rssMb: mb(mem.rss), heapMb: mb(mem.heapUsed) };
+}
+async function digitrafficTimes(port, ws, list, broker, o) {
+  const state = { aisAt: 0, dtAt: 0, step: 0 };
+  const solo = await sendWindow(ws, list, broker, 0, o.durata, state);
+  const con = await sendWindow(ws, list, broker, o.digitraffic, o.durata, state);
+  const st = JSON.parse((await request(port, '/api/status', false)).body);
+  const d = st.sources?.digitraffic || {};
+  const extraCpuUs = con.digitraffic ? round((con.cpuMs - solo.cpuMs * con.s / solo.s) * 1000 / con.digitraffic) : null;
+  return { rate: o.digitraffic, durataS: o.durata, soloAisstream: solo, conDigitraffic: con, cpuPerMessaggioUs: extraCpuUs,
+    rssInPiuMb: round(con.rssMb - solo.rssMb), fonte: { messages: d.messages, accepted: d.accepted, dup: d.dup, older: d.older,
+      rejected: d.rejected, connected: d.connected }, vessels: st.vessels };
+}
 
 async function saluteTimes(port) {
   const { FlowHealth } = require(path.join(ROOT, 'health'));
@@ -617,6 +677,9 @@ async function main(argv) {
   const bw = o.barentswatch ? await require(path.join(ROOT, 'test', 'finto-barentswatch')).fakeBarentsWatch() : null;
   for (const k of Object.keys(process.env)) if (/^BARENTSWATCH_/.test(k)) delete process.env[k];
   if (bw) Object.assign(process.env, { AIS_SOURCES: 'aisstream,barentswatch', BARENTSWATCH_SEED: '0', ...bw.env });
+  // gruppo 6, lotto B (--digitraffic): broker MQTT finto nello stesso processo, nessuna semina REST
+  const broker = o.digitraffic ? await require(path.join(ROOT, 'test', 'finto-mqtt')).startBroker() : null;
+  if (broker) Object.assign(process.env, { AIS_SOURCES: bw ? 'aisstream,barentswatch,digitraffic' : 'aisstream,digitraffic', DIGITRAFFIC_MQTT_URL: broker.url, DIGITRAFFIC_SEED: '0' });
   process.env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
   // senza --snapshot nessuna destinazione, come prima del punto 22 (anche se l'ambiente ha SNAPSHOT_FILE o altre SNAPSHOT_*)
   for (const k of Object.keys(process.env)) if (/^SNAPSHOT_/i.test(k)) delete process.env[k];
@@ -695,6 +758,11 @@ async function main(argv) {
   if (o.stream) res.stream = await streamTimes(port, ws, list, o);
   if (o.salute) res.salute = await saluteTimes(port);
   if (bw) { try { res.barentswatch = await barentswatchTimes(port, bw, o); } finally { await bw.close(); } }
+  if (broker) {
+    for (let i = 0; i < 100 && !broker.ready().length; i++) await new Promise(r => setTimeout(r, 50));
+    if (!broker.ready().length) throw new Error('--digitraffic: server.js non si collega al broker MQTT finto');
+    res.digitraffic = await digitrafficTimes(port, ws, list, broker, o);
+  }
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
   }
@@ -756,6 +824,13 @@ async function main(argv) {
     + `server ${bwr.usPerMsg} µs per messaggio, ${bwr.cpuPercento} % di un core (CPU del processo ${bwr.cpuMs} ms meno il `
     + `generatore ${bwr.generatoreMs} ms e il fondo senza messaggi ${bwr.fondoMs} ms) · RSS ${signed(bwr.rssMb)} MB (totale ${bwr.rssTotaleMb} MB), `
     + `heap ${signed(bwr.heapMb)} MB`);
+  const dg = res.digitraffic;
+  if (dg) {
+    const w = x => `CPU ${x.cpuPercento} % di un core (${x.cpuMs} ms), RSS ${x.rssMb} MB, heap ${x.heapMb} MB`;
+    console.log(`Digitraffic a ${dg.rate} msg/s (finestre di ${dg.durataS} s, aisstream a ${AIS_RATE} msg/s in tutte e due):\n`
+      + `  solo aisstream: ${w(dg.soloAisstream)}\n  con Digitraffic (${dg.conDigitraffic.digitraffic} messaggi): ${w(dg.conDigitraffic)}\n`
+      + `  CPU in più per messaggio di Digitraffic ${dg.cpuPerMessaggioUs} µs · RSS +${dg.rssInPiuMb} MB · fonte ${JSON.stringify(dg.fonte)} · navi ${dg.vessels}`);
+  }
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);
