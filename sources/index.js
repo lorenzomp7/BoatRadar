@@ -8,11 +8,12 @@
 const REGISTRY = {
   aisstream: require('./aisstream'),
   openwaters: require('./openwaters'),
-  barentswatch: require('./barentswatch'),
+  digitraffic: require('./digitraffic'),   // lotto B (Piano 89): MQTT di meri.digitraffic.fi
+  barentswatch: require('./barentswatch'),   // lotto C (Piano 91)
 };
 const DEFAULT_SOURCES = 'aisstream,openwaters,digitraffic,barentswatch';
-// nomi del default non ancora nel registro (lotto B): ignorati senza avviso
-const PLANNED = new Set(['digitraffic']);
+// nomi del default non ancora nel registro: ignorati senza avviso (dopo i lotti B e C nessuno)
+const PLANNED = new Set();
 
 // → elenco ordinato dei nomi delle fonti accese, senza doppioni; warn(text) una volta per nome sconosciuto
 function parseSources(env = process.env, { registry = REGISTRY, warn = t => console.warn(t) } = {}) {

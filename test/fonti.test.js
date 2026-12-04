@@ -16,19 +16,20 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 test('parseSources: default, vuota, nomi con spazi e maiuscole, sconosciute avvisate una volta, OPENWATERS_REST', () => {
   const warns = [], opt = { warn: t => warns.push(t) };
   assert.equal(DEFAULT_SOURCES, 'aisstream,openwaters,digitraffic,barentswatch');
-  // lotto C: barentswatch nel registro (senza credenziali resta «off»)
-  assert.deepEqual(parseSources({}, opt), ['aisstream', 'openwaters', 'barentswatch'], 'digitraffic non ancora nel registro: ignorata');
+  // lotti B e C: digitraffic e barentswatch nel registro (VM e Render li hanno senza cambiare l'ambiente; BarentsWatch senza
+  // credenziali resta «off»)
+  assert.deepEqual(parseSources({}, opt), ['aisstream', 'openwaters', 'digitraffic', 'barentswatch']);
   assert.deepEqual(warns, [], 'nessun avviso per le fonti dei lotti B e C');
   assert.deepEqual(parseSources({ AIS_SOURCES: '' }, opt), []);
   assert.deepEqual(parseSources({ AIS_SOURCES: ' OpenWaters , aisstream,aisstream,' }, opt), ['openwaters', 'aisstream']);
   assert.deepEqual(parseSources({ AIS_SOURCES: 'aisstream,pippo,pippo' }, opt), ['aisstream']);
   assert.deepEqual(warns, ['fonti: sconosciuta pippo, ignorata']);
-  assert.deepEqual(parseSources({ AIS_SOURCES: 'aisstream,barentswatch,digitraffic' }, opt), ['aisstream', 'barentswatch']);
+  assert.deepEqual(parseSources({ AIS_SOURCES: 'aisstream,barentswatch,digitraffic' }, opt), ['aisstream', 'barentswatch', 'digitraffic']);
   assert.equal(warns.length, 1);
   // compatibilità: OPENWATERS_REST=1 aggiunge, =0 toglie
   assert.deepEqual(parseSources({ AIS_SOURCES: 'aisstream', OPENWATERS_REST: '1' }, opt), ['aisstream', 'openwaters']);
   assert.deepEqual(parseSources({ AIS_SOURCES: '', OPENWATERS_REST: '1' }, opt), ['openwaters']);
-  assert.deepEqual(parseSources({ OPENWATERS_REST: '0' }, opt), ['aisstream', 'barentswatch']);
+  assert.deepEqual(parseSources({ OPENWATERS_REST: '0' }, opt), ['aisstream', 'digitraffic', 'barentswatch']);
   // registro iniettato: una riga in più basta (lotti B e C)
   const reg = { ...REGISTRY, digitraffic: { create: () => ({}) } };
   assert.deepEqual(parseSources({}, { ...opt, registry: reg }), ['aisstream', 'openwaters', 'digitraffic', 'barentswatch']);
