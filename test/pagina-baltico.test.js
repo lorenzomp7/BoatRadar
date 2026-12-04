@@ -13,14 +13,16 @@ afterEach(() => { while (open.length) open.pop().stop(); });
 
 const T0 = Date.UTC(2026, 11, 4, 12, 0);
 const DT = 230000777, AIS = 247000777, BALTIC_ONLY = 230000888;
-const feat = (mmsi, lon, props) => ({ type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [lon, 44] },
-  properties: { mmsi, sog: 8, cog: 90, navStat: 0, timestampExternal: T0 - 1000, ...props } });
-// state.dt: il server dichiara digitraffic; state.fail: la vista fallisce
+const feat = (mmsi, lon, props, t = T0) => ({ type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [lon, 44] },
+  properties: { mmsi, sog: 8, cog: 90, navStat: 0, timestampExternal: t - 1000, ...props } });
+// state.dt: il server dichiara digitraffic; state.fail: la vista fallisce; state.live: posizioni di adesso (pagina senza ora
+// manuale), altrimenti di T0
 function routes(state) {
   return (url, now) => {
+    const t = state.live ? now() : T0;
     if (url.includes('meri.digitraffic.fi')) {
       return { body: url.endsWith('/vessels') ? [{ mmsi: BALTIC_ONLY, name: 'DAL BROWSER', shipType: 70, timestamp: T0 }]
-        : { type: 'FeatureCollection', features: [feat(BALTIC_ONLY, 11.05, {})] } };
+        : { type: 'FeatureCollection', features: [feat(BALTIC_ONLY, 11.05, {}, t)] } };
     }
     if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 2, serverTime: now(),
       sources: state.dt ? { aisstream: { active: true }, digitraffic: { active: true } } : { aisstream: { active: true } } }) };
@@ -29,7 +31,7 @@ function routes(state) {
       cols: ['t', 'lon', 'lat', 'sog', 'cog'], rows: [[T0 - 60_000, 11.0, 44, 8, 90], [T0 - 1000, 11.01, 44, 8, 90]] } };
     if (url.startsWith('/api/locations?')) {
       if (state.fail) return { fail: true };
-      const feats = [feat(DT, 11.01, { name: 'DAL SERVER', shipType: 80, src: 'dt' }), feat(AIS, 11.02, { name: 'AIS', shipType: 70 })];
+      const feats = [feat(DT, 11.01, { name: 'DAL SERVER', shipType: 80, src: 'dt' }, t), feat(AIS, 11.02, { name: 'AIS', shipType: 70 }, t)];
       return { body: () => AL.encodeLocations({ filter: '', total: feats.length, features: feats }, { time: now(), boot: 'b1',
         status: { hasKey: true, connected: true, vessels: 2, sources: state.dt ? ['aisstream', 'digitraffic'] : ['aisstream'] } }) };
     }
@@ -150,7 +152,7 @@ test('rete dell\'utente giù 10 s con onLine vero e il Baltico dal server: nessu
 // revisione 6: i dati statici del Baltico ora partono con la prima lettura del Baltico e il giro li aspetta: con /vessels che
 // non risponde il giro finisce lo stesso dopo BALTIC_TIMEOUT_MS (15 s della pagina)
 test('dati statici del Baltico che non rispondono: il giro finisce dopo il tempo massimo', async () => {
-  const base = routes({ dt: false });
+  const base = routes({ dt: false, live: true });   // senza ora manuale: posizioni di adesso
   const page = startPage({ routes: (url, now) => (url.endsWith('/vessels') ? { hang: true } : base(url, now)) });
   await until(() => page.markers().size === 3, 'giro finito nonostante /vessels', 5000);
   assert.equal(page.get('roundBusy'), 0);
