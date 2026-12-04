@@ -1255,6 +1255,12 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   `/locations?…&since=`; clic vero su «Stato del server» (≥ 44 px a 390) → una `/api/status`, grafico `role="img"` e
   «messaggi al minuto» (screenshot `<dim>-salute.png`), chiuso → nessuna `/api/status` in 2 giri. La sezione «traffico»
   misura il polling: il suo init script toglie `EventSource`.
+- Clic veri su legenda, pannello in basso e scheda: `click_el` di `tools/smoke-browser.sh`. Prima `settle_el`
+  (letto nella pagina, non con tempi fissi): pannello senza trascinamento, transizione o `sheet.hold` (su telefono
+  `--sheet-h`, e con lei la legenda, cambia solo a fine discesa), nessuna animazione sull'elemento o sui suoi antenati e
+  riquadro uguale per almeno 300 ms; dopo il clic controlla dove è arrivato il `pointerdown` e, se non sull'elemento,
+  fallisce dicendo cosa c'era sotto il punto (in CI a 390 px un clic su «Solo le mie navi» era caduto su «Ferme», che
+  prende il suo posto a fine discesa del pannello). Niente secondi clic di ripiego.
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48): `favs_check` (solo server locale, 1280 e 390) dopo il
   pannello: clic vero su «☆ Tra le mie navi» nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; «Prova» con tasti veri
