@@ -229,19 +229,28 @@ DESC_JS="(e => !e ? 'niente' : e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''
 # trascinamento, transizione (stili in linea di animateSheet) o sheet.hold (su telefono --sheet-h, e con lei la legenda e la
 # sua altezza massima, cambia solo a fine discesa, dopo un setTimeout che in CI può tardare), nessuna animazione finita in
 # corso su $1 o sui suoi antenati, e il riquadro di $1 (portato in vista) uguale in almeno 3 letture di fila lungo almeno
-# 300 ms. In CI a 390 px le due letture a 150 ms di prima coincidevano ancora durante sheet.hold e il clic arrivava dopo
-# lo spostamento della legenda (su «Ferme» invece che su «Solo le mie navi»). Restituisce 1 se non si ferma in 25 s.
+# 300 ms, e scoperto al centro (un avviso o #notice in dissolvenza sopra la riga fa aspettare, non fallire; un elemento
+# nascosto non conta come coperto: lo dice click_el). In CI a 390 px le due letture a 150 ms di prima coincidevano ancora
+# durante sheet.hold e il clic arrivava dopo lo spostamento della legenda (su «Ferme» invece che su «Solo le mie navi»). Restituisce 1 se non si ferma in 25 s, con
+# quello che wait ha scritto (timeout o eccezione JavaScript) in $SETTLE_ERR.
+SETTLE_ERR=""
 settle_el() {
+  local out
+  SETTLE_ERR=""
   js "(window.__settle = null, true)" >/dev/null
-  "${AB[@]}" wait --fn "(() => { const el = document.querySelector('$1'); if (!el) return false;
+  out=$("${AB[@]}" wait --fn "(() => { const el = document.querySelector('$1'); if (!el) return false;
     el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     const sh = document.getElementById('sheet'), pa = document.getElementById('panel');
     const busy = (typeof sheet === 'object' && sheet && (!!sheet.drag || sheet.hold > 0)) || !!sh?.style.transform || !!pa?.style.transform
       || document.getAnimations().some(a => a.playState === 'running' && a.effect?.getTiming?.().iterations !== Infinity
         && a.effect?.target?.contains?.(el));
     const b = el.getBoundingClientRect(), key = [b.left, b.top, b.width, b.height].map(Math.round).join(','), now = performance.now(), s = window.__settle;
-    if (busy || !s || s.key !== key) { window.__settle = { key, t: now, n: 1 }; return false; }
-    return ++s.n >= 3 && now - s.t >= 300; })()" >/dev/null 2>&1
+    const hit = el.getClientRects().length ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : el;
+    const covered = !hit || !(hit === el || el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL');
+    if (busy || covered || !s || s.key !== key) { window.__settle = { key, t: now, n: 1 }; return false; }
+    return ++s.n >= 3 && now - s.t >= 300; })()" 2>&1) && return 0
+  SETTLE_ERR="$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"
+  return 1
 }
 # Clic vero al centro dell'elemento CSS $2, dopo settle_el: portato in vista, non coperto da altro (elementFromPoint è lui,
 # un suo figlio o la label che lo contiene); con $3 = 44 su telefono almeno 44×44 px. Dopo il clic controlla dove è
@@ -252,9 +261,11 @@ CLICK_WHY=""
 CLICK_H=0
 click_el() {
   local name="$1" sel="$2" min="${3:-0}" geo hit x y
-  settle_el "$sel" || { CLICK_WHY="$sel non si ferma (riquadro $(js "(e => e ? (b => [b.left, b.top, b.width, b.height].map(Math.round).join(','))(e.getBoundingClientRect()) : 'manca')(document.querySelector('$sel'))" | tr -d '"'), pannello in basso $(js "typeof sheet === 'object' ? JSON.stringify({ stop: sheet.stop, hold: sheet.hold, drag: !!sheet.drag }) : 'n.d.'"))"; return 1; }
+  settle_el "$sel" || { CLICK_WHY="$sel non si ferma o resta coperto (riquadro $(js "(e => e ? (b => [b.left, b.top, b.width, b.height].map(Math.round).join(',')
+    + ', al centro ' + $DESC_JS(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)))(e.getBoundingClientRect()) : 'manca')(document.querySelector('$sel'))" | tr -d '"'), pannello in basso $(js "typeof sheet === 'object' ? { stop: sheet.stop, hold: sheet.hold, drag: !!sheet.drag } : 'n.d.'"), wait: ${SETTLE_ERR:-nessun messaggio})"; return 1; }
   geo=$(js "(() => { const el = document.querySelector('$sel'); if (!el) return 'manca $sel';
     el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    if (!el.getClientRects().length) return '$sel nascosto';
     const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y);
     if (matchMedia('(max-width: 640px)').matches && $min && (b.width < $min || b.height < $min)) return '$sel ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px';
     if (!hit || !(hit === el || el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL')) return 'sopra $sel c\\'è ' + $DESC_JS(hit);
@@ -269,6 +280,7 @@ click_el() {
   click_at "$x" "$y"
   # l'elemento può essere stato riscritto dal clic stesso (righe ridisegnate): vale anche un nodo che risponde a $2
   hit=$(js "(() => { const h = window.__clickHit, el = window.__clickEl, sel = '$sel';
+    window.__clickEl = window.__clickHit = null;
     if (!h) return 'nessun pointerdown arrivato alla pagina in $x,$y';
     const t = h.t, on = n => n && (n === t || n.contains(t) || t.tagName === 'LABEL' && t.contains(n));
     if (on(el) || !el.isConnected && (t.closest?.(sel) || t.tagName === 'LABEL' && t.querySelector?.(sel))) return 'ok';
@@ -599,10 +611,7 @@ link_check() {
   [ "$(js "Math.abs(map.getCenter().lat - $lat0) < 2e-4 && Math.abs(map.getCenter().lng - $lon0) < 2e-4")" = true ] \
     || fail "$name: link: dopo la ricarica la mappa si è spostata da $h0 a $(js "map.getCenter()")"
   ok "$name: l'indirizzo segue la mappa ($(js "location.search + location.hash" | tr -d '"')) e ricaricando torna la stessa vista con la scheda"
-  local sx sy
-  read -r sx sy <<<"$(js "(() => { const r = document.getElementById('share').getBoundingClientRect();
-    return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
-  click_at "$sx" "$sy"
+  click_el "$name" "#share" 44 || fail "$name: «Condividi»: $CLICK_WHY"
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('toast')).display !== 'none'
     && (/Link copiato/.test(document.getElementById('toast').textContent) || !!document.getElementById('share-url'))" >/dev/null \
     || fail "$name: «Condividi»: nessun avviso («$(js "document.getElementById('toast').textContent")»)"
@@ -1158,9 +1167,12 @@ around_check() {
   "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
   # navi aperte di recente com'erano prima (le schede aperte qui non devono allungare l'elenco controllato dopo, punto 72)
   js "(window.__recentBefore = JSON.stringify(recent), true)" >/dev/null
+  # cache del meteo vuota: una scheda di una nave della stessa cella (es. GEMELLA delle etichette) aperta oltre WX_WAIT_MS nei
+  # controlli di prima riempie la cache e qui arrivavano 0 richieste invece di 2, secondo i tempi dei controlli precedenti
   js "(() => { if (!window.__wxFetch) { const f = window.fetch; window.__wxFetch = 0;
     window.fetch = function (i) { if (String(i && i.url || i).includes('open-meteo.com')) window.__wxFetch++; return f.apply(this, arguments); }; }
-    window.__wxFetch = 0; if (document.getElementById('panel').style.display === 'block') closePanel();
+    if (document.getElementById('panel').style.display === 'block') closePanel();
+    wxCache.clear(); wxPauseUntil = 0; window.__wxFetch = 0;
     document.getElementById('legend').open = false; map.setView([44.4056, 8.9201], 13, { animate: false }); return true; })()" >/dev/null
   "${AB[@]}" wait --fn "markers.has($ship) && markers.has(247555001)" >/dev/null || fail "$name: intorno: VELA BLU o GEMELLA non in mappa"
   js "(select($ship), true)" >/dev/null
