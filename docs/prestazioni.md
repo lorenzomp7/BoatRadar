@@ -944,3 +944,25 @@ con gli anelli a differenze (il primo punto assoluto, gli altri come differenza)
 (19.261). Meteo: due richieste a Open-Meteo per cella di 0,25° ogni 30 min al più, solo a scheda aperta e visibile
 (dati sul traffico e sui limiti in `deploy/README.md`, «Servizi esterni della scheda»). Nessun lavoro in più ai fotogrammi
 dell'animatore: «Intorno» si riscrive solo da `render()` e solo nelle parti cambiate.
+
+## Fonti
+
+### Digitraffic nel server (gruppo 6, lotto B, Piano 89)
+
+`node --expose-gc tools/carico.js --digitraffic N --durata 20 --richieste 20` (04/12/2026, Node 22.23.5, macchina del cloud
+con 2 core, 30.000 navi di aisstream caricate prima): broker MQTT finto (`test/finto-mqtt.js`) e generatore nello stesso
+processo di `server.js`, quindi la CPU comprende anche JSON, codifica MQTT e invio dei messaggi finti (un limite superiore).
+Due finestre di 20 s: solo aisstream a ~95 msg/s, poi aisstream più Digitraffic a N msg/s (80 % location, 20 % metadata,
+N × 20 navi del Baltico, ognuna circa ogni 20 s).
+
+| Digitraffic | CPU solo aisstream | CPU con Digitraffic | CPU in più per messaggio | RSS solo aisstream → con Digitraffic | navi nuove accettate |
+|---|---|---|---|---|---|
+| 50 msg/s | 1,2 % di un core | 1,7 % | 108 µs | 206,6 → 207,0 MB | 788 posizioni su 995 messaggi |
+| 100 msg/s | 1,1 % | 2,1 % | 101 µs | 199,4 → 203,8 MB | 1.568 su 1.970 |
+
+Soglia del piano per Render (0,1 CPU, 512 MB): ingestione sotto il 30 % della CPU concessa e RSS sotto 350 MB. A 100 msg/s
+Digitraffic aggiunge circa 1 % di un core, cioè il 10 % della CPU di Render; le navi del Baltico (alcune migliaia) pesano
+come quelle di aisstream (`mbOgni1000` delle righe qui sopra, circa 1 MB ogni 1000 navi con scia e dati statici). La
+semina all'avvio legge due JSON di qualche MB (posizioni degli ultimi 30 min e metadati, gzip) e li manda a blocchi di 1000
+con `setImmediate` fra l'uno e l'altro: nessun blocco lungo del ciclo degli eventi. Il flusso reale del Baltico va misurato
+dopo il deploy (`/api/status.sources.digitraffic.lastMin`).

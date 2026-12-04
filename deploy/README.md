@@ -285,7 +285,8 @@ da un ripetitore che non hanno spostato una nave con un fix diretto di meno di 6
 aisstream chiude il 31/12/2026: dal gruppo 6 (lotto A, Piano 87) le fonti del server sono moduli di `sources/`, uno per
 fonte, con un registro (`sources/index.js`) e una regola di unione comune (`sources/merge.js`). Oggi: `aisstream`
 (`sources/aisstream.js`, la connessione WebSocket di prima con la pensione qui sotto) e `openwaters`
-(`sources/openwaters.js`) e, dal lotto C, `barentswatch` (`sources/barentswatch.js`, qui sotto). Digitraffic (lotto B) si
+(`sources/openwaters.js`) e, dal lotto B, `digitraffic` (`sources/digitraffic.js`) e dal lotto C `barentswatch`
+(`sources/barentswatch.js`), qui sotto. Un'altra fonte si
 aggiunge con un file e una riga del registro.
 
 - **`AIS_SOURCES`**: nomi separati da virgola. Assente = `aisstream,openwaters,digitraffic,barentswatch` (le fonti non ancora nel registro
@@ -398,6 +399,40 @@ sotto 45 m), licenza NLOD. Nel default di `AIS_SOURCES`: senza le credenziali re
   messaggi al minuto veri della Norvegia) su VM e Render e la CPU di Render (metriche di Render; soglia in
   `docs/prestazioni.md`, «Fonti»). Se Render la supera, togliere `barentswatch` da `AIS_SOURCES` in `render.yaml` (lì esplicita,
   oggi uguale al default del codice): solo configurazione, il push rifà il deploy di Render e la VM non cambia.
+
+**Digitraffic nel server** (lotto B, Piano 89; `sources/digitraffic.js` con il client MQTT 3.1.1 di `sources/mqtt.js`, scritto
+sopra `ws`: nessuna dipendenza nuova). Fa parte del default di `AIS_SOURCES`: VM e Render lo hanno senza cambiare env (niente
+credenziali; si spegne togliendolo da `AIS_SOURCES`, es. `AIS_SOURCES=aisstream,openwaters`).
+
+- Flusso: `wss://meri.digitraffic.fi:443/mqtt` (`DIGITRAFFIC_MQTT_URL`), sottoprotocollo `mqtt`, intestazione
+  `Digitraffic-User: BoatRadar/<versione>` (Digitraffic la chiede e vieta dati personali: niente nomi né email), clientId
+  `boatradar-<6 caratteri a caso>` diverso a ogni avvio (VM e Render collegati insieme non si buttano fuori a vicenda),
+  sessione pulita, keepalive 30 s; argomenti `vessels-v2/+/location`, `vessels-v2/+/metadata`, `vessels-v2/status`.
+  Posizioni → `PositionReport` con l'ora della stazione (`time`), metadati → `ShipStaticData` con i soli campi presenti
+  (pescaggio in decimi → metri, ETA a bit, dimensioni da `refA-D`), poi la porta comune `admit()` come le altre fonti
+  (`src: 'dt'` nelle risposte, «Fonte: Digitraffic (Fintraffic, Baltico)» in scheda, scia del server). Digitraffic non
+  pubblica i pescherecci (tipo 30).
+- Riconnessione: niente CONNACK in 20 s, niente PINGRESP in 15 s o nessun pacchetto per 90 s → chiusura e nuovo tentativo;
+  attese da `DIGITRAFFIC_RETRY_MS` (15 s) raddoppiate fino a 5 min, tornate a 15 s solo dopo un PUBLISH vero; mai più di 4
+  connessioni al minuto (il limite MQTT di Digitraffic è 5 al minuto per IP); dopo un 429 almeno 1 min. Un pacchetto
+  guasto o oltre 256 KB chiude la connessione; nessuna eccezione arriva al server.
+- Semina REST (`DIGITRAFFIC_URL`, default `https://meri.digitraffic.fi`; `DIGITRAFFIC_SEED=0` la spegne): all'avvio
+  `GET /api/ais/v1/locations?from=<adesso − 30 min>` e `GET /api/ais/v1/vessels` (dei metadati solo le navi con una posizione
+  seminata), dopo un buco di oltre 2 min senza dati di nuovo, con `vessels?from=<ultimo dato − 1 min>`; `Digitraffic-User`
+  e `Accept-Encoding: gzip` (obbligatorio su digitraffic.fi), 30 s di tempo, al più 32 MB per risposta, blocchi di 1000 con
+  `setImmediate`. La semina non rende «attiva» la fonte (servono dati MQTT negli ultimi 3 min).
+- Stato in `/api/status.sources.digitraffic`: oltre ai campi comuni `subscribed`, `clientId`, `connections`, `reconnects`,
+  `nextRetryAt`, `badPayloads`, `statusUpdated` (da `vessels-v2/status`) e `seed` (`{ at, locations, vessels, ms, error }`).
+  Log: `digitraffic: connesso (MQTT, boatradar-…)`, `digitraffic: connessione chiusa (codice N), riprovo tra Ns`,
+  `digitraffic: semina N posizioni e M navi in X ms`.
+- Pagina: con il server che dichiara `digitraffic` fra le fonti attive (`status.sources` della vista `fmt=2` o di `/status`)
+  non chiede niente a meri.digitraffic.fi, né le posizioni del giro né i dati statici (`balticFromBrowser` di
+  `public/ais-logic.js`, `serverHasBaltic()` nella pagina); se la vista di quel server fallisce, cambia server o il server
+  non ha più Digitraffic attivo, al giro dopo torna a leggerlo da sola. Un giro con la vista fallita e il Baltico saltato
+  vale come «nessun dato» (vista e Baltico in errore). L'attribuzione «Fintraffic / digitraffic.fi (CC BY 4.0)» resta:
+  dalle fonti del server o perché la pagina lo legge da sé.
+- Variabili solo per test e misure: `DIGITRAFFIC_MAX_PER_MIN`, `DIGITRAFFIC_PING_MS`, `DIGITRAFFIC_SILENCE_MS`,
+  `DIGITRAFFIC_GAP_MS`. Misure in `docs/prestazioni.md`, «Fonti» (circa 100 µs di CPU per messaggio, generatore compreso).
 
 ## Indirizzi
 

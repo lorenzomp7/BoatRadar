@@ -141,6 +141,12 @@
 #      mappa «© OpenStreetMap» e «AIS: aisstream.io, Fintraffic / digitraffic.fi (CC BY 4.0)» dalle fonti attive del server
 #      (al più 2 righe a 390 px), riga «Fonti» della legenda con i due link (screenshot <dim>-fonti.png), «Stato del server»
 #      con la riga «aisstream: attiva · N msg/min …» (screenshot <dim>-salute-fonti.png).
+#  12. (solo con il server locale, gruppo 6, lotto B; sezione «baltico») server tutto suo (smoke-server.js --digitraffic,
+#      porta + 1: broker MQTT finto con BALTICA, 230000777, vicino a Helsinki): a 1280 e 390, con il server che dichiara la
+#      fonte digitraffic, nessuna richiesta a meri.digitraffic.fi dall'apertura (fetch avvolta da un init script e
+#      Resource Timing; le richieste a meri.digitraffic.fi sono comunque annullate) dopo 3 giri e balticMetaTick();
+#      BALTICA in mappa con «Fonte: Digitraffic (Fintraffic, Baltico)» e la scia chiesta al server; attribuzione con
+#      Fintraffic (screenshot <dim>-baltico.png).
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -162,15 +168,17 @@ mkdir -p "$OUT"
 SERVER_PID=""
 STORICO_PID=""
 OLTRE_PID=""
+BALTIC_PID=""
 TMP="$(mktemp -d)"
 
 cleanup() {
   agent-browser --session "$SESSION" close >/dev/null 2>&1 || true
   agent-browser --session "$SESSION-40min" close >/dev/null 2>&1 || true
-  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
+  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "$STORICO_PID" ] && kill "$STORICO_PID" 2>/dev/null || true
   [ -n "$OLTRE_PID" ] && kill "$OLTRE_PID" 2>/dev/null || true
+  [ -n "$BALTIC_PID" ] && kill "$BALTIC_PID" 2>/dev/null || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -2747,6 +2755,60 @@ JS
     problems=$(page_problems)
     [ -z "$problems" ] || fail "oltre $1: $problems"
     js "(localStorage.clear(), true)" >/dev/null
+    "${AB[@]}" close >/dev/null 2>&1 || true
+  done
+
+  # --- baltico (gruppo 6, lotto B, Piano 89) -------------------------------------
+  # Server tutto suo (smoke-server.js --digitraffic, porta + 1): Digitraffic arriva dal server (broker MQTT finto), la pagina
+  # non deve chiedere niente a meri.digitraffic.fi, né le posizioni del giro né i dati statici, dall'apertura in poi.
+  kill "$OLTRE_PID" 2>/dev/null || true
+  BPORT=$((PORT + 1))
+  node tools/smoke-server.js "$BPORT" --digitraffic > "$TMP/baltico.log" 2>&1 &
+  BALTIC_PID=$!
+  for _ in $(seq 1 200); do
+    grep -q '^pronto ' "$TMP/baltico.log" && break
+    kill -0 "$BALTIC_PID" 2>/dev/null || { cat "$TMP/baltico.log" >&2; fail "il server del Baltico si è fermato"; }
+    sleep 0.1
+  done
+  grep -q '^pronto ' "$TMP/baltico.log" || { cat "$TMP/baltico.log" >&2; fail "il server del Baltico non è pronto dopo 20 s"; }
+  BURL="http://127.0.0.1:$BPORT/"
+  cat > "$TMP/baltico.js" <<'JS'
+(function () {
+  if (window.top !== window) return;
+  window.__dtFetch = [];
+  var f = window.fetch;
+  window.fetch = function (i) { var u = String(i && i.url || i); if (/meri\.digitraffic\.fi/.test(u)) window.__dtFetch.push(u); return f.apply(this, arguments); };
+})();
+JS
+  for size in "desktop 1280 800" "telefono 390 844"; do
+    set -- $size
+    name="$1"
+    AB=(agent-browser --session "$SESSION-baltico-$1" --init-script "$TMP/baltico.js")
+    block_unpkg
+    "${AB[@]}" network route "https://meri.digitraffic.fi/**" --abort >/dev/null || fail "baltico $1: non riesco a bloccare meri.digitraffic.fi"
+    "${AB[@]}" set viewport "$2" "$3" >/dev/null
+    "${AB[@]}" open "${BURL}#60.15,24.96,11" >/dev/null || fail "baltico $1: la pagina non si apre"
+    js "(localStorage.clear(), true)" >/dev/null
+    "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.has(230000777)" >/dev/null || fail "baltico $1: BALTICA (Digitraffic dal server) non arriva"
+    n=$(js "(async () => { await tick(); await tick(); await tick(); balticMetaTick();
+      const res = performance.getEntriesByType('resource').filter(e => /meri\.digitraffic\.fi/.test(e.name)).length;
+      return window.__dtFetch.length + ' ' + res + ' ' + balticStats.skipped + ' ' + balticStats.metaSkipped + ' ' + (balticServer !== null); })()" | tr -d '"')
+    read -r nf nr nskip nmeta has <<<"$n"
+    [ "$nf" = 0 ] && [ "$nr" = 0 ] || fail "baltico $1: $nf fetch e $nr risorse verso meri.digitraffic.fi (attese 0): $(js "window.__dtFetch.join(' ')")"
+    [ "$has" = true ] && [ "$nskip" -ge 3 ] && [ "$nmeta" -ge 1 ] || fail "baltico $1: Baltico non saltato (server $has, giri saltati $nskip, dati statici saltati $nmeta)"
+    js "(select(230000777), true)" >/dev/null
+    "${AB[@]}" wait --fn "/Digitraffic \\(Fintraffic, Baltico\\)/.test(document.getElementById('content').textContent)" >/dev/null \
+      || fail "baltico $1: la scheda di BALTICA non dice «Fonte: Digitraffic (Fintraffic, Baltico)»"
+    "${AB[@]}" wait --fn "performance.getEntriesByType('resource').some(e => /\/api\/track\?mmsi=230000777/.test(e.name))" >/dev/null \
+      || fail "baltico $1: la scia di BALTICA non è chiesta al server"
+    attr=$(js "document.querySelector('.leaflet-control-attribution').textContent")
+    [[ "$attr" == *"Fintraffic / digitraffic.fi (CC BY 4.0)"* ]] || fail "baltico $1: attribuzione senza Fintraffic: $attr"
+    "${AB[@]}" screenshot "$OUT/$1-baltico.png" >/dev/null
+    n2=$(js "window.__dtFetch.length")
+    [ "$n2" = 0 ] || fail "baltico $1: richieste a meri.digitraffic.fi dopo la scheda: $n2"
+    ok "baltico $1: server con digitraffic → nessuna richiesta a meri.digitraffic.fi ($nskip giri e $nmeta dati statici saltati), BALTICA con «Fonte: Digitraffic» e la scia del server · $attr"
+    problems=$(page_problems)
+    [ -z "$problems" ] || fail "baltico $1: $problems"
     "${AB[@]}" close >/dev/null 2>&1 || true
   done
 fi

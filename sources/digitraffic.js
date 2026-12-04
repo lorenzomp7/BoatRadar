@@ -134,7 +134,7 @@ function create(ctx) {
 
   let started = false, stopped = false, current = null, reconnectTimer = null, watchTimer = null;
   let connected = false, subscribed = false, error = null, lastDataAt = null, retry = o.retryMs, nextRetryAt = null;
-  let pausedUntil = 0, connections = 0, reconnects = 0, badPayloads = 0, statusUpdated = null, ws0 = null;
+  let pausedUntil = 0, connections = 0, reconnects = 0, badPayloads = 0, statusUpdated = null;
   let session = null;   // { ws, decoder, openedAt, lastPacket, pingAt, gotPublish, rateLimited, connackAt }
   const opens = [];
   let seeding = false, seedCtl = null, seedSt = null, seededAt = null;
@@ -170,7 +170,6 @@ function create(ctx) {
       schedule(retry); retry = Math.min(retry * 2, o.maxRetryMs);
       return;
     }
-    ws0 = ws;
     const s = session = { ws, decoder: new mqtt.Decoder(), openedAt: t, lastPacket: t, pingAt: null, gotPublish: false,
       rateLimited: false, connackAt: null };
     ws.on('open', () => {
@@ -347,7 +346,6 @@ function create(ctx) {
       return { ...c, state, connected, active: active(t), error, lastDataAt, subscribed, clientId, connections, reconnects,
         nextRetryAt: reconnectTimer ? nextRetryAt : null, badPayloads, statusUpdated, seed: seedSt };
     },
-    _ws: () => ws0,
   };
 }
 

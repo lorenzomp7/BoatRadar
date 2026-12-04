@@ -26,6 +26,10 @@ test('opzioni non valide vengono rifiutate', () => {
   assert.throws(() => args(['--dim']), /--dim/, 'dim=1 solo con fmt=2');
   assert.equal(args(['--formato', '2', '--dim']).dim, true);
   assert.equal(args(['--delta', '--dim']).dim, true);
+  // gruppo 6, lotto B
+  assert.equal(args(['--digitraffic', '50', '--durata', '20']).digitraffic, 50);
+  assert.equal(args([]).digitraffic, 0);
+  assert.throws(() => args(['--digitraffic', '0.5']), /--digitraffic/);
 });
 
 // senza variabili di proxy: la misura non deve dipendere dalla macchina che esegue i test
