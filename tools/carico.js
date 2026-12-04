@@ -7,6 +7,14 @@
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
 //                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S] [--viste V]] [--salute]
+//                        [--barentswatch N [--durata S]]
+//
+// --barentswatch N (gruppo 6, lotto C, Piano 91): dopo le viste un finto BarentsWatch locale (test/finto-barentswatch.js,
+// token e flusso NDJSON) manda N oggetti «Full» al secondo per --durata S secondi (default 60) di navi sintetiche in Norvegia
+// (seme fisso, al più 5.000: ognuna ogni ~5.000 / N s, che si sposta di ~55 m); il server le legge da sources/barentswatch.js
+// come in produzione (fetch e lettura a stream). Stampa CPU per messaggio del server (CPU del processo meno il tempo del
+// generatore, misurato, e meno la CPU di fondo di una finestra senza messaggi lunga min(S, 10) s subito prima: limite
+// superiore, client HTTP e server nello stesso processo), % di un core, accettati/doppioni, RSS e heap in più.
 //
 // --stream C (gruppo 5, lotto A, punto 54): diretta SSE contro polling dei delta, a tempo compresso 10 volte (STREAM_PUSH_MS
 // di STREAM_DEFAULTS / 10, 1 s = 10 s veri dalla revisione 1, e ping 2,5 s = 25 s veri; polling ogni 1,5 s = 15 s veri). C client SSE sulla vista porto e C/5 sulla regione
@@ -79,12 +87,12 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
-    scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false };
+    scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false, barentswatch: 0 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
     if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute'].includes(k)) { o[k] = true; continue; }   // senza valore
-    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste'].includes(k) ? Number(argv[++i]) : argv[++i];
+    o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste', 'barentswatch'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -98,6 +106,7 @@ function args(argv) {
   if (!(o.durata >= 5 && o.durata <= 3600)) throw new Error('--durata vuole i secondi della misura, da 5 a 3600');
   if (!(Number.isInteger(o.viste) && o.viste >= 0 && o.viste <= 100)) throw new Error('--viste vuole il numero di viste in più, da 0 a 100');
   if (o.viste && !o.stream) throw new Error('--viste vale con --stream');
+  if (!(Number.isInteger(o.barentswatch) && o.barentswatch >= 0 && o.barentswatch <= 2000)) throw new Error('--barentswatch vuole i messaggi al secondo, da 1 a 2000');
   return o;
 }
 
@@ -155,6 +164,7 @@ function request(port, pathname, gzip) {
 const percentile = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 const round = (x, d = 1) => Math.round(x * 10 ** d) / 10 ** d;
 const mb = b => round(b / 1048576);
+const signed = x => (x >= 0 ? '+' : '') + x;   // differenza con un segno solo (−31,9, non «+-31.9»)
 let DIM = '';   // '&dim=1' con --dim
 
 // fmt: 1 = GeoJSON, 2 = formato compatto (righe in rows)
@@ -502,6 +512,58 @@ async function streamTimes(port, ws, list, o) {
   await new Promise(res => setTimeout(res, 300));
   return out;
 }
+// Gruppo 6, lotto C, --barentswatch N: N oggetti al secondo dal finto BarentsWatch, navi sintetiche in Norvegia (seme fisso)
+async function barentswatchTimes(port, bw, o) {
+  const { record } = require(path.join(ROOT, 'test', 'finto-barentswatch'));
+  const t0w = Date.now();
+  while (!bw.st.streams.size) {
+    if (Date.now() - t0w > 15000) throw new Error('--barentswatch: flusso non aperto in 15 s');
+    await new Promise(r => setTimeout(r, 50));
+  }
+  const rand = rng(91);
+  const K = Math.min(5000, Math.max(100, o.barentswatch * 20));
+  const ships = Array.from({ length: K }, (_, i) => ({ mmsi: 257100000 + i, lat: 58 + rand() * 20, lon: 2 + rand() * 30,
+    name: `NORGE ${i}`, shipType: TYPES[i % TYPES.length] || 70 }));
+  const status = async () => JSON.parse((await request(port, '/api/status', false)).body);
+  // CPU di fondo del processo senza messaggi (pulizia, salute, timer delle fonti con le navi già in memoria), sottratta
+  const idleS = Math.min(o.durata, 10), ci = process.cpuUsage(), wi = performance.now();
+  await new Promise(r => setTimeout(r, idleS * 1000));
+  const idleCpu = process.cpuUsage(ci), idlePerMs = (idleCpu.user + idleCpu.system) / 1000 / (performance.now() - wi);
+  const st0 = await status();
+  global.gc?.();
+  const mem0 = process.memoryUsage(), cpu0 = process.cpuUsage(), w0 = performance.now();
+  let sent = 0, genMs = 0, i = 0, carry = 0;
+  const per = o.barentswatch / 10;
+  const timer = setInterval(() => {
+    const g0 = performance.now();
+    carry += per;
+    for (; carry >= 1; carry--) {
+      const sh = ships[i++ % K];
+      sh.lat = Math.min(80, sh.lat + 0.0005);
+      bw.send(record(sh.mmsi, { at: Date.now(), lat: sh.lat, lon: sh.lon, name: sh.name, shipType: sh.shipType, speedOverGround: 10,
+        courseOverGround: 0, trueHeading: 0 }));
+      sent++;
+    }
+    genMs += performance.now() - g0;
+  }, 100);
+  await new Promise(r => setTimeout(r, o.durata * 1000));
+  clearInterval(timer);
+  const base = st0.sources?.barentswatch?.records || 0;   // oggetti letti dal flusso (messages conta anche gli statici)
+  for (const end = Date.now() + 15000; Date.now() < end;) {
+    if (((await status()).sources.barentswatch.records - base) >= sent) break;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  const cpu = process.cpuUsage(cpu0), wallMs = performance.now() - w0;
+  global.gc?.();
+  const mem1 = process.memoryUsage(), st = await status(), b = st.sources.barentswatch;
+  const cpuMs = (cpu.user + cpu.system) / 1000, fondoMs = idlePerMs * wallMs, serverMs = Math.max(0, cpuMs - genMs - fondoMs);
+  return { msgAlSecondo: o.barentswatch, durataS: o.durata, navi: K, inviati: sent, ricevuti: b.records - base,
+    accettati: b.accepted - (st0.sources?.barentswatch?.accepted || 0), doppioni: b.dup, vecchi: b.older, scartati: b.rejected,
+    cpuMs: round(cpuMs), generatoreMs: round(genMs), fondoMs: round(fondoMs), usPerMsg: round(serverMs * 1000 / Math.max(1, sent)),
+    cpuPercento: round(serverMs / wallMs * 100, 2), rssMb: mb(mem1.rss - mem0.rss), heapMb: mb(mem1.heapUsed - mem0.heapUsed),
+    rssTotaleMb: mb(mem1.rss), vessels: st.vessels };
+}
+
 async function saluteTimes(port) {
   const { FlowHealth } = require(path.join(ROOT, 'health'));
   const h = new FlowHealth({ now: Date.now() }), N = 5e6, t = Date.now();
@@ -551,6 +613,10 @@ async function main(argv) {
   Object.assign(process.env, { PORT: String(port), AISSTREAM_KEY: 'chiave-di-carico',
     AISSTREAM_URL: `ws://127.0.0.1:${fake.address().port}`, RENDER_EXTERNAL_URL: '' });
   delete process.env.NODE_USE_ENV_PROXY;
+  // gruppo 6, lotto C: con --barentswatch anche il finto BarentsWatch locale (nessuna rete esterna)
+  const bw = o.barentswatch ? await require(path.join(ROOT, 'test', 'finto-barentswatch')).fakeBarentsWatch() : null;
+  for (const k of Object.keys(process.env)) if (/^BARENTSWATCH_/.test(k)) delete process.env[k];
+  if (bw) Object.assign(process.env, { AIS_SOURCES: 'aisstream,barentswatch', BARENTSWATCH_SEED: '0', ...bw.env });
   process.env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
   // senza --snapshot nessuna destinazione, come prima del punto 22 (anche se l'ambiente ha SNAPSHOT_FILE o altre SNAPSHOT_*)
   for (const k of Object.keys(process.env)) if (/^SNAPSHOT_/i.test(k)) delete process.env[k];
@@ -628,6 +694,7 @@ async function main(argv) {
   if (o.copertura) res.copertura = await coperturaTimes(port, ws, o);
   if (o.stream) res.stream = await streamTimes(port, ws, list, o);
   if (o.salute) res.salute = await saluteTimes(port);
+  if (bw) { try { res.barentswatch = await barentswatchTimes(port, bw, o); } finally { await bw.close(); } }
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
   }
@@ -683,6 +750,12 @@ async function main(argv) {
   const sa = res.salute;
   if (sa) console.log(`Salute: FlowHealth.add ${sa.addNs} ns per messaggio · navi uniche (30.000 + 100.000) ${sa.uniqueMsMediana} / ${sa.uniqueMsP95} ms · `
     + `/api/status ${sa.status.kbGzip} KB gzip, ${sa.status.msMediana} / ${sa.status.msP95} ms`);
+  const bwr = res.barentswatch;
+  if (bwr) console.log(`BarentsWatch (${bwr.msgAlSecondo} msg/s per ${bwr.durataS} s, ${bwr.navi} navi): ${bwr.inviati} inviati, `
+    + `${bwr.ricevuti} ricevuti, ${bwr.accettati} accettati, ${bwr.doppioni} doppioni, ${bwr.vecchi} vecchi, ${bwr.scartati} scartati · `
+    + `server ${bwr.usPerMsg} µs per messaggio, ${bwr.cpuPercento} % di un core (CPU del processo ${bwr.cpuMs} ms meno il `
+    + `generatore ${bwr.generatoreMs} ms e il fondo senza messaggi ${bwr.fondoMs} ms) · RSS ${signed(bwr.rssMb)} MB (totale ${bwr.rssTotaleMb} MB), `
+    + `heap ${signed(bwr.heapMb)} MB`);
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);
