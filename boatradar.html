@@ -1031,9 +1031,17 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 // Gruppo 6, lotto A: la parte AIS dell'attribuzione segue le fonti attive del server (status.sources), più Fintraffic se la
 // pagina legge il Baltico da sé; con un server di prima (senza sources) le tre di sempre. Testi fissi di creditsHtml (nessun
 // dato del server nell'HTML). Anche la riga «Fonti» della legenda (#sources-line).
+// Revisioni 3 e 4: st.credits (fonti con dati entro la conservazione: le loro navi possono essere ancora in mappa) se c'è,
+// altrimenti st.sources (array della vista fmt=2, o oggetto di /api/status: i nomi con active).
 const credits = { html: '', line: '', sources: null };
+function creditSources(st) {
+  if (!st || typeof st !== 'object') return null;
+  const list = Array.isArray(st.credits) ? st.credits : Array.isArray(st.sources) ? st.sources
+    : st.sources && typeof st.sources === 'object' ? Object.keys(st.sources).filter(n => st.sources[n]?.active) : null;
+  return list ? list.filter(n => typeof n === 'string') : null;
+}
 function syncCredits(st) {
-  const active = st && Array.isArray(st.sources) ? st.sources.filter(n => typeof n === 'string') : null;
+  const active = creditSources(st);
   const html = creditsHtml(active, { baltic: true }), ctl = map.attributionControl;
   credits.sources = active;
   if (html !== credits.html && ctl && typeof ctl.addAttribution === 'function') {

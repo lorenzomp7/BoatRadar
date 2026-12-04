@@ -900,7 +900,7 @@
   // Gruppo 6, lotto A: righe delle fonti per «Stato del server» (voce sources di /api/status: nome → { state, connected,
   // active, error, lastDataAt, lastMin, retired, endAt, … }). Testo semplice (la pagina lo passa da esc()); mai eccezioni.
   // fmtTime(ms) → «HH:MM» (default: ora del browser). aisstream in pensione: «aisstream: chiuso (dal 31/12/2026), riprovo ogni
-  // ora · prossimo tentativo HH:MM» o «aisstream: nessun dato da 5 tentativi, riprovo ogni ora · prossimo tentativo HH:MM».
+  // ora · prossimo tentativo HH:MM» o «aisstream: nessun dato da 5 connessioni, riprovo ogni ora · prossimo tentativo HH:MM».
   const SOURCE_SHORT = { aisstream: 'aisstream', openwaters: 'Open Waters', digitraffic: 'Digitraffic', barentswatch: 'BarentsWatch',
     kystverket: 'Kystverket' };
   const SOURCE_STATE = { connected: 'collegata', connecting: 'in connessione', waiting: 'in attesa (server di riserva)',
@@ -928,7 +928,7 @@
             const end = finite(s.endAt) ? new Date(s.endAt - 1) : null;
             const day = end ? ` (dal ${String(end.getUTCDate()).padStart(2, '0')}/${String(end.getUTCMonth() + 1).padStart(2, '0')}/${end.getUTCFullYear()})` : '';
             out.push(`${label}: chiuso${day}, riprovo ogni ora${next}`);
-          } else out.push(`${label}: nessun dato da ${finite(r.emptyCloses) ? r.emptyCloses : 5} tentativi, riprovo ogni ora${next}`);
+          } else out.push(`${label}: nessun dato da ${finite(r.emptyCloses) ? r.emptyCloses : 5} connessioni, riprovo ogni ora${next}`);
           continue;
         }
         const ago = finite(s.lastDataAt) ? agoWords(now - s.lastDataAt) : null;
@@ -1792,10 +1792,12 @@
     }
     const c = st && typeof st === 'object' ? st.compression : null;
     return (!st || typeof st !== 'object' ? ' · Mondo: server non raggiungibile (ora solo Baltico)'
+      // gruppo 6 (revisione 5): il server dice le sue fonti, nessuna è attiva e nessuna è in connessione, collegata o in attesa
+      // (sourcesIdle: es. aisstream chiuso e nessun'altra fonte, o AIS_SOURCES vuota); prima della chiave mancante, dopo un errore
+      : Array.isArray(st.sources) && !st.sources.length && !st.connected && st.sourcesIdle === true && !st.error
+        ? ' · Mondo: nessuna fonte attiva sul server (ora solo Baltico)'
       : !st.hasKey ? ' · Mondo: manca la chiave gratuita di aisstream.io in aisstream-key.txt (ora solo Baltico)'
       : st.error ? ' · Mondo: ' + st.error
-      // gruppo 6: il server dice le sue fonti attive e non ce n'è nessuna (es. aisstream in pensione e nessun'altra fonte)
-      : Array.isArray(st.sources) && !st.sources.length && !st.connected ? ' · Mondo: nessuna fonte attiva sul server (ora solo Baltico)'
       : !st.connected ? ' · Mondo: connessione…'
       : ` · ${st.vessels} nel mondo` + (worldTotal > inMap ? ' (zoom per vederle tutte)' : '')
         + (c?.confirmed === false || (c?.confirmed == null && c?.negotiated === false)

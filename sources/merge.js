@@ -2,7 +2,7 @@
 // Parte pura, senza timer né rete: server.js chiama admit() per ogni posizione prima di handle() (ingest) e tiene un
 // SourceCounter per fonte (numeri in /api/status.sources).
 
-const { retentionMs, DEFAULT_LIMITS, cleanText, isIMO } = require('../public/ais-logic');
+const { retentionMs, DEFAULT_LIMITS, cleanText, isIMO, dimFields } = require('../public/ais-logic');
 
 // Margine fra fonti diverse: per aisstream ts è l'ora di arrivo, per le altre l'ora della stazione; lo stesso rapporto arriva
 // da due fonti con 1-4 s di differenza. Vale solo al cambio di fonte (SOURCE_MARGIN_MS di server.js lo cambia per i test).
@@ -82,4 +82,13 @@ function staticFields(st, etaOf = () => null) {
   return out;
 }
 
-module.exports = { admit, SourceCounter, staticFields, SOURCE_MARGIN_MS, FUTURE_MS, BEACON_PUSH_MS };
+// D6: lo statico porta almeno un dato (un campo di staticFields o dimensioni valide)? Solo allora staticTs si aggiorna.
+function staticPresent(st, etaOf) {
+  if (Object.keys(staticFields(st, etaOf)).length) return true;
+  const d = st && typeof st === 'object' ? st.Dimension : null;
+  if (!d || typeof d !== 'object') return false;
+  const r = dimFields(d.A, d.B, d.C, d.D);
+  return r.length != null || r.width != null;
+}
+
+module.exports = { admit, SourceCounter, staticFields, staticPresent, SOURCE_MARGIN_MS, FUTURE_MS, BEACON_PUSH_MS };

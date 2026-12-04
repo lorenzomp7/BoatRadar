@@ -18,7 +18,7 @@ const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
 const { FlowHealth } = require('./health');
 const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
 const { parseSources, createSources } = require('./sources');
-const { admit, SourceCounter, staticFields, SOURCE_MARGIN_MS } = require('./sources/merge');
+const { admit, SourceCounter, staticFields, staticPresent, SOURCE_MARGIN_MS } = require('./sources/merge');
 const { Standby } = require('./standby');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
@@ -125,7 +125,8 @@ const msgTypes = {};
 // scartate, riconnessioni e avvisi in health di /api/status; ogni avviso che inizia o finisce scrive una riga «salute: …»
 // (sulla VM docker logs è l'unico posto dei log). HEALTH_SILENT_MS (90 s), HEALTH_CHECK_MS (30 s, controllo che scrive le
 // righe) e HEALTH_UNIQUE_MS (60 s, cache del conteggio delle navi uniche delle 24 h) corti solo per i test.
-const health = new FlowHealth({ silentMs: envPositive('HEALTH_SILENT_MS', 90000) });
+const health = new FlowHealth({ silentMs: envPositive('HEALTH_SILENT_MS', 90000),
+  disconnectedMs: envPositive('HEALTH_DISCONNECTED_MS', 90000) });   // HEALTH_DISCONNECTED_MS solo per i test
 const HEALTH_CHECK_MS = envPositive('HEALTH_CHECK_MS', 30000);
 const HEALTH_UNIQUE_MS = envNumber('HEALTH_UNIQUE_MS', 60000);
 
@@ -156,17 +157,20 @@ const LONG_RANGE_WINDOW_MS = envPositive('LONG_RANGE_MAX_MS', LONG_RANGE_MAX_MS)
 // la chiave aisstream in uso altrove, 429, la riga di stato mostrava l'errore di aisstream invece delle navi, che arrivavano
 // da Open Waters; resta in health e nei log), altrimenti quello di aisstream se ha la chiave e non è in pensione, poi il primo
 // errore delle altre fonti col nome davanti («Open Waters: …»). Con la sola aisstream: come prima.
+// Revisione 1 e 2 del gruppo 6: solo la pensione per l'ora di fine (aisstream chiuso) toglie l'errore di aisstream, e allora
+// passa quello delle altre fonti; D5: in quella pensione «collegato» solo con dati arrivati (il tentativo orario può aprire
+// una connessione che non manda niente).
 function worldFlags() {
   const now = Date.now(), ais = sources?.get('aisstream'), others = sources ? sources.list.filter(x => x !== ais) : [];
-  const aisErr = ais && !ais.retired() ? status.error : null;
+  const ended = !!ais && ais.ended();
   const otherActive = others.some(x => x.active(now));
   let error = null;
   if (!otherActive) {
     const other = others.map(x => [x, x.error?.()]).find(([, e]) => e);
-    error = ais && status.hasKey ? aisErr : other ? `${other[0].label || other[0].name}: ${other[1]}` : aisErr;
+    error = ais && status.hasKey && !ended ? status.error : other ? `${other[0].label || other[0].name}: ${other[1]}` : null;
   }
   return { hasKey: (!!ais && status.hasKey) || others.some(x => x.stats(now).state !== 'off'),
-    connected: (!!ais && status.connected) || otherActive, error };
+    connected: (!!ais && status.connected && (!ended || ais.active(now))) || otherActive, error };
 }
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
 // (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
@@ -253,15 +257,9 @@ function handle(msg, opts) {
     status.error = null;
     return;
   }
-  status.messages++;
+  // status.messages, health.add('msg') e msgTypes li conta ingest() prima della porta (revisione 6: anche i doppioni)
   const ext = !!opts?.src, counter = opts?.counter;
-  if (!ext) {
-    status.error = null;   // revisione 2: solo un messaggio di aisstream dice che aisstream va
-    health.add('msg', Date.now());   // punto 34
-    const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
-    const tk = AIS_TYPES.has(type) ? type : 'other';
-    msgTypes[tk] = (msgTypes[tk] || 0) + 1;
-  }
+  if (!ext) status.error = null;   // revisione 2: solo un messaggio di aisstream dice che aisstream va
   const flow = kind => { if (!ext) health.add(kind, Date.now()); counter?.add(kind); };   // punto 34 e contatore della fonte
   const md = msg.MetaData || {};
   // MMSI: intero da 1 a 9 cifre; altrimenti (stringa, 0, negativo, decimale, mancante) il messaggio non è di una nave
@@ -284,8 +282,10 @@ function handle(msg, opts) {
   else if (m.StandardClassBPositionReport || m.ExtendedClassBPositionReport || m.StaticDataReport) v.aisClass = 'B';
   // punto 32: posizione approssimata a lungo raggio (tipo 27): stesso percorso delle altre, con approx e senza la scia
   const lr = m.LongRangeAisBroadcastMessage;
-  if (pos || lr) {
-    if (m.ExtendedClassBPositionReport) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
+  if (m.ExtendedClassBPositionReport) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
+  // revisione 6 del gruppo 6: opts.noPosition (doppione o posizione più vecchia di un'altra fonte, admit()) = nome, tipo,
+  // dimensioni e classe sì, la posizione no (niente copertura, scia, accettate né scartate)
+  if ((pos || lr) && !opts?.noPosition) {
     const src = pos || lr, recv = Date.now(), ts = opts?.ts ?? recv, from = opts?.src ?? null;
     // heading e rot fanno parte del fix: passano anche per candidato e conferma di position-check.js
     // tipo 27: velocità intera 0-62 (63 = n.d. → 102,3), rotta intera 0-359 (511 = n.d. → 360), niente prua né accostata,
@@ -337,10 +337,11 @@ function handle(msg, opts) {
   }
   const st = m.ShipStaticData;
   if (st && ext) {
-    // fonte esterna: solo i campi presenti e validi (un campo assente non cancella quello già noto da un'altra fonte)
+    // fonte esterna: solo i campi presenti e validi (un campo assente non cancella quello già noto da un'altra fonte);
+    // D6: staticTs solo se c'era almeno un campo (uno statico vuoto non rende «recenti» i dati di prima)
     Object.assign(v, staticFields(st, etaOf));
     setDimensions(v, st.Dimension);
-    v.staticTs = Date.now();
+    if (staticPresent(st, etaOf)) v.staticTs = Date.now();
   } else if (st) {
     if (clean(st.Name)) v.name = clean(st.Name);
     v.imo = isIMO(st.ImoNumber) ? st.ImoNumber : null;
@@ -429,10 +430,22 @@ const PKG_VERSION = (() => { try { return require('./package.json').version; } c
 const USER_AGENT = `BoatRadar/${PKG_VERSION || '1.0'} (https://github.com/lorenzomp7/BoatRadar)`;
 const POS_KINDS = ['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'LongRangeAisBroadcastMessage'];
 const counters = new Map();   // nome della fonte → SourceCounter
+// Messaggi ricevuti (non {error} né la conferma della sottoscrizione): status.messages per tutte le fonti, salute del flusso e
+// msgTypes solo per aisstream; prima della porta, così contano anche i doppioni (revisione 6)
+function countMessage(msg, ext) {
+  if (!msg || typeof msg !== 'object' || msg.error || msg.MessageType === 'SubscriptionConfirmation') return;
+  status.messages++;
+  if (ext) return;
+  health.add('msg', Date.now());   // punto 34
+  const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
+  const tk = AIS_TYPES.has(type) ? type : 'other';
+  msgTypes[tk] = (msgTypes[tk] || 0) + 1;
+}
 function ingest(name, msg, meta = {}) {
   const now = Date.now(), counter = counters.get(name), src = sources?.get(name);
   const code = src ? src.code ?? null : null;
   counter?.message(now);
+  countMessage(msg, code != null);
   const m = msg && typeof msg === 'object' && msg.Message && typeof msg.Message === 'object' ? msg.Message : {};
   const kind = POS_KINDS.find(k => m[k]), mmsi = msg?.MetaData?.MMSI;
   const opts = code == null ? { counter } : { ts: meta.ts, src: code, shipType: meta.shipType, counter };
@@ -443,8 +456,13 @@ function ingest(name, msg, meta = {}) {
   const r = admit({ cur: positions.get(mmsi), cand: candidates.get(mmsi), ghost: ghosts.get(mmsi), now, margin: SOURCE_MARGIN,
     limits: LIMITS, fix: { ts, src: code, beacon: !!beaconKind(mmsi), push: !!src?.push,
       sog: lr ? intIn(p.Sog, 0, 62) ?? 102.3 : p.Sog, navStat: p.NavigationalStatus } });
-  if (r !== 'ok') { counter?.add(r); return r; }
-  if (code != null) opts.ts = Math.min(ts, now);   // fino a 60 s nel futuro: adesso
+  if (code != null && Number.isFinite(ts)) opts.ts = Math.min(ts, now);   // fino a 60 s nel futuro: adesso
+  if (r !== 'ok') {
+    counter?.add(r);
+    // revisione 6: un doppione o una posizione più vecchia porta ancora nome, tipo, dimensioni e classe; stale e future no
+    if (r === 'dup' || r === 'older') handle(msg, { ...opts, noPosition: true });
+    return r;
+  }
   handle(msg, opts);
   return r;
 }
@@ -498,8 +516,10 @@ if (standby) {
 // posizione delle ultime 24 h (scansione di positions e ghosts, ~130.000 voci, al più ogni HEALTH_UNIQUE_MS: nessuna memoria
 // in più); partial = alcune navi sparite sono uscite per il tetto GHOSTS_MAX (allora «almeno»).
 // Gruppo 6: retired = aisstream in pensione (o non fra le fonti): nessun avviso, come la riserva in attesa.
+// Revisione 1: solo la pensione per l'ora di fine (o aisstream non fra le fonti) zittisce gli avvisi; con le chiusure vuote
+// restano «disconnected» e gli altri.
 const healthCtx = () => ({ hasKey: status.hasKey, connected: status.connected, compression: status.compression,
-  lastMessage: ais ? ais.lastMessage() : 0, standby: standbyWaiting(), retired: !ais || ais.retired() });
+  lastMessage: ais ? ais.lastMessage() : 0, standby: standbyWaiting(), retired: !ais || ais.ended() });
 let uniqueCache = null;
 function unique24h(now) {
   if (uniqueCache && now - uniqueCache.t < HEALTH_UNIQUE_MS) return uniqueCache;
@@ -741,8 +761,17 @@ const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Contro
 // Gruppo 5, lotto A (punto 54): stream = la diretta /api/stream è accesa (STREAM_MAX > 0), streamEveryMs = ogni quanto manda
 // i cambi (la pagina ci regola il ritardo della riproduzione: + 2 s); un server vecchio o con la diretta
 // spenta non lo dice e la pagina non la apre mai
-// Gruppo 6: sources = nomi delle fonti attive (dati negli ultimi 3 min), ordinati
-const statusBody = () => ({ ...worldFlags(), sources: sources.active(Date.now()), vessels: positions.size,
+// Gruppo 6: sources = nomi delle fonti attive (dati negli ultimi 3 min), ordinati; credits (revisione 3) = fonti con dati
+// entro la conservazione più lunga (STALE_STILL_MS): le loro navi possono essere ancora in mappa e vanno citate; sourcesIdle
+// (revisione 5) = nessuna fonte in connessione, collegata o in attesa della staffetta (la pagina dice «nessuna fonte attiva»
+// solo allora, altrimenti «connessione…»)
+function sourcesInfo(now = Date.now()) {
+  const st = sources.stats(now), names = Object.keys(st);
+  return { sources: sources.active(now),
+    credits: names.filter(n => st[n].active || (Number.isFinite(st[n].lastDataAt) && now - st[n].lastDataAt <= LIMITS.stillMs)).sort(),
+    sourcesIdle: !names.some(n => ['connecting', 'connected', 'waiting'].includes(st[n].state)) };
+}
+const statusBody = () => ({ ...worldFlags(), ...sourcesInfo(), vessels: positions.size,
   compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0, ...(STREAM_MAX > 0 && { streamEveryMs: STREAM_PUSH_MS }) });
 
 // Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
@@ -1167,6 +1196,7 @@ http.createServer((req, res) => {
   if (url === '/api/status') return json(req, res, { ...status, ...worldFlags(), aisstreamError: status.error,
     openwaters: sources.get('openwaters')?.poller.stats(Date.now()) ?? null,
     sources: sources.stats(Date.now()),   // gruppo 6: stato e numeri per fonte, mai credenziali
+    ...(({ credits, sourcesIdle }) => ({ credits, sourcesIdle }))(sourcesInfo()),   // revisioni 3-5 del gruppo 6
     standby: standby ? standby.stats() : null,
     vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),

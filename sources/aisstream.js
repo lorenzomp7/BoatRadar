@@ -12,7 +12,7 @@ const WebSocket = require('ws');
 const KEY_FILE = path.join(__dirname, '..', 'aisstream-key.txt');
 const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
 const ACTIVE_MS = 3 * 60_000;            // fonte attiva: un messaggio con MMSI negli ultimi 3 min
-const RETIRE_DEFAULTS = Object.freeze({ endAt: Date.UTC(2027, 0, 1), maxEmpty: 5, retryMs: 3_600_000 });
+const RETIRE_DEFAULTS = Object.freeze({ endAt: Date.UTC(2027, 0, 1), maxEmpty: 5, retryMs: 3_600_000, minSpanMs: 30 * 60_000 });
 
 // Ora di fine come ms o testo ISO; altrimenti il default (1/1/2027 00:00 UTC)
 function parseEndAt(v, def = RETIRE_DEFAULTS.endAt) {
@@ -25,15 +25,23 @@ function parseEndAt(v, def = RETIRE_DEFAULTS.endAt) {
 
 // Pensione di aisstream (parte pura, senza timer). Due motivi:
 // 'end-date'     → dall'ora endAt (aisstream chiude il 31/12/2026): un tentativo subito (avvio o «take» della staffetta), poi a
-//                  ogni chiusura il prossimo fra retryMs (1 h); se risponde ancora i dati si usano, la pensione resta;
-// 'empty-closes' → maxEmpty (5) chiusure di fila senza nessun messaggio con MMSI dall'apertura: prossimo tentativo fra 1 h,
-//                  poi uno all'ora; un messaggio con MMSI la toglie e si torna al backoff normale.
-// Non contano le chiusure nostre (staffetta, stop, SIGTERM) né quelle dopo un 429.
+//                  ogni chiusura il prossimo fra retryMs (1 h); se risponde ancora i dati si usano, la pensione resta. Solo
+//                  questa zittisce gli avvisi di salute e l'errore per la pagina (server.js);
+// 'empty-closes' → (revisione 1) prima di endAt, almeno maxEmpty (5) chiusure vuote di fila che durano da almeno minSpanMs
+//                  (30 min): una chiusura vuota è una connessione APERTA e poi chiusa senza nessun messaggio con MMSI (anche
+//                  dopo un {error} o la sola conferma). Prossimo tentativo fra 1 h, poi uno all'ora; un messaggio con MMSI la
+//                  toglie e si torna al backoff normale. Avvisi ed errore restano: è un guasto, non la chiusura annunciata.
+// Non contano le aperture fallite (rete, DNS, TLS, 5xx, 1006 prima dell'apertura: un guasto breve non manda mai in pensione),
+// le chiusure nostre (staffetta, stop, SIGTERM) né quelle dopo un 429.
 class RetirePolicy {
-  constructor({ endAt = RETIRE_DEFAULTS.endAt, maxEmpty = RETIRE_DEFAULTS.maxEmpty, retryMs = RETIRE_DEFAULTS.retryMs } = {}) {
-    this.endAt = endAt; this.maxEmpty = maxEmpty; this.retryMs = retryMs;
-    this.reason = null; this.since = null; this.emptyCloses = 0; this.nextRetryAt = null; this.gotData = false;
+  constructor({ endAt = RETIRE_DEFAULTS.endAt, maxEmpty = RETIRE_DEFAULTS.maxEmpty, retryMs = RETIRE_DEFAULTS.retryMs,
+    minSpanMs = RETIRE_DEFAULTS.minSpanMs } = {}) {
+    this.endAt = endAt; this.maxEmpty = maxEmpty; this.retryMs = retryMs; this.minSpanMs = minSpanMs;
+    this.reason = null; this.since = null; this.emptyCloses = 0; this.firstEmptyAt = null; this.nextRetryAt = null;
+    this.gotData = false; this.wasOpen = false;
   }
+  // pensione per l'ora di fine (zittisce avvisi ed errore)
+  get ended() { return this.reason === 'end-date'; }
   get retired() { return this.reason != null; }
   // ora di fine passata: pensione 'end-date' (dalla prima volta che lo si vede); → true se cambia adesso
   check(now) {
@@ -41,10 +49,11 @@ class RetirePolicy {
     this.reason = 'end-date'; this.since = now;
     return true;
   }
-  opened() { this.gotData = false; }
+  // connessione davvero aperta (evento open): solo allora una chiusura senza dati è «vuota»
+  opened() { this.gotData = false; this.wasOpen = true; }
   // un messaggio con MMSI: → true se toglie la pensione per chiusure vuote
   data() {
-    this.gotData = true; this.emptyCloses = 0;
+    this.gotData = true; this.emptyCloses = 0; this.firstEmptyAt = null;
     if (this.reason !== 'empty-closes') return false;
     this.reason = null; this.since = null; this.nextRetryAt = null;
     return true;
@@ -52,9 +61,14 @@ class RetirePolicy {
   // chiusura: → attesa prima del prossimo tentativo in pensione (ms), o null = backoff normale
   closed(now, { ours = false, rateLimited = false } = {}) {
     this.check(now);
-    if (!ours && !rateLimited && !this.gotData) this.emptyCloses++;
-    if (!this.reason && this.emptyCloses >= this.maxEmpty) { this.reason = 'empty-closes'; this.since = now; }
-    this.gotData = false;
+    if (this.wasOpen && !ours && !rateLimited && !this.gotData) {
+      if (!this.emptyCloses) this.firstEmptyAt = now;
+      this.emptyCloses++;
+    }
+    if (!this.reason && this.emptyCloses >= this.maxEmpty && now - this.firstEmptyAt >= this.minSpanMs) {
+      this.reason = 'empty-closes'; this.since = now;
+    }
+    this.gotData = false; this.wasOpen = false;
     if (!this.reason || ours) return null;
     this.nextRetryAt = now + this.retryMs;
     return this.retryMs;
@@ -62,7 +76,8 @@ class RetirePolicy {
   // in pensione: ms prima del prossimo tentativo dovuto (0 = subito)
   wait(now) { return this.reason && this.nextRetryAt != null && this.nextRetryAt > now ? this.nextRetryAt - now : 0; }
   stats() {
-    return this.reason ? { reason: this.reason, since: this.since, emptyCloses: this.emptyCloses, nextRetryAt: this.nextRetryAt } : null;
+    return this.reason ? { reason: this.reason, since: this.since, emptyCloses: this.emptyCloses, firstEmptyAt: this.firstEmptyAt,
+      nextRetryAt: this.nextRetryAt } : null;
   }
 }
 
@@ -74,7 +89,7 @@ function create(ctx) {
   const num = (name, def) => { const n = Number(env[name]); return env[name] && Number.isFinite(n) && n > 0 ? n : def; };
   const RETRY0 = num('AISSTREAM_RETRY_MS', 1000);   // prima attesa del backoff (solo test)
   const policy = new RetirePolicy({ endAt: parseEndAt(env.AISSTREAM_END_AT), maxEmpty: num('AISSTREAM_MAX_EMPTY', 5),
-    retryMs: num('AISSTREAM_RETIRED_RETRY_MS', 3_600_000) });
+    retryMs: num('AISSTREAM_RETIRED_RETRY_MS', 3_600_000), minSpanMs: num('AISSTREAM_RETIRE_MIN_SPAN_MS', RETIRE_DEFAULTS.minSpanMs) });
   const standbyWaiting = ctx.standbyWaiting || (() => false);
   const counter = ctx.counter;
   let retry = RETRY0;
@@ -110,8 +125,8 @@ function create(ctx) {
       ? { agent: url.startsWith('wss:') ? https.globalAgent : http.globalAgent } : {};
     const ws = current = new WebSocket(url, { ...options, perMessageDeflate: true });
     let received = false, rateLimited = false;
-    policy.opened();
     ws.on('open', () => {
+      policy.opened();   // revisione 1: un'apertura fallita non è una chiusura vuota
       lastMessage = Date.now();
       const negotiated = /permessage-deflate/.test(ws.extensions);
       status.compression = { negotiated, confirmed: null };
@@ -158,13 +173,13 @@ function create(ctx) {
       const wasRetired = policy.retired;
       const away = policy.closed(ctx.now(), { ours: mine, rateLimited });
       if (!wasRetired && policy.retired && policy.reason === 'empty-closes') {
-        console.log(`aisstream.io: nessun dato da ${policy.emptyCloses} tentativi, in pensione: riprovo ogni ${policy.retryMs / 1000}s`);
+        console.log(`aisstream.io: nessun dato da ${policy.emptyCloses} connessioni in ${Math.round((Date.now() - policy.firstEmptyAt) / 60000)} min, in pensione: riprovo ogni ${policy.retryMs / 1000}s`);
       }
       const delay = away != null ? Math.max(away, retry) : retry;
       console.log(`aisstream.io: connessione chiusa (codice ${code}${reason ? ', ' + reason : ''}), riprovo tra ${delay / 1000}s`);
       if (!received && !status.error && !standbyWaiting()) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
       status.connected = false;
-      if (!policy.retired) health.reconnect(Date.now());   // punto 34; in pensione niente riconnessioni contate
+      if (!policy.ended) health.reconnect(Date.now());   // punto 34; dopo la chiusura di aisstream niente riconnessioni contate
       ctx.changed();   // dataVersion++ e UptimeLog (revisione 8)
       if (stopped) return;
       if (standbyWaiting()) { retry = RETRY0; return; }   // staffetta: chiave lasciata al principale
@@ -181,6 +196,7 @@ function create(ctx) {
       connect();
       // aisstream.io a volte smette di inviare dati senza chiudere la connessione: in quel caso la riapro
       silenceTimer = setInterval(() => {
+        if (policy.check(Date.now())) ctx.changed();   // D4: l'ora di fine anche con la connessione aperta
         if (current?.readyState === WebSocket.OPEN && Date.now() - lastMessage > 90000) {
           console.log('aisstream.io: nessun dato da 90s, riapro la connessione');
           current.terminate();
@@ -211,9 +227,11 @@ function create(ctx) {
     },
     lastMessage: () => lastMessage,
     retired: () => policy.retired,
+    ended: () => policy.ended,   // pensione per l'ora di fine: niente avvisi né errore per la pagina
     active: now => lastDataAt != null && now - lastDataAt < ACTIVE_MS,
     connected: () => !!status.connected,
     stats(now) {
+      policy.check(now);   // D4: retired anche se la connessione è rimasta aperta oltre l'ora di fine
       const c = counter ? counter.stats(now) : {};
       const state = !status.hasKey ? 'off' : standbyWaiting() ? 'waiting' : status.connected ? 'connected'
         : policy.retired ? 'retired' : retry >= 60000 && /429/.test(status.error || '') ? 'paused'

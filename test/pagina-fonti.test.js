@@ -54,11 +54,17 @@ test('logica: sourceKey, etichette, attribuzioni e riga «Fonti»', () => {
 
 test('logica: statusNote senza fonti attive sul server; con fonti o server di prima come sempre', () => {
   const base = { hasKey: true, connected: false, error: null, vessels: 0 };
-  assert.equal(AL.statusNote({ st: { ...base, sources: [] } }), ' · Mondo: nessuna fonte attiva sul server (ora solo Baltico)');
+  assert.equal(AL.statusNote({ st: { ...base, sources: [], sourcesIdle: true } }), ' · Mondo: nessuna fonte attiva sul server (ora solo Baltico)');
+  // revisione 5: fonti in connessione (Render appena sveglio, VM in ripristino) → «connessione…»; server senza sourcesIdle idem
+  assert.equal(AL.statusNote({ st: { ...base, sources: [], sourcesIdle: false } }), ' · Mondo: connessione…');
+  assert.equal(AL.statusNote({ st: { ...base, sources: [] } }), ' · Mondo: connessione…');
+  // AIS_SOURCES vuota: niente «manca la chiave gratuita»
+  assert.equal(AL.statusNote({ st: { ...base, hasKey: false, sources: [], sourcesIdle: true } }), ' · Mondo: nessuna fonte attiva sul server (ora solo Baltico)');
+  assert.match(AL.statusNote({ st: { ...base, hasKey: false } }), /manca la chiave gratuita/, 'server di prima');
   assert.equal(AL.statusNote({ st: { ...base, sources: ['aisstream'] } }), ' · Mondo: connessione…');
   assert.equal(AL.statusNote({ st: base }), ' · Mondo: connessione…', 'server di prima');
   assert.equal(AL.statusNote({ st: { ...base, connected: true, sources: [] } }), ' · 0 nel mondo');
-  assert.equal(AL.statusNote({ st: { ...base, error: 'Open Waters: x', sources: [] } }), ' · Mondo: Open Waters: x', 'un errore prima');
+  assert.equal(AL.statusNote({ st: { ...base, error: 'Open Waters: x', sources: [], sourcesIdle: true } }), ' · Mondo: Open Waters: x', 'un errore prima');
 });
 
 test('logica: sourcesWords per «Stato del server» (attive, in pensione, spente, errori), mai eccezioni', () => {
@@ -77,7 +83,7 @@ test('logica: sourcesWords per «Stato del server» (attive, in pensione, spente
     'pippo: non raggiungibile · 0 msg/min · ultimo dato 2 h fa · HTTP 500',
   ]);
   assert.deepEqual(AL.sourcesWords({ aisstream: { state: 'retired', retired: { reason: 'empty-closes', emptyCloses: 5, nextRetryAt: now - 1 } } }, now, t),
-    ['aisstream: nessun dato da 5 tentativi, riprovo ogni ora']);
+    ['aisstream: nessun dato da 5 connessioni, riprovo ogni ora']);
   assert.deepEqual(AL.sourcesWords({ aisstream: { state: 'connected', connected: true, active: true, lastMin: 5, retired: { reason: 'end-date' } } }, now, t),
     ['aisstream: attiva (chiusa, risponde ancora) · 5 msg/min']);
   for (const bad of [null, undefined, [], 'x', 5, { a: null }]) assert.deepEqual(AL.sourcesWords(bad, now), []);
@@ -109,7 +115,7 @@ test('pagina: attribuzione e riga «Fonti» seguono le fonti attive del server; 
   await until(() => /Data delivered by BarentsWatch/.test(page.map.attribution()[0] || ''), 'BarentsWatch visibile sulla mappa');
   assert.match(page.map.attribution()[0], /Open Waters.*Fintraffic.*BarentsWatch/);
   assert.match(page.el('sources-line').innerHTML, /BarentsWatch<\/a> \(NLOD\)/);
-  state.view = { sources: [], connected: false };
+  state.view = { sources: [], credits: [], sourcesIdle: true, connected: false };
   await page.tick();
   await until(() => /nessuna fonte attiva sul server/.test(page.status()), 'riga di stato senza fonti');
   assert.deepEqual(page.map.attribution(), ['AIS: Fintraffic / digitraffic.fi (CC BY 4.0)'], 'resta il Baltico letto dalla pagina');
@@ -125,11 +131,24 @@ test('pagina: «Stato del server» con una riga per fonte, testi con esc()', asy
   page.el('health-box').open = true; page.fireEl('health-box', 'toggle');
   await until(() => /health-sources/.test(page.el('health-body').innerHTML), 'righe delle fonti');
   const html = page.el('health-body').innerHTML;
-  assert.match(html, /<li>aisstream: nessun dato da 5 tentativi, riprovo ogni ora · prossimo tentativo \d\d:\d\d<\/li>/);
+  assert.match(html, /<li>aisstream: nessun dato da 5 connessioni, riprovo ogni ora · prossimo tentativo \d\d:\d\d<\/li>/);
   assert.match(html, /<li>Open Waters: non raggiungibile · 0 msg\/min · nessun dato · HTTP &lt;b&gt;500&lt;\/b&gt;<\/li>/);
   assert.doesNotMatch(html, /<b>/);
   // server di prima senza sources: nessuna riga
   state.status = {};
   await sleep(500);
   await until(() => !/health-sources/.test(page.el('health-body').innerHTML), 'senza fonti', 3000);
+});
+
+test('pagina (revisioni 3 e 4): l\'attribuzione usa credits (navi ancora in mappa) e, da /api/status, i nomi attivi dell\'oggetto sources', async () => {
+  const state = { view: { sources: ['aisstream'], credits: ['aisstream', 'openwaters'] } };
+  const page = startPage({ routes: routes(state), manualTime: T0, raf: false });
+  await until(() => page.markers().size === 5, 'primo giro');
+  await until(() => /Open Waters/.test(page.map.attribution()[0] || ''), 'Open Waters citato finché le sue navi possono restare');
+  // un server che manda solo l'oggetto di /api/status (nessuna vista fmt=2 con sources): i nomi con active
+  assert.deepEqual([...page.get(`creditSources(${JSON.stringify({ sources: { aisstream: { active: true }, openwaters: { active: false } } })})`)], ['aisstream']);
+  assert.deepEqual([...page.get(`creditSources(${JSON.stringify({ sources: { aisstream: { active: true } }, credits: ['openwaters'] })})`)], ['openwaters']);
+  assert.equal(page.get('creditSources({ hasKey: true })'), null, 'server di prima');
+  page.get(`syncCredits(${JSON.stringify({ sources: { openwaters: { active: true } } })})`);
+  assert.deepEqual(page.map.attribution(), ['AIS: <a href="https://openwaters.io/ais/" rel="noopener">Open Waters</a>, Fintraffic / digitraffic.fi (CC BY 4.0)']);
 });

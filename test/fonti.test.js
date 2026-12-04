@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { parseSources, createSources, DEFAULT_SOURCES, REGISTRY } = require('../sources');
-const { admit, SourceCounter, staticFields, SOURCE_MARGIN_MS } = require('../sources/merge');
+const { admit, SourceCounter, staticFields, staticPresent, SOURCE_MARGIN_MS } = require('../sources/merge');
 const { RetirePolicy, parseEndAt, RETIRE_DEFAULTS } = require('../sources/aisstream');
 const { DEFAULT_LIMITS } = require('../public/ais-logic');
 
@@ -131,15 +131,22 @@ test('staticFields: una fonte esterna non cancella i campi assenti; valori non v
     Eta: { Month: 0 } }, etaOf), {});
   assert.deepEqual(staticFields(null), {});
   assert.deepEqual(staticFields({ Type: 100 }), {});
+  // D6: staticTs solo con almeno un dato (un campo o dimensioni valide)
+  assert.equal(staticPresent({ Name: '', Type: 0, Dimension: { A: 0, B: 0, C: 0, D: 0 } }, etaOf), false);
+  assert.equal(staticPresent({}, etaOf), false);
+  assert.equal(staticPresent(null), false);
+  assert.equal(staticPresent({ Destination: 'GENOVA' }, etaOf), true);
+  assert.equal(staticPresent({ Dimension: { A: 100, B: 20, C: 5, D: 5 } }, etaOf), true);
 });
 
 test('RetirePolicy: 5 chiusure vuote → pensione, un messaggio la toglie; 429 e chiusure nostre non contano', () => {
-  const p = new RetirePolicy({ endAt: Infinity, maxEmpty: 5, retryMs: 3_600_000 });
+  const p = new RetirePolicy({ endAt: Infinity, maxEmpty: 5, retryMs: 3_600_000, minSpanMs: 0 });
   for (let i = 0; i < 4; i++) { p.opened(); assert.equal(p.closed(i), null); }
   assert.equal(p.retired, false); assert.equal(p.emptyCloses, 4);
   p.opened();
   assert.equal(p.closed(100), 3_600_000, 'quinta chiusura vuota: prossimo tentativo fra 1 h');
-  assert.deepEqual(p.stats(), { reason: 'empty-closes', since: 100, emptyCloses: 5, nextRetryAt: 3_600_100 });
+  assert.deepEqual(p.stats(), { reason: 'empty-closes', since: 100, emptyCloses: 5, firstEmptyAt: 0, nextRetryAt: 3_600_100 });
+  assert.equal(p.ended, false, 'non è la chiusura di aisstream: avvisi ed errore restano (server.js)');
   assert.equal(p.wait(200), 3_599_900);
   assert.equal(p.wait(3_600_100), 0);
   p.opened();
@@ -149,18 +156,44 @@ test('RetirePolicy: 5 chiusure vuote → pensione, un messaggio la toglie; 429 e
   assert.equal(p.retired, false); assert.equal(p.emptyCloses, 0); assert.equal(p.stats(), null);
   assert.equal(p.closed(3_700_000), null, 'chiusura dopo dati: backoff normale');
   // 429 e chiusure nostre (staffetta, stop) non contano
-  const q = new RetirePolicy({ endAt: Infinity });
+  const q = new RetirePolicy({ endAt: Infinity, minSpanMs: 0 });
   for (let i = 0; i < 20; i++) { q.opened(); assert.equal(q.closed(i, { rateLimited: true }), null); }
   for (let i = 0; i < 20; i++) { q.opened(); assert.equal(q.closed(i, { ours: true }), null); }
   assert.equal(q.retired, false); assert.equal(q.emptyCloses, 0);
 });
 
+test('RetirePolicy (revisione 1): le aperture fallite non contano; prima dell\'ora di fine almeno 30 min di chiusure vuote', () => {
+  assert.equal(RETIRE_DEFAULTS.minSpanMs, 30 * 60_000);
+  // rete assente, DNS, TLS, 5xx: closed() senza opened() → mai contate, mai pensione
+  const a = new RetirePolicy({ endAt: Infinity });
+  for (let i = 0; i < 100; i++) assert.equal(a.closed(i * 60_000), null);
+  assert.equal(a.emptyCloses, 0); assert.equal(a.retired, false);
+  // 5 connessioni aperte e chiuse senza dati in 10 min: non basta; dopo 30 min dalla prima sì
+  const b = new RetirePolicy({ endAt: Infinity });
+  const M = 60_000;
+  for (const t of [0, 1, 3, 7, 10]) { b.opened(); assert.equal(b.closed(t * M), null); }
+  assert.equal(b.emptyCloses, 5); assert.equal(b.retired, false);
+  b.closed(20 * M);   // un'apertura fallita in mezzo non conta e non azzera
+  assert.equal(b.emptyCloses, 5);
+  b.opened(); assert.equal(b.closed(29 * M), null);
+  b.opened(); assert.equal(b.closed(30 * M), 3_600_000);
+  assert.equal(b.reason, 'empty-closes'); assert.equal(b.ended, false);
+  // un messaggio con MMSI azzera anche l'inizio del conteggio
+  b.opened(); b.data();
+  assert.equal(b.firstEmptyAt, null); assert.equal(b.retired, false);
+  // dopo l'ora di fine anche un'apertura fallita fissa il tentativo dell'ora
+  const c = new RetirePolicy({ endAt: 0, retryMs: 9 });
+  assert.equal(c.closed(5), 9); assert.equal(c.ended, true);
+});
+
 test('RetirePolicy: dall\'ora di fine pensione «end-date», un tentativo subito, poi uno all\'ora; i dati non la tolgono', () => {
   assert.equal(RETIRE_DEFAULTS.endAt, Date.parse('2027-01-01T00:00:00Z'));
   const p = new RetirePolicy({ endAt: 1000, retryMs: 50_000 });
+  assert.equal(p.ended, false);
   assert.equal(p.check(999), false);
   assert.equal(p.retired, false);
   assert.equal(p.check(1000), true);
+  assert.equal(p.ended, true);
   assert.equal(p.check(2000), false, 'una volta sola');
   assert.equal(p.wait(1000), 0, 'primo tentativo subito');
   p.opened(); p.data();

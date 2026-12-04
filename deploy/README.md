@@ -308,8 +308,8 @@ fonte, con un registro (`sources/index.js`) e una regola di unione comune (`sour
   come booleano: mai credenziali né token). `openwaters`, `standby` e `aisstreamError` restano come prima (sentinella e test).
   Le risposte `fmt=2` portano in `status.sources` i nomi delle fonti attive (dati negli ultimi 3 min), ordinati.
   `hasKey`, `connected` ed `error` per la pagina: chiave aisstream o un'altra fonte accesa; aisstream collegato o un'altra
-  fonte attiva; nessun errore se un'altra fonte è attiva, altrimenti quello di aisstream (se ha la chiave e non è in
-  pensione), poi il primo delle altre col nome davanti («Open Waters: …»). `cov.h` (pochi segnali) usa le ore con almeno una
+  fonte attiva; nessun errore se un'altra fonte è attiva, altrimenti quello di aisstream (se ha la chiave e non è chiuso
+  per l'ora di fine), poi il primo delle altre col nome davanti («Open Waters: …»). `cov.h` (pochi segnali) usa le ore con almeno una
   fonte a flusso collegata (aisstream e, dai lotti B e C, Digitraffic e BarentsWatch; Open Waters REST no).
 - **Attribuzioni**: la mappa cita «© OpenStreetMap» e, dalle fonti attive del server, «AIS: aisstream.io, Open Waters,
   Fintraffic / digitraffic.fi (CC BY 4.0)» (Fintraffic sempre, finché la pagina legge il Baltico da sé; con un server di prima
@@ -318,18 +318,35 @@ fonte, con un registro (`sources/index.js`) e una regola di unione comune (`sour
   (stato, messaggi al minuto, ultimo dato).
 
 **aisstream dopo il 31/12/2026** (`RetirePolicy` di `sources/aisstream.js`). Dal 1/1/2027 00:00 UTC (`AISSTREAM_END_AT`, ms o
-ISO, solo per i test) aisstream è «in pensione» per data: un tentativo subito all'avvio o al «take» della staffetta, poi uno
-all'ora (`AISSTREAM_RETIRED_RETRY_MS`, 1 h) a ogni chiusura; se risponde ancora i dati si usano finché la connessione resta
-aperta. Prima di quella data va in pensione dopo 5 chiusure di fila senza nessun messaggio con MMSI dall'apertura
-(`AISSTREAM_MAX_EMPTY`; contano anche la chiusura dopo un `{error}` o la sola conferma e la riapertura dopo 90 s di silenzio;
-non contano le chiusure nostre, staffetta, arresto e SIGTERM, né quelle dopo un 429): un tentativo all'ora finché una
-connessione porta dati, poi di nuovo il backoff normale (log `aisstream.io: nessun dato da 5 tentativi, in pensione: riprovo
-ogni 3600s` e `aisstream.io: di nuovo dati, torno in servizio`). In pensione nessun avviso di salute (né `no-key`, né
-`disconnected`, `silent`, `low-rate`, `reconnects`) e nessuna riconnessione contata; la pagina non mostra l'errore di
-aisstream (resta in `aisstreamError`) e «Stato del server» scrive «aisstream: chiuso (dal 31/12/2026), riprovo ogni ora ·
-prossimo tentativo HH:MM» o «aisstream: nessun dato da 5 tentativi, riprovo ogni ora». Sulla riserva in attesa (staffetta)
-non si conta niente; a «take» in pensione si aspetta il tentativo dell'ora, a «release» il timer si cancella.
-`AISSTREAM_RETRY_MS` (prima attesa del backoff, 1 s) solo per i test. Il 429 e le altre regole di aisstream non cambiano.
+ISO, solo per i test) aisstream è «in pensione» per data (`end-date`): un tentativo subito all'avvio o al «take» della
+staffetta, poi uno all'ora (`AISSTREAM_RETIRED_RETRY_MS`, 1 h) a ogni chiusura, anche di un'apertura fallita; se risponde
+ancora i dati si usano finché la connessione resta aperta (e `/api/status` dice `retired` anche con la connessione aperta).
+Solo questa pensione zittisce gli avvisi di salute (né `no-key`, né `disconnected`, `silent`, `low-rate`, `reconnects`), non
+conta le riconnessioni e toglie l'errore di aisstream dalla pagina (resta in `aisstreamError`; passa quello delle altre fonti);
+«collegato» solo con dati arrivati. «Stato del server» scrive «aisstream: chiuso (dal 31/12/2026), riprovo ogni ora ·
+prossimo tentativo HH:MM».
+
+Prima di quella data (revisione 1 del gruppo 6) **un guasto breve di rete o una chiave non valida non mandano mai in
+pensione**: le aperture fallite (rete assente, `ECONNREFUSED`, DNS, TLS, risposte 5xx, chiusura 1006 prima dell'apertura) non
+contano. Conta solo una *chiusura vuota*: una connessione aperta (evento `open`) e poi chiusa senza nessun messaggio con MMSI
+(anche dopo un `{error}`, la sola conferma o la riapertura dopo 90 s di silenzio). La pensione `empty-closes` scatta con
+almeno 5 chiusure vuote di fila (`AISSTREAM_MAX_EMPTY`) che durano da almeno 30 min (`AISSTREAM_RETIRE_MIN_SPAN_MS`, per i
+test più corto): un tentativo all'ora finché una connessione porta dati, poi di nuovo il backoff normale (log
+`aisstream.io: nessun dato da N connessioni in M min, in pensione: riprovo ogni 3600s` e `aisstream.io: di nuovo dati, torno
+in servizio`). In questa pensione **avvisi ed errore restano** (`disconnected` dopo 90 s, l'errore di aisstream nella riga di
+stato): è un guasto, non la chiusura annunciata; «Stato del server» scrive «aisstream: nessun dato da N connessioni, riprovo
+ogni ora». Non contano mai le chiusure nostre (staffetta, arresto, SIGTERM) né quelle dopo un 429. Sulla riserva in attesa
+(staffetta) non si conta niente; a «take» in pensione si aspetta il tentativo dell'ora, a «release» il timer si cancella.
+`AISSTREAM_RETRY_MS` (prima attesa del backoff, 1 s) e `HEALTH_DISCONNECTED_MS` (90 s) solo per i test. Il 429 e le altre regole
+di aisstream non cambiano.
+
+**Stato per la pagina (revisioni 3-5).** `credits` (in `fmt=2` e `/api/status`) = fonti con dati entro la conservazione più
+lunga (6 h): l'attribuzione cita anche una fonte che non manda più da qualche minuto finché le sue navi possono essere in
+mappa. `sourcesIdle` = nessuna fonte in connessione, collegata o in attesa: solo allora la riga di stato dice «nessuna fonte
+attiva sul server» (con `AIS_SOURCES` vuota invece di «manca la chiave»), altrimenti «connessione…» (Render appena sveglio,
+VM durante il ripristino). Un doppione o una posizione più vecchia di un'altra fonte porta ancora nome, tipo, dimensioni e
+classe (non la posizione) e conta in `messages`, `msgTypes` e salute; uno statico vuoto di una fonte esterna non aggiorna
+`staticTs`.
 Dopo il deploy: `curl -s https://<API_HOST>/api/status | jq .sources` su VM e Render.
 
 ## Indirizzi

@@ -4,48 +4,98 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { startServer, waitFor } = require('./helpers');
+const { startServer, waitFor, freePort } = require('./helpers');
+const AL = require('../public/ais-logic');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // finto aisstream che rifiuta ogni apertura (nessun dato): conta i tentativi
 const refusing = (conns, code = 503) => ({ verifyClient: (info, cb) => { conns.push(Date.now()); cb(false, code, 'chiuso'); } });
 
-test('pensione per chiusure vuote: dopo 5 connessioni senza dati «retired», nessuna per 1,2 s, poi una; nessun avviso né errore', async () => {
+// finto aisstream che accetta e chiude ogni connessione senza dati (dopo la sottoscrizione, con un {error} se dato)
+function acceptAndClose(s, conns, errorText) {
+  const end = ws => { if (errorText) ws.send(JSON.stringify({ error: errorText })); setTimeout(() => ws.close(), 10); };
+  const handle = ws => ws.once('message', () => end(ws));
+  for (const ws of s.fakeAis.clients) end(ws);   // già aperta (la sottoscrizione può essere già arrivata)
+  s.fakeAis.on('connection', handle);
+}
+const countAll = conns => ({ verifyClient: (info, cb) => { conns.push(Date.now()); cb(true); } });
+const QUICK = { AISSTREAM_RETRY_MS: '50', HEALTH_CHECK_MS: '100', HEALTH_DISCONNECTED_MS: '300' };
+
+test('revisione 1: chiusure vuote (connessioni aperte e chiuse senza dati) da almeno minSpanMs → pensione, un tentativo all\'ora; errore e avvisi restano', async () => {
   const conns = [];
-  const s = await startServer({ AISSTREAM_RETRY_MS: '50', AISSTREAM_RETIRED_RETRY_MS: '1500', HEALTH_CHECK_MS: '100' },
-    refusing(conns), { subscribe: false });
+  const s = await startServer({ ...QUICK, AISSTREAM_RETIRED_RETRY_MS: '1500', AISSTREAM_RETIRE_MIN_SPAN_MS: '300' },
+    countAll(conns), { subscribe: false });
+  acceptAndClose(s, conns);
   try {
     let st;
     await waitFor(async () => (st = await s.getJson('/api/status')).sources.aisstream.state === 'retired', 'pensione', 8000);
-    assert.equal(conns.length, 5);
+    const tK = conns.at(-1), n = conns.length;
     const a = st.sources.aisstream;
     assert.equal(a.retired.reason, 'empty-closes');
-    assert.equal(a.retired.emptyCloses, 5);
+    assert.ok(a.retired.emptyCloses >= 5);
+    assert.ok(a.retired.since - a.retired.firstEmptyAt >= 300, 'almeno minSpanMs di chiusure vuote');
     assert.ok(a.retired.nextRetryAt > Date.now(), 'prossimo tentativo nel futuro');
     assert.equal(a.endAt, Date.parse('2027-01-01T00:00:00Z'));
-    assert.equal(st.error, null, 'la pagina non mostra l\'errore di aisstream in pensione');
-    assert.match(st.aisstreamError || '', /aisstream/, 'resta leggibile per la sentinella');
-    assert.deepEqual(st.health.alerts, []);
-    assert.ok(st.health.reconnects1h <= 5);
-    const t5 = conns[4];
-    await sleep(Math.max(0, t5 + 1200 - Date.now()));
-    assert.equal(conns.length, 5, 'nessuna connessione nuova per 1,2 s');
-    await waitFor(() => conns.length === 6, 'un tentativo dopo l\'ora (1,5 s)', 4000);
-    assert.ok(conns[5] - t5 >= 1400, `${conns[5] - t5} ms`);
-    st = await s.getJson('/api/status');
-    assert.equal(st.sources.aisstream.state, 'retired');
-    assert.deepEqual(st.health.alerts, []);
-    assert.match(s.log(), /aisstream\.io: nessun dato da 5 tentativi, in pensione: riprovo ogni 1\.5s/);
-    assert.doesNotMatch(s.log(), /salute: inizia/);
+    assert.match(st.error || '', /aisstream/, 'prima della data di fine l\'errore resta per la pagina');
+    await sleep(Math.max(0, tK + 1200 - Date.now()));
+    assert.equal(conns.length, n, 'nessuna connessione nuova per 1,2 s');
+    await waitFor(() => conns.length === n + 1, 'un tentativo dopo l\'ora (1,5 s)', 4000);
+    assert.ok(conns[n] - tK >= 1400, `${conns[n] - tK} ms`);
+    await waitFor(async () => (st = await s.getJson('/api/status')).health.alerts.some(x => x.code === 'disconnected'),
+      'avviso disconnected anche in pensione per chiusure vuote', 3000);
+    assert.match(s.log(), /aisstream\.io: nessun dato da \d+ connessioni in \d+ min, in pensione: riprovo ogni 1\.5s/);
+  } finally { await s.stop(); }
+});
+
+test('revisione 1: aperture fallite (5xx all\'apertura) non mandano in pensione; arriva l\'avviso disconnected e l\'errore resta', async () => {
+  const conns = [];
+  const s = await startServer({ ...QUICK, AISSTREAM_RETIRE_MIN_SPAN_MS: '0' }, refusing(conns), { subscribe: false });
+  try {
+    await waitFor(() => conns.length >= 6, 'sei tentativi rifiutati', 8000);
+    let st;
+    await waitFor(async () => (st = await s.getJson('/api/status')).health.alerts.some(x => x.code === 'disconnected'), 'disconnected', 4000);
+    assert.equal(st.sources.aisstream.retired, null);
+    assert.notEqual(st.sources.aisstream.state, 'retired');
+    assert.match(st.error, /503/);
+    assert.match(s.log(), /salute: inizia disconnected/);
+  } finally { await s.stop(); }
+});
+
+test('revisione 1: 5 ECONNREFUSED (porta chiusa) non mandano in pensione; disconnected ed errore restano', async () => {
+  const port = await freePort();
+  const s = await startServer({ ...QUICK, AISSTREAM_RETIRE_MIN_SPAN_MS: '0', AISSTREAM_URL: `ws://127.0.0.1:${port}` }, {}, { subscribe: false });
+  try {
+    await waitFor(() => (s.log().match(/connessione chiusa/g) || []).length >= 5, 'cinque chiusure', 8000);
+    let st;
+    await waitFor(async () => (st = await s.getJson('/api/status')).health.alerts.some(x => x.code === 'disconnected'), 'disconnected', 4000);
+    assert.equal(st.sources.aisstream.retired, null);
+    assert.match(st.error, /ECONNREFUSED/);
+    const b = await s.getJson('/api/locations?fmt=2');
+    assert.match(AL.statusNote({ st: b.status }), /^ · Mondo: aisstream\.io: .*ECONNREFUSED/, 'la pagina mostra l\'errore, non «nessuna fonte attiva»');
+  } finally { await s.stop(); }
+});
+
+test('revisione 1: {error} ripetuto (chiave non valida) tiene l\'avviso e l\'errore, anche in pensione per chiusure vuote', async () => {
+  const conns = [];
+  const s = await startServer({ ...QUICK, AISSTREAM_RETIRE_MIN_SPAN_MS: '200' }, countAll(conns), { subscribe: false });
+  acceptAndClose(s, conns, 'Api Key Is Not Valid');
+  try {
+    let st;
+    await waitFor(async () => (st = await s.getJson('/api/status')).sources.aisstream.state === 'retired', 'pensione', 8000);
+    assert.equal(st.sources.aisstream.retired.reason, 'empty-closes');
+    await waitFor(async () => (st = await s.getJson('/api/status')).health.alerts.some(x => x.code === 'disconnected'), 'disconnected', 4000);
+    assert.match(st.error, /Api Key Is Not Valid/);
+    const b = await s.getJson('/api/locations?fmt=2');
+    assert.match(b.status.error, /Api Key Is Not Valid/, 'anche nella vista della pagina');
   } finally { await s.stop(); }
 });
 
 test('pensione per ora di fine (AISSTREAM_END_AT nel passato): un tentativo all\'avvio e nessun altro', async () => {
   const conns = [];
-  const s = await startServer({ AISSTREAM_RETRY_MS: '50', AISSTREAM_END_AT: '1000' }, refusing(conns), { subscribe: false });
+  const s = await startServer({ ...QUICK, AISSTREAM_END_AT: '1000' }, refusing(conns), { subscribe: false });
   try {
     await waitFor(() => conns.length === 1, 'tentativo all\'avvio', 5000);
-    await sleep(1200);
+    await sleep(1200);   // oltre HEALTH_DISCONNECTED_MS: in pensione per l'ora di fine nessun avviso
     assert.equal(conns.length, 1, 'nessun altro tentativo entro un\'ora');
     const st = await s.getJson('/api/status');
     assert.equal(st.sources.aisstream.state, 'retired');
@@ -54,6 +104,10 @@ test('pensione per ora di fine (AISSTREAM_END_AT nel passato): un tentativo all\
     assert.ok(st.sources.aisstream.retired.nextRetryAt - Date.now() > 3_500_000);
     assert.equal(st.error, null);
     assert.deepEqual(st.health.alerts, []);
+    assert.doesNotMatch(s.log(), /salute: inizia/);
+    assert.equal(st.sourcesIdle, true, 'nessuna fonte in connessione: la pagina dice «nessuna fonte attiva»');
+    const b = await s.getJson('/api/locations?fmt=2');
+    assert.deepEqual([b.status.connected, b.status.sourcesIdle, b.status.sources, b.status.credits], [false, true, [], []]);
   } finally { await s.stop(); }
 });
 
@@ -96,6 +150,7 @@ test('AIS_SOURCES vuota: nessuna connessione, nessuna chiave, nessun errore, nes
     const st = await s.getJson('/api/status');
     assert.equal(st.hasKey, false); assert.equal(st.connected, false); assert.equal(st.error, null);
     assert.deepEqual(st.sources, {});
+    assert.deepEqual([st.credits, st.sourcesIdle], [[], true]);
     assert.equal(st.openwaters, null);
     assert.deepEqual(st.health.alerts, [], 'nessun «manca la chiave» senza aisstream fra le fonti');
     const b = await s.getJson('/api/locations?fmt=2');
@@ -113,11 +168,11 @@ test('AIS_SOURCES con una fonte sconosciuta: un avviso nel log, il server parte'
 });
 
 // finto Open Waters: features() a ogni richiesta
-async function fakeOpenWaters(features) {
+async function fakeOpenWaters(features, code = 200) {
   const reqs = [];
   const srv = http.createServer((req, res) => {
     reqs.push(req.url);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(code, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ type: 'FeatureCollection', features: features() }));
   });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
@@ -189,5 +244,53 @@ test('unione aisstream + Open Waters: la più recente oltre il margine vince, an
     const st = await s.getJson('/api/status');
     assert.equal(st.vessels, 1, 'una sola voce per MMSI');
     assert.ok(st.sources.openwaters.accepted >= 1);
+  } finally { await s.stop(); await ow.close(); }
+});
+
+test('revisione 2: aisstream chiuso (ora di fine) e Open Waters in errore: la pagina vede l\'errore di Open Waters', async () => {
+  const ow = await fakeOpenWaters(() => [], 429);
+  const s = await startServer({ AIS_SOURCES: 'aisstream,openwaters', OPENWATERS_URL: ow.url, OPENWATERS_CELL_MS: '300',
+    AISSTREAM_END_AT: '1000' }, refusing([]), { subscribe: false });
+  try {
+    await s.getJson(`/api/locations?${BOX}`);
+    let st;
+    await waitFor(async () => /^Open Waters: troppe richieste \(429\)/.test((st = await s.getJson('/api/status')).error || ''), 'errore di Open Waters', 6000);
+    assert.equal(st.sources.aisstream.retired.reason, 'end-date');
+    assert.equal(st.connected, false);
+  } finally { await s.stop(); await ow.close(); }
+});
+
+test('revisione 6: un doppione porta ancora nome, tipo, dimensioni e conta in msgTypes e salute; la posizione resta', async () => {
+  const M2 = 247000031;
+  let feats = () => [];
+  const ow = await fakeOpenWaters(() => feats());
+  const s = await startServer({ AIS_SOURCES: 'aisstream,openwaters', OPENWATERS_URL: ow.url, OPENWATERS_CELL_MS: '300' });
+  try {
+    feats = () => [{ type: 'Feature', id: M2, geometry: { type: 'Point', coordinates: [8.9, 44.35] },
+      properties: { mmsi: M2, kind: 'vessel', sog: 10, cog: 90, nav_status: 0, seen: new Date(Date.now() - 1000).toISOString(),
+        msg_type: 'PositionReport' } }];
+    await s.getJson(`/api/locations?${BOX}`);
+    await waitFor(async () => (await s.getJson(`/api/locations?include=${M2}`)).features[0]?.properties.src === 'ow', 'nave da Open Waters', 5000);
+    feats = () => [];
+    // stessa nave da aisstream entro 5 s: doppione, ma con nome, tipo e dimensioni (ExtendedClassB)
+    s.socket.send(JSON.stringify({ MessageType: 'ExtendedClassBPositionReport', MetaData: { MMSI: M2, ShipName: 'NOME AIS' },
+      Message: { ExtendedClassBPositionReport: { Latitude: 44.35, Longitude: 8.9001, Sog: 10, Cog: 90, TrueHeading: 90, Type: 37,
+        Dimension: { A: 8, B: 4, C: 2, D: 2 } } } }));
+    let st;
+    await waitFor(async () => (st = await s.getJson('/api/status')).sources.aisstream.dup === 1, 'doppione', 4000);
+    const f = (await s.getJson(`/api/locations?include=${M2}`)).features[0];
+    assert.equal(f.properties.src, 'ow', 'la posizione resta quella di Open Waters');
+    assert.equal(f.geometry.coordinates[0], 8.9);
+    assert.equal(f.properties.name, 'NOME AIS');
+    assert.equal(f.properties.shipType, 37);
+    assert.equal(f.properties.length, 12);
+    assert.equal((await s.getJson(`/api/vessel?mmsi=${M2}`)).aisClass, 'B');
+    assert.deepEqual(st.msgTypes, { ExtendedClassBPositionReport: 1 });
+    assert.equal(st.health.thisMin + st.health.lastMin, 1);
+    assert.equal(st.sources.aisstream.accepted, 0);
+    assert.equal(st.rejected, 0);
+    const cov = await s.getJson('/api/coverage?bbox=8.5,43.9,9.5,44.5&step=0.25');
+    assert.equal(cov.rows.reduce((n, r) => n + r[2], 0), 1, 'solo il fix di Open Waters in copertura');
+    assert.deepEqual((await s.getJson(`/api/track?mmsi=${M2}`)).rows.length, 1);
   } finally { await s.stop(); await ow.close(); }
 });

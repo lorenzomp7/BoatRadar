@@ -1634,6 +1634,10 @@ sources_health_check() {
     || fail "$name: fonti: nessuna riga delle fonti in «Stato del server» ($(js "document.getElementById('health-body').textContent.slice(0, 200)"))"
   got=$(js "[...document.querySelectorAll('#health-sources li')].map(l => l.textContent).join(' | ')" | tr -d '"')
   [[ "$got" == "aisstream: attiva · "*"msg/min"* ]] || fail "$name: fonti: «Stato del server»: $got"
+  # le righe delle fonti nell'inquadratura (la legenda scorre: QA del lotto A)
+  got=$(js "(() => { const u = document.getElementById('health-sources'); u.scrollIntoView({ block: 'center' }); const r = u.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= innerHeight && u.contains(document.elementFromPoint(r.left + 10, r.top + Math.min(8, r.height / 2))) ? 'ok' : Math.round(r.top) + '-' + Math.round(r.bottom); })()" | tr -d '"')
+  [ "$got" = ok ] || fail "$name: fonti: righe delle fonti fuori dall'inquadratura ($got)"
   "${AB[@]}" screenshot "$OUT/$name-salute-fonti.png" >/dev/null
   js "(() => { const b = document.getElementById('health-box'); b.open = false; b.dispatchEvent(new Event('toggle'));
     document.getElementById('legend').open = false; return true; })()" >/dev/null

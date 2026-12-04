@@ -191,21 +191,33 @@ Lavora su `main_claude` salvo indicazione diversa.
   prima (`connect`, `retry`, `current`, `lastMessage`, riapertura dopo 90 s di silenzio) spostata con le stesse righe di log,
   `take()`/`release()` per la staffetta (rilascio = chiusura nostra), `stop()` a SIGTERM, e `RetirePolicy` (pensione:
   `end-date` da `AISSTREAM_END_AT`, default 1/1/2027 00:00 UTC, un tentativo subito poi uno ogni
-  `AISSTREAM_RETIRED_RETRY_MS` (1 h); `empty-closes` dopo `AISSTREAM_MAX_EMPTY` (5) chiusure di fila senza un messaggio con
-  MMSI, mai per un 429 né per chiusure nostre, tolta dal primo messaggio con MMSI; `AISSTREAM_RETRY_MS` solo test).
+  `AISSTREAM_RETIRED_RETRY_MS` (1 h), l'unica che zittisce avvisi (`ended()`, `healthCtx().retired`) ed errore per la pagina;
+  `empty-closes` (revisione 1) solo con almeno `AISSTREAM_MAX_EMPTY` (5) chiusure vuote di fila — connessioni aperte, evento
+  `open`, e chiuse senza un messaggio con MMSI, anche dopo un `{error}` — che durano da almeno `AISSTREAM_RETIRE_MIN_SPAN_MS`
+  (30 min); le aperture fallite (rete, DNS, TLS, 5xx, 1006 prima dell'apertura), le chiusure nostre e quelle dopo un 429 non
+  contano; tolta dal primo messaggio con MMSI; avvisi ed errore restano; `AISSTREAM_RETRY_MS` solo test; `retired` anche
+  con la connessione aperta oltre l'ora di fine, D4).
   `server.js`: `ingest(name, msg, meta)` (conteggio, `admit()` per le posizioni, poi `handle(msg, { ts, src, shipType,
   counter })`; aisstream con src null e l'ora di arrivo: da sola come prima), `handle()` con salute e `msgTypes` solo per
   aisstream (`!opts.src`) e i dati statici esterni con `staticFields`; `sourcesChanged()` (= `ctx.changed`: `dataVersion++` e
   `UptimeLog` = almeno una fonte a flusso collegata; controllo ogni 5 s delle fonti attive); `worldFlags()` generalizzato;
-  `statusBody().sources` (nomi attivi), `/api/status.sources` (stato per fonte, mai credenziali), `openwaters`, `standby`,
-  `aisstreamError` come prima; `healthCtx().retired` (in pensione o aisstream non fra le fonti: nessun avviso, una riga in
-  `conditions()` di `health.js`). Pagina (lotto A): `SRC_SOURCE` (`ow`, `dt`, `bw`, `ky`), `sourceKey(p)` per la riga «Fonte»,
+  `statusBody().sources` (nomi attivi), `credits` (revisione 3: fonti con dati entro `STALE_STILL_MS`, da citare
+  nell'attribuzione), `sourcesIdle` (revisione 5: nessuna fonte in connessione, collegata o in attesa), `/api/status.sources`
+  (stato per fonte, mai credenziali) più `credits` e `sourcesIdle`, `openwaters`, `standby`, `aisstreamError` come prima;
+  `healthCtx().retired` (pensione per l'ora di fine o aisstream non fra le fonti: nessun avviso, una riga in `conditions()` di
+  `health.js`); `worldFlags` toglie l'errore di aisstream solo dopo l'ora di fine (allora passa quello delle altre fonti) e
+  in quella pensione «collegato» solo con dati (D5); revisione 6: `ingest` conta `status.messages`, `msgTypes` e
+  `health.add('msg')` prima della porta (`countMessage`) e un `dup`/`older` va a `handle(msg, { noPosition: true })` (nome,
+  tipo, dimensioni e classe sì, posizione, copertura, scia, accettate e scartate no); D6: `staticPresent` (statico esterno
+  vuoto non aggiorna `staticTs`); `HEALTH_DISCONNECTED_MS` solo per i test. Pagina (lotto A): `SRC_SOURCE` (`ow`, `dt`, `bw`, `ky`), `sourceKey(p)` per la riga «Fonte»,
   `SOURCE_LABEL` con BarentsWatch («· Data delivered by BarentsWatch») e Kystverket, `SOURCE_CREDIT`/`SOURCE_ORDER`,
   `creditNames`, `creditsHtml(active, { baltic })` (parte AIS dell'attribuzione: le tile citano solo «© OpenStreetMap»;
+  `creditSources(st)`: `credits`, poi `sources` come array o, da `/api/status`, i nomi con `active` dell'oggetto;
   `syncCredits(st)` a fine giro con `map.attributionControl.addAttribution/removeAttribution`; server senza `sources` = la
   stringa di prima), `sourcesLine` (riga `#sources-line` «Fonti dei dati AIS» della legenda, dopo «Stato del server»),
   `sourcesWords(sources, now)` (righe `#health-sources` di «Stato del server», con `esc()`), `statusNote` con « · Mondo:
-  nessuna fonte attiva sul server (ora solo Baltico)» per `sources` vuota e non collegato. Test in `test/fonti.test.js`
+  nessuna fonte attiva sul server (ora solo Baltico)» per `sources` vuota, non collegato, `sourcesIdle` e senza errore (prima
+  della chiave mancante: con `AIS_SOURCES` vuota niente «manca la chiave»; con fonti in connessione «connessione…»). Test in `test/fonti.test.js`
   (unità ed elenchi dei file), `test/fonti-server.test.js` (server vero contro finto aisstream e finto Open Waters: pensione,
   429, `AIS_SOURCES` vuota, unione) e `test/pagina-fonti.test.js`; `test/helpers.js`, `tools/smoke-server.js` e
   `tools/carico.js` forzano `AIS_SOURCES=aisstream`. Ogni file di `sources/` è nell'immagine (`COPY sources/ ./sources/`), nei
@@ -1177,7 +1189,7 @@ Lavora su `main_claude` salvo indicazione diversa.
 |---|---|
 | Dipendenze | `npm install` |
 | **Verifica standard** | `npm test` (circa 50 s, soprattutto i test di rete e della pagina; gira anche in CI) |
-| Avvio | `node server.js` → http://localhost:8765 |
+| Avvio | `node server.js` → http://localhost:8765 (con il default di `AIS_SOURCES` interroga anche Open Waters vero, e Digitraffic quando c'è; `AIS_SOURCES=aisstream` per la sola aisstream) |
 | Dati mondiali | `AISSTREAM_KEY=...` oppure file `aisstream-key.txt` (ignorato da git) |
 
 Esegui la verifica standard prima di dichiarare finito un cambio a `server.js`.
@@ -1304,7 +1316,7 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   `health_check`): attribuzione della mappa con «© OpenStreetMap» e «AIS: aisstream.io, Fintraffic / digitraffic.fi (CC BY
   4.0)» dalle fonti attive del server (smoke-server: solo aisstream; nessun «Open Waters»), al più 2 righe a 390 px; riga
   «Fonti» della legenda con i due link `rel="noopener"` (screenshot `<dim>-fonti.png`); «Stato del server» con la riga
-  «aisstream: attiva · N msg/min · ultimo dato …» (screenshot `<dim>-salute-fonti.png`).
+  «aisstream: attiva · N msg/min · ultimo dato …» nell'inquadratura (screenshot `<dim>-salute-fonti.png`).
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48): `favs_check` (solo server locale, 1280 e 390) dopo il
   pannello: clic vero su «☆ Tra le mie navi» nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; «Prova» con tasti veri
