@@ -80,9 +80,14 @@ test('argomenti, clientId e tetto delle connessioni', () => {
   const opens = [];
   assert.equal(dt.openWait(opens, 1000, 4), 0);
   opens.push(1000, 2000, 3000, 4000);
-  assert.equal(dt.openWait(opens, 5000, 4), 56000, 'quinta nello stesso minuto: aspetta che esca la prima');
-  assert.equal(dt.openWait(opens, 61000, 4), 0);
+  assert.equal(dt.openWait(opens, 5000, 4), 57000, 'quinta nello stesso minuto: aspetta che esca la prima (finestra di 61 s)');
+  assert.equal(dt.openWait(opens, 61000, 4), 1000, 'al bordo dei 60 s non ancora');
+  assert.equal(dt.openWait(opens, 62000, 4), 0);
   assert.deepEqual(opens, [2000, 3000, 4000]);
+  // QA: mai 5 aperture in meno di 60 s, anche col timer che scatta al millisecondo
+  const o2 = [0, 10, 20, 30];
+  for (const t of [59_990, 60_000, 60_999]) assert.ok(dt.openWait(o2, t, 4) > 0, String(t));
+  assert.equal(dt.openWait(o2, 61_000, 4), 0);
 });
 
 test('toPosition: n.d. AIS così come sono, ts dall\'ora della fonte, null senza ora o coordinate', () => {
@@ -106,7 +111,7 @@ test('toStatic: solo i campi presenti, pescaggio 52 → 5,2, ETA a bit, dimensio
   const eta = (5 << 16) | (20 << 11) | (14 << 6) | 30;
   const m = dt.toStatic(230000001, { timestamp: 1, destination: 'FIHEL', name: 'ARUNA', draught: 52, eta, posType: 1,
     refA: 100, refB: 20, refC: 8, refD: 6, callSign: 'OJAB', imo: 9543756, type: 70 });
-  assert.deepEqual(m, { MessageType: 'ShipStaticData', MetaData: { MMSI: 230000001, ShipName: 'ARUNA' }, Message: { ShipStaticData: {
+  assert.deepEqual(m, { MessageType: 'ShipStaticData', MetaData: { MMSI: 230000001 }, Message: { ShipStaticData: {
     Name: 'ARUNA', CallSign: 'OJAB', Destination: 'FIHEL', ImoNumber: 9543756, Type: 70, MaximumStaticDraught: 5.2,
     Dimension: { A: 100, B: 20, C: 8, D: 6 }, Eta: { Month: 5, Day: 20, Hour: 14, Minute: 30 } } } });
   // ora e minuto «non disponibili» (24, 60) restano tali; mese 0 = nessuna ETA
@@ -288,7 +293,7 @@ test('server: semina in errore → seed.error, il server resta su', async () => 
     let st;
     await waitFor(async () => (st = await s.getJson('/api/status')).sources.digitraffic.seed?.error, 'errore della semina');
     assert.match(st.sources.digitraffic.seed.error, /503/);
-    assert.equal(st.sources.digitraffic.state, 'connected');
+    await waitFor(async () => (await s.getJson('/api/status')).sources.digitraffic.state === 'connected', 'collegata');
   } finally { await s.stop(); await broker.close(); await rest.close(); }
 });
 
@@ -354,4 +359,193 @@ test('server: dopo un buco oltre DIGITRAFFIC_GAP_MS una nuova semina, con i meta
     const v = rest.reqs.slice(2).find(r => r.url.includes('vessels')).url;
     assert.equal(Number(new URLSearchParams(v.split('?')[1]).get('from')), last - 60_000);
   } finally { await s.stop(); await broker.close(); await rest.close(); }
+});
+
+// --- revisione: connessione, controlli e arresto (fonte creata da sola, senza server.js) ---------------------------------
+const { spawn } = require('node:child_process');
+const path = require('node:path');
+function source(url, extra = {}, emitted = []) {
+  return dt.create({ env: { DIGITRAFFIC_MQTT_URL: url, DIGITRAFFIC_SEED: '0', DIGITRAFFIC_RETRY_MS: '100',
+    DIGITRAFFIC_MAX_PER_MIN: '100', ...extra }, emit: (m, meta) => { emitted.push([m, meta]); return 'ok'; }, changed() {},
+  userAgent: 'BoatRadar/1.0 (x)' });
+}
+const st = s => s.stats(Date.now());
+
+test('revisione: SUBACK rifiutato → chiusa e riprovata, mai «collegata»; SUBACK mancante → chiusa dopo DIGITRAFFIC_CONNACK_MS', async () => {
+  let b = await startBroker({ suback: [0x80, 0, 0] });
+  let s = source(b.url);
+  try {
+    s.start();
+    await waitFor(() => b.conns.length >= 2, 'nuovo tentativo dopo il SUBACK rifiutato');
+    assert.equal(st(s).connected, false);
+    assert.equal(st(s).subscribed, false);
+    assert.match(st(s).error, /sottoscrizione rifiutata/);
+    assert.equal(st(s).reconnects, 0, 'mai collegata');
+  } finally { s.stop(); await b.close(); }
+  b = await startBroker({ suback: false });
+  s = source(b.url, { DIGITRAFFIC_CONNACK_MS: '300' });
+  try {
+    s.start();
+    await waitFor(() => b.conns.length >= 2, 'nuovo tentativo senza SUBACK', 4000);
+    assert.match(st(s).closeReason, /nessuna risposta alla sottoscrizione/);
+    assert.equal(st(s).connected, false);
+  } finally { s.stop(); await b.close(); }
+});
+
+test('revisione: CONNACK mancante, PINGRESP mancante e silenzio senza PUBLISH chiudono la connessione', async () => {
+  let b = await startBroker({ connack: null });
+  let s = source(b.url, { DIGITRAFFIC_CONNACK_MS: '300' });
+  try {
+    s.start();
+    await waitFor(() => b.conns.length >= 2, 'nuovo tentativo senza CONNACK', 4000);
+    assert.match(st(s).closeReason, /nessuna risposta alla connessione MQTT/);
+  } finally { s.stop(); await b.close(); }
+  b = await startBroker();
+  s = source(b.url, { DIGITRAFFIC_PING_MS: '300' });
+  try {
+    s.start();
+    await waitFor(() => b.ready().length === 1, 'collegata');
+    b.conns[0].mutePing = true;
+    await waitFor(() => b.conns.length >= 2, 'nuovo tentativo senza PINGRESP', 4000);
+    assert.ok(b.conns[0].pingreqs >= 1);
+    assert.match(st(s).closeReason || '', /ping/);
+  } finally { s.stop(); await b.close(); }
+  // i PINGRESP arrivano ma nessun PUBLISH: chiusa dopo DIGITRAFFIC_SILENCE_MS
+  b = await startBroker();
+  s = source(b.url, { DIGITRAFFIC_PING_MS: '100', DIGITRAFFIC_SILENCE_MS: '600' });
+  try {
+    s.start();
+    await waitFor(() => b.ready().length === 1, 'collegata');
+    await waitFor(() => b.conns.length >= 2, 'nuovo tentativo dopo il silenzio', 4000);
+    assert.ok(b.conns[0].pingreqs >= 2, 'i ping hanno risposto');
+    assert.match(st(s).closeReason || '', /nessun dato/);
+  } finally { s.stop(); await b.close(); }
+});
+
+test('revisione: attese 300 → 600 → 1200 ms senza dati, di nuovo 300 dopo un PUBLISH vero', async () => {
+  const b = await startBroker();
+  const s = source(b.url, { DIGITRAFFIC_RETRY_MS: '300' });
+  const delays = [];
+  const closeOnce = async () => {
+    await waitFor(() => b.ready().length === 1, 'collegata');
+    const n = b.conns.length;
+    b.ready()[0].ws.terminate();
+    await waitFor(() => st(s).nextRetryAt != null && !st(s).connected, 'chiusa');
+    delays.push(st(s).nextRetryAt - Date.now());
+    await waitFor(() => b.conns.length === n + 1, 'riconnessa', 5000);
+  };
+  try {
+    s.start();
+    await closeOnce(); await closeOnce(); await closeOnce();
+    await waitFor(() => b.ready().length === 1, 'collegata');
+    b.publish('vessels-v2/230000011/location', loc(21, Date.now()));
+    await waitFor(() => st(s).lastDataAt != null, 'dato');
+    await closeOnce();
+    const [d1, d2, d3, d4] = delays;
+    assert.ok(d1 <= 300 && d1 > 150, `prima ${d1}`);
+    assert.ok(d2 > 450 && d2 <= 600, `seconda ${d2}`);
+    assert.ok(d3 > 1050 && d3 <= 1200, `terza ${d3}`);
+    assert.ok(d4 <= 300 && d4 > 150, `dopo un PUBLISH ${d4}`);
+  } finally { s.stop(); await b.close(); }
+});
+
+test('revisione: 429 all\'apertura → «paused» per almeno 1 min; stop() manda DISCONNECT e il processo esce da solo', async () => {
+  let hits = 0;
+  const srv = http.createServer((q, r) => { r.writeHead(429); r.end(); });
+  srv.on('upgrade', (req, sock) => { hits++; sock.end('HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n'); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const s = source(`ws://127.0.0.1:${srv.address().port}/mqtt`);
+  try {
+    s.start();
+    await waitFor(() => st(s).state === 'paused', 'in pausa');
+    await sleep(500);
+    assert.equal(hits, 1, 'nessun altro tentativo');
+    assert.ok(st(s).nextRetryAt - Date.now() > 55_000);
+    assert.match(st(s).error, /429/);
+  } finally { s.stop(); await new Promise(r => srv.close(r)); }
+  // arresto: un processo che si collega e chiama stop() deve uscire da solo (nessun timer o socket rimasto)
+  const b = await startBroker();
+  try {
+    const code = `const s = require(${JSON.stringify(path.join(__dirname, '..', 'sources', 'digitraffic'))}).create({ env: {
+      DIGITRAFFIC_MQTT_URL: ${JSON.stringify(b.url)}, DIGITRAFFIC_SEED: '0' }, emit: () => 'ok', changed() {}, userAgent: 'BoatRadar/1.0' });
+      s.start(); const t = setInterval(() => { if (s.stats(Date.now()).connected) { clearInterval(t); s.stop();
+      console.log(s.stats(Date.now()).state); } }, 20);`;
+    const child = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', d => { out += d; });
+    const exit = await Promise.race([new Promise(r => child.once('exit', r)), sleep(5000).then(() => 'appeso')]);
+    if (exit === 'appeso') child.kill();
+    assert.equal(exit, 0, 'il processo esce da solo dopo stop()');
+    assert.equal(out.trim().split('\n').pop(), 'off');
+    await waitFor(() => b.conns[0]?.disconnected === true, 'DISCONNECT al broker');
+  } finally { await b.close(); }
+});
+
+test('revisione: metadati con l\'ora della fonte; più vecchi di quelli in memoria aggiungono solo i campi mancanti; delta', async () => {
+  const broker = await startBroker();
+  const s = await startServer(dtEnv(broker));
+  try {
+    await waitFor(() => broker.ready().length === 1, 'sottoscrizione');
+    // aisstream: dati statici adesso
+    s.socket.send(JSON.stringify({ MessageType: 'ShipStaticData', MetaData: { MMSI: 230000020, ShipName: 'DA AIS' },
+      Message: { ShipStaticData: { Name: 'DA AIS', Type: 70, Destination: 'FIHEL', Dimension: { A: 50, B: 10, C: 5, D: 5 } } } }));
+    await waitFor(async () => (await s.getJson('/api/vessel?mmsi=230000020'))?.name === 'DA AIS', 'statici di aisstream');
+    const t = Date.now();
+    // Digitraffic di un'ora fa: niente sovrascritto, solo il nominativo che mancava
+    broker.publish('vessels-v2/230000020/metadata', { timestamp: t - 3600e3, name: 'VECCHIO', destination: 'FITKU', callSign: 'OH9', type: 80 });
+    await waitFor(async () => (await s.getJson('/api/vessel?mmsi=230000020'))?.callSign === 'OH9', 'campo mancante');
+    let v = await s.getJson('/api/vessel?mmsi=230000020');
+    assert.equal(v.name, 'DA AIS'); assert.equal(v.destination, 'FIHEL'); assert.equal(v.shipType, 70);
+    assert.ok(v.staticTs >= t - 5000, 'staticTs di aisstream');
+    // Digitraffic più recente: vince, staticTs = ora della fonte
+    await sleep(20);
+    const t2 = Date.now() - 5;
+    broker.publish('vessels-v2/230000020/metadata', { timestamp: t2, name: 'NUOVO', destination: 'FITKU' });
+    await waitFor(async () => (await s.getJson('/api/vessel?mmsi=230000020'))?.name === 'NUOVO', 'metadati più recenti');
+    v = await s.getJson('/api/vessel?mmsi=230000020');
+    assert.equal(v.destination, 'FITKU');
+    assert.equal(v.staticTs, t2);
+    // nave in mappa: un metadato con l'ora nel passato (ma più nuovo dei suoi dati) arriva nel delta
+    const BOX = 'bbox=20,59,22,61';
+    broker.publish('vessels-v2/230000021/location', loc(21, Date.now() - 1000));
+    await waitFor(async () => (await s.getJson(`/api/locations?include=230000021`)).features.length === 1, 'nave');
+    const full = await s.getJson(`/api/locations?${BOX}&fmt=2`);
+    await sleep(20);
+    broker.publish('vessels-v2/230000021/metadata', { timestamp: Date.now() - 60_000, name: 'NEL DELTA' });
+    await waitFor(async () => (await s.getJson('/api/vessel?mmsi=230000021'))?.name === 'NEL DELTA', 'nome');
+    const d = await s.getJson(`/api/locations?${BOX}&fmt=2&since=${full.time}&boot=${full.boot}`);
+    assert.equal(d.full, false);
+    const row = d.rows.find(r => r[0] === 230000021);
+    assert.ok(row, 'la nave nel delta');
+    assert.equal(row[d.cols.indexOf('name')], 'NEL DELTA');
+  } finally { await s.stop(); await broker.close(); }
+});
+
+test('QA: gzip-bomba nella semina → «risposta troppo grande» senza leggere tutto, il server resta su', async () => {
+  const broker = await startBroker({ connack: null });
+  // gzip di spazi senza fine (fino a 2 GB), senza Content-Length: si ferma solo se il client chiude
+  const SPACES = Buffer.alloc(1024 * 1024, 0x20), LIMIT = 2048;
+  let raw = 0, closed = false;
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' });
+    const gz = zlib.createGzip({ level: 9 });
+    gz.pipe(res);
+    res.on('close', () => { closed = true; gz.destroy(); });
+    const next = () => {
+      while (!res.destroyed && raw < LIMIT) { raw++; if (!gz.write(SPACES)) return gz.once('drain', next); }
+      if (!res.destroyed) gz.end();
+    };
+    next();
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const s = await startServer(dtEnv(broker, { DIGITRAFFIC_URL: `http://127.0.0.1:${srv.address().port}`, DIGITRAFFIC_SEED: '1',
+    DIGITRAFFIC_SEED_MAX_BYTES: String(4 * 1024 * 1024) }));
+  try {
+    let st;
+    await waitFor(async () => (st = await s.getJson('/api/status')).sources.digitraffic.seed?.error, 'errore della semina', 10000);
+    assert.match(st.sources.digitraffic.seed.error, /locations: risposta troppo grande/);
+    await waitFor(() => closed, 'connessione chiusa dal server');
+    assert.ok(raw < 200, `interrotta presto: ${raw} MB di spazi prodotti (al più 2048)`);
+    assert.equal(st.sources.digitraffic.state === undefined, false);
+  } finally { await s.stop(); await broker.close(); await new Promise(r => srv.close(r)); }
 });

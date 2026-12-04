@@ -6,7 +6,8 @@
 const { WebSocketServer } = require('ws');
 const mqtt = require('../sources/mqtt');
 
-// opzioni: connack = codice di CONNACK (0 = accettata; null = nessuna risposta), suback = codici concessi, port = porta (0 = a caso)
+// opzioni: connack = codice di CONNACK (0 = accettata; null = nessuna risposta), suback = codici concessi (false = nessun SUBACK),
+// port = porta (0 = a caso); c.mutePing = true su una connessione: niente PINGRESP
 async function startBroker({ connack = 0, suback = null, port = 0 } = {}) {
   const conns = [];
   let wss = null, nextId = 0;
@@ -31,7 +32,7 @@ async function startBroker({ connack = 0, suback = null, port = 0 } = {}) {
             if (connack != null) ws.send(mqtt.encodeConnack(connack));
           } else if (p.type === 'subscribe') {
             c.subscribe = p;
-            ws.send(mqtt.encodeSuback(p.id, suback || p.topics.map(t => t.qos)));
+            if (suback !== false) ws.send(mqtt.encodeSuback(p.id, suback || p.topics.map(t => t.qos)));
           } else if (p.type === 'pingreq') { c.pingreqs++; if (!c.mutePing) ws.send(mqtt.encodePingresp()); }
           else if (p.type === 'puback') c.pubacks.push(p.id);
           else if (p.type === 'disconnect') c.disconnected = true;

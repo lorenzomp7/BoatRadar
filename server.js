@@ -270,7 +270,7 @@ function handle(msg, opts) {
   dataVersion++;
   const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
     oldDim = v.dimBits;
-  const oldStaticTs = v.staticTs;
+  const oldStaticTs = v.staticTs, tHandle = Date.now();
   if (opts?.shipType != null && v.shipType == null) v.shipType = opts.shipType;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
   // revisione 1 di 98a303e: il doppione di una fonte esterna (noPosition con src) non riscrive: nome e tipo solo se mancano,
@@ -343,9 +343,18 @@ function handle(msg, opts) {
   if (st && ext) {
     // fonte esterna: solo i campi presenti e validi (un campo assente non cancella quello già noto da un'altra fonte);
     // D6: staticTs solo se c'era almeno un campo (uno statico vuoto non rende «recenti» i dati di prima)
-    Object.assign(v, staticFields(st, etaOf));
-    setDimensions(v, st.Dimension);
-    if (staticPresent(st, etaOf)) v.staticTs = Date.now();
+    // Gruppo 6, lotto B (revisione 5): staticTs = ora della fonte (opts.ts, es. timestamp dei metadati di Digitraffic; mai nel
+    // futuro, senza l'ora di arrivo); dati più vecchi di quelli in memoria (aisstream, snapshot) aggiungono solo i campi che
+    // mancano, senza cambiare staticTs
+    const sts = Number.isFinite(opts.ts) ? Math.min(opts.ts, tHandle) : tHandle, fields = staticFields(st, etaOf);
+    if (v.staticTs != null && sts <= v.staticTs) {
+      for (const [k, x] of Object.entries(fields)) if (v[k] == null || v[k] === '') v[k] = x;
+      if (v.length == null && v.width == null && v.dimBits == null) setDimensions(v, st.Dimension);
+    } else {
+      Object.assign(v, fields);
+      setDimensions(v, st.Dimension);
+      if (staticPresent(st, etaOf)) v.staticTs = sts;
+    }
   } else if (st) {
     if (clean(st.Name)) v.name = clean(st.Name);
     v.imo = isIMO(st.ImoNumber) ? st.ImoNumber : null;
@@ -368,7 +377,8 @@ function handle(msg, opts) {
   if (v.name !== oldName || v.callSign !== oldCall) indexNames(mmsi, v);
   // revisione 2: dati della riga del delta (nome, tipo, dimensioni: length, width e dimBits, l'intero di packDim, per la
   // sagoma con dim=1) cambiati senza ts né staticTs nuovi, di una nave in mappa
-  if (!moved && v.staticTs === oldStaticTs && positions.has(mmsi) && (v.name !== oldName || v.shipType !== oldType || v.length !== oldLen || v.width !== oldWid ||
+  // (gruppo 6, lotto B: anche con uno staticTs nuovo ma nel passato, l'ora dei metadati di una fonte esterna)
+  if (!moved && !(v.staticTs !== oldStaticTs && v.staticTs >= tHandle) && positions.has(mmsi) && (v.name !== oldName || v.shipType !== oldType || v.length !== oldLen || v.width !== oldWid ||
       v.dimBits !== oldDim))
     infoChanged.set(mmsi, Date.now());
   // parte statica del punteggio del campione (sample.js), ricalcolata qui perché i dati statici cambiano solo qui

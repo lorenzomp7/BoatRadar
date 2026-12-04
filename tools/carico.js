@@ -115,7 +115,7 @@ function args(argv) {
   if (!(Number.isInteger(o.viste) && o.viste >= 0 && o.viste <= 100)) throw new Error('--viste vuole il numero di viste in più, da 0 a 100');
   if (o.viste && !o.stream) throw new Error('--viste vale con --stream');
   if (!(Number.isInteger(o.barentswatch) && o.barentswatch >= 0 && o.barentswatch <= 2000)) throw new Error('--barentswatch vuole i messaggi al secondo, da 1 a 2000');
-  if (!(Number.isInteger(o.digitraffic) && o.digitraffic >= 0 && o.digitraffic <= 2000)) throw new Error('--digitraffic vuole i messaggi al secondo, da 1 a 2000');
+  if (!(Number.isInteger(o.digitraffic) && o.digitraffic >= 0 && o.digitraffic <= 2000)) throw new Error('--digitraffic vuole i messaggi al secondo, da 1 a 2000 (0 o assente = spento)');
   return o;
 }
 
@@ -577,7 +577,10 @@ async function barentswatchTimes(port, bw, o) {
 const AIS_RATE = 95;
 async function sendWindow(ws, list, broker, dtRate, dur, state) {
   const r = rng(20261204), pool = Math.max(1, dtRate * 20);
+  // revisione del QA: dopo gc() 3 s di quiete, così lo sweep concorrente del GC (altri thread, contati da cpuUsage) non
+  // finisce dentro la finestra (con la sola gc() la seconda finestra prendeva a volte 40-50 MB di RSS liberati e 2-4 volte la CPU)
   global.gc?.();
+  await new Promise(res => setTimeout(res, 3000));
   const cpu0 = process.cpuUsage(), t0 = Date.now();
   let ais = 0, dt = 0, tick = 0;
   await new Promise(resolve => {

@@ -949,20 +949,31 @@ dell'animatore: «Intorno» si riscrive solo da `render()` e solo nelle parti ca
 
 ### Digitraffic nel server (gruppo 6, lotto B, Piano 89)
 
-`node --expose-gc tools/carico.js --digitraffic N --durata 20 --richieste 20` (04/12/2026, Node 22.23.5, macchina del cloud
+`node --expose-gc tools/carico.js --digitraffic N --durata 60 --richieste 20` (04/12/2026, Node 22.23.5, macchina del cloud
 con 2 core, 30.000 navi di aisstream caricate prima): broker MQTT finto (`test/finto-mqtt.js`) e generatore nello stesso
 processo di `server.js`, quindi la CPU comprende anche JSON, codifica MQTT e invio dei messaggi finti (un limite superiore).
-Due finestre di 20 s: solo aisstream a ~95 msg/s, poi aisstream più Digitraffic a N msg/s (80 % location, 20 % metadata,
-N × 20 navi del Baltico, ognuna circa ogni 20 s).
+Due finestre di 60 s: solo aisstream a ~95 msg/s, poi aisstream più Digitraffic a N msg/s (80 % location, 20 % metadata,
+N × 20 navi del Baltico, ognuna circa ogni 20 s). Due misure per riga (rimisurate dopo la revisione del QA).
 
-| Digitraffic | CPU solo aisstream | CPU con Digitraffic | CPU in più per messaggio | RSS solo aisstream → con Digitraffic | navi nuove accettate |
-|---|---|---|---|---|---|
-| 50 msg/s | 1,2 % di un core | 1,7 % | 108 µs | 206,6 → 207,0 MB | 788 posizioni su 995 messaggi |
-| 100 msg/s | 1,1 % | 2,1 % | 101 µs | 199,4 → 203,8 MB | 1.568 su 1.970 |
+| Digitraffic | CPU solo aisstream | CPU con Digitraffic | CPU in più per messaggio | RSS solo aisstream → con Digitraffic |
+|---|---|---|---|---|
+| 50 msg/s | 1,4-1,5 % di un core | 1,5-1,6 % | 17-32 µs | 154-155 → 165 MB |
+| 100 msg/s | 1,6 % | 1,9 % | 32-36 µs | 155 → 171 MB |
+
+Finestre da 60 s e non da 20 s (scostamento dalla prima misura e da quella del QA, 101-108 µs e ~200 µs): la pulizia periodica
+di `server.js` (`POSITIONS_CLEANUP_MS`, ogni minuto; con 30.000 navi 150-200 ms di CPU e 40-50 MB di RSS restituiti al
+sistema) cadeva in una sola delle due finestre da 20 s, e il risultato andava da −150 a +420 µs a seconda di quale (sei
+misure ripetute; con la pulizia nella finestra di Digitraffic la CPU saliva al 2,8-3,2 % di un core, quella misurata dal
+QA). Con 60 s ogni finestra ne contiene una. Anche prima di ogni finestra `gc()` e 3 s di quiete, così lo sweep concorrente
+del GC (altri thread, contati da `process.cpuUsage`) non entra nella finestra dopo. Le 2.000 navi in più del Baltico pesano
+10-17 MB di RSS (scia e dati statici compresi).
 
 Soglia del piano per Render (0,1 CPU, 512 MB): ingestione sotto il 30 % della CPU concessa e RSS sotto 350 MB. A 100 msg/s
-Digitraffic aggiunge circa 1 % di un core, cioè il 10 % della CPU di Render; le navi del Baltico (alcune migliaia) pesano
-come quelle di aisstream (`mbOgni1000` delle righe qui sopra, circa 1 MB ogni 1000 navi con scia e dati statici). La
-semina all'avvio legge due JSON di qualche MB (posizioni degli ultimi 30 min e metadati, gzip) e li manda a blocchi di 1000
-con `setImmediate` fra l'uno e l'altro: nessun blocco lungo del ciclo degli eventi. Il flusso reale del Baltico va misurato
+Digitraffic aggiunge circa 0,3 % di un core (3 % della CPU di Render). Il caso peggiore delle finestre da 20 s (3 % di un
+core per tutto il processo: aisstream a 95 msg/s, Digitraffic a 100 e una pulizia periodica dentro la finestra) è al limite
+del 30 % della CPU di Render; su Render aisstream di solito è in attesa (staffetta), quindi in pratica resta sotto. Le navi
+del Baltico (alcune migliaia) pesano come quelle di aisstream. La semina all'avvio legge due JSON di qualche MB (posizioni
+degli ultimi 30 min e metadati, gzip), uno dopo l'altro e a stream con un tetto di 32 MB decompressi (revisione del QA: un
+gzip-bomba da 400 MB portava l'RSS a 2 GB, ora l'RSS resta sotto 110 MB e la semina si ferma con «risposta troppo grande»),
+e li manda a blocchi di 1000 con `setImmediate` fra l'uno e l'altro: nessun blocco lungo del ciclo degli eventi. Il flusso reale del Baltico va misurato
 dopo il deploy (`/api/status.sources.digitraffic.lastMin`).

@@ -113,3 +113,47 @@ test('vista fallita: il giro senza dati lo dice, al giro dopo il Baltico torna d
   await page.tick();
   assert.equal(dtReqs(page).length, n, 'di nuovo niente Baltico dal browser');
 });
+
+// revisione 1: con il Baltico dal server non c'è il Baltico del browser a dire se manca la rete dell'utente; un guasto della
+// rete dell'utente con navigator.onLine vero non deve far passare la pagina alla riserva (punto 86)
+test('rete dell\'utente giù 10 s con onLine vero e il Baltico dal server: nessuna richiesta a Render', async () => {
+  const VM = { url: 'https://vm.example/api', name: 'VM Oracle', sleeps: false };
+  const RENDER = { url: 'https://render.example/api', name: 'Render', sleeps: true };
+  for (const dt of [false, true]) {
+    const st = now => ({ hasKey: true, connected: true, vessels: 1, serverTime: now(),
+      sources: dt ? { aisstream: { active: true }, digitraffic: { active: true } } : { aisstream: { active: true } } });
+    const fc = now => ({ type: 'FeatureCollection', total: 1, features: [{ type: 'Feature', mmsi: 131,
+      geometry: { type: 'Point', coordinates: [11, 44] }, properties: { mmsi: 131, sog: 5, cog: 90, timestampExternal: now() - 1000 } }] });
+    const ok = (url, now) => {
+      if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
+      for (const b of [VM.url, RENDER.url]) {
+        if (!url.startsWith(b)) continue;
+        const path = url.slice(b.length);
+        if (path === '/status') return { body: () => st(now) };
+        if (path.startsWith('/locations?')) return { body: () => fc(now) };
+      }
+    };
+    let downUntil = 0;
+    const page = startPage({ config: { BOATRADAR_APIS: [VM, RENDER], BOATRADAR_API: VM.url },
+      routes: (url, now) => (now() < downUntil ? { fail: true } : ok(url, now)) });
+    await page.waitStatus(/ · 1 nel mondo$/);
+    await page.tick(); await page.tick();
+    assert.equal(page.get('balticServer'), dt ? VM.url : null);
+    downUntil = page.pageNow() + 10000;
+    await page.tick();
+    await until(() => page.pageNow() > downUntil + 4000, 'rete giù e un tentativo dopo', 4000);
+    assert.equal(page.requests.filter(x => x.url.startsWith(RENDER.url)).length, 0, `Render mai chiamato (digitraffic ${dt})`);
+    page.stop(); open.pop();
+  }
+});
+
+// revisione 6: i dati statici del Baltico ora partono con la prima lettura del Baltico e il giro li aspetta: con /vessels che
+// non risponde il giro finisce lo stesso dopo BALTIC_TIMEOUT_MS (15 s della pagina)
+test('dati statici del Baltico che non rispondono: il giro finisce dopo il tempo massimo', async () => {
+  const base = routes({ dt: false });
+  const page = startPage({ routes: (url, now) => (url.endsWith('/vessels') ? { hang: true } : base(url, now)) });
+  await until(() => page.markers().size === 3, 'giro finito nonostante /vessels', 5000);
+  assert.equal(page.get('roundBusy'), 0);
+  const v = page.requests.find(r => r.url.endsWith('/vessels'));
+  await until(() => v.outcome !== 'in corso', 'richiesta dei dati statici chiusa', 3000);
+});

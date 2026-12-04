@@ -412,27 +412,40 @@ credenziali; si spegne togliendolo da `AIS_SOURCES`, es. `AIS_SOURCES=aisstream,
   (pescaggio in decimi → metri, ETA a bit, dimensioni da `refA-D`), poi la porta comune `admit()` come le altre fonti
   (`src: 'dt'` nelle risposte, «Fonte: Digitraffic (Fintraffic, Baltico)» in scheda, scia del server). Digitraffic non
   pubblica i pescherecci (tipo 30).
-- Riconnessione: niente CONNACK in 20 s, niente PINGRESP in 15 s o nessun pacchetto per 90 s → chiusura e nuovo tentativo;
+- Collegata (`connected`, conta per `cov.h`) solo dopo il SUBACK con tutti gli argomenti accettati; un argomento rifiutato
+  (0x80) chiude la connessione.
+- Riconnessione: niente CONNACK in 20 s, niente SUBACK in 20 s dal CONNACK, niente PINGRESP in 15 s o nessun PUBLISH per
+  2 min dalla sottoscrizione (`DIGITRAFFIC_SILENCE_MS`; i PINGRESP non contano) → chiusura e nuovo tentativo;
   attese da `DIGITRAFFIC_RETRY_MS` (15 s) raddoppiate fino a 5 min, tornate a 15 s solo dopo un PUBLISH vero; mai più di 4
-  connessioni al minuto (il limite MQTT di Digitraffic è 5 al minuto per IP); dopo un 429 almeno 1 min. Un pacchetto
-  guasto o oltre 256 KB chiude la connessione; nessuna eccezione arriva al server.
+  connessioni in 61 s (il limite MQTT di Digitraffic è 5 al minuto per IP; il log «riprovo tra Ns» dice l'attesa vera); dopo un 429 almeno 1 min. Un pacchetto
+  guasto o oltre 256 KB (messaggio WebSocket oltre 1 MB, `maxPayload`) chiude la connessione; nessuna eccezione arriva al
+  server.
+- Dati statici con l'ora della fonte (`timestamp` dei metadati, passato con `emit(msg, { ts })`): `staticTs` della nave è
+  quella (mai nel futuro), così «Viaggio (dichiarato dalla nave, …)» e lo snapshot non trattano i metadati della semina come
+  appena ricevuti; metadati più vecchi dei dati statici in memoria (aisstream, snapshot) aggiungono solo i campi mancanti.
+  Una nave in mappa con dati statici nuovi ma con l'ora nel passato arriva comunque nei delta (`infoChanged`).
 - Semina REST (`DIGITRAFFIC_URL`, default `https://meri.digitraffic.fi`; `DIGITRAFFIC_SEED=0` la spegne): all'avvio
   `GET /api/ais/v1/locations?from=<adesso − 30 min>` e `GET /api/ais/v1/vessels` (dei metadati solo le navi con una posizione
   seminata), dopo un buco di oltre 2 min senza dati di nuovo, con `vessels?from=<ultimo dato − 1 min>`; `Digitraffic-User`
-  e `Accept-Encoding: gzip` (obbligatorio su digitraffic.fi), 30 s di tempo, al più 32 MB per risposta, blocchi di 1000 con
+  e `Accept-Encoding: gzip` (obbligatorio su digitraffic.fi), 30 s di tempo, una richiesta dopo l'altra, corpo letto a
+  stream con al più 32 MB decompressi per risposta (`DIGITRAFFIC_SEED_MAX_BYTES` solo per i test), blocchi di 1000 con
   `setImmediate`. La semina non rende «attiva» la fonte (servono dati MQTT negli ultimi 3 min).
 - Stato in `/api/status.sources.digitraffic`: oltre ai campi comuni `subscribed`, `clientId`, `connections`, `reconnects`,
-  `nextRetryAt`, `badPayloads`, `statusUpdated` (da `vessels-v2/status`) e `seed` (`{ at, locations, vessels, ms, error }`).
+  `nextRetryAt`, `closeReason` (motivo dell'ultima chiusura decisa dal server, resta dopo una connessione riuscita),
+  `badPayloads`, `statusUpdated` (da `vessels-v2/status`) e `seed` (`{ at, locations, vessels, ms, error }`).
   Log: `digitraffic: connesso (MQTT, boatradar-…)`, `digitraffic: connessione chiusa (codice N), riprovo tra Ns`,
   `digitraffic: semina N posizioni e M navi in X ms`.
 - Pagina: con il server che dichiara `digitraffic` fra le fonti attive (`status.sources` della vista `fmt=2` o di `/status`)
   non chiede niente a meri.digitraffic.fi, né le posizioni del giro né i dati statici (`balticFromBrowser` di
   `public/ais-logic.js`, `serverHasBaltic()` nella pagina); se la vista di quel server fallisce, cambia server o il server
   non ha più Digitraffic attivo, al giro dopo torna a leggerlo da sola. Un giro con la vista fallita e il Baltico saltato
-  vale come «nessun dato» (vista e Baltico in errore). L'attribuzione «Fintraffic / digitraffic.fi (CC BY 4.0)» resta:
+  vale come «nessun dato» (vista e Baltico in errore). Rete dell'utente: senza la richiesta del Baltico, un errore di rete
+  della vista in un giro con il Baltico saltato non conta per il passaggio alla riserva, e la vista riuscita fa da prova della
+  rete (`balticWitnessAt`) per `networkDown` al giro dopo. I dati statici del Baltico letti dalla pagina hanno il tempo
+  massimo delle posizioni (15 s). L'attribuzione «Fintraffic / digitraffic.fi (CC BY 4.0)» resta:
   dalle fonti del server o perché la pagina lo legge da sé.
-- Variabili solo per test e misure: `DIGITRAFFIC_MAX_PER_MIN`, `DIGITRAFFIC_PING_MS`, `DIGITRAFFIC_SILENCE_MS`,
-  `DIGITRAFFIC_GAP_MS`. Misure in `docs/prestazioni.md`, «Fonti» (circa 100 µs di CPU per messaggio, generatore compreso).
+- Variabili solo per test e misure: `DIGITRAFFIC_MAX_PER_MIN`, `DIGITRAFFIC_PING_MS`, `DIGITRAFFIC_SILENCE_MS`, `DIGITRAFFIC_CONNACK_MS`,
+  `DIGITRAFFIC_GAP_MS`. Misure in `docs/prestazioni.md`, «Fonti» (circa 30 µs di CPU per messaggio, generatore compreso).
 
 ## Indirizzi
 

@@ -1038,6 +1038,10 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 // posizioni del giro né i dati statici. balticServer = url di quel server; azzerato quando la sua vista fallisce, e un altro
 // server (api() diverso, passaggio alla riserva) non conta: al giro dopo la pagina rilegge il Baltico da sola.
 let balticServer = null;
+// revisione 1: con il Baltico saltato la vista riuscita del giro fa da prova che la rete dell'utente c'è (al posto della
+// risposta del Baltico, balticOkAt): networkDown la usa come balticOkAt, così un guasto della rete dell'utente non fa passare
+// la pagina alla riserva
+let balticWitnessAt = null;
 const balticStats = { skipped: 0, metaSkipped: 0 };
 const serverHasBaltic = () => balticServer != null && balticServer === api();
 function noteServerSources(server, st) { if (st) balticServer = AisLogic.balticFromBrowser(st) ? null : server; }
@@ -1898,7 +1902,7 @@ function balticMetaOnce() {
   return balticMetaFirst;
 }
 async function loadBalticMeta() {
-  const res = await fetch(`${BALTIC}/vessels`);
+  const res = await fetchApi(`${BALTIC}/vessels`, BALTIC_TIMEOUT_MS);   // gruppo 6, lotto B (revisione 6): con un tempo massimo
   if (!res.ok) throw new Error('vessels ' + res.status);
   for (const v of await res.json()) {
     // lotto A: distanze dell'antenna A-D (sagoma e centro dello scafo) con le regole del server (dimFields): dim solo
@@ -2218,14 +2222,20 @@ async function loadLocations() {
   const counted = world && !noView && !vc?.aborted;
   if (counted && med.status === 'fulfilled') backends.ok(server, clock.now());
   else if (counted) {
-    const down = networkDown({ onLine: navigator.onLine, viewNetwork: med.reason?.network === true,
-      balticNetwork: baltic.status === 'rejected' && baltic.reason?.network === true, balticOkAt, t: clock.now() });
+    // gruppo 6, lotto B (revisione 1): con il Baltico saltato non c'è una seconda richiesta che dica se manca la rete
+    // dell'utente: un errore di rete della vista in quel giro non conta; al giro dopo decide il Baltico letto dal browser,
+    // con la vista riuscita di prima come prova della rete (balticWitnessAt)
+    const okAt = Math.max(balticOkAt ?? -Infinity, balticWitnessAt ?? -Infinity);
+    const down = (balticSkipped && med.reason?.network === true) || networkDown({ onLine: navigator.onLine,
+      viewNetwork: med.reason?.network === true, balticNetwork: baltic.status === 'rejected' && baltic.reason?.network === true,
+      balticOkAt: Number.isFinite(okAt) ? okAt : null, t: clock.now() });
     backends.fail(server, clock.now(), { counts: !down });
     worldView = null;   // fase C2: dopo una vista fallita la prossima è completa
     clearTimeout(retryTimer);
     retryTimer = setTimeout(tick, backends.retryIn(clock.now()) + RETRY_SLACK_MS);
   }
   if (baltic.status === 'fulfilled' && !noView && !balticSkipped) balticOkAt = clock.now();
+  if (balticSkipped && med.status === 'fulfilled') balticWitnessAt = clock.now();   // revisione 1
   // giro superato da uno più recente: l'esito delle richieste conta (sopra), la mappa no. Se era la vista lunga a Render
   // in avvio, ora Render è sveglio: un giro nuovo subito, invece di aspettare il prossimo aggiornamento
   if (seq !== roundSeq) { if (wake && med.status === 'fulfilled') scheduleTick(); return; }

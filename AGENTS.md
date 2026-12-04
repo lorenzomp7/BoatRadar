@@ -294,14 +294,18 @@ Lavora su `main_claude` salvo indicazione diversa.
   sottoprotocollo 'mqtt' verso `DIGITRAFFIC_MQTT_URL` (default `wss://meri.digitraffic.fi:443/mqtt`), `Digitraffic-User`
   = prima parola di `ctx.userAgent` («BoatRadar/<versione>»), `newClientId()` («boatradar-» + 6 caratteri, uno per processo),
   argomenti `TOPICS` (`vessels-v2/+/location`, `+/metadata`, `status`; `parseTopic` accetta anche `locations`); `watch()`
-  ogni secondo (CONNACK entro 20 s, PINGREQ ogni `DIGITRAFFIC_PING_MS` 30 s, PINGRESP entro 15 s, 90 s senza pacchetti
-  `DIGITRAFFIC_SILENCE_MS` → `terminate`); attese da `DIGITRAFFIC_RETRY_MS` (15 s) a 5 min, al minimo solo dopo un PUBLISH vero,
-  `openWait` (mai più di `DIGITRAFFIC_MAX_PER_MIN` 4 connessioni al minuto), 429 → `paused` almeno 1 min; conversioni pure
+  ogni secondo (CONNACK e poi SUBACK entro `DIGITRAFFIC_CONNACK_MS` 20 s, PINGREQ ogni `DIGITRAFFIC_PING_MS` 30 s, PINGRESP
+  entro 15 s, nessun PUBLISH per `DIGITRAFFIC_SILENCE_MS` 2 min dalla sottoscrizione → `terminate`; collegata solo dopo un
+  SUBACK senza 0x80, altrimenti chiusa; `maxPayload` 1 MB; `closeReason` nello stato); attese da `DIGITRAFFIC_RETRY_MS` (15 s) a 5 min, al minimo solo dopo un PUBLISH vero,
+  `openWait` (mai più di `DIGITRAFFIC_MAX_PER_MIN` 4 connessioni in 61 s), 429 → `paused` almeno 1 min; conversioni pure
   `toPosition(mmsi, loc)` (`PositionReport`, n.d. AIS così come sono, `ts` = `time` × 1000) e `toStatic(mmsi, meta)`
   (`ShipStaticData` con i soli campi presenti, pescaggio / 10, `Eta` da `decodeEta` di `public/ais-logic.js` con 24/60 per
-  ora e minuto n.d., `Dimension` da `refA-D`); semina REST `seed(since)` all'avvio e dopo un buco di oltre `DIGITRAFFIC_GAP_MS`
-  (2 min) all'arrivo del CONNACK (`DIGITRAFFIC_URL`, `DIGITRAFFIC_SEED`; `fromLocationFeature`, `fromVessel`; alla prima i
-  metadati solo delle navi con posizione, dopo un buco `vessels?from=`); `stats` con `subscribed`, `clientId`, `connections`,
+  ora e minuto n.d., `Dimension` da `refA-D`, MetaData senza `ShipName`; `metaTs` = `timestamp` dei metadati, mandato con
+  `emit(msg, { ts })`: `handle()` lo usa come `staticTs` delle fonti esterne e con dati più vecchi di quelli in memoria
+  aggiunge solo i campi mancanti, e `infoChanged` copre lo `staticTs` nel passato per i delta); semina REST `seed(since)` all'avvio e dopo un buco di oltre `DIGITRAFFIC_GAP_MS`
+  (2 min) all'arrivo del SUBACK (`DIGITRAFFIC_URL`, `DIGITRAFFIC_SEED`; `fromLocationFeature`, `fromVessel`; alla prima i
+  metadati solo delle navi con posizione, dopo un buco `vessels?from=`; le due richieste una dopo l'altra, corpo letto a stream
+  con il tetto di 32 MB decompressi, `DIGITRAFFIC_SEED_MAX_BYTES` solo per i test); `stats` con `subscribed`, `clientId`, `connections`,
   `reconnects`, `nextRetryAt`, `badPayloads`, `statusUpdated`, `seed`. Ogni gestore in try/catch: un errore chiude la
   connessione, mai il server. Test in `test/digitraffic.test.js` (codec contro byte scritti a mano, conversioni, server vero
   contro il broker finto `test/finto-mqtt.js` e un REST finto con gzip: nave `src` dt con nome, scia, PUBACK, radiofaro
@@ -312,7 +316,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   con il Baltico dal server `balticReq` risolve null (senza `balticOkAt`), `balticMetaTick` salta, i dati statici del Baltico
   si chiedono con la prima lettura della pagina (`balticMetaOnce`, non più all'avvio); vista fallita (`balticServer = null`) o
   altro server → al giro dopo di nuovo dal browser; vista fallita con il Baltico saltato = `balticDown` (come vista e
-  Baltico in errore); `syncCredits` con `{ baltic: !serverHasBaltic() }`. Test in `test/pagina-baltico.test.js`. Misura
+  Baltico in errore) e, se per errore di rete, non contata per il passaggio alla riserva; `balticWitnessAt` (vista riuscita
+  con il Baltico saltato) fa da `balticOkAt` per `networkDown`; `loadBalticMeta` con `fetchApi` e `BALTIC_TIMEOUT_MS`; `syncCredits` con `{ baltic: !serverHasBaltic() }`. Test in `test/pagina-baltico.test.js`. Misura
   `tools/carico.js --digitraffic N [--durata S]` (`docs/prestazioni.md`, «Fonti»); smoke: sezione «baltico» di
   `tools/smoke-browser.sh` con `tools/smoke-server.js --digitraffic` (porta + 1, BALTICA 230000777).
 - `standby.js` (dal 01/12/2026): staffetta di aisstream fra la VM e Render con l'unica chiave. Classe pura `Standby`

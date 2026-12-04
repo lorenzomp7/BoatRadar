@@ -10,7 +10,8 @@
 // connessione e si riprova. Licenza dei dati: CC BY 4.0 (attribuzione nella pagina, SOURCE_CREDIT.digitraffic).
 // Variabili: DIGITRAFFIC_MQTT_URL (default wss://meri.digitraffic.fi:443/mqtt), DIGITRAFFIC_URL (default
 // https://meri.digitraffic.fi), DIGITRAFFIC_SEED (default 1; 0 = niente semina), DIGITRAFFIC_RETRY_MS (default 15000); solo
-// per test e misure DIGITRAFFIC_MAX_PER_MIN, DIGITRAFFIC_PING_MS, DIGITRAFFIC_SILENCE_MS, DIGITRAFFIC_GAP_MS.
+// per test e misure DIGITRAFFIC_MAX_PER_MIN, DIGITRAFFIC_PING_MS, DIGITRAFFIC_SILENCE_MS, DIGITRAFFIC_GAP_MS,
+// DIGITRAFFIC_CONNACK_MS.
 
 const http = require('http');
 const https = require('https');
@@ -22,7 +23,7 @@ const { decodeEta } = require('../public/ais-logic');
 const DEFAULTS = Object.freeze({
   mqttUrl: 'wss://meri.digitraffic.fi:443/mqtt', restUrl: 'https://meri.digitraffic.fi',
   retryMs: 15_000, maxRetryMs: 300_000, rateLimitMs: 60_000, maxPerMin: 4,
-  pingMs: 30_000, pongMs: 15_000, silenceMs: 90_000, connackMs: 20_000,
+  pingMs: 30_000, pongMs: 15_000, silenceMs: 120_000, connackMs: 20_000,
   gapMs: 120_000, seedWindowMs: 30 * 60_000, seedTimeoutMs: 30_000, seedMaxBytes: 32 * 1024 * 1024, seedBatch: 1000,
 });
 const TOPICS = ['vessels-v2/+/location', 'vessels-v2/+/metadata', 'vessels-v2/status'];
@@ -85,9 +86,13 @@ function toStatic(mmsi, meta) {
   const eta = int(meta.eta, 1, 0xfffff) != null ? decodeEta(meta.eta) : null;
   if (eta) st.Eta = { Month: eta.month, Day: eta.day, Hour: eta.hour ?? 24, Minute: eta.minute ?? 60 };
   if (!Object.keys(st).length) return null;
-  return { MessageType: 'ShipStaticData', MetaData: { MMSI: mmsi, ShipName: st.Name },
+  // MetaData senza ShipName: il nome passa dai dati statici, così un metadato più vecchio di quelli in memoria non lo cambia
+  return { MessageType: 'ShipStaticData', MetaData: { MMSI: mmsi },
     Message: { ShipStaticData: st } };
 }
+
+// Ora dei metadati (timestamp in ms) se è un numero plausibile, altrimenti undefined (il server usa l'ora di arrivo)
+const metaTs = meta => num(meta?.timestamp, 1e12, 1e14) ?? undefined;
 
 // Semina REST: feature di /api/ais/v1/locations (GeoJSON, ora in timestampExternal ms) → { mmsi, loc } nella forma MQTT
 function fromLocationFeature(f) {
@@ -106,8 +111,9 @@ function fromVessel(v) {
     callSign: v.callSign, imo: v.imo, type: v.shipType } };
 }
 
-// Tetto delle connessioni: opens = ore delle aperture (le più vecchie prima, potate qui); → ms da aspettare (0 = subito)
-function openWait(opens, now, max = DEFAULTS.maxPerMin, windowMs = 60_000) {
+// Tetto delle connessioni: opens = ore delle aperture (le più vecchie prima, potate qui); → ms da aspettare (0 = subito).
+// Finestra di 61 s (QA): con 60 s esatti, fra il timer e l'apertura vera, la quinta poteva cadere a 59,99 s dalla prima.
+function openWait(opens, now, max = DEFAULTS.maxPerMin, windowMs = 61_000) {
   while (opens.length && now - opens[0] >= windowMs) opens.shift();
   return opens.length < max ? 0 : opens[0] + windowMs - now;
 }
@@ -120,7 +126,9 @@ function create(ctx) {
   const o = { ...DEFAULTS, mqttUrl: env.DIGITRAFFIC_MQTT_URL || DEFAULTS.mqttUrl,
     restUrl: String(env.DIGITRAFFIC_URL || DEFAULTS.restUrl).replace(/\/+$/, ''),
     retryMs: pos('DIGITRAFFIC_RETRY_MS', DEFAULTS.retryMs), maxPerMin: pos('DIGITRAFFIC_MAX_PER_MIN', DEFAULTS.maxPerMin),
+    seedMaxBytes: pos('DIGITRAFFIC_SEED_MAX_BYTES', DEFAULTS.seedMaxBytes),
     pingMs: pos('DIGITRAFFIC_PING_MS', DEFAULTS.pingMs), silenceMs: pos('DIGITRAFFIC_SILENCE_MS', DEFAULTS.silenceMs),
+    connackMs: pos('DIGITRAFFIC_CONNACK_MS', DEFAULTS.connackMs),
     gapMs: pos('DIGITRAFFIC_GAP_MS', DEFAULTS.gapMs) };
   o.pongMs = Math.min(DEFAULTS.pongMs, o.pingMs);
   o.maxRetryMs = Math.max(o.retryMs, DEFAULTS.maxRetryMs);
@@ -134,6 +142,7 @@ function create(ctx) {
 
   let started = false, stopped = false, current = null, reconnectTimer = null, watchTimer = null;
   let connected = false, subscribed = false, error = null, lastDataAt = null, retry = o.retryMs, nextRetryAt = null;
+  let closeReason = null;   // motivo dell'ultima chiusura decisa da qui (resta anche dopo una connessione riuscita)
   let pausedUntil = 0, connections = 0, reconnects = 0, badPayloads = 0, statusUpdated = null;
   let session = null;   // { ws, decoder, openedAt, lastPacket, pingAt, gotPublish, rateLimited, connackAt }
   const opens = [];
@@ -147,7 +156,7 @@ function create(ctx) {
     reconnectTimer.unref?.();
   };
   const kill = (ws, why) => {
-    if (why) error = why;
+    if (why) error = closeReason = why;
     try { ws.terminate(); } catch { /* già chiusa */ }
   };
 
@@ -163,15 +172,16 @@ function create(ctx) {
     const agent = env.NODE_USE_ENV_PROXY === '1' ? { agent: o.mqttUrl.startsWith('wss:') ? https.globalAgent : http.globalAgent } : {};
     let ws;
     try {
+      // revisione 4: tetto al messaggio WebSocket (un pacchetto MQTT ha al più 256 KB)
       ws = current = new WS(o.mqttUrl, 'mqtt', { ...agent, headers: { 'Digitraffic-User': user }, perMessageDeflate: false,
-        handshakeTimeout: o.connackMs });
+        handshakeTimeout: o.connackMs, maxPayload: mqtt.MAX_PACKET * 4 });
     } catch (err) {
       error = 'indirizzo MQTT non valido: ' + String(err?.message || err).slice(0, 120);
       schedule(retry); retry = Math.min(retry * 2, o.maxRetryMs);
       return;
     }
     const s = session = { ws, decoder: new mqtt.Decoder(), openedAt: t, lastPacket: t, pingAt: null, gotPublish: false,
-      rateLimited: false, connackAt: null };
+      rateLimited: false, connackAt: null, subackAt: null, lastPublish: null };
     ws.on('open', () => {
       s.lastPacket = now();
       send(ws, mqtt.encodeConnect({ clientId, keepalive, clean: true }));
@@ -200,7 +210,8 @@ function create(ctx) {
       try { ctx.changed?.(); } catch { /* lo stato si ricalcola al prossimo evento */ }
       if (stopped) return;
       if (s.rateLimited) pausedUntil = now() + o.rateLimitMs;
-      const delay = s.rateLimited ? Math.max(retry, o.rateLimitMs) : retry;
+      // attesa vera: backoff, pausa dopo un 429 e tetto delle connessioni al minuto (QA: il log diceva solo il backoff)
+      const delay = Math.max(s.rateLimited ? Math.max(retry, o.rateLimitMs) : retry, openWait(opens, now(), o.maxPerMin));
       console.log(`digitraffic: connessione chiusa (codice ${code}), riprovo tra ${Math.round(delay / 1000)}s`);
       schedule(delay);
       retry = Math.min(retry * 2, o.maxRetryMs);
@@ -212,22 +223,25 @@ function create(ctx) {
     if (p.type === 'connack') {
       if (p.returnCode !== 0) { kill(ws, `il broker rifiuta la connessione: ${mqtt.CONNACK_TEXT[p.returnCode] || 'codice ' + p.returnCode}`); return; }
       s.connackAt = now();
-      connected = true; error = null;
       send(ws, mqtt.encodeSubscribe(1, TOPICS.map(topic => ({ topic, qos: 0 }))));
-      console.log(`digitraffic: connesso (MQTT, ${clientId}), sottoscrizione`);
+      return;
+    }
+    if (p.type === 'suback') {
+      // revisione 2: collegata solo con la sottoscrizione accettata; un argomento rifiutato (0x80) chiude la connessione
+      // (backoff normale): una connessione aperta ma senza dati non conta come fonte a flusso collegata
+      if (!p.granted.length || p.granted.some(g => g === 0x80)) { kill(ws, 'sottoscrizione rifiutata dal broker'); return; }
+      s.subackAt = now();
+      subscribed = connected = true; error = null;
+      console.log(`digitraffic: connesso (MQTT, ${clientId}), sottoscrizione accettata`);
       ctx.changed?.();
       // dopo un buco di oltre 2 min (o all'avvio, se la semina non è già partita) le posizioni perse dal REST
       const t = now();
       if ((lastDataAt == null || t - lastDataAt > o.gapMs) && (seededAt == null || t - seededAt > o.gapMs)) seed(lastDataAt);
       return;
     }
-    if (p.type === 'suback') {
-      subscribed = p.granted.every(g => g !== 0x80);
-      if (!subscribed) error = 'sottoscrizione rifiutata dal broker';
-      return;
-    }
     if (p.type === 'pingresp') { s.pingAt = null; return; }
     if (p.type !== 'publish') return;
+    s.lastPublish = now();
     if (p.qos === 1 && p.id != null) send(ws, mqtt.encodePuback(p.id));
     const tp = parseTopic(p.topic);
     if (!tp) return;
@@ -240,18 +254,21 @@ function create(ctx) {
     if (!s.gotPublish) { s.gotPublish = true; retry = o.retryMs; }
     const wasActive = active(now());
     lastDataAt = now();
-    if (tp.kind === 'location') ctx.emit(r.msg, { ts: r.ts }); else ctx.emit(r);
+    // revisione 5: dei metadati l'ora della fonte (timestamp in ms), così i dati statici non sembrano appena ricevuti
+    if (tp.kind === 'location') ctx.emit(r.msg, { ts: r.ts }); else ctx.emit(r, { ts: metaTs(body) });
     if (!wasActive) ctx.changed?.();
   }
 
-  // Controllo ogni secondo (al più ogni metà del ping): CONNACK entro 20 s, PINGREQ ogni pingMs, PINGRESP entro 15 s,
-  // nessun pacchetto per 90 s → chiusura e riconnessione
+  // Controllo ogni secondo (al più ogni metà del ping): CONNACK entro connackMs (20 s), SUBACK entro altrettanto dal CONNACK,
+  // PINGREQ ogni pingMs, PINGRESP entro 15 s, nessun PUBLISH per silenceMs (2 min) dalla sottoscrizione → chiusura e
+  // riconnessione (revisione 2: il silenzio si misura sui PUBLISH, non sui PINGRESP)
   function watch() {
     const s = session;
     if (!s || s.ws.readyState !== WS.OPEN) return;
     const t = now();
     if (!s.connackAt) { if (t - s.lastPacket > o.connackMs) kill(s.ws, 'nessuna risposta alla connessione MQTT'); return; }
-    if (t - s.lastPacket > o.silenceMs) { kill(s.ws, `nessun dato da ${Math.round(o.silenceMs / 1000)}s`); return; }
+    if (!s.subackAt) { if (t - s.connackAt > o.connackMs) kill(s.ws, 'nessuna risposta alla sottoscrizione MQTT'); return; }
+    if (t - (s.lastPublish ?? s.subackAt) > o.silenceMs) { kill(s.ws, `nessun dato da ${Math.round(o.silenceMs / 1000)}s`); return; }
     if (s.pingAt != null && t - s.pingAt > o.pongMs) { kill(s.ws, 'nessuna risposta al ping'); return; }
     if (s.pingAt == null && t - (s.lastPingSent ?? s.connackAt) >= o.pingMs) {
       s.pingAt = s.lastPingSent = t;
@@ -262,12 +279,28 @@ function create(ctx) {
   async function getJson(path, signal) {
     const res = await fetchFn(o.restUrl + path, { signal,
       headers: { 'Digitraffic-User': user, 'Accept-Encoding': 'gzip', Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`${path.split('?')[0]}: HTTP ${res.status}`);
+    const name = path.split('?')[0], drop = () => res.body?.cancel?.().catch(() => {});
+    if (!res.ok) { drop(); throw new Error(`${name}: HTTP ${res.status}`); }
+    const big = () => new Error(`${name}: risposta troppo grande`);
     const len = Number(res.headers?.get?.('content-length'));
-    if (Number.isFinite(len) && len > o.seedMaxBytes) throw new Error(`${path.split('?')[0]}: risposta troppo grande`);
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > o.seedMaxBytes) throw new Error(`${path.split('?')[0]}: risposta troppo grande`);
-    return JSON.parse(Buffer.from(buf).toString('utf8'));
+    if (Number.isFinite(len) && len > o.seedMaxBytes) { drop(); throw big(); }
+    // QA: corpo letto a stream, già decompresso da fetch, contando i byte decompressi: oltre seedMaxBytes si interrompe
+    // subito (un gzip di 400 KB che diventa 400 MB non arriva mai in memoria)
+    if (!res.body?.getReader) {
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > o.seedMaxBytes) throw big();
+      return JSON.parse(Buffer.from(buf).toString('utf8'));
+    }
+    const reader = res.body.getReader(), chunks = [];
+    let n = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.byteLength;
+      if (n > o.seedMaxBytes) { reader.cancel().catch(() => {}); throw big(); }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   }
 
   // Semina: posizioni degli ultimi 30 min e metadati. Alla prima (since null) solo i metadati delle navi con una posizione
@@ -280,9 +313,9 @@ function create(ctx) {
     const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(o.seedTimeoutMs)]);
     try {
       const from = since == null ? null : Math.max(0, since - 60_000);
-      const [locs, vess] = await Promise.all([
-        getJson(`/api/ais/v1/locations?from=${t0 - o.seedWindowMs}`, signal),
-        getJson(`/api/ais/v1/vessels${from != null ? `?from=${from}` : ''}`, signal)]);
+      // una richiesta dopo l'altra (QA): al più una risposta grande in memoria alla volta
+      const locs = await getJson(`/api/ais/v1/locations?from=${t0 - o.seedWindowMs}`, signal);
+      const vess = await getJson(`/api/ais/v1/vessels${from != null ? `?from=${from}` : ''}`, signal);
       const positions = (Array.isArray(locs?.features) ? locs.features : []).map(fromLocationFeature).filter(Boolean);
       const metas = (Array.isArray(vess) ? vess : []).map(fromVessel).filter(Boolean);
       const types = new Map(metas.map(m => [m.mmsi, int(m.meta.type, 1, 99)]));
@@ -300,7 +333,7 @@ function create(ctx) {
         if (await pause()) return;
         if (since == null && !seen.has(mmsi)) continue;
         const msg = toStatic(mmsi, meta);
-        if (msg) { ctx.emit(msg); nMeta++; }
+        if (msg) { ctx.emit(msg, { ts: metaTs(meta) }); nMeta++; }
       }
       seedSt = { at: now(), locations: nPos, vessels: nMeta, ms: now() - t0, error: null };
       console.log(`digitraffic: semina ${nPos} posizioni e ${nMeta} navi in ${seedSt.ms} ms`);
@@ -327,7 +360,7 @@ function create(ctx) {
       watchTimer.unref?.();
     },
     stop() {
-      stopped = true; started = false;
+      stopped = true; started = false; connected = subscribed = false;
       clearTimeout(reconnectTimer); reconnectTimer = null; nextRetryAt = null;
       clearInterval(watchTimer); watchTimer = null;
       seedCtl?.abort();
@@ -342,12 +375,12 @@ function create(ctx) {
     error: () => error,
     stats(t) {
       const c = ctx.counter ? ctx.counter.stats(t) : {};
-      const state = connected ? 'connected' : stopped || !started ? 'off' : pausedUntil > t ? 'paused' : error ? 'error' : 'connecting';
-      return { ...c, state, connected, active: active(t), error, lastDataAt, subscribed, clientId, connections, reconnects,
+      const state = stopped || !started ? 'off' : connected ? 'connected' : pausedUntil > t ? 'paused' : error ? 'error' : 'connecting';
+      return { ...c, state, connected, active: active(t), error, closeReason, lastDataAt, subscribed, clientId, connections, reconnects,
         nextRetryAt: reconnectTimer ? nextRetryAt : null, badPayloads, statusUpdated, seed: seedSt };
     },
   };
 }
 
-module.exports = { create, DEFAULTS, TOPICS, newClientId, parseTopic, toPosition, toStatic, fromLocationFeature, fromVessel,
+module.exports = { create, DEFAULTS, TOPICS, newClientId, parseTopic, toPosition, toStatic, metaTs, fromLocationFeature, fromVessel,
   openWait };
