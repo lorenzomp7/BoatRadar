@@ -4,7 +4,9 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8765
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY server.js position-check.js sample.js snapshot.js delta.js track.js objects.js health.js stream.js openwaters.js standby.js boatradar.html vesselfinder.html ./
+COPY server.js position-check.js sample.js snapshot.js delta.js track.js objects.js health.js stream.js standby.js boatradar.html vesselfinder.html ./
+# fonti AIS a moduli (gruppo 6): aisstream, Open Waters, … (sources/index.js è il registro)
+COPY sources/ ./sources/
 COPY public/ais-logic.js ./public/
 # Leaflet 1.9.4 servito dalla repo (punto 85); LICENSE (BSD-2-Clause) va con i file, ma server.js non la serve
 COPY vendor/leaflet/leaflet.js vendor/leaflet/leaflet.css vendor/leaflet/LICENSE ./vendor/leaflet/

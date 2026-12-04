@@ -174,4 +174,52 @@ class OpenWatersPoller {
   }
 }
 
-module.exports = { CELL_DEG, OPENWATERS_DEFAULTS: DEFAULTS, cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller };
+// Adattatore per il registro delle fonti (gruppo 6, lotto A, sources/index.js). ctx (da server.js): emit(msg, { ts,
+// shipType }) → esito della porta comune admit() di sources/merge.js (più recente, conservazione, radiofari, candidato e nave
+// sparita: i controlli che prima stavano in onFeature di server.js), now(), userAgent, limits, env. Variabili: OPENWATERS_URL
+// (solo test), OPENWATERS_TOKEN (facoltativo), OPENWATERS_PER_MIN, OPENWATERS_CELL_MS. Fonte REST, non a flusso (push: false):
+// non conta per UptimeLog.
+function create(ctx) {
+  const env = ctx.env || process.env;
+  const pos = (name, def) => { const n = Number(env[name]); return env[name] && Number.isFinite(n) && n > 0 ? n : def; };
+  const limits = ctx.limits || {};
+  const poller = new OpenWatersPoller({
+    base: env.OPENWATERS_URL || 'https://ais.openwaters.io',
+    token: (env.OPENWATERS_TOKEN || '').trim(),
+    userAgent: ctx.userAgent,
+    maxAgeS: limits.stillMs ? Math.round(limits.stillMs / 1000) : undefined,
+    maxAgeMovingS: limits.movingMs ? Math.round(limits.movingMs / 1000) : undefined,
+    perMin: pos('OPENWATERS_PER_MIN', 60), cellMs: pos('OPENWATERS_CELL_MS', 60_000),
+    onFeature: f => {
+      const r = toMessage(f, ctx.now());
+      if (r) ctx.emit(r.msg, { ts: r.ts, shipType: r.shipType });
+    },
+  });
+  let timer = null, wasOk = false;
+  return {
+    name: 'openwaters', label: 'Open Waters', code: 'ow', push: false, poller,
+    start() {
+      if (timer) return;
+      timer = setInterval(() => {
+        const now = ctx.now();
+        poller.tick(now);
+        const ok = poller.ok(now);
+        if (ok !== wasOk) { wasOk = ok; ctx.changed(); }
+      }, 1000);
+      timer.unref();
+    },
+    stop() { clearInterval(timer); timer = null; },
+    want: (box, now) => poller.want(box, now),
+    active: now => poller.ok(now),
+    connected: () => false,
+    error: () => poller.st.lastError,
+    stats(now) {
+      const st = poller.stats(now), c = ctx.counter ? ctx.counter.stats(now) : {};
+      const state = st.pausedS > 0 ? 'paused' : st.active ? 'connected' : st.lastError ? 'error' : 'connecting';
+      return { ...c, state, connected: st.active, active: st.active, error: st.lastError,
+        lastDataAt: c.lastDataAt ?? st.lastOkAt, requests: st.requests, cells: st.cells, token: st.token };
+    },
+  };
+}
+
+module.exports = { CELL_DEG, OPENWATERS_DEFAULTS: DEFAULTS, cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller, create };

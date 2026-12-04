@@ -137,6 +137,10 @@
 #      senza /locations?bbox e « · in diretta»; /api/stream bloccato e la connessione chiusa come un errore → il giro dopo
 #      chiede /locations?…&since=; clic vero su «Stato del server» (≥ 44 px a 390) → una /api/status, grafico role="img" e
 #      «messaggi al minuto» (screenshot <dim>-salute.png); chiuso → nessuna /api/status in 2 giri.
+#  11. (solo con il server locale, gruppo 6, lotto A; sources_check e sources_health_check) a 1280 e 390: attribuzione della
+#      mappa «© OpenStreetMap» e «AIS: aisstream.io, Fintraffic / digitraffic.fi (CC BY 4.0)» dalle fonti attive del server
+#      (al più 2 righe a 390 px), riga «Fonti» della legenda con i due link (screenshot <dim>-fonti.png), «Stato del server»
+#      con la riga «aisstream: attiva · N msg/min …» (screenshot <dim>-salute-fonti.png).
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -1597,6 +1601,45 @@ health_check() {
   js "(document.getElementById('legend').open = false, true)" >/dev/null
 }
 
+# sources_check (gruppo 6, lotto A): attribuzione della mappa dalle fonti attive del server (smoke-server: solo aisstream) più
+# Fintraffic del Baltico, al più 2 righe a 390 px; riga «Fonti» della legenda con i link; dopo health_check le righe delle fonti
+# in «Stato del server» (sources_health_check).
+sources_check() {
+  local name="$1" got
+  "${AB[@]}" wait --fn "credits.sources && credits.sources.includes('aisstream')" >/dev/null \
+    || fail "$name: fonti: il server non dichiara aisstream ($(js "JSON.stringify(credits)"))"
+  got=$(js "(() => { const a = document.querySelector('.leaflet-control-attribution'), t = a.textContent, cs = getComputedStyle(a);
+    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2, inner = a.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const lines = Math.round(inner / lh);
+    if (!/© OpenStreetMap/.test(t) || !/AIS: aisstream\.io, Fintraffic \/ digitraffic\.fi \(CC BY 4\.0\)/.test(t) || /Open Waters/.test(t)) return 'testo: ' + t;
+    if (innerWidth <= 640 && lines > 2) return 'attribuzione su ' + lines + ' righe a ' + innerWidth + ' px';
+    return 'ok ' + lines; })()" | tr -d '"')
+  [[ "$got" == ok* ]] || fail "$name: fonti: $got"
+  local lines="${got#ok }"
+  js "(document.getElementById('legend').open = true, document.getElementById('sources-line').scrollIntoView({ block: 'nearest' }), true)" >/dev/null
+  got=$(js "(() => { const l = document.getElementById('sources-line'), a = [...l.querySelectorAll('a')];
+    const r = l.getBoundingClientRect(), e = document.elementFromPoint(r.left + 10, r.top + r.height / 2);
+    return /^Fonti dei dati AIS: aisstream\.io · Fintraffic \/ digitraffic\.fi \(CC BY 4\.0\)\.$/.test(l.textContent)
+      && a.length === 2 && a.every(x => x.rel === 'noopener' && x.href.startsWith('https://')) && l.contains(e) ? 'ok' : l.textContent + ' | ' + a.length + ' | ' + (e?.id || e?.tagName); })()" | tr -d '"')
+  [ "$got" = ok ] || fail "$name: fonti: riga «Fonti» della legenda: $got"
+  "${AB[@]}" screenshot "$OUT/$name-fonti.png" >/dev/null
+  js "(document.getElementById('legend').open = false, true)" >/dev/null
+  ok "$name: fonti: attribuzione «AIS: aisstream.io, Fintraffic…» su $lines righe, riga «Fonti» con 2 link in legenda (screenshot $name-fonti.png)"
+}
+sources_health_check() {
+  local name="$1" got
+  js "(() => { document.getElementById('legend').open = true; const b = document.getElementById('health-box'); b.open = true;
+    b.dispatchEvent(new Event('toggle')); return true; })()" >/dev/null
+  "${AB[@]}" wait --fn "document.querySelector('#health-sources li')" >/dev/null \
+    || fail "$name: fonti: nessuna riga delle fonti in «Stato del server» ($(js "document.getElementById('health-body').textContent.slice(0, 200)"))"
+  got=$(js "[...document.querySelectorAll('#health-sources li')].map(l => l.textContent).join(' | ')" | tr -d '"')
+  [[ "$got" == "aisstream: attiva · "*"msg/min"* ]] || fail "$name: fonti: «Stato del server»: $got"
+  "${AB[@]}" screenshot "$OUT/$name-salute-fonti.png" >/dev/null
+  js "(() => { const b = document.getElementById('health-box'); b.open = false; b.dispatchEvent(new Event('toggle'));
+    document.getElementById('legend').open = false; return true; })()" >/dev/null
+  ok "$name: fonti: «Stato del server» → $got (screenshot $name-salute-fonti.png)"
+}
+
 # --- controlli per ogni dimensione ----------------------------------------
 check() {
   local name="$1" w="$2" h="$3"
@@ -2223,6 +2266,9 @@ check() {
   # gruppo 5, lotto A (punti 54, 34): diretta e «Stato del server»
   [ -n "${SMOKE_URL:-}" ] || stream_check "$name"
   [ -n "${SMOKE_URL:-}" ] || health_check "$name"
+  # gruppo 6, lotto A: attribuzione, riga «Fonti» e fonti in «Stato del server»
+  [ -n "${SMOKE_URL:-}" ] || sources_check "$name"
+  [ -n "${SMOKE_URL:-}" ] || sources_health_check "$name"
 }
 
 block_unpkg

@@ -106,6 +106,7 @@ function main() {
       AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...(storico && STORICO_ENV) };
     if (sm >= 0 || !env.STREAM_PUSH_MS) env.STREAM_PUSH_MS = String(streamMs);
     delete env.NODE_USE_ENV_PROXY;
+    env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
     for (const k of Object.keys(env)) if (/^SNAPSHOT_/i.test(k)) delete env[k];
     server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'inherit', 'inherit'] });

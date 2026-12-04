@@ -167,10 +167,11 @@ test('isValidFix: accetta i confini e le posizioni senza Valid', () => {
 
 test('ogni modulo locale richiesto da server.js è copiato nell\'immagine Docker', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  // gruppo 6: require('./sources') = sources/index.js; una cartella copiata intera (COPY sources/ …) copre i suoi file
   const locals = [...src.matchAll(/require\(\s*['"]\.\/([^'"]+)['"]\s*\)/g)]
-    .map(m => (path.extname(m[1]) ? m[1] : m[1] + '.js'));
+    .map(m => (path.extname(m[1]) ? m[1] : fs.existsSync(path.join(ROOT, m[1], 'index.js')) ? m[1] + '/index.js' : m[1] + '.js'));
   assert.ok(locals.includes('position-check.js'), 'server.js usa position-check.js');
   const copied = fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8').split('\n')
     .filter(l => /^\s*COPY\s/i.test(l)).flatMap(l => l.trim().split(/\s+/).slice(1, -1));
-  for (const f of locals) assert.ok(copied.includes(f), `${f} manca nella riga COPY del Dockerfile`);
+  for (const f of locals) assert.ok(copied.includes(f) || copied.some(c => c.endsWith('/') && f.startsWith(c)), `${f} manca nella riga COPY del Dockerfile`);
 });
