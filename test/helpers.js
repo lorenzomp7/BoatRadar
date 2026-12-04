@@ -41,7 +41,8 @@ async function startServer(env = {}, aisOptions = {}, { cwd = ROOT, subscribe = 
   for (const k of Object.keys(base)) if (/^(https?|no|all)_proxy$|^NODE_USE_ENV_PROXY$|^SNAPSHOT_/i.test(k)) delete base[k];
   const child = spawn(process.execPath, ['server.js'], {
     cwd,
-    env: { ...base, PORT: String(port), AISSTREAM_KEY: 'chiave-di-test',
+    // AIS_SOURCES: solo aisstream (il finto) salvo diversa richiesta in env: le altre fonti userebbero la rete vera
+    env: { ...base, PORT: String(port), AISSTREAM_KEY: 'chiave-di-test', AIS_SOURCES: 'aisstream',
       AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

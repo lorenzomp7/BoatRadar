@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller, CELL_DEG } = require('../openwaters');
+const { cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller, CELL_DEG } = require('../sources/openwaters');
 const AL = require('../public/ais-logic');
 const { startServer, waitFor } = require('./helpers');
 
@@ -228,16 +228,17 @@ test('server.js senza OPENWATERS_REST: Open Waters spento, nessuna colonna src v
 test('la pagina scrive «Open Waters AIS» come fonte e lo cita nell\'attribuzione', () => {
   assert.match(AL.SOURCE_LABEL.openwaters, /^Open Waters AIS \(fonti: Kystverket NLOD, AISHub/);
   const html = fs.readFileSync(path.join(__dirname, '..', 'boatradar.html'), 'utf8');
-  assert.match(html, /p\.src === 'ow' && p\.source === 'aisstream' \? 'openwaters'/);
-  assert.match(html, /aisstream\.io, <a href="https:\/\/openwaters\.io\/ais\/" rel="noopener">Open Waters<\/a>, Fintraffic/);
+  // gruppo 6: fonte della riga «Fonte» da sourceKey (src 'ow' → openwaters) e attribuzione da creditsHtml (test/pagina-fonti.test.js)
+  assert.match(html, /row\('Fonte', [^\n]*\(sourceKey\(p\)\)\)/);
+  assert.equal(AL.sourceKey({ source: 'aisstream', src: 'ow' }), 'openwaters');
+  assert.match(AL.creditsHtml(['openwaters']), /<a href="https:\/\/openwaters\.io\/ais\/" rel="noopener">Open Waters<\/a>, Fintraffic/);
+  assert.match(html, /ctl\.addAttribution\(html\)/);
 });
 
-test('openwaters.js è nell\'immagine Docker, nei paths dei workflow, nel buildFilter di Render e controllato da node --check', () => {
+// gruppo 6: openwaters.js è in sources/; gli elenchi (Dockerfile, paths, buildFilter, node --check) li controlla il test
+// generico di test/fonti.test.js
+test('render.yaml: Open Waters acceso su Render, token mai nel file', () => {
   const root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
-  assert.match(read('Dockerfile'), /COPY [^\n]*\bopenwaters\.js\b/);
-  for (const f of ['.github/workflows/deploy-backend.yml', '.github/workflows/browser.yml', 'render.yaml'])
-    assert.match(read(f), /\bopenwaters\.js\b/, f);
-  assert.match(read('.github/workflows/test.yml'), /node --check openwaters\.js/);
   const r = read('render.yaml');
   assert.match(r, /key: OPENWATERS_REST\n\s+value: "1"/);
   assert.match(r, /key: OPENWATERS_TOKEN\n\s+sync: false/);

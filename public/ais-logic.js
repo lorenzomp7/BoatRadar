@@ -189,7 +189,49 @@
   }
 
   // Fonti dei dati di posizione e testo mostrato nella scheda (riga «Fonte»)
-  const SOURCE_LABEL = { digitraffic: 'Digitraffic (Fintraffic, Baltico)', aisstream: 'aisstream.io', openwaters: 'Open Waters AIS (fonti: Kystverket NLOD, AISHub, ricevitori volontari ODbL)' };
+  const SOURCE_LABEL = { digitraffic: 'Digitraffic (Fintraffic, Baltico)', aisstream: 'aisstream.io', openwaters: 'Open Waters AIS (fonti: Kystverket NLOD, AISHub, ricevitori volontari ODbL)',
+    barentswatch: 'BarentsWatch (Kystverket, NLOD) · Data delivered by BarentsWatch', kystverket: 'Kystverket (NLOD)' };
+  // Gruppo 6, lotto A (fonti AIS a moduli del server, sources/ di server.js; test in test/pagina-fonti.test.js): codice src delle
+  // posizioni del server → fonte. aisstream non ha src (null); 'ky' solo come etichetta.
+  const SRC_SOURCE = Object.freeze({ ow: 'openwaters', dt: 'digitraffic', bw: 'barentswatch', ky: 'kystverket' });
+  // Fonte della riga «Fonte» di una posizione unita (properties.source di mergeFeatures, src del server): una nave del server
+  // con src nota è di quella fonte, il resto come prima (aisstream o il Baltico letto dalla pagina)
+  const sourceKey = p => (p && p.source === 'aisstream' && Object.hasOwn(SRC_SOURCE, p.src) ? SRC_SOURCE[p.src] : p ? p.source : undefined);
+  // Attribuzioni (licenze delle fonti, punto 87 del Piano): short = parte AIS dell'attribuzione della mappa (HTML fisso, nessun
+  // dato del server dentro), name, url e license per la riga «Fonti» della legenda. BarentsWatch: «Data delivered by
+  // BarentsWatch» visibile sulla mappa, con il link (termini NLOD di BarentsWatch).
+  const SOURCE_ORDER = ['aisstream', 'openwaters', 'digitraffic', 'barentswatch', 'kystverket'];
+  const SOURCE_CREDIT = Object.freeze({
+    aisstream: { short: 'aisstream.io', name: 'aisstream.io', url: 'https://aisstream.io/', license: null },
+    openwaters: { short: '<a href="https://openwaters.io/ais/" rel="noopener">Open Waters</a>', name: 'Open Waters AIS',
+      url: 'https://openwaters.io/ais/', license: 'fonti: Kystverket NLOD, AISHub, ricevitori volontari ODbL' },
+    digitraffic: { short: 'Fintraffic / digitraffic.fi (CC BY 4.0)', name: 'Fintraffic / digitraffic.fi', url: 'https://www.digitraffic.fi/',
+      license: 'CC BY 4.0' },
+    barentswatch: { short: '<a href="https://www.barentswatch.no/" rel="noopener">Data delivered by BarentsWatch</a>',
+      name: 'Data delivered by BarentsWatch', url: 'https://www.barentswatch.no/', license: 'NLOD' },
+    kystverket: { short: 'Kystverket (NLOD)', name: 'Kystverket', url: 'https://www.kystverket.no/', license: 'NLOD' },
+  });
+  // Fonti da citare: active = nomi delle fonti attive del server (status.sources), null = server di prima (le tre di sempre);
+  // baltic = la pagina legge da sé il Baltico (Digitraffic). Solo nomi noti, nell'ordine di SOURCE_ORDER.
+  function creditNames(active, { baltic = true } = {}) {
+    const set = new Set(Array.isArray(active) ? active : ['aisstream', 'openwaters', 'digitraffic']);
+    if (baltic) set.add('digitraffic');
+    return SOURCE_ORDER.filter(n => set.has(n));
+  }
+  // Parte AIS dell'attribuzione della mappa: «AIS: aisstream.io, Open Waters, Fintraffic / digitraffic.fi (CC BY 4.0)»; '' senza fonti
+  function creditsHtml(active, opts) {
+    const names = creditNames(active, opts);
+    return names.length ? 'AIS: ' + names.map(n => SOURCE_CREDIT[n].short).join(', ') : '';
+  }
+  // Riga «Fonti» della legenda: nomi con link e licenze (HTML fisso)
+  function sourcesLine(active, opts) {
+    const names = creditNames(active, opts);
+    if (!names.length) return 'Fonti dei dati AIS: nessuna attiva ora.';
+    return 'Fonti dei dati AIS: ' + names.map(n => {
+      const c = SOURCE_CREDIT[n];
+      return `<a href="${c.url}" rel="noopener">${c.name}</a>${c.license ? ` (${c.license})` : ''}`;
+    }).join(' · ') + '.';
+  }
 
   // Orario in millisecondi: numero finito così com'è, stringa numerica → numero, stringa ISO →
   // Date.parse; tutto il resto (mancante, illeggibile) = -Infinity, cioè il più vecchio possibile.
@@ -854,6 +896,48 @@
         : `da ${dotThousands(lo)} a ${dotThousands(hi)}, ultimo ${dotThousands(v[v.length - 1])}`);
     }
     return { lines, alerts, chart };
+  }
+  // Gruppo 6, lotto A: righe delle fonti per «Stato del server» (voce sources di /api/status: nome → { state, connected,
+  // active, error, lastDataAt, lastMin, retired, endAt, … }). Testo semplice (la pagina lo passa da esc()); mai eccezioni.
+  // fmtTime(ms) → «HH:MM» (default: ora del browser). aisstream in pensione: «aisstream: chiuso (dal 31/12/2026), riprovo ogni
+  // ora · prossimo tentativo HH:MM» o «aisstream: nessun dato da 5 connessioni, riprovo ogni ora · prossimo tentativo HH:MM».
+  const SOURCE_SHORT = { aisstream: 'aisstream', openwaters: 'Open Waters', digitraffic: 'Digitraffic', barentswatch: 'BarentsWatch',
+    kystverket: 'Kystverket' };
+  const SOURCE_STATE = { connected: 'collegata', connecting: 'in connessione', waiting: 'in attesa (server di riserva)',
+    off: 'spenta (mancano le credenziali)', paused: 'in pausa', error: 'non raggiungibile', retired: 'in pensione' };
+  const hhmm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  function agoWords(ms) {
+    if (!(ms >= 0)) return null;
+    const s = Math.round(ms / 1000);
+    return s < 60 ? `${s} s fa` : s < 3600 ? `${Math.round(s / 60)} min fa` : `${Math.round(s / 3600)} h fa`;
+  }
+  function sourcesWords(sources, now, fmtTime = hhmm) {
+    try {
+      if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return [];
+      const names = Object.keys(sources).sort((a, b) => (SOURCE_ORDER.indexOf(a) + 1 || 99) - (SOURCE_ORDER.indexOf(b) + 1 || 99));
+      const out = [];
+      for (const n of names) {
+        const s = sources[n];
+        if (!s || typeof s !== 'object') continue;
+        const label = SOURCE_SHORT[n] || n;
+        const r = s.retired && typeof s.retired === 'object' ? s.retired : null;
+        const next = r && finite(r.nextRetryAt) && r.nextRetryAt > now ? ` · prossimo tentativo ${fmtTime(r.nextRetryAt)}` : '';
+        const rate = finite(s.lastMin) ? ` · ${dotThousands(s.lastMin)} msg/min` : '';
+        if (r && !s.connected) {
+          if (r.reason === 'end-date') {
+            const end = finite(s.endAt) ? new Date(s.endAt - 1) : null;
+            const day = end ? ` (dal ${String(end.getUTCDate()).padStart(2, '0')}/${String(end.getUTCMonth() + 1).padStart(2, '0')}/${end.getUTCFullYear()})` : '';
+            out.push(`${label}: chiuso${day}, riprovo ogni ora${next}`);
+          } else out.push(`${label}: nessun dato da ${finite(r.emptyCloses) ? r.emptyCloses : 5} connessioni, riprovo ogni ora${next}`);
+          continue;
+        }
+        const ago = finite(s.lastDataAt) ? agoWords(now - s.lastDataAt) : null;
+        const state = s.active ? 'attiva' : SOURCE_STATE[s.state] || 'stato sconosciuto';
+        const err = !s.active && typeof s.error === 'string' && s.error ? ` · ${s.error.slice(0, 160)}` : '';
+        out.push(`${label}: ${state}${r ? ' (chiusa, risponde ancora)' : ''}${rate}${ago ? ` · ultimo dato ${ago}` : s.active ? '' : ' · nessun dato'}${err}`);
+      }
+      return out;
+    } catch { return []; }
   }
   // Percorso SVG (attributo d) dei valori in un riquadro w × h, dal più vecchio a sinistra; scala = il più alto fra i valori,
   // la media avg (se data) e 1; 1 px di margine sopra e sotto; avgY = altezza della media (null senza). Valori non validi = 0.
@@ -1708,6 +1792,10 @@
     }
     const c = st && typeof st === 'object' ? st.compression : null;
     return (!st || typeof st !== 'object' ? ' · Mondo: server non raggiungibile (ora solo Baltico)'
+      // gruppo 6 (revisione 5): il server dice le sue fonti, nessuna è attiva e nessuna è in connessione, collegata o in attesa
+      // (sourcesIdle: es. aisstream chiuso e nessun'altra fonte, o AIS_SOURCES vuota); prima della chiave mancante, dopo un errore
+      : Array.isArray(st.sources) && !st.sources.length && !st.connected && st.sourcesIdle === true && !st.error
+        ? ` · Mondo: nessuna fonte attiva sul server (${st.aisKeyMissing === true ? 'manca la chiave di aisstream; ' : ''}ora solo Baltico)`
       : !st.hasKey ? ' · Mondo: manca la chiave gratuita di aisstream.io in aisstream-key.txt (ora solo Baltico)'
       : st.error ? ' · Mondo: ' + st.error
       : !st.connected ? ' · Mondo: connessione…'
@@ -3218,7 +3306,8 @@
     return out;
   }
 
-  return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
+  return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, SRC_SOURCE, sourceKey,
+    SOURCE_CREDIT, SOURCE_ORDER, creditNames, creditsHtml, sourcesLine, sourcesWords, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
     SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords,

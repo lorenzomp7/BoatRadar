@@ -13,8 +13,8 @@ Lavora su `main_claude` salvo indicazione diversa.
 
 ## Struttura
 
-- `server.js`: connessione aisstream.io (riconnessione, backoff che torna a 1 s solo con un vero
-  messaggio AIS, 429), stato in
+- `server.js`: connessione aisstream.io (in `sources/aisstream.js` dal gruppo 6: riconnessione, backoff che torna a 1 s solo
+  con un vero messaggio AIS, 429), fonti AIS (`sources/`), stato in
   memoria, API `/api/locations` (GeoJSON, filtro `bbox`, campione per importanza con `limit` (`sample.js`), in cache; con
   `include=mmsi,…`, al massimo 50, solo quelle navi, fuori dalla cache; filtri del punto 9 `types`, `status`, `minSog`,
   `maxSog`, `seen`, `moving` applicati prima del campione, con `parseFilter`/`passesFilter` di `public/ais-logic.js`;
@@ -134,7 +134,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   la Map solo quando l'ora è cambiata, `pruneRuns`: revisione 6), `stats()` → `{ cells, dropped, bytes }` (`bytes` con
   contatori, Map e array `ids`/`free`, revisione 10)); `alignBox(box, step)` (passo ≥ 1: riquadro verso l'esterno ai
   multipli del passo dall'angolo −180, −90, anche attraverso l'antimeridiano) e `UptimeLog` (revisione 8: ms di
-  connessione con aisstream per ora, `up`/`down` da `server.js`, `msIn(h, now)`, `lastHourOk(now)` = l'ultima ora completa
+  connessione con aisstream per ora, dal gruppo 6 di almeno una fonte a flusso, `up`/`down` da `sourcesChanged()` di `server.js`, `msIn(h, now)`, `lastHourOk(now)` = l'ultima ora completa
   collegata salvo al più 5 min).
   Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`,
   in `node --check` di `test.yml` e nell'elenco dei file di `test/api-pagina.test.js` (lo controlla `test/objects.test.js`).
@@ -169,7 +169,65 @@ Lavora su `main_claude` salvo indicazione diversa.
   events, bytes, pings, deferred, closed: { sampled, bye, slow, client } }`. Test in `test/stream.test.js` e
   `test/stream-server.test.js`. Va negli stessi elenchi di `health.js` (lo controlla `test/stream.test.js`, che controlla anche
   `stream_close_delay` nel sito di Caddy e `STREAM_MAX` "0" in `render.yaml`).
-- `openwaters.js` (Piano 88.2 e 90): Open Waters AIS via REST, fonte del mondo del server di riserva (Render) dopo aisstream.
+- `sources/` (gruppo 6, lotto A, Piano 87; `deploy/README.md`, «Fonti AIS (dal 12/2026)»): fonti AIS a moduli, una per file.
+  `sources/index.js`: `REGISTRY` (`aisstream`, `openwaters`; i lotti B e C aggiungono una riga a testa), `DEFAULT_SOURCES`
+  (`aisstream,openwaters,digitraffic`), `parseSources(env)` (`AIS_SOURCES` assente = default, `''` = nessuna, virgole, trim,
+  minuscole, doppioni via; nome sconosciuto ignorato con un `console.warn('fonti: sconosciuta X, ignorata')`, i nomi dei lotti
+  B e C non ancora nel registro senza avviso; `OPENWATERS_REST=1` aggiunge openwaters, `=0` lo toglie), `createSources(names,
+  ctxFor)` (crea senza avviare: `start()` dove prima c'era `connect()`, cioè dopo il ripristino dello snapshot) e
+  `startSources` → `{ list, get, start, want, stats, active(now) (nomi ordinati), pushConnected(), stop() }`. Contratto di un
+  modulo: `create(ctx)` → `{ name, code (src delle posizioni; aisstream null), push (fonte a flusso), label?, start, stop
+  (idempotenti), active(now) (dati negli ultimi 3 min), connected?(), error?(), stats(now) → { state, connected, active,
+  error, lastDataAt, messages, lastMin, … }, want? }`; `ctx`: `emit(msg, { ts, shipType })` (messaggio nel formato di
+  aisstream → `ingest` → esito), `changed()`, `now()`, `env`, `limits`, `userAgent`, `counter`, e per aisstream `status`,
+  `health`, `subscribedTypes`, `standbyWaiting`. `state`: `connecting`, `connected`, `waiting`, `retired`, `off`, `paused`,
+  `error`. `sources/merge.js` (puro): `admit({ cur, cand, ghost, fix: { ts, src, beacon, push, sog, navStat }, now, margin,
+  limits })` → `ok` | `dup` | `older` | `stale` | `future` (esterne: oltre `now + 60 s` future, conservazione `retentionMs`,
+  radiofari da fonti non a flusso mai e dalle altre solo entro 2 min, nave sparita o candidato non più vecchi → older; stessa
+  fonte: aisstream sempre ok (decide `step()`), esterna solo se più nuova; fonte diversa: oltre `cur.ts + margin` ok, entro ±
+  margin dup, altrimenti older; `SOURCE_MARGIN_MS` 5 s, variabile omonima solo per i test), `SourceCounter` (minuto in corso
+  e precedente, `messages`, `accepted`, `dup`, `older`, `stale`, `future`, `rejected`, `lastDataAt`) e `staticFields(st,
+  etaOf)` (dati statici di una fonte esterna: solo i campi presenti e validi). `sources/aisstream.js`: la connessione di
+  prima (`connect`, `retry`, `current`, `lastMessage`, riapertura dopo 90 s di silenzio) spostata con le stesse righe di log,
+  `take()`/`release()` per la staffetta (rilascio = chiusura nostra), `stop()` a SIGTERM, e `RetirePolicy` (pensione:
+  `end-date` da `AISSTREAM_END_AT`, default 1/1/2027 00:00 UTC, un tentativo subito poi uno ogni
+  `AISSTREAM_RETIRED_RETRY_MS` (1 h), l'unica che zittisce avvisi (`ended()`, `healthCtx().retired`) ed errore per la pagina;
+  `empty-closes` (revisione 1) solo con almeno `AISSTREAM_MAX_EMPTY` (5) chiusure vuote di fila — connessioni aperte, evento
+  `open`, e chiuse senza un messaggio con MMSI, anche dopo un `{error}` — che durano da almeno `AISSTREAM_RETIRE_MIN_SPAN_MS`
+  (30 min); le aperture fallite (rete, DNS, TLS, 5xx, 1006 prima dell'apertura), le chiusure nostre e quelle dopo un 429 non
+  contano; tolta dal primo messaggio con MMSI; avvisi ed errore restano; `AISSTREAM_RETRY_MS` solo test; `retired` anche
+  con la connessione aperta oltre l'ora di fine, D4).
+  `server.js`: `ingest(name, msg, meta)` (conteggio, `admit()` per le posizioni, poi `handle(msg, { ts, src, shipType,
+  counter })`; aisstream con src null e l'ora di arrivo: da sola come prima), `handle()` con salute e `msgTypes` solo per
+  aisstream (`!opts.src`) e i dati statici esterni con `staticFields`; `sourcesChanged()` (= `ctx.changed`: `dataVersion++` e
+  `UptimeLog` = almeno una fonte a flusso collegata; controllo ogni 5 s delle fonti attive); `worldFlags()` generalizzato;
+  `statusBody().sources` (nomi attivi), `credits` (revisione 3: fonti con dati entro `STALE_STILL_MS`, da citare
+  nell'attribuzione), `sourcesIdle` (revisione 5: nessuna fonte in connessione, collegata o in attesa), `/api/status.sources`
+  (stato per fonte, mai credenziali) più `credits` e `sourcesIdle`, `openwaters`, `standby`, `aisstreamError` come prima;
+  `healthCtx().retired` (pensione per l'ora di fine o aisstream non fra le fonti: nessun avviso, una riga in `conditions()` di
+  `health.js`); `worldFlags` toglie l'errore di aisstream solo dopo l'ora di fine (allora passa quello delle altre fonti) e
+  in quella pensione «collegato» solo con dati (D5); revisione 6: `ingest` conta `status.messages`, `msgTypes` e
+  `health.add('msg')` prima della porta (`countMessage`) e un `dup` (o un `older` di aisstream) va a `handle(msg, { noPosition:
+  true })` (nome, tipo, dimensioni e classe sì, posizione, copertura, scia, accettate e scartate no; da una fonte esterna nome
+  e tipo solo se mancano e la classe mai; un `older` esterno si ferma: Open Waters rilegge le stesse navi); D6: `staticPresent` (statico esterno
+  vuoto non aggiorna `staticTs`); `HEALTH_DISCONNECTED_MS` solo per i test. Pagina (lotto A): `SRC_SOURCE` (`ow`, `dt`, `bw`, `ky`), `sourceKey(p)` per la riga «Fonte»,
+  `SOURCE_LABEL` con BarentsWatch («· Data delivered by BarentsWatch») e Kystverket, `SOURCE_CREDIT`/`SOURCE_ORDER`,
+  `creditNames`, `creditsHtml(active, { baltic })` (parte AIS dell'attribuzione: le tile citano solo «© OpenStreetMap»;
+  `creditSources(st)`: `credits`, poi `sources` come array o, da `/api/status`, i nomi con `active` dell'oggetto;
+  `syncCredits(st)` a fine giro con `map.attributionControl.addAttribution/removeAttribution`; server senza `sources` = la
+  stringa di prima), `sourcesLine` (riga `#sources-line` «Fonti dei dati AIS» della legenda, dopo «Stato del server»),
+  `sourcesWords(sources, now)` (righe `#health-sources` di «Stato del server», con `esc()`), `statusNote` con « · Mondo:
+  nessuna fonte attiva sul server (ora solo Baltico)» per `sources` vuota, non collegato, `sourcesIdle` e senza errore (prima
+  della chiave mancante: con `AIS_SOURCES` vuota niente «manca la chiave»; con fonti in connessione «connessione…»; con
+  aisstream acceso senza chiave, `aisKeyMissing` dello stato, «(manca la chiave di aisstream; ora solo Baltico)»). aisstream è
+  `connecting` prima del primo tentativo (ripristino dello snapshot) e guarda la chiave già alla creazione. Test in `test/fonti.test.js`
+  (unità ed elenchi dei file), `test/fonti-server.test.js` (server vero contro finto aisstream e finto Open Waters: pensione,
+  429, `AIS_SOURCES` vuota, unione) e `test/pagina-fonti.test.js`; `test/helpers.js`, `tools/smoke-server.js` e
+  `tools/carico.js` forzano `AIS_SOURCES=aisstream`. Ogni file di `sources/` è nell'immagine (`COPY sources/ ./sources/`), nei
+  `paths` di `deploy-backend.yml` e nei due di `browser.yml` (`sources/**`), nel `buildFilter` di `render.yaml`, nel ciclo
+  `node --check` di `test.yml` e nella copia di `test/api-pagina.test.js` (lo controlla `test/fonti.test.js`). Smoke:
+  `sources_check` e `sources_health_check` di `tools/smoke-browser.sh`.
+- `sources/openwaters.js` (Piano 88.2 e 90; fino al gruppo 6 `openwaters.js` in radice, spostato con `git mv`): Open Waters AIS via REST, fonte del mondo del server di riserva (Render) dopo aisstream.
   `cellsFor(box, max)` (celle da 10° di una griglia da −90, −180, antimeridiano compreso; oltre `max` 12 le 12 più vicine
   al centro della vista; null con bbox non valido), `cellBbox` (`minLat,minLon,maxLat,maxLon` di Open Waters),
   `toMessage(f, now)` (feature di `/v1/vessels` → `{ mmsi, ts, shipType, sog, navStat, msg }`, messaggio nel formato di
@@ -179,24 +237,26 @@ Lavora su `main_claude` salvo indicazione diversa.
   `perMin` al minuto, 4 in volo, celle dimenticate dopo `wantMs`; 429 e 403 senza token → pausa 1 min, 401 o 403 con il
   token → 10 min; `User-Agent`
   `BoatRadar/<versione> (https://github.com/lorenzomp7/BoatRadar)`, `Authorization: Bearer` solo con il token; `stats(now)`).
-  `server.js`: acceso con `OPENWATERS_REST=1` (`OPENWATERS_TOKEN`, `OPENWATERS_URL` per i test, `OPENWATERS_PER_MIN`,
-  `OPENWATERS_CELL_MS`); `ow.want` in `sendLocations` per ogni vista non `include=`; ogni nave passa da `handle(msg, { ts,
-  src: 'ow', shipType })` (revisione 1) solo se non è un radiofaro 970/972/974 (`beaconKind`: mai allarmi da dati vecchi,
-  mai in `vessels`), è entro la sua conservazione (`retentionMs`: 30 min in moto, 6 h ferma) ed è più recente della
-  posizione in memoria, del candidato di `position-check.js` (la stessa feature riletta non conferma un salto) e della nave
-  sparita; copertura, salute, ancore lasciate (`removedLog`) e `infoChanged` usano l'ora di arrivo, così una posizione con
+  In fondo `create(ctx)`, l'adattatore del registro (`name` 'openwaters', `label` 'Open Waters', `code` 'ow', `push` false,
+  `want`, `tick` ogni secondo, `stats`). `server.js`: acceso con `OPENWATERS_REST=1` o con `openwaters` in `AIS_SOURCES`
+  (`OPENWATERS_TOKEN`, `OPENWATERS_URL` per i test, `OPENWATERS_PER_MIN`, `OPENWATERS_CELL_MS`); `sources.want` in
+  `sendLocations` per ogni vista non `include=`; ogni nave passa da `ctx.emit` → `ingest` → `admit()` → `handle(msg, { ts,
+  src: 'ow', shipType })` (revisione 1, controlli spostati nella porta comune del gruppo 6) solo se non è un radiofaro
+  970/972/974 (mai allarmi da dati vecchi, mai in `vessels`), è entro la sua conservazione (`retentionMs`: 30 min in moto,
+  6 h ferma) ed è più recente della posizione in memoria (di oltre 5 s se è di un'altra fonte), del candidato di
+  `position-check.js` (la stessa feature riletta non conferma un salto) e della nave sparita; copertura, salute, ancore lasciate (`removedLog`) e `infoChanged` usano l'ora di arrivo, così una posizione con
   l'ora vera nel passato arriva nei delta (`since=`); `src` nella posizione, in `shipFeature` e in coda a `LOC_COLS`; `worldFlags()` (`hasKey`/`connected`/`error` di
   `statusBody` e `/api/status`: con Open Waters «chiave» sì, «collegato» = risposta negli ultimi 3 min; revisione 2: errore
   null finché Open Waters risponde, e una nave di Open Waters non azzera `status.error` di aisstream, che resta in
-  `aisstreamError` di `/api/status` e negli avvisi di salute); `openwaters` in `/api/status`. Pagina: «Fonte: Open Waters AIS» (`SOURCE_LABEL.openwaters`) e attribuzione. Test in
-  `test/openwaters.test.js` (finto Open Waters locale). Va nella `COPY` del `Dockerfile`, nei `paths` di
-  `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml` e in `node --check` di `test.yml` (lo controlla
-  il test). Dettagli e limiti in `deploy/README.md`, «Due backend».
+  `aisstreamError` di `/api/status` e negli avvisi di salute); `openwaters` in `/api/status`. Pagina: «Fonte: Open Waters AIS» (`SOURCE_LABEL.openwaters`, `sourceKey`) e attribuzione. Test in
+  `test/openwaters.test.js` (finto Open Waters locale). Elenchi dei file: come ogni file di `sources/` (sotto). Dettagli e
+  limiti in `deploy/README.md`, «Due backend».
 - `standby.js` (dal 01/12/2026): staffetta di aisstream fra la VM e Render con l'unica chiave. Classe pura `Standby`
   (`STANDBY_DEFAULTS`: `checkMs` 60 s, `downMs` 3 min, `upMs` 2 min, `timeoutMs` 10 s; `check(ok, now)` → 'take' |
   'release' | null; `stats()`). `server.js`: con `AISSTREAM_STANDBY_URL` (l'`/api/status` della VM, impostata solo su
-  Render in `render.yaml`) `connect()` non apre aisstream finché la riserva aspetta (`standbyWaiting()`), `standbyCheck()`
-  controlla il principale e prende o lascia la chiave (chiusura con codice 1000 senza riconnessione), `standby` in
+  Render in `render.yaml`) `connect()` di `sources/aisstream.js` non apre aisstream finché la riserva aspetta (`standbyWaiting()`),
+  `standbyCheck()` controlla il principale e prende o lascia la chiave con `ais.take()`/`ais.release()` (chiusura con codice
+  1000 senza riconnessione, nostra: non conta per la pensione; a «take» in pensione si aspetta il tentativo dell'ora), `standby` in
   `/api/status`, nessun avviso di `health.js` in attesa (`ctx.standby`). Test in `test/standby.test.js`. Va nella `COPY`
   del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node
   --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. Sentinella dei server: `.github/workflows/sentinella.yml`
@@ -1132,7 +1192,7 @@ Lavora su `main_claude` salvo indicazione diversa.
 |---|---|
 | Dipendenze | `npm install` |
 | **Verifica standard** | `npm test` (circa 50 s, soprattutto i test di rete e della pagina; gira anche in CI) |
-| Avvio | `node server.js` → http://localhost:8765 |
+| Avvio | `node server.js` → http://localhost:8765 (con il default di `AIS_SOURCES` interroga anche Open Waters vero, e Digitraffic quando c'è; `AIS_SOURCES=aisstream` per la sola aisstream) |
 | Dati mondiali | `AISSTREAM_KEY=...` oppure file `aisstream-key.txt` (ignorato da git) |
 
 Esegui la verifica standard prima di dichiarare finito un cambio a `server.js`.
@@ -1261,6 +1321,11 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   riquadro uguale per almeno 300 ms; dopo il clic controlla dove è arrivato il `pointerdown` e, se non sull'elemento,
   fallisce dicendo cosa c'era sotto il punto (in CI a 390 px un clic su «Solo le mie navi» era caduto su «Ferme», che
   prende il suo posto a fine discesa del pannello). Niente secondi clic di ripiego.
+- Fonti (gruppo 6, lotto A; `sources_check` e `sources_health_check`, solo server locale, a 1280 e 390, dopo
+  `health_check`): attribuzione della mappa con «© OpenStreetMap» e «AIS: aisstream.io, Fintraffic / digitraffic.fi (CC BY
+  4.0)» dalle fonti attive del server (smoke-server: solo aisstream; nessun «Open Waters»), al più 2 righe a 390 px; riga
+  «Fonti» della legenda con i due link `rel="noopener"` (screenshot `<dim>-fonti.png`); «Stato del server» con la riga
+  «aisstream: attiva · N msg/min · ultimo dato …» nell'inquadratura (screenshot `<dim>-salute-fonti.png`).
 - Pagina già pubblicata: `SMOKE_URL=https://... bash tools/smoke-browser.sh` (usa le navi vere).
 - Le mie navi e avvisi (lotto B di media-3, punti 26, 28, 48): `favs_check` (solo server locale, 1280 e 390) dopo il
   pannello: clic vero su «☆ Tra le mie navi» nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; «Prova» con tasti veri

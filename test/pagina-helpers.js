@@ -178,6 +178,11 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     mouseEventToContainerPoint: ev => ({ x: ev.clientX, y: ev.clientY }),
     containerPointToLatLng: p => (unproject ? unproject(Array.isArray(p) ? { x: p[0], y: p[1] } : p) : { lat: null, lng: null, point: p }),
     _popup: null,
+    // gruppo 6: controllo dell'attribuzione come Leaflet (addAttribution / removeAttribution contano le volte); page.map.attribution()
+    attributionControl: { counts: new Map(),
+      addAttribution(t) { if (t) this.counts.set(t, (this.counts.get(t) || 0) + 1); return this; },
+      removeAttribution(t) { if (this.counts.has(t)) { const n = this.counts.get(t) - 1; if (n > 0) this.counts.set(t, n); else this.counts.delete(t); } return this; } },
+    attribution() { return [...this.attributionControl.counts.keys()]; },
     closePopup() { const p = this._popup; if (p) { this._popup = null; this.fire('popupclose', { popup: p }); } return this; } };
   const canvasOptions = [];
   // Lotto A: strati finti. Un layer registra opzioni e coordinate; addTo(map) o group.addLayer lo mettono in mappa

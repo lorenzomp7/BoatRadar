@@ -3,11 +3,9 @@
 // Richiede Node 22+ e il pacchetto ws (npm install).
 
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
-const WebSocket = require('ws');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
@@ -19,14 +17,13 @@ const { TrackStore, ghostSelect } = require('./track');
 const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
 const { FlowHealth } = require('./health');
 const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
-const { OpenWatersPoller, toMessage: owMessage } = require('./openwaters');
+const { parseSources, createSources } = require('./sources');
+const { admit, SourceCounter, staticFields, staticPresent, SOURCE_MARGIN_MS } = require('./sources/merge');
 const { Standby } = require('./standby');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
-const BBOX = [[[-90, -180], [90, 180]]]; // tutto il mondo: [lat, lon] sud-ovest, nord-est
 const MAX_FEATURES = 6000; // oltre questo numero la pagina riceve un campione delle navi visibili
 const MAX_INCLUDE = 50;    // navi chieste con include= (selezionata, preferite) aggiunte sempre alla risposta
-const KEY_FILE = path.join(__dirname, 'aisstream-key.txt');
 // Cache di /api/locations (punto 84): una risposta si riusa per LOCATIONS_CACHE_MS, oppure finché i dati
 // non cambiano (al massimo LOCATIONS_CACHE_STABLE_MS, 60 s). LOCATIONS_CACHE_SIZE = numero di viste tenute
 // (0 = cache spenta), LOCATIONS_CACHE_BYTES = tetto in byte (JSON + gzip tenuti). Ogni LOCATIONS_CACHE_CLEANUP_MS
@@ -128,7 +125,8 @@ const msgTypes = {};
 // scartate, riconnessioni e avvisi in health di /api/status; ogni avviso che inizia o finisce scrive una riga «salute: …»
 // (sulla VM docker logs è l'unico posto dei log). HEALTH_SILENT_MS (90 s), HEALTH_CHECK_MS (30 s, controllo che scrive le
 // righe) e HEALTH_UNIQUE_MS (60 s, cache del conteggio delle navi uniche delle 24 h) corti solo per i test.
-const health = new FlowHealth({ silentMs: envPositive('HEALTH_SILENT_MS', 90000) });
+const health = new FlowHealth({ silentMs: envPositive('HEALTH_SILENT_MS', 90000),
+  disconnectedMs: envPositive('HEALTH_DISCONNECTED_MS', 90000) });   // HEALTH_DISCONNECTED_MS solo per i test
 const HEALTH_CHECK_MS = envPositive('HEALTH_CHECK_MS', 30000);
 const HEALTH_UNIQUE_MS = envNumber('HEALTH_UNIQUE_MS', 60000);
 
@@ -153,38 +151,26 @@ const REPEAT_WINDOW_MS = envPositive('REPEAT_MS', REPEAT_MS);
 // longRangeIgnored in /api/status. Accettato: approx (approx: 1 nelle risposte), in copertura, mai nella scia.
 const LONG_RANGE_WINDOW_MS = envPositive('LONG_RANGE_MAX_MS', LONG_RANGE_MAX_MS);
 
-// Open Waters AIS via REST (Piano 88.2 e 90, openwaters.js): fonte del mondo del server di riserva dopo aisstream.
-// OPENWATERS_REST=1 la accende (Render); OPENWATERS_TOKEN facoltativo (senza: limiti anonimi, aree di 100 gradi quadrati,
-// che le celle da 10° rispettano); OPENWATERS_URL solo per i test. Una nave arriva con l'ora vera della posizione (seen) e
-// solo se più recente di quella in memoria e ancora entro i limiti di conservazione.
-const ow = process.env.OPENWATERS_REST === '1' ? new OpenWatersPoller({
-  base: process.env.OPENWATERS_URL || 'https://ais.openwaters.io',
-  token: (process.env.OPENWATERS_TOKEN || '').trim(),
-  userAgent: `BoatRadar/${require('./package.json').version || '1.0'} (https://github.com/lorenzomp7/BoatRadar)`,
-  maxAgeS: Math.round(LIMITS.stillMs / 1000), maxAgeMovingS: Math.round(LIMITS.movingMs / 1000),
-  perMin: envPositive('OPENWATERS_PER_MIN', 60), cellMs: envPositive('OPENWATERS_CELL_MS', 60_000),
-  // revisione 1: scartate le posizioni già oltre la loro conservazione (retentionMs: 30 min in moto, 6 h ferme), quelle non
-  // più nuove della posizione in memoria, del candidato di position-check.js (la stessa feature riletta 60 s dopo
-  // «confermerebbe» un salto impossibile) e della nave sparita, e i radiofari (970/972/974: un AIS-SART vecchio di ore
-  // diventerebbe un allarme appena ricevuto; mai in vessels).
-  onFeature: f => {
-    const now = Date.now(), r = owMessage(f, now);
-    if (!r || beaconKind(r.mmsi)) return;
-    if (now - r.ts > retentionMs({ sog: r.sog ?? 102.3, navStat: r.navStat }, LIMITS)) return;
-    const newer = p => p && p.ts >= r.ts;
-    if (newer(positions.get(r.mmsi)) || newer(candidates.get(r.mmsi)) || newer(ghosts.get(r.mmsi))) return;
-    handle(r.msg, { ts: r.ts, src: 'ow', shipType: r.shipType });
-  },
-}) : null;
-if (ow) setInterval(() => ow.tick(Date.now()), 1000).unref();
-// Stato del mondo per la pagina: con Open Waters acceso «chiave» sì e «collegato» = una risposta riuscita negli ultimi 3 min.
-// Errore: nessuno se Open Waters risponde (revisione 2: con la chiave aisstream in uso altrove, 429, la riga di stato
-// mostrava l'errore di aisstream invece delle navi, che arrivavano da Open Waters; resta in health e nei log); altrimenti
-// quello di aisstream se ha una chiave, poi quello di Open Waters.
+// Stato del mondo per la pagina (gruppo 6, lotto A, generalizzato da Open Waters a tutte le fonti di sources/):
+// hasKey = chiave aisstream oppure una fonte non aisstream accesa (non 'off'); connected = aisstream collegato oppure
+// un'altra fonte attiva (dati negli ultimi 3 min); error = nessuno se un'altra fonte è attiva (revisione 2 di Open Waters: con
+// la chiave aisstream in uso altrove, 429, la riga di stato mostrava l'errore di aisstream invece delle navi, che arrivavano
+// da Open Waters; resta in health e nei log), altrimenti quello di aisstream se ha la chiave e non è in pensione, poi il primo
+// errore delle altre fonti col nome davanti («Open Waters: …»). Con la sola aisstream: come prima.
+// Revisione 1 e 2 del gruppo 6: solo la pensione per l'ora di fine (aisstream chiuso) toglie l'errore di aisstream, e allora
+// passa quello delle altre fonti; D5: in quella pensione «collegato» solo con dati arrivati (il tentativo orario può aprire
+// una connessione che non manda niente).
 function worldFlags() {
-  const now = Date.now(), owOk = !!ow?.ok(now);
-  return { hasKey: status.hasKey || !!ow, connected: status.connected || owOk,
-    error: owOk ? null : status.hasKey ? status.error : ow?.st.lastError ? 'Open Waters: ' + ow.st.lastError : status.error };
+  const now = Date.now(), ais = sources?.get('aisstream'), others = sources ? sources.list.filter(x => x !== ais) : [];
+  const ended = !!ais && ais.ended();
+  const otherActive = others.some(x => x.active(now));
+  let error = null;
+  if (!otherActive) {
+    const other = others.map(x => [x, x.error?.()]).find(([, e]) => e);
+    error = ais && status.hasKey && !ended ? status.error : other ? `${other[0].label || other[0].name}: ${other[1]}` : null;
+  }
+  return { hasKey: (!!ais && status.hasKey) || others.some(x => x.stats(now).state !== 'off'),
+    connected: (!!ais && status.connected && (!ended || ais.active(now))) || otherActive, error };
 }
 let dataVersion = 0;  // cresce a ogni cambio di navi o posizioni: dice se una risposta in cache è ancora attuale
 // (anche agli eventi della connessione con aisstream: lo stato del server viaggia nelle risposte fmt=2 in cache)
@@ -198,11 +184,6 @@ status.compression = null;
 // byte gzip, navi e durata; error = problema dell'ultimo salvataggio (null dopo uno riuscito). Mai percorsi.
 status.snapshot = { store: SNAPSHOT_STORE ? SNAPSHOT_STORE.kind : null, restored: 0, restoreError: null, savedAt: null, bytes: null,
   vessels: null, ms: null, error: null };
-
-function readKey() {
-  if (process.env.AISSTREAM_KEY) return process.env.AISSTREAM_KEY.trim();
-  try { return fs.readFileSync(KEY_FILE, 'utf8').trim(); } catch { return ''; }
-}
 
 // Testo AIS (cleanText) e IMO con la cifra di controllo (isIMO): in public/ais-logic.js, perché snapshot.js applica le
 // stesse regole al ripristino (punto 22)
@@ -260,10 +241,13 @@ function vessel(mmsi) {
   return v;
 }
 
-// opts (Open Waters, openwaters.js): ts = ora vera della posizione (altrimenti l'ora di arrivo), src = fonte ('ow'), nelle
+// opts (fonti esterne: Open Waters, sources/openwaters.js): ts = ora vera della posizione (altrimenti l'ora di arrivo), src = fonte ('ow'), nelle
 // risposte come src; shipType = tipo da usare se la nave non ne ha uno. Copertura, salute del flusso, ancore lasciate
 // (removedLog) e il «cambiata» dei delta (infoChanged) usano sempre l'ora di arrivo: revisione 1, con l'ora vera, già nel
 // passato rispetto al since della pagina, le navi di Open Waters non arrivavano mai negli aggiornamenti incrementali.
+// Gruppo 6, lotto A: tutte le fonti passano da qui (ingest, dopo la porta comune admit()). Salute del flusso (health) e
+// msgTypes solo per aisstream (!opts.src); opts.counter = contatore della fonte (accettate e scartate per fonte); i dati
+// statici di una fonte esterna (opts.src) non cancellano i campi già noti quando mancano.
 function handle(msg, opts) {
   if (msg.error) { status.error = msg.error; dataVersion++; return; }
   if (msg.MessageType === 'SubscriptionConfirmation') {
@@ -273,12 +257,10 @@ function handle(msg, opts) {
     status.error = null;
     return;
   }
-  status.messages++;
-  if (!opts?.src) status.error = null;   // revisione 2: solo un messaggio di aisstream dice che aisstream va
-  health.add('msg', Date.now());   // punto 34
-  const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
-  const tk = AIS_TYPES.has(type) ? type : 'other';
-  msgTypes[tk] = (msgTypes[tk] || 0) + 1;
+  // status.messages, health.add('msg') e msgTypes li conta ingest() prima della porta (revisione 6: anche i doppioni)
+  const ext = !!opts?.src, counter = opts?.counter;
+  if (!ext) status.error = null;   // revisione 2: solo un messaggio di aisstream dice che aisstream va
+  const flow = kind => { if (!ext) health.add(kind, Date.now()); counter?.add(kind); };   // punto 34 e contatore della fonte
   const md = msg.MetaData || {};
   // MMSI: intero da 1 a 9 cifre; altrimenti (stringa, 0, negativo, decimale, mancante) il messaggio non è di una nave
   const mmsi = md.MMSI;
@@ -291,17 +273,23 @@ function handle(msg, opts) {
   const oldStaticTs = v.staticTs;
   if (opts?.shipType != null && v.shipType == null) v.shipType = opts.shipType;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
-  if (clean(md.ShipName)) v.name = clean(md.ShipName);
+  // revisione 1 di 98a303e: il doppione di una fonte esterna (noPosition con src) non riscrive: nome e tipo solo se mancano,
+  // classe AIS mai (Open Waters rilegge le stesse navi ogni 60 s: il nome non deve cambiare avanti e indietro)
+  const keep = ext && opts?.noPosition;
+  if (clean(md.ShipName) && !(keep && v.name)) v.name = clean(md.ShipName);
 
   const m = msg.Message || {};
   const pos = m.PositionReport || m.StandardClassBPositionReport || m.ExtendedClassBPositionReport;
   // classe AIS dall'ultimo messaggio (in /api/vessel): la scheda spiega che le navi di classe B non mandano i dati di viaggio
-  if (m.PositionReport || m.ShipStaticData) v.aisClass = 'A';
+  if (keep) { /* classe dall'ultimo messaggio della nave, non dal doppione di un'altra fonte */ }
+  else if (m.PositionReport || m.ShipStaticData) v.aisClass = 'A';
   else if (m.StandardClassBPositionReport || m.ExtendedClassBPositionReport || m.StaticDataReport) v.aisClass = 'B';
   // punto 32: posizione approssimata a lungo raggio (tipo 27): stesso percorso delle altre, con approx e senza la scia
   const lr = m.LongRangeAisBroadcastMessage;
-  if (pos || lr) {
-    if (m.ExtendedClassBPositionReport) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
+  if (m.ExtendedClassBPositionReport && !(keep && v.shipType != null)) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
+  // revisione 6 del gruppo 6: opts.noPosition (doppione o posizione più vecchia di un'altra fonte, admit()) = nome, tipo,
+  // dimensioni e classe sì, la posizione no (niente copertura, scia, accettate né scartate)
+  if ((pos || lr) && !opts?.noPosition) {
     const src = pos || lr, recv = Date.now(), ts = opts?.ts ?? recv, from = opts?.src ?? null;
     // heading e rot fanno parte del fix: passano anche per candidato e conferma di position-check.js
     // tipo 27: velocità intera 0-62 (63 = n.d. → 102,3), rotta intera 0-359 (511 = n.d. → 360), niente prua né accostata,
@@ -324,7 +312,7 @@ function handle(msg, opts) {
     // (revisione 5: con PositionLatency, posizione di oltre 5 s fa, mai al posto di un fix di meno di 3 min)
     else if (lr && isValidFix(src) && !longRangeOk(positions.get(mmsi), ts, LONG_RANGE_WINDOW_MS,
       { latency: lr.PositionLatency === true || lr.PositionLatency === 1 })) status.longRangeIgnored++;
-    else if (!isValidFix(src)) { status.rejected++; health.add('rejected', recv); }
+    else if (!isValidFix(src)) { status.rejected++; flow('rejected'); }
     else {
       coverage?.add(src.Latitude, src.Longitude, recv);   // punto 19: ricevuta, anche se poi è un salto scartato
       const r = step(positions.get(mmsi), candidates.get(mmsi), fix);
@@ -343,16 +331,22 @@ function handle(msg, opts) {
         ghosts.delete(mmsi);   // punto 45: di nuovo viva
         moved = true;
         if (fix.ts < recv) infoChanged.set(mmsi, recv);   // posizione con l'ora vera (Open Waters): cambiata adesso per i delta
-        health.add('accepted', recv);   // punto 34
+        flow('accepted');   // punto 34
         // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer); punto 32:
         // mai una posizione approssimata (~185 m: una scia a zig-zag)
         if (!lr) tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
-      } else { status.rejected++; health.add('rejected', recv); }
+      } else { status.rejected++; flow('rejected'); }
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
   }
   const st = m.ShipStaticData;
-  if (st) {
+  if (st && ext) {
+    // fonte esterna: solo i campi presenti e validi (un campo assente non cancella quello già noto da un'altra fonte);
+    // D6: staticTs solo se c'era almeno un campo (uno statico vuoto non rende «recenti» i dati di prima)
+    Object.assign(v, staticFields(st, etaOf));
+    setDimensions(v, st.Dimension);
+    if (staticPresent(st, etaOf)) v.staticTs = Date.now();
+  } else if (st) {
     if (clean(st.Name)) v.name = clean(st.Name);
     v.imo = isIMO(st.ImoNumber) ? st.ImoNumber : null;
     v.callSign = clean(st.CallSign);
@@ -422,10 +416,6 @@ function handleObject(m, mmsi, md) {
     sog: numOr(pos.Sog, 0, 102.3), cog: numOr(pos.Cog, 0, 360), name: clean(md.ShipName) || undefined }, now));
 }
 
-let retry = 1000;
-let current = null;   // connessione aperta con aisstream.io
-let lastMessage = 0;  // ora dell'ultimo messaggio ricevuto
-let reconnectTimer = null;
 // Staffetta (standby.js): con AISSTREAM_STANDBY_URL (l'/api/status del server principale, la VM) questo server è la
 // riserva (Render): si collega ad aisstream solo quando il principale non risponde da STANDBY_DOWN_MS e lascia la chiave
 // quando risponde di nuovo da STANDBY_UP_MS. Una sola chiave, una sola connessione alla volta.
@@ -433,71 +423,75 @@ const STANDBY_URL = (process.env.AISSTREAM_STANDBY_URL || '').trim();
 const standby = STANDBY_URL ? new Standby({ checkMs: process.env.STANDBY_CHECK_MS, downMs: process.env.STANDBY_DOWN_MS,
   upMs: process.env.STANDBY_UP_MS, timeoutMs: process.env.STANDBY_TIMEOUT_MS }) : null;
 const standbyWaiting = () => !!standby && !standby.active;
-function connect() {
-  reconnectTimer = null;
-  const key = readKey();
-  status.hasKey = !!key;
-  if (!key) { reconnectTimer = setTimeout(connect, 5000); return; } // riprova: la chiave può essere aggiunta a server avviato
-  if (standbyWaiting()) return;   // riserva: la chiave la usa il principale
-  if (current && (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING)) return;
 
-  const url = process.env.AISSTREAM_URL || 'wss://stream.aisstream.io/v0/stream';
-  // Diagnosi con un proxy come Proxelar (AGENTS.md): con NODE_USE_ENV_PROXY=1 Node legge HTTPS_PROXY/HTTP_PROXY,
-  // ma ws apre la connessione da sé e il proxy va passato esplicitamente come agent
-  const options = process.env.NODE_USE_ENV_PROXY === '1'
-    ? { agent: url.startsWith('wss:') ? https.globalAgent : http.globalAgent } : {};
-  const ws = current = new WebSocket(url, { ...options, perMessageDeflate: true });
-  let received = false;
-  ws.on('open', () => {
-    lastMessage = Date.now();
-    const negotiated = /permessage-deflate/.test(ws.extensions);
-    status.compression = { negotiated, confirmed: null };
-    console.log(`aisstream.io: connesso (compressione: ${negotiated ? 'sì' : 'no'}), invio sottoscrizione`);
-    status.connected = true;
-    uptime.up(Date.now());   // revisione 8
-    dataVersion++;
-    // punto 17: i tipi in più viaggiano sulla stessa connessione (una sola per chiave)
-    ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: BBOX, FilterMessageTypes: SUBSCRIBED_TYPES }));
-  });
-  ws.on('message', data => {
-    lastMessage = Date.now();
-    try {
-      const msg = JSON.parse(data.toString('utf8'));
-      handle(msg);
-      if (msg.error) console.error('aisstream.io rifiuta la richiesta:', msg.error);
-      else if (msg.MessageType === 'SubscriptionConfirmation') {
-        const on = msg.Message?.CompressionEnabled === true;
-        console.log(`aisstream.io: sottoscrizione confermata (compressione: ${on ? 'sì' : 'no'})`);
-        if (!on) console.warn('aisstream.io: connessione non compressa, aisstream può scartare messaggi per limitare la banda');
-      } else if (!received) { received = true; console.log('aisstream.io: arrivano i dati'); }
-      // l'attesa torna a 1 s solo con un vero messaggio AIS: dopo un {error} (es. chiave scaduta) o la sola
-      // conferma seguiti dalla chiusura il backoff deve continuare a crescere, non riconnettersi ogni secondo
-      if (!msg.error && msg.MetaData?.MMSI) retry = 1000;
-    } catch (err) { console.error('messaggio non valido:', err.message); }
-  });
-  ws.on('error', err => {
-    dataVersion++;
-    console.error('aisstream.io errore:', err.message);
-    status.error = 'aisstream.io: ' + err.message;
-    if (/\b429\b/.test(err.message)) {
-      // troppe connessioni con questa chiave: aisstream va lasciato in pace per un po'
-      retry = Math.max(retry, 60000);
-      status.error = `aisstream.io: troppe connessioni (429), riprovo tra ${Math.round(retry / 60000)} min`;
-    }
-  });
-  ws.on('close', (code, reason) => {
-    reason = reason.toString();
-    console.log(`aisstream.io: connessione chiusa (codice ${code}${reason ? ', ' + reason : ''}), riprovo tra ${retry / 1000}s`);
-    if (!received && !status.error && !standbyWaiting()) status.error = `aisstream.io ha chiuso la connessione (codice ${code}${reason ? ': ' + reason : ''})`;
-    status.connected = false;
-    uptime.down(Date.now());   // revisione 8
-    health.reconnect(Date.now());   // punto 34
-    dataVersion++;
-    if (standbyWaiting()) { retry = 1000; return; }   // staffetta: chiave lasciata al principale
-    reconnectTimer = setTimeout(connect, retry);
-    retry = Math.min(retry * 2, 5 * 60000);
-  });
+// Fonti AIS (gruppo 6, lotto A, sources/): AIS_SOURCES sceglie quali (default sources/index.js, OPENWATERS_REST=1/0 come
+// prima). Ogni messaggio passa da ingest(): conteggio per fonte, porta comune admit() di sources/merge.js per le posizioni
+// (fonte più recente per MMSI, doppioni entro SOURCE_MARGIN_MS fra fonti diverse, conservazione, radiofari), poi handle().
+// aisstream (sources/aisstream.js) con src null e l'ora di arrivo: da sola si comporta come prima.
+const SOURCE_NAMES = parseSources(process.env);
+const SOURCE_MARGIN = envNumber('SOURCE_MARGIN_MS', SOURCE_MARGIN_MS);
+const PKG_VERSION = (() => { try { return require('./package.json').version; } catch { return null; } })();
+const USER_AGENT = `BoatRadar/${PKG_VERSION || '1.0'} (https://github.com/lorenzomp7/BoatRadar)`;
+const POS_KINDS = ['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'LongRangeAisBroadcastMessage'];
+const counters = new Map();   // nome della fonte → SourceCounter
+// Messaggi ricevuti (non {error} né la conferma della sottoscrizione): status.messages per tutte le fonti, salute del flusso e
+// msgTypes solo per aisstream; prima della porta, così contano anche i doppioni (revisione 6)
+function countMessage(msg, ext) {
+  if (!msg || typeof msg !== 'object' || msg.error || msg.MessageType === 'SubscriptionConfirmation') return;
+  status.messages++;
+  if (ext) return;
+  health.add('msg', Date.now());   // punto 34
+  const type = msg.MessageType ?? Object.keys(msg.Message || {})[0];
+  const tk = AIS_TYPES.has(type) ? type : 'other';
+  msgTypes[tk] = (msgTypes[tk] || 0) + 1;
 }
+function ingest(name, msg, meta = {}) {
+  const now = Date.now(), counter = counters.get(name), src = sources?.get(name);
+  const code = src ? src.code ?? null : null;
+  counter?.message(now);
+  countMessage(msg, code != null);
+  const m = msg && typeof msg === 'object' && msg.Message && typeof msg.Message === 'object' ? msg.Message : {};
+  const kind = POS_KINDS.find(k => m[k]), mmsi = msg?.MetaData?.MMSI;
+  const opts = code == null ? { counter } : { ts: meta.ts, src: code, shipType: meta.shipType, counter };
+  // non posizioni (statici, oggetti, conferma, {error}) e MMSI non validi: dritti a handle()
+  if (!kind || !Number.isInteger(mmsi) || mmsi <= 0 || mmsi > 999999999) { handle(msg, opts); return 'ok'; }
+  const p = m[kind], lr = kind === 'LongRangeAisBroadcastMessage';
+  const ts = code == null ? now : meta.ts;
+  const r = admit({ cur: positions.get(mmsi), cand: candidates.get(mmsi), ghost: ghosts.get(mmsi), now, margin: SOURCE_MARGIN,
+    limits: LIMITS, fix: { ts, src: code, beacon: !!beaconKind(mmsi), push: !!src?.push,
+      sog: lr ? intIn(p.Sog, 0, 62) ?? 102.3 : p.Sog, navStat: p.NavigationalStatus } });
+  if (code != null && Number.isFinite(ts)) opts.ts = Math.min(ts, now);   // fino a 60 s nel futuro: adesso
+  if (r !== 'ok') {
+    counter?.add(r);
+    // revisione 6: un doppione porta ancora nome, tipo, dimensioni e classe; una posizione più vecchia solo da aisstream (una
+    // fonte esterna più vecchia è un dato già superato: Open Waters rilegge le stesse navi); stale e future no
+    if (r === 'dup' || (r === 'older' && code == null)) handle(msg, { ...opts, noPosition: true });
+    return r;
+  }
+  handle(msg, opts);
+  return r;
+}
+// Eventi delle fonti (collegata, scollegata, pensione, attiva o no): dataVersion++ (lo stato viaggia nelle risposte fmt=2 in
+// cache) e UptimeLog = almeno una fonte a flusso collegata (revisione 8; con la sola aisstream come prima)
+let activeKey = '';
+function sourcesChanged() {
+  dataVersion++;
+  if (!sources) return;
+  const now = Date.now();
+  if (sources.pushConnected()) uptime.up(now); else uptime.down(now);
+  activeKey = sources.active(now).join(',');
+}
+const sources = createSources(SOURCE_NAMES, name => {
+  const counter = new SourceCounter();
+  counters.set(name, counter);
+  return { counter, now: () => Date.now(), env: process.env, limits: LIMITS, userAgent: USER_AGENT, log: console,
+    changed: sourcesChanged, emit: (msg, meta) => ingest(name, msg, meta),
+    // solo per aisstream: stato di /api/status, salute del flusso, tipi della sottoscrizione, staffetta
+    status, health, subscribedTypes: SUBSCRIBED_TYPES, standbyWaiting };
+});
+const ais = sources.get('aisstream');
+// fonti attive cambiate senza un evento (es. aisstream da più di 3 min senza dati): lo stato in cache si aggiorna
+setInterval(() => { if (sources.active(Date.now()).join(',') !== activeKey) sourcesChanged(); }, 5000).unref();
 
 async function standbyCheck() {
   let ok = false;
@@ -510,13 +504,10 @@ async function standbyCheck() {
   const act = standby.check(ok, Date.now());
   if (act === 'take') {
     console.log(`staffetta: il server principale non risponde da ${Math.round(standby.o.downMs / 1000)} s, mi collego ad aisstream`);
-    retry = 1000;
-    connect();
+    ais?.take();
   } else if (act === 'release') {
     console.log('staffetta: il server principale risponde di nuovo, lascio la chiave di aisstream');
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-    status.error = null;
-    current?.close(1000, 'staffetta');
+    ais?.release();
     dataVersion++;
   }
 }
@@ -526,19 +517,14 @@ if (standby) {
   setInterval(standbyCheck, standby.o.checkMs).unref();
 }
 
-// aisstream.io a volte smette di inviare dati senza chiudere la connessione: in quel caso la riapro
-setInterval(() => {
-  if (current?.readyState === WebSocket.OPEN && Date.now() - lastMessage > 90000) {
-    console.log('aisstream.io: nessun dato da 90s, riapro la connessione');
-    current.terminate();
-  }
-}, 30000);
-
 // Punto 34: stato della connessione per gli avvisi di health.js; navi uniche delle 24 h = posizioni e navi sparite con una
 // posizione delle ultime 24 h (scansione di positions e ghosts, ~130.000 voci, al più ogni HEALTH_UNIQUE_MS: nessuna memoria
 // in più); partial = alcune navi sparite sono uscite per il tetto GHOSTS_MAX (allora «almeno»).
-const healthCtx = () => ({ hasKey: status.hasKey, connected: status.connected, compression: status.compression, lastMessage,
-  standby: standbyWaiting() });
+// Gruppo 6: retired = aisstream in pensione (o non fra le fonti): nessun avviso, come la riserva in attesa.
+// Revisione 1: solo la pensione per l'ora di fine (o aisstream non fra le fonti) zittisce gli avvisi; con le chiusure vuote
+// restano «disconnected» e gli altri.
+const healthCtx = () => ({ hasKey: status.hasKey, connected: status.connected, compression: status.compression,
+  lastMessage: ais ? ais.lastMessage() : 0, standby: standbyWaiting(), retired: !ais || ais.ended() });
 let uniqueCache = null;
 function unique24h(now) {
   if (uniqueCache && now - uniqueCache.t < HEALTH_UNIQUE_MS) return uniqueCache;
@@ -780,7 +766,19 @@ const timeHeaders = () => ({ 'X-Server-Time': String(Date.now()), 'Access-Contro
 // Gruppo 5, lotto A (punto 54): stream = la diretta /api/stream è accesa (STREAM_MAX > 0), streamEveryMs = ogni quanto manda
 // i cambi (la pagina ci regola il ritardo della riproduzione: + 2 s); un server vecchio o con la diretta
 // spenta non lo dice e la pagina non la apre mai
-const statusBody = () => ({ ...worldFlags(), vessels: positions.size,
+// Gruppo 6: sources = nomi delle fonti attive (dati negli ultimi 3 min), ordinati; credits (revisione 3) = fonti con dati
+// entro la conservazione più lunga (STALE_STILL_MS): le loro navi possono essere ancora in mappa e vanno citate; sourcesIdle
+// (revisione 5) = nessuna fonte in connessione, collegata o in attesa della staffetta (la pagina dice «nessuna fonte attiva»
+// solo allora, altrimenti «connessione…»)
+function sourcesInfo(now = Date.now()) {
+  const st = sources.stats(now), names = Object.keys(st);
+  return { sources: sources.active(now),
+    credits: names.filter(n => st[n].active || (Number.isFinite(st[n].lastDataAt) && now - st[n].lastDataAt <= LIMITS.stillMs)).sort(),
+    sourcesIdle: !names.some(n => ['connecting', 'connected', 'waiting'].includes(st[n].state)),
+    // revisione 4 di 98a303e: aisstream acceso ma senza chiave (solo se vero, per la riga di stato della pagina)
+    ...(st.aisstream?.state === 'off' && { aisKeyMissing: true }) };
+}
+const statusBody = () => ({ ...worldFlags(), ...sourcesInfo(), vessels: positions.size,
   compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0, ...(STREAM_MAX > 0 && { streamEveryMs: STREAM_PUSH_MS }) });
 
 // Aggiornamento incrementale (punti 21, 66; delta.js): navi della vista cambiate da since (posizione o dati statici), più
@@ -887,7 +885,7 @@ function sendLocations(req, res, query) {
   const params = locationsParams(query);
   // include: risposta piccola e diversa per ogni utente, fuori dalla cache condivisa (non crea voci)
   if (params.include) return json(req, res, included(params.include), timeHeaders());
-  ow?.want(params.box, Date.now());   // Open Waters (openwaters.js): le celle della vista da aggiornare
+  sources.want(params.box, Date.now());   // Open Waters (sources/openwaters.js): le celle della vista da aggiornare
   // delta (fase C2): fmt=2, since intero di questo avvio (boot), non più vecchio di DELTA_MAX_MS né nel futuro; fuori dalla
   // cache (since cambia per ogni pagina). Altrimenti, o con una vista campionata, la risposta completa qui sotto.
   const t = Date.now();
@@ -1180,6 +1178,7 @@ function saveSnapshot() {
 // SNAPSHOT_EXIT_MS, poi l'uscita. Un secondo segnale esce subito.
 let exiting = false;
 function onSignal(sig) {
+  sources.stop();   // gruppo 6: chiusure nostre (non contano per la pensione di aisstream), niente riconnessioni
   if (exiting || !SNAPSHOT_STORE || !restoreDone || saveBlocked) process.exit(0);
   exiting = true;
   console.log(`${sig}: salvo i dati statici prima di uscire`);
@@ -1202,7 +1201,9 @@ http.createServer((req, res) => {
   // serverTime: ora del server in ms, con cui la pagina corregge l'orologio del telefono (punto 43).
   // Solo qui e non in /api/locations, che può essere servita dalla cache con un'ora vecchia.
   if (url === '/api/status') return json(req, res, { ...status, ...worldFlags(), aisstreamError: status.error,
-    openwaters: ow ? ow.stats(Date.now()) : null,
+    openwaters: sources.get('openwaters')?.poller.stats(Date.now()) ?? null,
+    sources: sources.stats(Date.now()),   // gruppo 6: stato e numeri per fonte, mai credenziali
+    ...(({ credits, sourcesIdle }) => ({ credits, sourcesIdle }))(sourcesInfo()),   // revisioni 3-5 del gruppo 6
     standby: standby ? standby.stats() : null,
     vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
@@ -1225,12 +1226,12 @@ http.createServer((req, res) => {
   res.writeHead(404); res.end('Not found');
 }).listen(PORT, () => {
   console.log(`BoatRadar in ascolto sulla porta ${PORT}`);
-  if (!SNAPSHOT_STORE) { restoreDone = true; return connect(); }
+  if (!SNAPSHOT_STORE) { restoreDone = true; return sources.start(); }
   // prima i dati statici salvati (al massimo SNAPSHOT_RESTORE_MS), poi aisstream e i salvataggi periodici
   const cap = new Promise(resolve => setTimeout(resolve, SNAPSHOT_RESTORE_MS, 'tetto').unref());
   Promise.race([restoreSnapshot(), cap]).then(r => {
     if (r === 'tetto') console.log(`dati statici: ripristino oltre ${SNAPSHOT_RESTORE_MS} ms, mi collego ad aisstream intanto`);
-    connect();
+    sources.start();
     setInterval(saveSnapshot, SNAPSHOT_INTERVAL_MS).unref();
   });
 });

@@ -49,8 +49,10 @@ test('fmt=2: corpo compatto con le stesse navi del GeoJSON, time, boot, status',
   assert.equal(b.sampled, false);
   assert.deepEqual(b.cols, AL.LOC_COLS);
   const st = await srv.getJson('/api/status');
-  assert.deepEqual(Object.keys(b.status).sort(), ['compression', 'connected', 'error', 'hasKey', 'limits', 'stream', 'streamEveryMs', 'vessels']);
+  assert.deepEqual(Object.keys(b.status).sort(), ['compression', 'connected', 'credits', 'error', 'hasKey', 'limits', 'sources', 'sourcesIdle', 'stream', 'streamEveryMs', 'vessels']);
   assert.equal(b.status.hasKey, true);
+  assert.deepEqual(b.status.sources, ['aisstream'], 'gruppo 6: fonti attive');
+  assert.deepEqual([b.status.credits, b.status.sourcesIdle], [['aisstream'], false]);
   assert.equal(b.status.connected, true);
   assert.equal(b.status.vessels, st.vessels);
   assert.deepEqual(b.status.limits, st.limits);

@@ -280,6 +280,78 @@ aisstream lo riceve dai canali a lungo raggio, che di solito le sue stazioni non
 da un ripetitore che non hanno spostato una nave con un fix diretto di meno di 60 s. Per togliere il tipo 27:
 `AISSTREAM_EXTRA_TYPES` con gli altri quattro tipi.
 
+## Fonti AIS (dal 12/2026)
+
+aisstream chiude il 31/12/2026: dal gruppo 6 (lotto A, Piano 87) le fonti del server sono moduli di `sources/`, uno per
+fonte, con un registro (`sources/index.js`) e una regola di unione comune (`sources/merge.js`). Oggi: `aisstream`
+(`sources/aisstream.js`, la connessione WebSocket di prima con la pensione qui sotto) e `openwaters`
+(`sources/openwaters.js`). Digitraffic (lotto B) e BarentsWatch (lotto C) si aggiungono con un file e una riga del registro.
+
+- **`AIS_SOURCES`**: nomi separati da virgola. Assente = `aisstream,openwaters,digitraffic` (le fonti non ancora nel registro
+  si ignorano senza avvisi; una fonte senza credenziali resta «off» senza errori); vuota = nessuna fonte (la pagina mostra solo
+  il Baltico letto da sé). Un nome sconosciuto si ignora con una riga `fonti: sconosciuta X, ignorata` nel log. Per
+  compatibilità `OPENWATERS_REST=1` (già in `compose.yml` e `render.yaml`) aggiunge `openwaters` e `=0` lo toglie: VM e Render
+  non cambiano env. I test, `tools/smoke-server.js` e `tools/carico.js` forzano `AIS_SOURCES=aisstream` (finto aisstream,
+  nessuna rete vera).
+- **Unione per MMSI** (`admit()`): una nave ha una sola posizione in memoria, dalla fonte più recente. Una posizione esterna
+  (Open Waters, poi Digitraffic, BarentsWatch) con l'ora oltre 60 s nel futuro si scarta (`future`), entro 60 s vale adesso;
+  oltre la sua conservazione (30 min in moto, 6 h ferma) è `stale`; non più nuova della nave sparita o del candidato di
+  `position-check.js` è `older`. Stessa fonte: passa se più nuova (aisstream decide `step()` come prima). Fonte diversa:
+  passa se più nuova di oltre `SOURCE_MARGIN_MS` (5 s: per aisstream l'ora è quella d'arrivo, per le altre quella della
+  stazione), entro il margine è un doppione (`dup`), altrimenti `older`. I radiofari (970/972/974) da Open Waters mai, da
+  una fonte a flusso solo se di al più 2 min. I doppioni non entrano in copertura, scia né salute; i dati statici di una fonte
+  esterna aggiungono i campi che ha senza cancellare quelli già noti; salute del flusso (`health`) e `msgTypes` restano
+  solo di aisstream.
+- **Stato**: `/api/status.sources` = per ogni fonte accesa `{ state, connected, active, error, lastDataAt, messages, lastMin,
+  thisMin, accepted, dup, older, stale, future, rejected, … }` (`state`: `connecting`, `connected`, `waiting` = staffetta,
+  `retired`, `off`, `paused`, `error`; per aisstream anche `retired` e `endAt`; per Open Waters `requests`, `cells`, `token` solo
+  come booleano: mai credenziali né token). `openwaters`, `standby` e `aisstreamError` restano come prima (sentinella e test).
+  Le risposte `fmt=2` portano in `status.sources` i nomi delle fonti attive (dati negli ultimi 3 min), ordinati.
+  `hasKey`, `connected` ed `error` per la pagina: chiave aisstream o un'altra fonte accesa; aisstream collegato o un'altra
+  fonte attiva; nessun errore se un'altra fonte è attiva, altrimenti quello di aisstream (se ha la chiave e non è chiuso
+  per l'ora di fine), poi il primo delle altre col nome davanti («Open Waters: …»). `cov.h` (pochi segnali) usa le ore con almeno una
+  fonte a flusso collegata (aisstream e, dai lotti B e C, Digitraffic e BarentsWatch; Open Waters REST no).
+- **Attribuzioni**: la mappa cita «© OpenStreetMap» e, dalle fonti attive del server, «AIS: aisstream.io, Open Waters,
+  Fintraffic / digitraffic.fi (CC BY 4.0)» (Fintraffic sempre, finché la pagina legge il Baltico da sé; con un server di prima
+  la stringa di sempre); BarentsWatch, quando c'è, «Data delivered by BarentsWatch» con il link, visibile sulla mappa come
+  chiedono i suoi termini (NLOD). La riga «Fonti» della legenda ha nomi, link e licenze; «Stato del server» una riga per fonte
+  (stato, messaggi al minuto, ultimo dato).
+
+**aisstream dopo il 31/12/2026** (`RetirePolicy` di `sources/aisstream.js`). Dal 1/1/2027 00:00 UTC (`AISSTREAM_END_AT`, ms o
+ISO, solo per i test) aisstream è «in pensione» per data (`end-date`): un tentativo subito all'avvio o al «take» della
+staffetta, poi uno all'ora (`AISSTREAM_RETIRED_RETRY_MS`, 1 h) a ogni chiusura, anche di un'apertura fallita; se risponde
+ancora i dati si usano finché la connessione resta aperta (e `/api/status` dice `retired` anche con la connessione aperta).
+Solo questa pensione zittisce gli avvisi di salute (né `no-key`, né `disconnected`, `silent`, `low-rate`, `reconnects`), non
+conta le riconnessioni e toglie l'errore di aisstream dalla pagina (resta in `aisstreamError`; passa quello delle altre fonti);
+«collegato» solo con dati arrivati. «Stato del server» scrive «aisstream: chiuso (dal 31/12/2026), riprovo ogni ora ·
+prossimo tentativo HH:MM».
+
+Prima di quella data (revisione 1 del gruppo 6) **un guasto breve di rete non manda mai in pensione, e una chiave non
+valida ci manda solo dopo 30 min di chiusure vuote, con avvisi ed errore visibili**: le aperture fallite (rete assente, `ECONNREFUSED`, DNS, TLS, risposte 5xx, chiusura 1006 prima dell'apertura) non
+contano. Conta solo una *chiusura vuota*: una connessione aperta (evento `open`) e poi chiusa senza nessun messaggio con MMSI
+(anche dopo un `{error}`, la sola conferma o la riapertura dopo 90 s di silenzio). La pensione `empty-closes` scatta con
+almeno 5 chiusure vuote di fila (`AISSTREAM_MAX_EMPTY`) che durano da almeno 30 min (`AISSTREAM_RETIRE_MIN_SPAN_MS`, per i
+test più corto): un tentativo all'ora finché una connessione porta dati, poi di nuovo il backoff normale (log
+`aisstream.io: nessun dato da N connessioni in M min, in pensione: riprovo ogni 3600s` e `aisstream.io: di nuovo dati, torno
+in servizio`). In questa pensione **avvisi ed errore restano** (`disconnected` dopo 90 s, l'errore di aisstream nella riga di
+stato): è un guasto, non la chiusura annunciata; «Stato del server» scrive «aisstream: nessun dato da N connessioni, riprovo
+ogni ora». Non contano mai le chiusure nostre (staffetta, arresto, SIGTERM) né quelle dopo un 429. Sulla riserva in attesa
+(staffetta) non si conta niente; a «take» in pensione si aspetta il tentativo dell'ora, a «release» il timer si cancella.
+`AISSTREAM_RETRY_MS` (prima attesa del backoff, 1 s) e `HEALTH_DISCONNECTED_MS` (90 s) solo per i test. Il 429 e le altre regole
+di aisstream non cambiano.
+
+**Stato per la pagina (revisioni 3-5).** `credits` (in `fmt=2` e `/api/status`) = fonti con dati entro la conservazione più
+lunga (6 h): l'attribuzione cita anche una fonte che non manda più da qualche minuto finché le sue navi possono essere in
+mappa. `sourcesIdle` = nessuna fonte in connessione, collegata o in attesa: solo allora la riga di stato dice «nessuna fonte
+attiva sul server» (con `AIS_SOURCES` vuota invece di «manca la chiave»), altrimenti «connessione…» (Render appena sveglio,
+VM durante il ripristino, quando aisstream è `connecting` prima del primo tentativo); con aisstream acceso senza chiave
+(`aisKeyMissing`) «nessuna fonte attiva sul server (manca la chiave di aisstream; ora solo Baltico)». Un doppione (o una
+posizione più vecchia arrivata da aisstream) porta ancora nome, tipo, dimensioni e classe (non la posizione) e conta in
+`messages`, `msgTypes` e salute; da una fonte esterna nome e tipo solo se mancano e la classe mai, e una sua posizione più
+vecchia si ferma (Open Waters rilegge le stesse navi ogni 60 s: niente nomi che cambiano avanti e indietro); uno statico vuoto di una fonte esterna non aggiorna
+`staticTs`.
+Dopo il deploy: `curl -s https://<API_HOST>/api/status | jq .sources` su VM e Render.
+
 ## Indirizzi
 
 Senza un dominio, ogni server riceve un nome gratuito di [sslip.io](https://sslip.io) che punta
@@ -354,7 +426,8 @@ svegli finché non torna, con una issue aperta e poi chiusa: le 750 ore al mese 
 tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli altri progetti si aggiungono con una
 riga in `VM_APPS` e `RENDER_URLS` (la sentinella nomina i progetti, mai gli indirizzi della VM).
 
-**Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `openwaters.js`). aisstream non crea più chiavi e
+**Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `sources/openwaters.js`, dal gruppo 6 una delle fonti
+di `sources/`, sezione «Fonti AIS (dal 12/2026)»). aisstream non crea più chiavi e
 chiude il 31/12/2026, quindi Render non ha una chiave aisstream sua: ha la stessa della VM, usata a staffetta (sezione
 qui sopra; la copia *Chiavi su Render*). Con `OPENWATERS_REST=1` (già in `render.yaml`) il server chiede a Open Waters
 `GET /v1/vessels` solo per le aree che le pagine stanno guardando:
@@ -366,7 +439,8 @@ qui sopra; la copia *Chiavi su Render*). Con `OPENWATERS_REST=1` (già in `rende
   Waters ne permette 120 al minuto per indirizzo e Render condivide l'indirizzo); una cella non più guardata da 5 min non
   si chiede più; dopo un 429 un minuto di pausa;
 - ogni nave arriva con l'ora vera della posizione (`seen`), solo se più recente di quella in memoria ed entro la sua
-  conservazione; per gli aggiornamenti incrementali conta come cambiata all'arrivo; i radiofari (AIS-SART, MOB, EPIRB) di Open
+  conservazione (porta comune `admit()` di `sources/merge.js`: dal gruppo 6 una posizione di un'altra fonte entro 5 s è un
+  doppione e non entra); per gli aggiornamenti incrementali conta come cambiata all'arrivo; i radiofari (AIS-SART, MOB, EPIRB) di Open
   Waters si ignorano, perché un dato vecchio di ore diventerebbe un allarme appena ricevuto; nelle risposte ha
   `src: 'ow'` (colonna `src` in coda di `fmt=2`) e la scheda scrive «Fonte: Open Waters AIS»;
 - `OPENWATERS_TOKEN` (facoltativo, segreto, mai nei file): token personale gratuito da openwaters.io/ais/token/, da creare
@@ -376,8 +450,9 @@ qui sopra; la copia *Chiavi su Render*). Con `OPENWATERS_REST=1` (già in `rende
   con Open Waters attivo `hasKey` e `connected` valgono per la pagina anche senza aisstream. Il riquadro «Stato del server»
   continua a dire «Manca la chiave di aisstream», che è vero.
 - Attribuzione: nella mappa «Open Waters» con il link a openwaters.io/ais/ (corta: su telefono un'attribuzione su tre righe
-  copriva la mappa sopra il pannello); le licenze delle fonti (Kystverket NLOD, AISHub, ricevitori volontari ODbL) nella riga
-  «Fonte» della scheda di ogni nave arrivata da Open Waters.
+  copriva la mappa sopra il pannello), dal gruppo 6 solo quando il server la dichiara attiva; le licenze delle fonti
+  (Kystverket NLOD, AISHub, ricevitori volontari ODbL) nella riga «Fonte» della scheda di ogni nave arrivata da Open Waters
+  e nella riga «Fonti» della legenda.
 
 `config.js` contiene l'elenco nell'ordine VM, poi Render:
 

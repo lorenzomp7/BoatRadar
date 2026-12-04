@@ -165,6 +165,8 @@
   #health-chart .hline { fill:none; stroke:#7cc4ff; stroke-width:1.5; }
   #health-chart .havg { fill:none; stroke:#c9d4e0; stroke-width:1; stroke-dasharray:3 3; }
   #health-alerts { margin:2px 0 4px; padding-left:18px; color:#ffb4a8; }
+  #health-sources { margin:2px 0 4px; padding-left:18px; line-height:1.35; }   /* gruppo 6: una riga per fonte del server */
+  #sources-line a { color:inherit; }
   @media (max-width: 640px) {
     #health-chart { height:56px; }
   }
@@ -764,6 +766,8 @@
   <summary id="health-sum">Stato del server</summary>
   <div id="health-body"><p class="tnote">Apri per vedere i dati del server.</p></div>
   </details>
+  <!-- gruppo 6, lotto A: fonti dei dati AIS con licenze e link (sourcesLine di ais-logic.js), dalle fonti attive del server -->
+  <p class="tnote" id="sources-line">Fonti dei dati AIS: aisstream.io · Open Waters AIS · Fintraffic / digitraffic.fi (CC BY 4.0).</p>
   <!-- punto 9: filtri, salvati in localStorage['boatradar:filtri']; le opzioni delle tendine le scrive lo script -->
   <details id="filters">
     <summary id="filters-sum">Filtri</summary>
@@ -963,7 +967,8 @@ if (!window.L) {
   document.getElementById('status').textContent = msg;
   throw new Error(msg);
 }
-const { TYPES, typeOf, typeName, validHeading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, isNewer, mergeFeatures,
+const { TYPES, typeOf, typeName, validHeading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, sourceKey, creditsHtml, sourcesLine,
+  sourcesWords, isNewer, mergeFeatures,
   clockSample, createClock, includeParam, toMs, ageStyle, formatAge, ageClass, DEFAULT_LIMITS, normLimits,
   apiList, createFailover, networkDown, validSog, pickRadius, canvasTolerance, nearbyMarkers, pickTouch, pickLimit, pickMaxHeight,
   NAV_GROUPS, parseFilter, filterKey, passesFilter, filterCount, migrateSavedFilter, savedFilterText,
@@ -1021,8 +1026,33 @@ const map = L.map('map', { preferCanvas:true, zoomControl:false, worldCopyJump:t
 // pulsanti di zoom con il nome in italiano (title e aria-label: Leaflet li mette in inglese)
 L.control.zoom({ zoomInTitle: 'Ingrandisci', zoomOutTitle: 'Riduci' }).addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 18, className: 'tiles', attribution: '© OpenStreetMap · AIS: aisstream.io, <a href="https://openwaters.io/ais/" rel="noopener">Open Waters</a>, Fintraffic / digitraffic.fi (CC BY 4.0)'
+  maxZoom: 18, className: 'tiles', attribution: '© OpenStreetMap'
 }).addTo(map);
+// Gruppo 6, lotto A: la parte AIS dell'attribuzione segue le fonti attive del server (status.sources), più Fintraffic se la
+// pagina legge il Baltico da sé; con un server di prima (senza sources) le tre di sempre. Testi fissi di creditsHtml (nessun
+// dato del server nell'HTML). Anche la riga «Fonti» della legenda (#sources-line).
+// Revisioni 3 e 4: st.credits (fonti con dati entro la conservazione: le loro navi possono essere ancora in mappa) se c'è,
+// altrimenti st.sources (array della vista fmt=2, o oggetto di /api/status: i nomi con active).
+const credits = { html: '', line: '', sources: null };
+function creditSources(st) {
+  if (!st || typeof st !== 'object') return null;
+  const list = Array.isArray(st.credits) ? st.credits : Array.isArray(st.sources) ? st.sources
+    : st.sources && typeof st.sources === 'object' ? Object.keys(st.sources).filter(n => st.sources[n]?.active) : null;
+  return list ? list.filter(n => typeof n === 'string') : null;
+}
+function syncCredits(st) {
+  const active = creditSources(st);
+  const html = creditsHtml(active, { baltic: true }), ctl = map.attributionControl;
+  credits.sources = active;
+  if (html !== credits.html && ctl && typeof ctl.addAttribution === 'function') {
+    if (credits.html) ctl.removeAttribution(credits.html);
+    if (html) ctl.addAttribution(html);
+    credits.html = html;
+  }
+  const line = sourcesLine(active, { baltic: true }), el = $('sources-line');
+  if (el && line !== credits.line) { credits.line = line; el.innerHTML = line; }
+}
+syncCredits(null);
 // Punto 10: schermo touch (dito, non mouse) → area toccabile più ampia: tolleranza del canvas (hover, tooltip) e raggio
 // entro cui un tocco raccoglie le navi (pick)
 const TOUCH = matchMedia('(pointer: coarse)').matches;
@@ -2180,7 +2210,7 @@ async function loadLocations() {
   const viewList = med.status === 'fulfilled' ? takeView(med.value, server, fkey, sentKey, query) : undefined;
   // stato del server: quello della vista (fmt=2) o di /status (server vecchio, primo giro)
   const st = (med.status === 'fulfilled' && med.value?.status) || (statusResult.status === 'fulfilled' ? statusResult.value : null);
-  if (st) serverLimits = normLimits(st.limits);
+  if (st) { serverLimits = normLimits(st.limits); syncCredits(st); }   // gruppo 6: attribuzione e riga «Fonti»
   syncAlarms(med.status === 'fulfilled' ? med.value : null);   // lotto A (media-4, punto 17): radiofari attivi della vista
   // stessa nave in più fonti: tengo la posizione più recente (properties.source dice da dove viene); la nave
   // inclusa vince sulla vista (forse dalla cache) se è più recente
@@ -2516,7 +2546,7 @@ function facts(mmsi) {
       <tr><td>Posizione</td><td id="pos-mode"></td></tr>
       <tr><td>Coordinate</td><td id="coords"></td></tr>
       <tr id="last-seen"></tr>
-      ${row('Fonte', (src => SOURCE_LABEL[src] && SOURCE_LABEL[src] + (p.rep ? ' · via ripetitore' : ''))(p.src === 'ow' && p.source === 'aisstream' ? 'openwaters' : p.source))}
+      ${row('Fonte', (src => SOURCE_LABEL[src] && SOURCE_LABEL[src] + (p.rep ? ' · via ripetitore' : ''))(sourceKey(p)))}
       ${p.ghost || ageOf(p, now).gone ? '<tr><td>Perché non si vede</td><td id="why-gone"></td></tr>' : ''}
       <tr><td>Scia</td><td id="trail-info"></td></tr>`)}`;
 }
@@ -3964,6 +3994,9 @@ function healthRender(st) {
       html += w.alerts.length ? `<ul id="health-alerts">${w.alerts.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`
         : '<p class="tnote">Nessun avviso sul flusso di aisstream.</p>';
     }
+    // gruppo 6, lotto A: una riga per fonte (stato, messaggi al minuto, ultimo dato; aisstream in pensione), testi con esc()
+    const src = sourcesWords(st.sources, clock.now());
+    if (src.length) html += `<p class="tnote" id="health-sources-t">Fonti del server</p><ul id="health-sources" aria-labelledby="health-sources-t">${src.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
   }
   if (html !== health.html) { health.html = html; $('health-body').innerHTML = html; }
 }
