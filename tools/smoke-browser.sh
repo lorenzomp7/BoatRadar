@@ -220,6 +220,66 @@ js() { "${AB[@]}" eval --json "$1" | node -e '
   if (!d.success) { console.error(d.error || "eval fallito"); process.exit(1); }
   process.stdout.write(JSON.stringify(d.data.result));'; }
 
+# --- clic veri su un elemento (usati da molti controlli) ---------------------
+# Descrizione breve di un elemento in JavaScript (per i messaggi): tag#id.classe «testo della riga»
+DESC_JS="(e => !e ? 'niente' : e.tagName.toLowerCase() + (e.id ? '#' + e.id : '')
+  + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/ +/).join('.') : '')
+  + ' «' + ((e.closest?.('label, button, summary, a') || e).textContent || '').trim().replace(/[ \\n\\t]+/g, ' ').slice(0, 40) + '»')"
+# Pagina ferma attorno all'elemento CSS $1, letta nella pagina e non con tempi fissi: pannello in basso e scheda senza
+# trascinamento, transizione (stili in linea di animateSheet) o sheet.hold (su telefono --sheet-h, e con lei la legenda e la
+# sua altezza massima, cambia solo a fine discesa, dopo un setTimeout che in CI può tardare), nessuna animazione finita in
+# corso su $1 o sui suoi antenati, e il riquadro di $1 (portato in vista) uguale in almeno 3 letture di fila lungo almeno
+# 300 ms. In CI a 390 px le due letture a 150 ms di prima coincidevano ancora durante sheet.hold e il clic arrivava dopo
+# lo spostamento della legenda (su «Ferme» invece che su «Solo le mie navi»). Restituisce 1 se non si ferma in 25 s.
+settle_el() {
+  js "(window.__settle = null, true)" >/dev/null
+  "${AB[@]}" wait --fn "(() => { const el = document.querySelector('$1'); if (!el) return false;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const sh = document.getElementById('sheet'), pa = document.getElementById('panel');
+    const busy = (typeof sheet === 'object' && sheet && (!!sheet.drag || sheet.hold > 0)) || !!sh?.style.transform || !!pa?.style.transform
+      || document.getAnimations().some(a => a.playState === 'running' && a.effect?.getTiming?.().iterations !== Infinity
+        && a.effect?.target?.contains?.(el));
+    const b = el.getBoundingClientRect(), key = [b.left, b.top, b.width, b.height].map(Math.round).join(','), now = performance.now(), s = window.__settle;
+    if (busy || !s || s.key !== key) { window.__settle = { key, t: now, n: 1 }; return false; }
+    return ++s.n >= 3 && now - s.t >= 300; })()" >/dev/null 2>&1
+}
+# Clic vero al centro dell'elemento CSS $2, dopo settle_el: portato in vista, non coperto da altro (elementFromPoint è lui,
+# un suo figlio o la label che lo contiene); con $3 = 44 su telefono almeno 44×44 px. Dopo il clic controlla dove è
+# arrivato davvero il pointerdown (ascoltatore in capture su window): se non è caduto su $2 (o la sua label) il clic non
+# conta e il motivo dice cosa c'era sotto il punto, così chi chiama fallisce subito con la causa e non più tardi per uno
+# stato che non cambia. Restituisce 1 con il motivo in $CLICK_WHY; riuscito, CLICK_WHY = «LxA» (px) e CLICK_H = A.
+CLICK_WHY=""
+CLICK_H=0
+click_el() {
+  local name="$1" sel="$2" min="${3:-0}" geo hit x y
+  settle_el "$sel" || { CLICK_WHY="$sel non si ferma (riquadro $(js "(e => e ? (b => [b.left, b.top, b.width, b.height].map(Math.round).join(','))(e.getBoundingClientRect()) : 'manca')(document.querySelector('$sel'))" | tr -d '"'), pannello in basso $(js "typeof sheet === 'object' ? JSON.stringify({ stop: sheet.stop, hold: sheet.hold, drag: !!sheet.drag }) : 'n.d.'"))"; return 1; }
+  geo=$(js "(() => { const el = document.querySelector('$sel'); if (!el) return 'manca $sel';
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y);
+    if (matchMedia('(max-width: 640px)').matches && $min && (b.width < $min || b.height < $min)) return '$sel ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px';
+    if (!hit || !(hit === el || el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL')) return 'sopra $sel c\\'è ' + $DESC_JS(hit);
+    if (!window.__clickRec) {
+      window.__clickRec = true;
+      for (const t of ['pointerdown', 'mousedown']) addEventListener(t, e => { window.__clickHit ??= { t: e.target, x: e.clientX, y: e.clientY }; }, true);
+    }
+    window.__clickEl = el; window.__clickHit = null;
+    return 'ok ' + Math.round(x) + ' ' + Math.round(y) + ' ' + Math.round(b.width) + 'x' + Math.round(b.height); })()" | tr -d '"')
+  case "$geo" in ok*) ;; *) CLICK_WHY="$geo"; return 1 ;; esac
+  read -r x y _ <<<"${geo#ok }"
+  click_at "$x" "$y"
+  # l'elemento può essere stato riscritto dal clic stesso (righe ridisegnate): vale anche un nodo che risponde a $2
+  hit=$(js "(() => { const h = window.__clickHit, el = window.__clickEl, sel = '$sel';
+    if (!h) return 'nessun pointerdown arrivato alla pagina in $x,$y';
+    const t = h.t, on = n => n && (n === t || n.contains(t) || t.tagName === 'LABEL' && t.contains(n));
+    if (on(el) || !el.isConnected && (t.closest?.(sel) || t.tagName === 'LABEL' && t.querySelector?.(sel))) return 'ok';
+    const now = document.querySelector(sel)?.getBoundingClientRect();
+    return 'il clic in ' + h.x + ',' + h.y + ' è caduto su ' + $DESC_JS(t) + ' e non su ' + sel
+      + (now ? ' (ora al centro di ' + Math.round(now.left + now.width / 2) + ',' + Math.round(now.top + now.height / 2) + ')' : ''); })()" | tr -d '"')
+  [ "$hit" = ok ] || { "${AB[@]}" screenshot "$OUT/$name-clic-errore.png" >/dev/null 2>&1 || true; CLICK_WHY="$hit (screenshot $OUT/$name-clic-errore.png)"; return 1; }
+  CLICK_WHY="${geo##* }"
+  CLICK_H="${CLICK_WHY##*x}"
+}
+
 # --- pannello con l'elenco (punto 71) -------------------------------------
 # Telefono: pannello chiuso (72 px) con il numero e l'attribuzione di OpenStreetMap visibile sopra; trascinamento vero
 # della maniglia (mouse giù, mosso in 12 passi, su) chiuso → metà (± 8 px), metà → aperto (legenda nascosta), aperto →
@@ -319,11 +379,8 @@ sheet_phone() {
   click_at "$hx" "$hy"
   "${AB[@]}" wait 300 >/dev/null
   expect_stop "$name" 1 >/dev/null
-  local rx ry
-  read -r rx ry <<<"$(js "(() => { const b = document.querySelector('#list .row[data-mmsi=\"247123450\"]'); b.scrollIntoView({ block: 'nearest' });
-    const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
-  [ "$(js "document.elementFromPoint($rx, $ry)?.closest('.row')?.dataset.mmsi")" = '"247123450"' ] || fail "$name: sopra la riga di 247123450 ($rx $ry) c'è altro"
-  click_at "$rx" "$ry"
+  # il pannello sale con una transizione: click_el aspetta che sia fermo e controlla dove arriva il clic
+  click_el "$name" "#list .row[data-mmsi=\"247123450\"]" 0 || fail "$name: riga di 247123450: $CLICK_WHY"
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === 247123450
     && document.activeElement?.id === 'panel-head' && document.getElementById('sheet').inert" >/dev/null \
     || fail "$name: il clic sulla riga non apre la scheda di 247123450 con il focus sul titolo (#panel-head, gruppo 5 punto 80) e l'elenco inert (focus su $(js "document.activeElement?.id"))"
@@ -374,10 +431,7 @@ sheet_desktop() {
   case "$cov" in ok*) ;; *) "${AB[@]}" screenshot "$OUT/$name-elenco-errore.png" >/dev/null || true; fail "$name: elenco: $cov" ;; esac
   "${AB[@]}" screenshot "$OUT/$name-elenco.png" >/dev/null
   ok "$name: clic vero su «Elenco» → elenco a destra ${cov#ok }, «$(js "document.getElementById('list-count').textContent" | tr -d '"')»"
-  local rx ry
-  read -r rx ry <<<"$(js "(() => { const b = document.querySelector('#list .row[data-mmsi=\"247123450\"]'); b.scrollIntoView({ block: 'nearest' });
-    const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
-  click_at "$rx" "$ry"
+  click_el "$name" "#list .row[data-mmsi=\"247123450\"]" 0 || fail "$name: riga di 247123450: $CLICK_WHY"
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === 247123450
     && document.activeElement?.id === 'panel-head' && document.getElementById('sheet').inert" >/dev/null \
     || fail "$name: il clic sulla riga non apre la scheda con il focus sul titolo (#panel-head, gruppo 5 punto 80) e l'elenco inert"
@@ -561,30 +615,6 @@ link_check() {
 }
 
 # --- le mie navi e avvisi (lotto B, media-3, punti 26, 28, 48) --------------
-# Clic vero al centro dell'elemento CSS $2 (portato in vista, non coperto da altro: elementFromPoint è lui o un suo figlio);
-# con $3 = 44 su telefono almeno 44×44 px. Restituisce 1 con il motivo in $CLICK_WHY.
-CLICK_WHY=""
-click_el() {
-  local name="$1" sel="$2" min="${3:-0}" geo prev="" try
-  # posizione misurata finché due letture a 150 ms di distanza coincidono: in CI a 390 px un clic è caduto su un altro
-  # controllo della legenda che si stava ancora spostando (filtro «Ferme» acceso al posto di «Solo le mie navi» spento)
-  for try in 1 2 3 4 5; do
-  geo=$(js "(() => { const el = document.querySelector('$sel'); if (!el) return 'manca $sel';
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-    const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y);
-    if (matchMedia('(max-width: 640px)').matches && $min && (b.width < $min || b.height < $min)) return '$sel ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' px';
-    if (!hit || !(hit === el || el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL')) return 'sopra $sel c\\'è ' + (hit?.id || hit?.className || hit?.tagName);
-    return 'ok ' + Math.round(x) + ' ' + Math.round(y) + ' ' + Math.round(b.width) + 'x' + Math.round(b.height); })()" | tr -d '"')
-  case "$geo" in ok*) ;; *) CLICK_WHY="$geo"; return 1 ;; esac
-  [ "$geo" = "$prev" ] && break
-  prev="$geo"
-  "${AB[@]}" wait 150 >/dev/null
-  done
-  local x y
-  read -r x y _ <<<"${geo#ok }"
-  click_at "$x" "$y"
-  CLICK_WHY="${geo##* }"
-}
 # Solo con il server locale, dopo il pannello: scheda di LAGUNA PRIMA (247123450) → clic vero su «☆ Tra le mie navi» (≥ 44
 # px a 390) → in localStorage['boatradar:preferite'] e aria-pressed; nome personale «Prova» scritto con tasti veri e clic vero
 # sull'emoji ⛵ → titolo «⛵ Prova», distintivo ⛵ sul marker (screenshot $name-preferite.png); scheda «Le mie navi» con un
@@ -598,7 +628,6 @@ favs_check() {
   js "(map.setView(markers.get($fav).marker.getLatLng(), 12, { animate: false }), select($fav), true)" >/dev/null
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === $fav" >/dev/null \
     || fail "$name: preferite: la scheda di $fav non si apre"
-  "${AB[@]}" wait 400 >/dev/null
   click_el "$name" "#fav" 44 || fail "$name: preferite: ☆ $CLICK_WHY"
   "${AB[@]}" wait --fn "document.getElementById('fav').getAttribute('aria-pressed') === 'true'
     && JSON.parse(localStorage.getItem('boatradar:preferite') || '{}').ships?.[0]?.mmsi === $fav" >/dev/null \
@@ -639,7 +668,6 @@ favs_check() {
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display === 'none'" >/dev/null || fail "$name: preferite: Esc non chiude la scheda"
   if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(setStop(1), true)" >/dev/null
   else js "(setList(true), true)" >/dev/null; fi
-  "${AB[@]}" wait 300 >/dev/null
   click_el "$name" "#tab-favs" 44 || fail "$name: preferite: scheda «Le mie navi»: $CLICK_WHY"
   "${AB[@]}" wait --fn "document.getElementById('tab-favs').getAttribute('aria-selected') === 'true' && !document.getElementById('sheet-favs').hidden
     && document.querySelectorAll('#fav-list .row').length === 1 && /Prova/.test(document.getElementById('fav-list').textContent)" >/dev/null \
@@ -648,13 +676,16 @@ favs_check() {
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display !== 'none' && selected === $fav" >/dev/null \
     || fail "$name: preferite: il clic sulla riga non apre la scheda"
   ok "$name: «Le mie navi» con un clic vero: una riga ($CLICK_WHY, «$(js "document.querySelector('#fav-list .row small').textContent" | tr -d '"')»), clic → scheda"
-  # «Solo le mie navi» dalla legenda: solo lei in mappa, nessuna vista in 2 giri
+  # «Solo le mie navi» dalla legenda: solo lei in mappa, nessuna vista in 2 giri. Su telefono chiusa la scheda il pannello
+  # torna a metà e setStop(0) lo fa scendere: la legenda (sopra il pannello, --sheet-h) si sposta a fine discesa, e
+  # click_el aspetta che pannello e casella siano fermi e controlla dove arriva il clic
   "${AB[@]}" press Escape >/dev/null
+  "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display === 'none'" >/dev/null || fail "$name: preferite: Esc non chiude la scheda"
   if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(setStop(0), true)" >/dev/null; else js "(setList(false), true)" >/dev/null; fi
   js "(document.getElementById('legend').open = true, document.getElementById('filters').open = true, true)" >/dev/null
   click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi»: $CLICK_WHY"
   "${AB[@]}" wait --fn "favOnly === true && markers.size === 1 && markers.has($fav)" >/dev/null \
-    || fail "$name: «Solo le mie navi»: in mappa $(js "markers.size") navi (favOnly $(js "favOnly"))"
+    || fail "$name: «Solo le mie navi»: clic arrivato sulla casella ma in mappa $(js "markers.size") navi (favOnly $(js "favOnly"), casella $(js "document.getElementById('f-fav').checked"), filtri «$(js "activeFilterKey()" | tr -d '"')»)"
   local views0 views1
   views0=$(js "performance.getEntriesByType('resource').filter(e => /\\/locations\\?bbox=/.test(e.name)).length")
   js "(window.__giri = false, tick().then(() => tick()).then(() => { window.__giri = true; }), true)" >/dev/null
@@ -666,14 +697,13 @@ favs_check() {
   ok "$name: «Solo le mie navi» con un clic vero → in mappa solo $fav, nessuna /locations?bbox in 2 giri, «$(js "document.getElementById('status').textContent" | tr -d '"')»"
   click_el "$name" "#f-fav" 0 || fail "$name: preferite: «Solo le mie navi» (spegnere): $CLICK_WHY"
   "${AB[@]}" wait --fn "favOnly === false" >/dev/null \
-    || fail "$name: «Solo le mie navi» non si spegne (filtri «$(js "activeFilterKey()" | tr -d '"')»)"
+    || fail "$name: «Solo le mie navi»: clic arrivato sulla casella ma non si spegne (casella $(js "document.getElementById('f-fav').checked"), filtri «$(js "activeFilterKey()" | tr -d '"')»)"
   [ "$(js "activeFilterKey()")" = '""' ] || fail "$name: dopo «Solo le mie navi» spento restano i filtri «$(js "activeFilterKey()" | tr -d '"')»"
   # legenda e «Filtri» di nuovo chiusi, come prima (anche su computer: con il nastro dei filtri l'header è più alto e
   # il trascinamento vero di «Segui», più avanti, cadrebbe sulla legenda aperta)
   js "(document.getElementById('filters').open = false, document.getElementById('legend').open = false, true)" >/dev/null
   # avviso «va oltre 5 kn» (LAGUNA PRIMA va a 11,2 kn) con clic veri nel dialog
   js "(select($fav), true)" >/dev/null
-  "${AB[@]}" wait 400 >/dev/null
   click_el "$name" "#alerts-btn" 44 || fail "$name: avvisi: «🔔 Avvisi»: $CLICK_WHY"
   "${AB[@]}" wait --fn "document.getElementById('alerts-dialog').open && document.activeElement?.id === 'al-scope-ship'" >/dev/null \
     || fail "$name: avvisi: il dialog non si apre col focus su «Questa nave» (focus $(js "document.activeElement?.id"))"
@@ -727,7 +757,6 @@ zones_check() {
   js "(favList = [], favsChanged($fav), alertRules = [], document.getElementById('toast').style.display = 'none',
     map.setView(markers.get($fav).marker.getLatLng(), 15, { animate: false }), true)" >/dev/null
   if [ "$phone" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
-  "${AB[@]}" wait 300 >/dev/null
   click_el "$name" "#tab-zones" 44 || fail "$name: zone: scheda «Zone»: $CLICK_WHY"
   "${AB[@]}" wait --fn "document.getElementById('tab-zones').getAttribute('aria-selected') === 'true' && !document.getElementById('sheet-zones').hidden" >/dev/null \
     || fail "$name: zone: la scheda «Zone» non si apre"
@@ -810,7 +839,6 @@ zones_check() {
   ok "$name: nome «Laguna» con tasti veri e «Salva» → riga nell'elenco e poligono nel pane «zones» (320, sotto le navi); «Vedi» con un clic vero → zona nell'area libera"
   # ☆ su LAGUNA PRIMA e avviso «entra» in «Laguna» con clic veri; la nave deve essere ancora fuori
   js "(select($fav), true)" >/dev/null
-  "${AB[@]}" wait 400 >/dev/null
   click_el "$name" "#fav" 44 || fail "$name: zone: ☆ $CLICK_WHY"
   "${AB[@]}" wait --fn "favs.has($fav)" >/dev/null || fail "$name: zone: ☆ non salva la nave"
   click_el "$name" "#alerts-btn" 44 || fail "$name: zone: «🔔 Avvisi»: $CLICK_WHY"
@@ -841,7 +869,6 @@ zones_check() {
   "${AB[@]}" wait --fn "getComputedStyle(document.getElementById('panel')).display === 'none'" >/dev/null || fail "$name: zone: Esc non chiude la scheda"
   if [ "$phone" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
   js "(setSheetTab('zones'), document.getElementById('toast').style.display = 'none', true)" >/dev/null
-  "${AB[@]}" wait 300 >/dev/null
   click_el "$name" "#zone-new" 44 || fail "$name: zone: «Nuova zona» (di nuovo): $CLICK_WHY"
   "${AB[@]}" wait --fn "zoneDrawing()" >/dev/null || fail "$name: zone: il disegno non parte"
   "${AB[@]}" press Escape >/dev/null
@@ -865,7 +892,6 @@ zones_check() {
     "${AB[@]}" wait 300 >/dev/null
     ok "$name: zone: a 1024 px con l'elenco aperto «Salva» della barra non è coperto (clic vero → «Servono almeno 3 punti.»)"
   fi
-  "${AB[@]}" wait 400 >/dev/null   # telefono: il pannello torna a metà (220 ms)
   click_el "$name" "#zone-list [data-zdel=\"$zid\"]" 44 || fail "$name: zone: «Elimina»: $CLICK_WHY"
   "${AB[@]}" wait --fn "zones.list.length === 0 && !alertRules.some(r => r.zone) && !localStorage.getItem('boatradar:zone')" >/dev/null \
     || fail "$name: zone: «Elimina» non toglie zona e regola"
@@ -891,7 +917,6 @@ undo_check() {
   local name="$1" fav=247123450
   b5_reset
   js "(localStorage.removeItem('boatradar:preferite'), favList = [], favsChanged($fav), select($fav), true)" >/dev/null
-  "${AB[@]}" wait 500 >/dev/null
   click_el "$name" "#fav" 44 || fail "$name: annulla: ☆ $CLICK_WHY"
   "${AB[@]}" wait --fn "favs.has($fav) && /Salvata in Le mie navi/.test(document.getElementById('toast').textContent) && !!document.getElementById('fav-open')" >/dev/null \
     || fail "$name: annulla: ☆ non dice «Salvata in Le mie navi.» con «Apri»"
@@ -937,7 +962,6 @@ views_check() {
   b5_reset
   js "(localStorage.removeItem('boatradar:viste'), views.list = [], renderViews(), map.setView(markers.get($fav).marker.getLatLng(), 13, { animate: false }), true)" >/dev/null
   if [ "$phone" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
-  "${AB[@]}" wait 400 >/dev/null
   click_el "$name" "#tab-views" 44 || fail "$name: viste: scheda «Viste» $CLICK_WHY"
   "${AB[@]}" wait --fn "!document.getElementById('sheet-views').hidden" >/dev/null || fail "$name: viste: la scheda non si apre"
   click_el "$name" "#view-name" 44 || fail "$name: viste: campo del nome $CLICK_WHY"
@@ -1186,7 +1210,6 @@ seamarks_check() {
   local name="$1"
   "${AB[@]}" press Escape >/dev/null
   js "(document.getElementById('legend').open = true, map.setView([44.35, 8.9], 8, { animate: false }), true)" >/dev/null
-  "${AB[@]}" wait 300 >/dev/null
   click_el "$name" "label:has(#seamarks)" 44 || fail "$name: segnali: riga «Segnali nautici»: $CLICK_WHY"
   "${AB[@]}" wait --fn "seamarks.on && localStorage.getItem('boatradar:segnali') === '1'" >/dev/null || fail "$name: segnali: il clic non accende lo strato"
   "${AB[@]}" wait 500 >/dev/null
@@ -1504,26 +1527,16 @@ labels_check() {
   js "map.setView(markers.get(247123450)?.marker.getLatLng() || [45.4312, 12.3355], 14, { animate: false }), true" >/dev/null
   "${AB[@]}" wait --fn "markers.get(247123450)?.marker.options.label && !labels.timer" >/dev/null || fail "$name: etichette: LAGUNA PRIMA senza nome prima dell'interruttore"
   if [ "$(js "document.getElementById('legend').open")" != true ]; then
-    local lx ly _lh
-    read -r lx ly _lh <<<"$(js "(() => { const b = document.querySelector('#legend > summary'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
-      return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
-    click_at "$lx" "$ly"
+    click_el "$name" "#legend > summary" 0 || fail "$name: etichette: titolo della legenda: $CLICK_WHY"
     "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "$name: etichette: la legenda non si apre"
   fi
-  "${AB[@]}" wait 300 >/dev/null
-  local bx by bh hit
-  read -r bx by bh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#labels)'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
-    return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
-  hit=$(js "document.elementFromPoint($bx, $by)?.closest('label')?.contains(document.getElementById('labels')) || false")
-  [ "$hit" = true ] || fail "$name: etichette: sopra la riga di #labels ($bx $by) c'è altro"
-  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
-    [ "$bh" -ge 44 ] || fail "$name: etichette: la riga «Nomi delle navi» è alta $bh px, meno di 44"
-  fi
-  click_at "$bx" "$by"
+  local bh
+  click_el "$name" "#legend label:has(#labels)" 44 || fail "$name: etichette: riga «Nomi delle navi»: $CLICK_WHY"
+  bh="$CLICK_H"
   "${AB[@]}" wait --fn "!labels.on && !labels.timer && ![...markers.values()].some(m => m.marker.options.label)
     && JSON.parse(localStorage.getItem('boatradar:etichette')).on === false" >/dev/null \
     || fail "$name: etichette: il clic su «Nomi delle navi» non le spegne"
-  click_at "$bx" "$by"
+  click_el "$name" "#legend label:has(#labels)" 44 || fail "$name: etichette: riga «Nomi delle navi» (secondo clic): $CLICK_WHY"
   "${AB[@]}" wait --fn "labels.on && !labels.timer && markers.get(247123450)?.marker.options.label" >/dev/null \
     || fail "$name: etichette: il secondo clic su «Nomi delle navi» non le riaccende"
   ok "$name: etichette: clic veri sulla riga «Nomi delle navi» (alta $bh px) → spente e salvate, poi riaccese"
@@ -1571,26 +1584,17 @@ health_check() {
   js "(() => { if (!window.__healthFetch) { const f = window.fetch; window.__healthFetch = [];
     window.fetch = function (i) { const u = String(i && i.url || i); if (/\/api\/status$/.test(u)) window.__healthFetch.push(u); return f.apply(this, arguments); }; }
     window.__healthFetch.length = 0; document.getElementById('legend').open = true; return true; })()" >/dev/null
-  "${AB[@]}" wait 300 >/dev/null
-  local sx sy sh hit
-  read -r sx sy sh <<<"$(js "(() => { const b = document.getElementById('health-sum'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
-    return Math.round(r.left + Math.min(40, r.width / 2)) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
-  hit=$(js "document.elementFromPoint($sx, $sy)?.closest('summary')?.id || ''")
-  [ "$hit" = '"health-sum"' ] || fail "$name: salute: sopra «Stato del server» ($sx $sy) c'è altro ($hit)"
-  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
-    [ "$sh" -ge 44 ] || fail "$name: salute: «Stato del server» alto $sh px, meno di 44"
-  fi
-  click_at "$sx" "$sy"
+  local sh
+  click_el "$name" "#health-sum" 44 || fail "$name: salute: «Stato del server»: $CLICK_WHY"
+  sh="$CLICK_H"
   "${AB[@]}" wait --fn "health.open && window.__healthFetch.length === 1 && /messaggi al minuto/.test(document.getElementById('health-body').textContent)
     && document.querySelector('#health-chart[role=img]')?.getAttribute('aria-label')?.startsWith('Messaggi al minuto')" >/dev/null \
     || fail "$name: salute: aperto senza dati ($(js "JSON.stringify({ open: health.open, n: window.__healthFetch.length, t: document.getElementById('health-body').textContent })"))"
   "${AB[@]}" screenshot "$OUT/$name-salute.png" >/dev/null
   ok "$name: salute: clic vero su «Stato del server» (alto $sh px) → una /api/status: $(js "document.getElementById('health-body').textContent.slice(0, 90)" | tr -d '"')…"
-  # aperto, la legenda può essere scorsa: di nuovo il punto del titolo
-  read -r sx sy sh <<<"$(js "(() => { const b = document.getElementById('health-sum'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect();
-    return Math.round(r.left + Math.min(40, r.width / 2)) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
-  click_at "$sx" "$sy"
-  "${AB[@]}" wait --fn "!health.open" >/dev/null || fail "$name: salute: il secondo clic non lo chiude ($sx $sy: $(js "document.elementFromPoint($sx, $sy)?.outerHTML.slice(0, 80)"))"
+  # aperto, la legenda può essere scorsa: di nuovo il punto del titolo (click_el lo rimisura)
+  click_el "$name" "#health-sum" 44 || fail "$name: salute: «Stato del server» (secondo clic): $CLICK_WHY"
+  "${AB[@]}" wait --fn "!health.open" >/dev/null || fail "$name: salute: il secondo clic arriva sul titolo ma non lo chiude"
   got=$(js "(async () => { window.__healthFetch.length = 0; await tick(); await tick(); return window.__healthFetch.length; })()")
   [ "$got" = 0 ] || fail "$name: salute: chiuso, $got richieste /api/status in 2 giri"
   ok "$name: salute: chiuso → nessuna /api/status in 2 giri (screenshot $name-salute.png)"
@@ -1889,24 +1893,16 @@ check() {
   # torna, il filtro resta in localStorage anche ricaricando. Solo con il server locale (navi e tipi noti).
   if [ -z "${SMOKE_URL:-}" ]; then
     local FKEY="'boatradar:filtri'" NOCARGO="'v=2&types=tanker,passenger,highspeed,fishing,pleasure,tug,authority,other'"
-    # centro di un elemento portato in vista (dentro la legenda che scorre), poi chi c'è davvero in quel punto
-    local center_of="(sel => { const b = document.querySelector(sel); b.scrollIntoView({ block: 'nearest' });
-      const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })"
+    # legenda e sue righe con click_el: pagina ferma (pannello in basso compreso) e clic controllato dove arriva
     open_legend() {
       [ "$(js "document.getElementById('legend').open")" = true ] && return 0
-      local sx sy _h
-      read -r sx sy _h <<<"$(js "$center_of('#legend > summary')" | tr -d '"')"
-      click_at "$sx" "$sy"
+      click_el "$name" "#legend > summary" 0 || fail "$name: titolo della legenda: $CLICK_WHY"
       "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "$name: il clic sul titolo della legenda non la apre"
     }
     cargo_click() {
       open_legend
-      local bx by bh hitb
-      read -r bx by bh <<<"$(js "$center_of('#lt-cargo')" | tr -d '"')"
-      hitb=$(js "document.elementFromPoint($bx, $by)?.closest('button')?.id || 'niente'" | tr -d '"')
-      [ "$hitb" = lt-cargo ] || { "${AB[@]}" screenshot "$OUT/$name-filtri-errore.png" >/dev/null || true; fail "$name: sopra «Cargo» ($bx $by) c'è $hitb"; }
-      click_at "$bx" "$by"
-      CARGO_H="$bh"
+      click_el "$name" "#lt-cargo" 0 || { "${AB[@]}" screenshot "$OUT/$name-filtri-errore.png" >/dev/null || true; fail "$name: «Cargo»: $CLICK_WHY"; }
+      CARGO_H="$CLICK_H"
     }
     js "map.setView([45.4312, 12.3355], 10, { animate: false }), true" >/dev/null
     "${AB[@]}" wait --fn "markers.has(247123450)" >/dev/null || fail "$name: LAGUNA PRIMA (247123450) non è in mappa per la prova dei filtri"
@@ -1977,22 +1973,17 @@ check() {
     "${AB[@]}" screenshot "$OUT/$name-simboli-z15.png" >/dev/null
     ok "$name: LAGUNA PRIMA con la sagoma a zoom 14 e 15 ($(js "(() => { const s = markers.get(247123450).marker._spec; return Math.round(Math.hypot(s.cx, s.cy)) + ' px dal centro dello scafo all antenna, sagoma entro ' + Math.round(s.hit) + ' px dal centro (area toccabile: il poligono)'; })()" | tr -d '"')), animazione accesa: screenshot <dim>-simboli-z14-sagoma.png e -z15.png"
     "${AB[@]}" screenshot "$OUT/$name-simboli-vettore.png" >/dev/null
+    # su telefono il pannello torna giù e la legenda cambia altezza: click_el aspetta che sia fermo
     js "(closePanel(), true)" >/dev/null
-    "${AB[@]}" wait 800 >/dev/null   # su telefono il pannello torna giù e la legenda cambia altezza: si misura dopo
     open_legend
-    "${AB[@]}" wait 300 >/dev/null
-    local vx vy vh hitv
-    read -r vx vy vh <<<"$(js "$center_of('#legend label:has(#vectors)')" | tr -d '"')"
-    hitv=$(js "document.elementFromPoint($vx, $vy)?.closest('label')?.contains(document.getElementById('vectors')) || false")
-    [ "$hitv" = true ] || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true; fail "$name: sopra la riga di #vectors ($vx $vy) c'è altro"; }
-    if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
-      [ "$vh" -ge 44 ] || fail "$name: la riga «Vettori di rotta» della legenda è alta $vh px, meno di 44"
-    fi
-    click_at "$vx" "$vy"
+    local vh
+    click_el "$name" "#legend label:has(#vectors)" 44 \
+      || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true; fail "$name: riga «Vettori di rotta»: $CLICK_WHY"; }
+    vh="$CLICK_H"
     "${AB[@]}" wait --fn "vectorsAll && localStorage.getItem('boatradar:vettori') === '1' && (markers.get(247123450).marker._spec?.vec || 0) >= 8" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$name-simboli-errore.png" >/dev/null || true
            fail "$name: il clic sulla riga di #vectors non accende i vettori di tutte: $(js "JSON.stringify({ vectorsAll, saved: localStorage.getItem('boatradar:vettori'), vec: markers.get(247123450)?.marker._spec?.vec, zoom: map.getZoom(), inView: map.getBounds().contains(markers.get(247123450)?.marker.getLatLng()) })")"; }
-    click_at "$vx" "$vy"
+    click_el "$name" "#legend label:has(#vectors)" 44 || fail "$name: riga «Vettori di rotta» (secondo clic): $CLICK_WHY"
     "${AB[@]}" wait --fn "!vectorsAll && localStorage.getItem('boatradar:vettori') === '0' && !markers.get(247123450).marker._spec?.vec" >/dev/null \
       || fail "$name: il secondo clic sulla riga di #vectors non spegne i vettori"
     ok "$name: clic veri sulla riga «Vettori di rotta» (alta $vh px) → vettori di tutte accesi, poi spenti"
@@ -2045,15 +2036,11 @@ check() {
     ok "$name: movimento fluido a zoom 14, distanza dal primo fix: $verdict"
     # interruttore spento con un clic vero sulla sua riga della legenda (almeno 44 px su telefono)
     open_legend
-    local smx smy smh hits
-    read -r smx smy smh <<<"$(js "$center_of('#legend label.smooth')" | tr -d '"')"
-    hits=$(js "document.elementFromPoint($smx, $smy)?.closest('label')?.className || 'niente'" | tr -d '"')
-    [ "$hits" = smooth ] || { "${AB[@]}" screenshot "$OUT/$name-smooth-errore.png" >/dev/null || true; fail "$name: sopra la riga di #smooth ($smx $smy) c'è $hits"; }
-    if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then
-      [ "$smh" -ge 44 ] || fail "$name: la riga «Movimento fluido» della legenda è alta $smh px, meno di 44"
-    fi
     "${AB[@]}" screenshot "$OUT/$name-movimento.png" >/dev/null
-    click_at "$smx" "$smy"
+    local smh
+    click_el "$name" "#legend label:has(#smooth)" 44 \
+      || { "${AB[@]}" screenshot "$OUT/$name-smooth-errore.png" >/dev/null || true; fail "$name: riga «Movimento fluido»: $CLICK_WHY"; }
+    smh="$CLICK_H"
     "${AB[@]}" wait --fn "!document.getElementById('smooth').checked && !anim.enabled" >/dev/null || fail "$name: il clic sulla riga di #smooth non spegne il movimento"
     ok "$name: clic vero sulla riga «Movimento fluido» (alta $smh px) → spento"
     local still
@@ -2561,30 +2548,14 @@ JS
       || fail "storico $1: SPARITA non diventa nave sparita in 45 s"
     js "(map.setView([45.40, 12.40], 12, { animate: false }), true)" >/dev/null
     # legenda aperta (su telefono parte chiusa) e clic vero sulla riga «Navi sparite»
+    # su telefono, chiusa la scheda, il pannello in basso scende e la legenda (sopra di lui, --sheet-h) si sposta a fine
+    # discesa: click_el aspetta pannello e riga fermi e controlla dove arriva il clic
     if [ "$(js "document.getElementById('legend').open")" != true ]; then
-      # su telefono, chiusa la scheda, il pannello in basso scende e la legenda (sopra di lui, --sheet-h) si sposta a fine
-      # discesa: il clic solo con il titolo fermo (stessa posizione in due letture a 300 ms) e scoperto
-      "${AB[@]}" wait 300 >/dev/null
-      "${AB[@]}" wait --fn "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(), y = Math.round(r.top);
-        const still = window.__legY === y && performance.now() - window.__legT >= 300;
-        if (window.__legY !== y) { window.__legY = y; window.__legT = performance.now(); }
-        return still && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id === 'legend-sum'; })()" >/dev/null \
-        || fail "storico $1: il titolo della legenda non si ferma o resta coperto"
-      read -r lx ly <<<"$(js "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
-      click_at "$lx" "$ly"
+      click_el "$1-storico" "#legend > summary" 0 || fail "storico $1: titolo della legenda: $CLICK_WHY"
       "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "storico $1: la legenda non si apre"
     fi
-    # la legenda e il pannello in basso possono essere ancora in movimento (transizioni su telefono): fino a 6 letture
-    gwho=""
-    for gtry in 1 2 3 4 5 6; do
-      read -r gx gy gh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#ghosts)'); b.scrollIntoView({ block: 'nearest' });
-        const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
-      [ "$(js "document.elementFromPoint($gx, $gy)?.closest('label')?.contains(document.getElementById('ghosts')) === true")" = true ] && { gwho=ok; break; }
-      sleep 0.5
-    done
-    [ "$gwho" = ok ] || fail "storico $1: sopra la riga «Navi sparite» ($gx $gy) c'è $(js "(e => e ? e.tagName + '#' + e.id + '.' + e.className : 'niente')(document.elementFromPoint($gx, $gy))")"
-    if [ "$1" = telefono ]; then [ "$gh" -ge 44 ] || fail "storico $1: la riga «Navi sparite» è alta $gh px, meno di 44"; fi
-    click_at "$gx" "$gy"
+    click_el "$1-storico" "#legend label:has(#ghosts)" 44 || fail "storico $1: riga «Navi sparite»: $CLICK_WHY"
+    gh="$CLICK_H"
     "${AB[@]}" wait --fn "ghost.on && localStorage.getItem('boatradar:fantasmi') === '1'
       && ghost.layer?.getLayers().some(l => l.options.ghost === 247000999)" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$1-sparite-errore.png" >/dev/null || true; fail "storico $1: SPARITA non compare come nave sparita"; }
@@ -2620,28 +2591,16 @@ JS
   grep -q '^pronto ' "$TMP/oltre.log" || { cat "$TMP/oltre.log" >&2; fail "il server di «oltre» non è pronto dopo 15 s"; }
   OURL="http://127.0.0.1:$OPORT/"
   # legenda aperta (su telefono parte chiusa), riga dell'interruttore $2 in vista e scoperta: stampa «x y altezza»
-  legend_row() {
+  # Legenda aperta (clic vero sul titolo) e clic vero sulla riga dell'interruttore #$2, con click_el: pagina ferma (su
+  # telefono il pannello in basso e la legenda si spostano a fine discesa) e clic controllato dove arriva
+  legend_click() {
     if [ "$(js "document.getElementById('legend').open")" != true ]; then
-      "${AB[@]}" wait 300 >/dev/null
-      "${AB[@]}" wait --fn "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(), y = Math.round(r.top);
-        const still = window.__legY === y && performance.now() - window.__legT >= 300;
-        if (window.__legY !== y) { window.__legY = y; window.__legT = performance.now(); }
-        return still && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id === 'legend-sum'; })()" >/dev/null \
-        || fail "$1: il titolo della legenda non si ferma o resta coperto"
-      read -r lx ly <<<"$(js "(() => { const r = document.querySelector('#legend > summary').getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2); })()" | tr -d '"')"
-      click_at "$lx" "$ly"
+      click_el "$3" "#legend > summary" 0 || fail "$1: titolo della legenda: $CLICK_WHY"
       "${AB[@]}" wait --fn "document.getElementById('legend').open" >/dev/null || fail "$1: la legenda non si apre"
     fi
     # il riquadro «Oltre le navi» (details) si apre da script: qui conta il clic vero sull'interruttore
     js "(document.getElementById('layers-box').open = true, true)" >/dev/null
-    local try rx ry rh
-    for try in 1 2 3 4 5 6; do
-      read -r rx ry rh <<<"$(js "(() => { const b = document.querySelector('#legend label:has(#$2)'); b.scrollIntoView({ block: 'nearest' });
-        const r = b.getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) + ' ' + Math.round(r.height); })()" | tr -d '"')"
-      [ "$(js "document.elementFromPoint($rx, $ry)?.closest('label')?.contains(document.getElementById('$2')) === true")" = true ] && { echo "$rx $ry $rh"; return 0; }
-      sleep 0.5
-    done
-    fail "$1: sopra la riga di #$2 ($rx $ry) c'è $(js "(e => e ? e.tagName + '#' + e.id + '.' + e.className : 'niente')(document.elementFromPoint($rx, $ry))")"
+    click_el "$3" "#legend label:has(#$2)" 44 || fail "$1: riga di #$2: $CLICK_WHY"
   }
   for size in "desktop 1280 800" "telefono 390 844"; do
     set -- $size
@@ -2686,9 +2645,8 @@ JS
     "${AB[@]}" wait 500 >/dev/null
     "${AB[@]}" wait --fn "!roundBusy" >/dev/null || fail "oltre $1: il giro dello spostamento non finisce"
     js "(window.__oltreFetch.length = 0, true)" >/dev/null
-    read -r rx ry rh <<<"$(legend_row "oltre $1" lay-aton)"
-    if [ "$1" = telefono ]; then [ "$rh" -ge 44 ] || fail "oltre $1: la riga «Boe e fari» è alta $rh px, meno di 44"; fi
-    click_at "$rx" "$ry"
+    legend_click "oltre $1" lay-aton "$1-oltre"   # su telefono almeno 44 px (click_el)
+    rh="$CLICK_H"
     "${AB[@]}" wait --fn "objects.on.has('aton') && localStorage.getItem('boatradar:strati') === 'aton'
       && objects.layer?.getLayers().some(l => l.options.obj.name === 'BOA PROVA')" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$1-oltre-errore.png" >/dev/null || true; fail "oltre $1: BOA PROVA non compare con «Boe e fari»"; }
@@ -2711,9 +2669,8 @@ JS
     "${AB[@]}" wait 500 >/dev/null
     "${AB[@]}" wait --fn "!roundBusy" >/dev/null || fail "oltre $1: il giro dello spostamento non finisce"
     js "(window.__oltreFetch.length = 0, true)" >/dev/null
-    read -r rx ry rh <<<"$(legend_row "oltre $1" lay-cov)"
-    if [ "$1" = telefono ]; then [ "$rh" -ge 44 ] || fail "oltre $1: la riga «Copertura» è alta $rh px, meno di 44"; fi
-    click_at "$rx" "$ry"
+    legend_click "oltre $1" lay-cov "$1-oltre"   # su telefono almeno 44 px (click_el)
+    rh="$CLICK_H"
     "${AB[@]}" wait --fn "coverage.on && coverage.layer?.getLayers().length > 0
       && coverage.stationLayer?.getLayers().some(l => l.options.obj.mmsi === 2470001)" >/dev/null \
       || { "${AB[@]}" screenshot "$OUT/$1-oltre-errore.png" >/dev/null || true; fail "oltre $1: «Copertura» non disegna le celle e la stazione base di Genova"; }
