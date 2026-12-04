@@ -12,8 +12,10 @@
 # argomenti dei comandi né nei log; i file si cancellano alla fine. Le variabili di Render non elencate qui non si toccano.
 # Le chiavi in OBBLIGATORIE fermano il workflow se il secret manca (il servizio senza sarebbe insicuro o non partirebbe).
 #
-# Chiavi: AISSTREAM_KEY: la stessa chiave della VM, usata a staffetta (standby.js). OPENWATERS_TOKEN non si copia: su Render
-# Open Waters va via REST con i limiti anonimi. BARENTSWATCH_* si aggiungono quando il codice li usa (Piano 91).
+# Chiavi: AISSTREAM_KEY: la stessa chiave della VM, usata a staffetta (standby.js). BARENTSWATCH_CLIENT_ID e
+# BARENTSWATCH_CLIENT_SECRET: il client API di BarentsWatch (Piano 91, sources/barentswatch.js), gli stessi della VM;
+# facoltativi (senza, la fonte resta spenta). OPENWATERS_TOKEN non si copia: su Render Open Waters va via REST con i limiti
+# anonimi.
 name: Chiavi su Render
 
 on:
@@ -38,7 +40,7 @@ jobs:
       # servizio «BoatRadar» (boatradar-685o.onrender.com, Francoforte)
       RENDER_SERVICE_ID: "srv-dc7fa4mk1f9s73dk3320"
       RENDER_SERVICE_NAME: "BoatRadar"
-      CHIAVI: "AISSTREAM_KEY"
+      CHIAVI: "AISSTREAM_KEY BARENTSWATCH_CLIENT_ID BARENTSWATCH_CLIENT_SECRET"
       OBBLIGATORIE: ""
       EVENTO: ${{ github.event_name }}
     steps:
@@ -46,6 +48,8 @@ jobs:
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
+          BARENTSWATCH_CLIENT_ID: ${{ secrets.BARENTSWATCH_CLIENT_ID }}
+          BARENTSWATCH_CLIENT_SECRET: ${{ secrets.BARENTSWATCH_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           if [ -z "$CHIAVI" ]; then

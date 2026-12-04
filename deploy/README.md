@@ -285,9 +285,10 @@ da un ripetitore che non hanno spostato una nave con un fix diretto di meno di 6
 aisstream chiude il 31/12/2026: dal gruppo 6 (lotto A, Piano 87) le fonti del server sono moduli di `sources/`, uno per
 fonte, con un registro (`sources/index.js`) e una regola di unione comune (`sources/merge.js`). Oggi: `aisstream`
 (`sources/aisstream.js`, la connessione WebSocket di prima con la pensione qui sotto) e `openwaters`
-(`sources/openwaters.js`). Digitraffic (lotto B) e BarentsWatch (lotto C) si aggiungono con un file e una riga del registro.
+(`sources/openwaters.js`) e, dal lotto C, `barentswatch` (`sources/barentswatch.js`, qui sotto). Digitraffic (lotto B) si
+aggiunge con un file e una riga del registro.
 
-- **`AIS_SOURCES`**: nomi separati da virgola. Assente = `aisstream,openwaters,digitraffic` (le fonti non ancora nel registro
+- **`AIS_SOURCES`**: nomi separati da virgola. Assente = `aisstream,openwaters,digitraffic,barentswatch` (le fonti non ancora nel registro
   si ignorano senza avvisi; una fonte senza credenziali resta «off» senza errori); vuota = nessuna fonte (la pagina mostra solo
   il Baltico letto da sé). Un nome sconosciuto si ignora con una riga `fonti: sconosciuta X, ignorata` nel log. Per
   compatibilità `OPENWATERS_REST=1` (già in `compose.yml` e `render.yaml`) aggiunge `openwaters` e `=0` lo toglie: VM e Render
@@ -351,6 +352,42 @@ posizione più vecchia arrivata da aisstream) porta ancora nome, tipo, dimension
 vecchia si ferma (Open Waters rilegge le stesse navi ogni 60 s: niente nomi che cambiano avanti e indietro); uno statico vuoto di una fonte esterna non aggiorna
 `staticTs`.
 Dopo il deploy: `curl -s https://<API_HOST>/api/status | jq .sources` su VM e Render.
+
+**BarentsWatch** (gruppo 6, lotto C, Piano 91; `sources/barentswatch.js`): AIS della Norvegia dal vivo (stazioni di Kystverket a
+terra e su Svalbard, offshore, satelliti; ZEE norvegese, Svalbard, Jan Mayen; esclusi pescherecci sotto 15 m e diporto/vela
+sotto 45 m), licenza NLOD. Nel default di `AIS_SOURCES`: senza le credenziali resta «off», senza errori, avvisi né richieste.
+
+- **Credenziali**: un client API creato su barentswatch.no (Min side → API-klienter), scope `ais`. Due secret di GitHub,
+  `BARENTSWATCH_CLIENT_ID` e `BARENTSWATCH_CLIENT_SECRET`, gli stessi per VM e Render: la VM li riceve da «Deploy backend»
+  (righe della `deploy/.env` con i valori fra apici singoli, `umask 077`; un valore con un apice o un a capo ferma il workflow
+  con un errore che non lo stampa; `compose.yml` li passa con `${…:-}`, vuoti = fonte spenta), Render da «Chiavi su Render»
+  (in `render.yaml` con `sync: false`, mai un `value`). Mai nei log né in `/api/status` (solo `credentials: true|false`).
+  Il cambio di `compose.yml` va ricopiato nella fixture di GateVM (sezione «Cancello delle chiavi di deploy»).
+- **Token**: `POST https://id.barentswatch.no/connect/token` (form `client_id`, `client_secret`, `scope=ais`,
+  `grant_type=client_credentials`) → `access_token` di 1 h, rinnovato all'80 % (in sottofondo col flusso aperto e prima di
+  ogni connessione). 400/401 = credenziali rifiutate: `state 'paused'` per 10 min, errore «credenziali rifiutate (HTTP 400):
+  controlla i secret BARENTSWATCH_*» (alla pagina come «BarentsWatch: …» solo se nessun'altra fonte è attiva).
+- **Dati**: semina `GET /v1/latest/combined?modelType=Full&modelFormat=Json` all'avvio e dopo oltre 2 min senza dati (al
+  più una ogni 10 min; `BARENTSWATCH_SEED=0` la spegne); poi il flusso `GET /v1/combined?modelType=Full&modelFormat=Json`,
+  che non finisce mai, letto a stream con un lettore tollerante (un oggetto per riga, righe `data:` di SSE, oggetti su più
+  righe, array; righe e oggetti oltre 64 KB scartati, contati in `tooLong`; JSON non valido in `bad`). 401 sul flusso = un
+  solo rinnovo del token, poi backoff da 5 s a 5 min (429: almeno 60 s o `Retry-After`), di nuovo 5 s solo dopo un dato
+  vero; 120 s senza dati → il flusso si riapre. `BARENTSWATCH_TOKEN_URL`, `BARENTSWATCH_URL`, `BARENTSWATCH_RETRY_MS` e
+  `BARENTSWATCH_SILENT_MS` solo per test e misure (`test/finto-barentswatch.js`).
+- **Conversione** nel formato di aisstream, con l'ora `msgtime` della stazione (porta comune `admit()`): `PositionReport`
+  (`StandardClassBPositionReport` con `reportClass 'B'`), valori mancanti = «non disponibile» AIS; accostata sempre n.d.
+  (la documentazione non ne dà l'unità: gli esempi −88, 0, 5, 127 sembrano la codifica grezza AIS, da confermare su
+  `/api/status` e con un campione vero prima di usarla); dati statici (`ShipStaticData` o `StaticDataReport`) solo con i
+  campi presenti, mandati solo se cambiano o ogni 10 min per nave e mai per una posizione scaduta: ETA «MMDDHHmm» (es.
+  «04221400»; «00000000» = n.d.) o ISO in UTC, pescaggio in decimi di metro come nell'AIS (esempi 38-80 per navi da 31 a
+  147 m) → metri. Nelle risposte `src: 'bw'`, nella scheda «Fonte: BarentsWatch (Kystverket, NLOD) · Data delivered by
+  BarentsWatch».
+- **Termini** (NLOD): «Data delivered by BarentsWatch» visibile sulla mappa con il link a barentswatch.no quando la fonte
+  ha dati (attribuzione del lotto A), dati non modificati nel contenuto, nessuna apparenza di un servizio di BarentsWatch. Per
+  usi ad alto traffico BarentsWatch chiede di essere contattata prima; limiti di frequenza non pubblicati.
+- **Stato**: `/api/status.sources.barentswatch` con, oltre ai campi comuni, `credentials`, `tokens`, `tokenErrors`,
+  `reconnects`, `pausedS`, `records` (oggetti letti), `statics`, `bad`, `tooLong`, `seed` (`{ at, records, ms, error }`).
+  Misura: `tools/carico.js --barentswatch N` (`docs/prestazioni.md`, «Fonti»).
 
 ## Indirizzi
 

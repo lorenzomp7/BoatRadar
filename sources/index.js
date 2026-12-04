@@ -8,8 +8,9 @@
 const REGISTRY = {
   aisstream: require('./aisstream'),
   openwaters: require('./openwaters'),
+  barentswatch: require('./barentswatch'),
 };
-const DEFAULT_SOURCES = 'aisstream,openwaters,digitraffic';
+const DEFAULT_SOURCES = 'aisstream,openwaters,digitraffic,barentswatch';
 // nomi del default non ancora nel registro (lotti B e C): ignorati senza avviso
 const PLANNED = new Set(['digitraffic', 'barentswatch']);
 

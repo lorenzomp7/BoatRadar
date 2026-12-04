@@ -170,8 +170,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   `test/stream-server.test.js`. Va negli stessi elenchi di `health.js` (lo controlla `test/stream.test.js`, che controlla anche
   `stream_close_delay` nel sito di Caddy e `STREAM_MAX` "0" in `render.yaml`).
 - `sources/` (gruppo 6, lotto A, Piano 87; `deploy/README.md`, «Fonti AIS (dal 12/2026)»): fonti AIS a moduli, una per file.
-  `sources/index.js`: `REGISTRY` (`aisstream`, `openwaters`; i lotti B e C aggiungono una riga a testa), `DEFAULT_SOURCES`
-  (`aisstream,openwaters,digitraffic`), `parseSources(env)` (`AIS_SOURCES` assente = default, `''` = nessuna, virgole, trim,
+  `sources/index.js`: `REGISTRY` (`aisstream`, `openwaters`, `barentswatch` del lotto C; il lotto B aggiunge una riga), `DEFAULT_SOURCES`
+  (`aisstream,openwaters,digitraffic,barentswatch`), `parseSources(env)` (`AIS_SOURCES` assente = default, `''` = nessuna, virgole, trim,
   minuscole, doppioni via; nome sconosciuto ignorato con un `console.warn('fonti: sconosciuta X, ignorata')`, i nomi dei lotti
   B e C non ancora nel registro senza avviso; `OPENWATERS_REST=1` aggiunge openwaters, `=0` lo toglie), `createSources(names,
   ctxFor)` (crea senza avviare: `start()` dove prima c'era `connect()`, cioè dopo il ripristino dello snapshot) e
@@ -227,6 +227,30 @@ Lavora su `main_claude` salvo indicazione diversa.
   `paths` di `deploy-backend.yml` e nei due di `browser.yml` (`sources/**`), nel `buildFilter` di `render.yaml`, nel ciclo
   `node --check` di `test.yml` e nella copia di `test/api-pagina.test.js` (lo controlla `test/fonti.test.js`). Smoke:
   `sources_check` e `sources_health_check` di `tools/smoke-browser.sh`.
+- `sources/barentswatch.js` (gruppo 6, lotto C, Piano 91; `deploy/README.md`, «Fonti AIS (dal 12/2026)», paragrafo
+  «BarentsWatch»): AIS della Norvegia dal vivo, licenza NLOD. `create(ctx)` → `name` 'barentswatch', `label` 'BarentsWatch',
+  `code` 'bw', `push` true; senza `BARENTSWATCH_CLIENT_ID` e `BARENTSWATCH_CLIENT_SECRET` `state 'off'` (nessun errore né
+  richiesta). Token `client_credentials` (scope `ais`) da `BARENTSWATCH_TOKEN_URL` (default id.barentswatch.no), rinnovato
+  all'80 % di `expires_in` (in sottofondo col flusso aperto, prima di ogni connessione); 400/401 → `paused` 10 min con
+  «credenziali rifiutate (HTTP N): controlla i secret BARENTSWATCH_*»; token e segreto mai in log, errori o `/api/status`
+  (`credentials` booleano). Semina `LATEST_PATH` (`/v1/latest/combined?modelType=Full&modelFormat=Json`) all'avvio e dopo
+  oltre 2 min senza dati, al più ogni 10 min (`BARENTSWATCH_SEED=0` la spegne); flusso `STREAM_PATH` (`/v1/combined?…`) con
+  `fetch` letto a stream da `RecordReader` (righe sul ritorno a capo, vuote saltate, `data:` tolto e campi SSE ignorati,
+  oggetti anche su più righe o più per riga, array; tetti 64 KB per riga e per oggetto: `tooLong`, JSON non valido: `bad`);
+  401 → un solo rinnovo (`renewed401`, azzerato dal primo dato), poi backoff da `BARENTSWATCH_RETRY_MS` (5 s) a 5 min, 429
+  almeno 60 s o `Retry-After`, di nuovo al minimo solo dopo un dato; 120 s senza oggetti (`BARENTSWATCH_SILENT_MS`, test) →
+  abort e riconnessione; nessuna eccezione esce. `toMessages(rec)` → `{ mmsi, ts, position: { msg, ts, shipType }, static }`
+  nel formato di aisstream (anche una Feature GeoJSON e l'MMSI testo): `PositionReport` o, con `reportClass 'B'`,
+  `StandardClassBPositionReport`, n.d. AIS per i mancanti (Sog 102,3, Cog 360, TrueHeading 511, NavigationalStatus 15),
+  `RateOfTurn` sempre −128 (unità non documentata: esempi −88, 0, 5, 127), `ts = Date.parse(msgtime)`; statici solo presenti:
+  `ShipStaticData` (A: nome, nominativo, IMO, tipo, destinazione, `etaParts` di «MMDDHHmm», ISO o intero AIS, pescaggio
+  decimetri / 10, `Dimension` A-D 0-511) o `StaticDataReport` (B), mandati dopo la posizione solo se non `stale`/`future` e
+  se cambiati o dopo 10 min per nave (`statics`, al più 100.000). `stats(now)`: campi comuni più `credentials`, `tokens`,
+  `tokenErrors`, `reconnects`, `pausedS`, `records`, `statics`, `bad`, `tooLong`, `seed`. Test in `test/barentswatch.test.js`
+  (unità, server vero contro `test/finto-barentswatch.js`: token e live locali, `reject401`, `sse`, `expiresIn`; config dei
+  secret in `render.yaml` `sync: false`, `deploy/compose.yml` `${…:-}`, `deploy-backend.yml` `.env` fra apici singoli) e
+  `test/chiavi-render.test.js` (`CHIAVI` con i due `BARENTSWATCH_*`). Misura: `tools/carico.js --barentswatch N [--durata
+  S]` (`docs/prestazioni.md`, «Fonti»). Pagina: già dal lotto A (`src` 'bw', «Data delivered by BarentsWatch» con il link).
 - `sources/openwaters.js` (Piano 88.2 e 90; fino al gruppo 6 `openwaters.js` in radice, spostato con `git mv`): Open Waters AIS via REST, fonte del mondo del server di riserva (Render) dopo aisstream.
   `cellsFor(box, max)` (celle da 10° di una griglia da −90, −180, antimeridiano compreso; oltre `max` 12 le 12 più vicine
   al centro della vista; null con bbox non valido), `cellBbox` (`minLat,minLon,maxLat,maxLon` di Open Waters),

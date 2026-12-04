@@ -13,6 +13,10 @@ services:
       SNAPSHOT_FILE: /data/vessels.json.gz
       # Open Waters AIS via REST (openwaters.js) anche sulla VM, insieme ad aisstream: tutte le fonti su tutti e due i server
       OPENWATERS_REST: "1"
+      # BarentsWatch (Piano 91, sources/barentswatch.js): facoltativi, dalla .env scritta da «Deploy backend»; vuoti = fonte
+      # spenta, il server parte lo stesso
+      BARENTSWATCH_CLIENT_ID: ${BARENTSWATCH_CLIENT_ID:-}
+      BARENTSWATCH_CLIENT_SECRET: ${BARENTSWATCH_CLIENT_SECRET:-}
     volumes: [boatradar-data:/data]
     # tempo per l'ultimo salvataggio a SIGTERM (SNAPSHOT_EXIT_MS, 8 s) prima che Docker fermi il processo
     stop_grace_period: 20s

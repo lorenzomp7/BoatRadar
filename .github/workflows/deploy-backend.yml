@@ -1,6 +1,7 @@
 # Aggiorna il server sulla VM Oracle Always Free a ogni push su main.
 # Serve: secret VM_SSH_KEY (chiave privata SSH di deploy), secret AISSTREAM_KEY e secret VM_HOST (IP della VM: secret e
-# non variabile, così GitHub lo nasconde nei log pubblici; mai scritto nella repo). Vedi deploy/README.md.
+# non variabile, così GitHub lo nasconde nei log pubblici; mai scritto nella repo). Vedi deploy/README.md. Facoltativi: secret
+# BARENTSWATCH_CLIENT_ID e BARENTSWATCH_CLIENT_SECRET (fonte BarentsWatch, Piano 91; senza resta spenta).
 # La chiave pubblica di VM_SSH_KEY è autorizzata sulla VM solo per BoatRadar (cancello delle chiavi, repo
 # lorenzomp7/GateVM): il passo «Chiave SSH» la stampa; si autorizza con deploy-gate-add-key.
 name: Deploy backend
@@ -55,9 +56,22 @@ jobs:
         env:
           AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
           CORS_ORIGIN: ${{ vars.CORS_ORIGIN }}
+          BARENTSWATCH_CLIENT_ID: ${{ secrets.BARENTSWATCH_CLIENT_ID }}
+          BARENTSWATCH_CLIENT_SECRET: ${{ secrets.BARENTSWATCH_CLIENT_SECRET }}
         run: |
           umask 077
           printf 'AISSTREAM_KEY=%s\nCORS_ORIGIN=%s\n' "$AISSTREAM_KEY" "${CORS_ORIGIN:-*}" > deploy/.env
+          # BarentsWatch (Piano 91): facoltativi (vuoti = fonte spenta), fra apici singoli, che docker compose legge alla
+          # lettera. Un apice o un a capo nel valore romperebbe la riga: il workflow si ferma senza stamparlo
+          for k in BARENTSWATCH_CLIENT_ID BARENTSWATCH_CLIENT_SECRET; do
+            v="${!k:-}"
+            case "$v" in
+              *"'"*|*$'\n'*|*$'\r'*)
+                echo "::error::Il secret $k contiene un apice o un a capo: correggilo su GitHub (il valore non viene stampato)."
+                exit 1 ;;
+            esac
+            printf "%s='%s'\n" "$k" "$v" >> deploy/.env
+          done
           # l'indirizzo HTTPS e il resto di Caddy (anche stream_close_delay per la diretta, punto 54) li scrive il
           # cancello dalla VM (progetti/boatradar.conf di GateVM), non questo workflow
       - name: Copia sulla VM e avvia

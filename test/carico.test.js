@@ -161,3 +161,18 @@ test('gruppo 5, lotto A: --stream C (--durata S) e --salute misurano diretta con
   assert.match(out, /push per gruppo [\d.]+ \/ [\d.]+ ms/);
   assert.match(out, /Salute: FlowHealth\.add [\d.]+ ns per messaggio · navi uniche \(30\.000 \+ 100\.000\) [\d.]+ \/ [\d.]+ ms/);
 });
+
+test('con --barentswatch N misura la fonte BarentsWatch contro il finto locale (gruppo 6, lotto C)', async () => {
+  assert.throws(() => args(['--barentswatch', '0.5']), /--barentswatch/);
+  assert.throws(() => args(['--barentswatch', '5000']), /--barentswatch/);
+  assert.equal(args(['--barentswatch', '50']).barentswatch, 50);
+  const out = await new Promise((resolve, reject) => execFile(process.execPath,
+    [path.join(__dirname, '..', 'tools', 'carico.js'), '--navi', '300', '--richieste', '2', '--barentswatch', '50', '--durata', '5'],
+    { timeout: 40000, env: cleanEnv() }, (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout)));
+  const m = /BarentsWatch \(50 msg\/s per 5 s, 1000 navi\): (\d+) inviati, (\d+) ricevuti, (\d+) accettati/.exec(out);
+  assert.ok(m, out);
+  assert.ok(+m[1] >= 200, `${m[1]} inviati`);
+  assert.equal(m[2], m[1], 'tutti ricevuti');
+  assert.equal(m[3], m[1], 'tutti accettati (navi diverse o più nuove)');
+  assert.match(out, /server [\d.]+ µs per messaggio, [\d.]+ % di un core/);
+});

@@ -473,6 +473,33 @@ non cresce (tre campi in più nel letterale, ma le forme diverse avevano già qu
 secondo); navi uniche delle 24 h con 30.000 posizioni e 100.000 navi sparite 0,4-0,7 ms di mediana (p95 21-25 ms: le prime
 scansioni e la raccolta dei rifiuti), al più una ogni 60 s; `/api/status` con `health` 0,75 KB gzip, 0,8 / 1,4 ms.
 
+## Fonti
+
+### BarentsWatch (gruppo 6, lotto C, Piano 91)
+
+`node --expose-gc tools/carico.js --richieste 20 --barentswatch N --durata 30` (04/12/2026, Node 22.23.5, 2 core, sessione
+cloud): dopo le 30.000 navi di aisstream e le viste, il finto BarentsWatch locale (`test/finto-barentswatch.js`) manda N
+oggetti «Full» al secondo per 30 s, navi sintetiche in Norvegia (seme 91) che si spostano di ~55 m a ogni oggetto; il
+server le legge con `sources/barentswatch.js` come in produzione (`fetch`, corpo a stream, `RecordReader`, `toMessages`,
+`ingest`). CPU del server = CPU del processo meno il generatore (misurato) e meno la CPU di fondo di 10 s senza messaggi
+subito prima; client HTTP e server sono nello stesso processo, quindi è un limite superiore.
+
+| N msg/s | navi | inviati / letti / accettati | µs per messaggio | % di un core | heap in più | RSS totale |
+|---|---|---|---|---|---|---|
+| 50 | 1.000 | 1.485 / 1.485 / 1.485 | 407 | 2,0 | +1,3 MB | 169 MB |
+| 100 | 2.000 | 2.990 / 2.990 / 2.990 | 234 | 2,3 | +2,5 MB | 173 MB |
+
+(RSS cala durante la misura dopo la raccolta dei rifiuti della ricezione delle 30.000 navi: il «più» di RSS non è
+significativo; l'heap in più è quello delle navi nuove con scia e dati statici, ~1,3 KB per nave.) Con 50 e 100 msg/s la
+CPU è quasi la stessa (0,6-0,7 s in 30 s): pesa una parte fissa (letture del corpo a pezzi, timer, prima ricezione dei dati
+statici di ogni nave), non il messaggio. Un profilo con `--cpu-prof` a 200 msg/s (4.000 navi, 20 s) mette il costo vero per
+messaggio a circa 50 µs: `handle` 56 ms, `ingest` 34, `track.add` 25, `toMessages` 24, `cleanText` 22, `RecordReader.line`
+18, `onRecord` 16 su 3.980 messaggi. Soglia Render (0,1 CPU, ingestione sotto il 30 %): a 100 msg/s 2,3 % di un core = 23 %
+di Render, nel limite ma senza margine per l'unione con aisstream e Digitraffic; il traffico vero della Norvegia (navi e
+messaggi al secondo, `sources.barentswatch.lastMin` di `/api/status`) va controllato dopo il deploy sulla VM prima di dare le
+credenziali a Render. Dati statici: mandati solo se cambiano o dopo 10 min per nave (`statics`), quindi a regime quasi
+solo posizioni.
+
 ## Pagina
 
 Misura della pagina nel browser (punti 13, 63, 42: movimento fluido e posizione stimata) con `tools/misura-pagina.sh`:
