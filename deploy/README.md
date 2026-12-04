@@ -402,7 +402,8 @@ sotto 45 m), licenza NLOD. Nel default di `AIS_SOURCES`: senza le credenziali re
 
 **Digitraffic nel server** (lotto B, Piano 89; `sources/digitraffic.js` con il client MQTT 3.1.1 di `sources/mqtt.js`, scritto
 sopra `ws`: nessuna dipendenza nuova). Fa parte del default di `AIS_SOURCES`: VM e Render lo hanno senza cambiare env (niente
-credenziali; si spegne togliendolo da `AIS_SOURCES`, es. `AIS_SOURCES=aisstream,openwaters`).
+credenziali; si spegne togliendolo da `AIS_SOURCES`, es. `AIS_SOURCES=aisstream,openwaters,barentswatch`; su Render la
+lista è esplicita in `render.yaml`).
 
 - Flusso: `wss://meri.digitraffic.fi:443/mqtt` (`DIGITRAFFIC_MQTT_URL`), sottoprotocollo `mqtt`, intestazione
   `Digitraffic-User: BoatRadar/<versione>` (Digitraffic la chiede e vieta dati personali: niente nomi né email), clientId
