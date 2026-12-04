@@ -294,3 +294,75 @@ test('revisione 6: un doppione porta ancora nome, tipo, dimensioni e conta in ms
     assert.deepEqual((await s.getJson(`/api/track?mmsi=${M2}`)).rows.length, 1);
   } finally { await s.stop(); await ow.close(); }
 });
+
+test('revisione di 98a303e (1): una posizione più vecchia di Open Waters non riscrive nome né classe e non torna nei delta', async () => {
+  const M3 = 247000032;
+  let feats = () => [];
+  const ow = await fakeOpenWaters(() => feats());
+  const s = await startServer({ AIS_SOURCES: 'aisstream,openwaters', OPENWATERS_URL: ow.url, OPENWATERS_CELL_MS: '300' });
+  try {
+    s.socket.send(JSON.stringify({ MessageType: 'PositionReport', MetaData: { MMSI: M3, ShipName: 'NOME AIS' },
+      Message: { PositionReport: { Latitude: 44.36, Longitude: 8.9, Sog: 10, Cog: 90, TrueHeading: 90, NavigationalStatus: 0 } } }));
+    await waitFor(async () => (await s.getJson(`/api/locations?include=${M3}`)).features.length === 1, 'nave da aisstream');
+    const before = await s.getJson('/api/status');
+    // Open Waters la rilegge più volte: posizione di 60 s prima, un altro nome, classe B
+    feats = () => [{ type: 'Feature', id: M3, geometry: { type: 'Point', coordinates: [8.89, 44.36] },
+      properties: { mmsi: M3, kind: 'vessel', name: 'NOME OW', sog: 10, cog: 90, nav_status: 0, msg_type: '18',
+        seen: new Date(Date.now() - 60_000).toISOString() } }];
+    await s.getJson(`/api/locations?${BOX}`);
+    let st;
+    await waitFor(async () => (st = await s.getJson('/api/status')).sources.openwaters.older >= 2, 'due letture più vecchie', 6000);
+    const f = (await s.getJson(`/api/locations?include=${M3}`)).features[0];
+    assert.equal(f.properties.name, 'NOME AIS');
+    assert.equal(f.properties.src, undefined);
+    assert.equal((await s.getJson(`/api/vessel?mmsi=${M3}`)).aisClass, 'A', 'classe invariata');
+    assert.equal(st.delta.changed, before.delta.changed, 'nessun infoChanged');
+  } finally { await s.stop(); await ow.close(); }
+});
+
+test('revisione di 98a303e (1): un doppione di una fonte esterna dà nome e tipo solo se mancano, mai la classe', async () => {
+  const M4 = 247000033;
+  let feats = () => [];
+  const ow = await fakeOpenWaters(() => feats());
+  const s = await startServer({ AIS_SOURCES: 'aisstream,openwaters', OPENWATERS_URL: ow.url, OPENWATERS_CELL_MS: '300' });
+  try {
+    s.socket.send(JSON.stringify({ MessageType: 'StandardClassBPositionReport', MetaData: { MMSI: M4 },
+      Message: { StandardClassBPositionReport: { Latitude: 44.37, Longitude: 8.9, Sog: 10, Cog: 90, TrueHeading: 90 } } }));
+    await waitFor(async () => (await s.getJson(`/api/locations?include=${M4}`)).features.length === 1, 'nave da aisstream');
+    feats = () => [{ type: 'Feature', id: M4, geometry: { type: 'Point', coordinates: [8.9, 44.37] },
+      properties: { mmsi: M4, kind: 'vessel', name: 'NOME OW', type: 37, sog: 10, cog: 90, nav_status: 0, msg_type: 'PositionReport',
+        seen: new Date(Date.now() + 1000).toISOString() } }];
+    await s.getJson(`/api/locations?${BOX}`);
+    await waitFor(async () => (await s.getJson('/api/status')).sources.openwaters.dup >= 1, 'doppione', 6000);
+    const f = (await s.getJson(`/api/locations?include=${M4}`)).features[0];
+    assert.equal(f.properties.name, 'NOME OW', 'il nome mancava');
+    assert.equal(f.properties.shipType, 37, 'il tipo mancava');
+    assert.equal((await s.getJson(`/api/vessel?mmsi=${M4}`)).aisClass, 'B', 'la classe resta quella di aisstream');
+  } finally { await s.stop(); await ow.close(); }
+});
+
+test('revisione di 98a303e (3, 4): durante il ripristino aisstream è «connecting»; senza chiave aisKeyMissing', async t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boatradar-fonti-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'vessels.json.gz'), gate = path.join(dir, 'apri');
+  fs.writeFileSync(file, 'non valido');
+  const s = await startServer({ SNAPSHOT_FILE: file, SNAPSHOT_TEST_GATE_LOAD: gate,
+    NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, 'snapshot-lento.js'))}` }, {}, { subscribe: false });
+  try {
+    const st = await s.getJson('/api/status');
+    assert.equal(st.sources.aisstream.state, 'connecting', 'prima del primo tentativo');
+    assert.equal(st.sourcesIdle, false);
+    const b = await s.getJson('/api/locations?fmt=2');
+    assert.equal(b.status.sourcesIdle, false);
+    assert.equal(AL.statusNote({ st: b.status }), ' · Mondo: connessione…');
+    fs.writeFileSync(gate, '');
+  } finally { await s.stop(); }
+  const k = await startServer({ AISSTREAM_KEY: '' }, {}, { subscribe: false });
+  try {
+    await waitFor(async () => (await k.getJson('/api/status')).sources.aisstream.state === 'off', 'off');
+    const b = await k.getJson('/api/locations?fmt=2');
+    assert.deepEqual([b.status.sourcesIdle, b.status.aisKeyMissing], [true, true]);
+    assert.equal(AL.statusNote({ st: b.status }), ' · Mondo: nessuna fonte attiva sul server (manca la chiave di aisstream; ora solo Baltico)');
+  } finally { await k.stop(); }
+});

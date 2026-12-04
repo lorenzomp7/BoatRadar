@@ -1795,7 +1795,7 @@
       // gruppo 6 (revisione 5): il server dice le sue fonti, nessuna è attiva e nessuna è in connessione, collegata o in attesa
       // (sourcesIdle: es. aisstream chiuso e nessun'altra fonte, o AIS_SOURCES vuota); prima della chiave mancante, dopo un errore
       : Array.isArray(st.sources) && !st.sources.length && !st.connected && st.sourcesIdle === true && !st.error
-        ? ' · Mondo: nessuna fonte attiva sul server (ora solo Baltico)'
+        ? ` · Mondo: nessuna fonte attiva sul server (${st.aisKeyMissing === true ? 'manca la chiave di aisstream; ' : ''}ora solo Baltico)`
       : !st.hasKey ? ' · Mondo: manca la chiave gratuita di aisstream.io in aisstream-key.txt (ora solo Baltico)'
       : st.error ? ' · Mondo: ' + st.error
       : !st.connected ? ' · Mondo: connessione…'

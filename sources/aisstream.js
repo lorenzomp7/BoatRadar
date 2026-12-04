@@ -104,6 +104,9 @@ function create(ctx) {
     try { return fs.readFileSync(KEY_FILE, 'utf8').trim(); } catch { return ''; }
   }
   const schedule = ms => { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(connect, ms); };
+  // la chiave si guarda subito (non solo al primo tentativo): durante il ripristino dello snapshot la pagina dice
+  // «connessione…», non «manca la chiave»
+  status.hasKey = !!readKey();
 
   function connect() {
     reconnectTimer = null;
@@ -233,7 +236,8 @@ function create(ctx) {
     stats(now) {
       policy.check(now);   // D4: retired anche se la connessione è rimasta aperta oltre l'ora di fine
       const c = counter ? counter.stats(now) : {};
-      const state = !status.hasKey ? 'off' : standbyWaiting() ? 'waiting' : status.connected ? 'connected'
+      // prima del primo tentativo (ripristino dello snapshot) 'connecting', non 'off': niente «nessuna fonte attiva» all'avvio
+      const state = !started ? 'connecting' : !status.hasKey ? 'off' : standbyWaiting() ? 'waiting' : status.connected ? 'connected'
         : policy.retired ? 'retired' : retry >= 60000 && /429/.test(status.error || '') ? 'paused'
         : current?.readyState === WebSocket.CONNECTING ? 'connecting' : status.error ? 'error' : 'connecting';
       return { ...c, state, connected: !!status.connected, active: this.active(now), error: status.error || null,

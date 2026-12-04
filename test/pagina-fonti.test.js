@@ -61,6 +61,9 @@ test('logica: statusNote senza fonti attive sul server; con fonti o server di pr
   // AIS_SOURCES vuota: niente «manca la chiave gratuita»
   assert.equal(AL.statusNote({ st: { ...base, hasKey: false, sources: [], sourcesIdle: true } }), ' · Mondo: nessuna fonte attiva sul server (ora solo Baltico)');
   assert.match(AL.statusNote({ st: { ...base, hasKey: false } }), /manca la chiave gratuita/, 'server di prima');
+  // revisione 4 di 98a303e: aisstream acceso senza chiave
+  assert.equal(AL.statusNote({ st: { ...base, hasKey: false, sources: [], sourcesIdle: true, aisKeyMissing: true } }),
+    ' · Mondo: nessuna fonte attiva sul server (manca la chiave di aisstream; ora solo Baltico)');
   assert.equal(AL.statusNote({ st: { ...base, sources: ['aisstream'] } }), ' · Mondo: connessione…');
   assert.equal(AL.statusNote({ st: base }), ' · Mondo: connessione…', 'server di prima');
   assert.equal(AL.statusNote({ st: { ...base, connected: true, sources: [] } }), ' · 0 nel mondo');

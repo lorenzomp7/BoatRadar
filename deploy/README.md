@@ -326,8 +326,8 @@ conta le riconnessioni e toglie l'errore di aisstream dalla pagina (resta in `ai
 «collegato» solo con dati arrivati. «Stato del server» scrive «aisstream: chiuso (dal 31/12/2026), riprovo ogni ora ·
 prossimo tentativo HH:MM».
 
-Prima di quella data (revisione 1 del gruppo 6) **un guasto breve di rete o una chiave non valida non mandano mai in
-pensione**: le aperture fallite (rete assente, `ECONNREFUSED`, DNS, TLS, risposte 5xx, chiusura 1006 prima dell'apertura) non
+Prima di quella data (revisione 1 del gruppo 6) **un guasto breve di rete non manda mai in pensione, e una chiave non
+valida ci manda solo dopo 30 min di chiusure vuote, con avvisi ed errore visibili**: le aperture fallite (rete assente, `ECONNREFUSED`, DNS, TLS, risposte 5xx, chiusura 1006 prima dell'apertura) non
 contano. Conta solo una *chiusura vuota*: una connessione aperta (evento `open`) e poi chiusa senza nessun messaggio con MMSI
 (anche dopo un `{error}`, la sola conferma o la riapertura dopo 90 s di silenzio). La pensione `empty-closes` scatta con
 almeno 5 chiusure vuote di fila (`AISSTREAM_MAX_EMPTY`) che durano da almeno 30 min (`AISSTREAM_RETIRE_MIN_SPAN_MS`, per i
@@ -344,8 +344,11 @@ di aisstream non cambiano.
 lunga (6 h): l'attribuzione cita anche una fonte che non manda più da qualche minuto finché le sue navi possono essere in
 mappa. `sourcesIdle` = nessuna fonte in connessione, collegata o in attesa: solo allora la riga di stato dice «nessuna fonte
 attiva sul server» (con `AIS_SOURCES` vuota invece di «manca la chiave»), altrimenti «connessione…» (Render appena sveglio,
-VM durante il ripristino). Un doppione o una posizione più vecchia di un'altra fonte porta ancora nome, tipo, dimensioni e
-classe (non la posizione) e conta in `messages`, `msgTypes` e salute; uno statico vuoto di una fonte esterna non aggiorna
+VM durante il ripristino, quando aisstream è `connecting` prima del primo tentativo); con aisstream acceso senza chiave
+(`aisKeyMissing`) «nessuna fonte attiva sul server (manca la chiave di aisstream; ora solo Baltico)». Un doppione (o una
+posizione più vecchia arrivata da aisstream) porta ancora nome, tipo, dimensioni e classe (non la posizione) e conta in
+`messages`, `msgTypes` e salute; da una fonte esterna nome e tipo solo se mancano e la classe mai, e una sua posizione più
+vecchia si ferma (Open Waters rilegge le stesse navi ogni 60 s: niente nomi che cambiano avanti e indietro); uno statico vuoto di una fonte esterna non aggiorna
 `staticTs`.
 Dopo il deploy: `curl -s https://<API_HOST>/api/status | jq .sources` su VM e Render.
 

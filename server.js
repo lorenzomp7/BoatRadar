@@ -273,16 +273,20 @@ function handle(msg, opts) {
   const oldStaticTs = v.staticTs;
   if (opts?.shipType != null && v.shipType == null) v.shipType = opts.shipType;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
-  if (clean(md.ShipName)) v.name = clean(md.ShipName);
+  // revisione 1 di 98a303e: il doppione di una fonte esterna (noPosition con src) non riscrive: nome e tipo solo se mancano,
+  // classe AIS mai (Open Waters rilegge le stesse navi ogni 60 s: il nome non deve cambiare avanti e indietro)
+  const keep = ext && opts?.noPosition;
+  if (clean(md.ShipName) && !(keep && v.name)) v.name = clean(md.ShipName);
 
   const m = msg.Message || {};
   const pos = m.PositionReport || m.StandardClassBPositionReport || m.ExtendedClassBPositionReport;
   // classe AIS dall'ultimo messaggio (in /api/vessel): la scheda spiega che le navi di classe B non mandano i dati di viaggio
-  if (m.PositionReport || m.ShipStaticData) v.aisClass = 'A';
+  if (keep) { /* classe dall'ultimo messaggio della nave, non dal doppione di un'altra fonte */ }
+  else if (m.PositionReport || m.ShipStaticData) v.aisClass = 'A';
   else if (m.StandardClassBPositionReport || m.ExtendedClassBPositionReport || m.StaticDataReport) v.aisClass = 'B';
   // punto 32: posizione approssimata a lungo raggio (tipo 27): stesso percorso delle altre, con approx e senza la scia
   const lr = m.LongRangeAisBroadcastMessage;
-  if (m.ExtendedClassBPositionReport) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
+  if (m.ExtendedClassBPositionReport && !(keep && v.shipType != null)) { v.shipType = pos.Type; setDimensions(v, pos.Dimension); }
   // revisione 6 del gruppo 6: opts.noPosition (doppione o posizione più vecchia di un'altra fonte, admit()) = nome, tipo,
   // dimensioni e classe sì, la posizione no (niente copertura, scia, accettate né scartate)
   if ((pos || lr) && !opts?.noPosition) {
@@ -459,8 +463,9 @@ function ingest(name, msg, meta = {}) {
   if (code != null && Number.isFinite(ts)) opts.ts = Math.min(ts, now);   // fino a 60 s nel futuro: adesso
   if (r !== 'ok') {
     counter?.add(r);
-    // revisione 6: un doppione o una posizione più vecchia porta ancora nome, tipo, dimensioni e classe; stale e future no
-    if (r === 'dup' || r === 'older') handle(msg, { ...opts, noPosition: true });
+    // revisione 6: un doppione porta ancora nome, tipo, dimensioni e classe; una posizione più vecchia solo da aisstream (una
+    // fonte esterna più vecchia è un dato già superato: Open Waters rilegge le stesse navi); stale e future no
+    if (r === 'dup' || (r === 'older' && code == null)) handle(msg, { ...opts, noPosition: true });
     return r;
   }
   handle(msg, opts);
@@ -769,7 +774,9 @@ function sourcesInfo(now = Date.now()) {
   const st = sources.stats(now), names = Object.keys(st);
   return { sources: sources.active(now),
     credits: names.filter(n => st[n].active || (Number.isFinite(st[n].lastDataAt) && now - st[n].lastDataAt <= LIMITS.stillMs)).sort(),
-    sourcesIdle: !names.some(n => ['connecting', 'connected', 'waiting'].includes(st[n].state)) };
+    sourcesIdle: !names.some(n => ['connecting', 'connected', 'waiting'].includes(st[n].state)),
+    // revisione 4 di 98a303e: aisstream acceso ma senza chiave (solo se vero, per la riga di stato della pagina)
+    ...(st.aisstream?.state === 'off' && { aisKeyMissing: true }) };
 }
 const statusBody = () => ({ ...worldFlags(), ...sourcesInfo(), vessels: positions.size,
   compression: status.compression, limits: LIMITS, stream: STREAM_MAX > 0, ...(STREAM_MAX > 0 && { streamEveryMs: STREAM_PUSH_MS }) });
