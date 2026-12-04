@@ -591,7 +591,11 @@ che non è un nome di host (per esempio con spazi o virgolette, una porta fuori 
   dice che la rete c'è. Gli errori che non contano non avvicinano al passaggio e fanno riprovare lo stesso
   server con un'attesa crescente a parte (3, 5, 10, 20, 40, poi ogni 60 s), azzerata da una risposta; quando
   la rete torna (evento `online` del browser) la pagina riprova subito. La richiesta al Baltico ha 15 s, poi
-  si annulla e il giro va avanti senza.
+  si annulla e il giro va avanti senza. Quando il server ha già il Baltico (Digitraffic fra le sue fonti, gruppo
+  6) la pagina non lo chiede: un errore di rete della vista in quel giro non conta e al giro dopo la pagina
+  rilegge il Baltico, usando come prova della rete l'ultima vista riuscita (`balticWitnessAt`, valida 2 min).
+  Caso raro: con Digitraffic bloccato dalla rete dell'utente (adblock, firewall) e la VM morta, il passaggio a
+  Render arriva dopo circa 2 min e 20 s invece che subito; nel frattempo la pagina dice «nessun dato» e riprova.
 - Dopo il secondo errore di fila la VM si riprova dopo 5 s, poi 10, 20, 40 e al massimo 60 s; con due
   server nel frattempo la pagina passa subito all'altro, con un server solo mostra il Baltico e «riprovo
   tra N s».
