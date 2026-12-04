@@ -54,6 +54,11 @@ services:
         sync: false
       - key: BARENTSWATCH_CLIENT_SECRET
         sync: false
+      # fonti AIS di Render (sources/index.js, «Fonti AIS» di deploy/README.md): oggi le stesse del default del codice. Per
+      # togliere una fonte solo da Render senza toccare il codice si toglie il suo nome da qui (es. barentswatch se la CPU di
+      # Render supera la soglia di docs/prestazioni.md, «Fonti»); il push di render.yaml rifà il deploy di Render.
+      - key: AIS_SOURCES
+        value: "aisstream,openwaters,digitraffic,barentswatch"
       # chiave aisstream (aisstream chiude il 31/12/2026 e non crea più chiavi): la stessa della VM, usata a staffetta
       # (standby.js): Render si collega solo quando la VM non risponde da 3 min e la lascia quando torna. Mai scritta qui.
       - key: AISSTREAM_KEY

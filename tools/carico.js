@@ -164,6 +164,7 @@ function request(port, pathname, gzip) {
 const percentile = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 const round = (x, d = 1) => Math.round(x * 10 ** d) / 10 ** d;
 const mb = b => round(b / 1048576);
+const signed = x => (x >= 0 ? '+' : '') + x;   // differenza con un segno solo (−31,9, non «+-31.9»)
 let DIM = '';   // '&dim=1' con --dim
 
 // fmt: 1 = GeoJSON, 2 = formato compatto (righe in rows)
@@ -753,7 +754,8 @@ async function main(argv) {
   if (bwr) console.log(`BarentsWatch (${bwr.msgAlSecondo} msg/s per ${bwr.durataS} s, ${bwr.navi} navi): ${bwr.inviati} inviati, `
     + `${bwr.ricevuti} ricevuti, ${bwr.accettati} accettati, ${bwr.doppioni} doppioni, ${bwr.vecchi} vecchi, ${bwr.scartati} scartati · `
     + `server ${bwr.usPerMsg} µs per messaggio, ${bwr.cpuPercento} % di un core (CPU del processo ${bwr.cpuMs} ms meno il `
-    + `generatore ${bwr.generatoreMs} ms e il fondo senza messaggi ${bwr.fondoMs} ms) · RSS +${bwr.rssMb} MB (totale ${bwr.rssTotaleMb} MB), heap +${bwr.heapMb} MB`);
+    + `generatore ${bwr.generatoreMs} ms e il fondo senza messaggi ${bwr.fondoMs} ms) · RSS ${signed(bwr.rssMb)} MB (totale ${bwr.rssTotaleMb} MB), `
+    + `heap ${signed(bwr.heapMb)} MB`);
   const sn = res.snapshot;
   if (sn) console.log(`Snapshot: ${sn.navi} navi, ${sn.kbGzip} KB gzip · salvataggio ${sn.salvataggio.ms} ms ` +
     `(blocco massimo ${sn.salvataggio.bloccoMaxMs} ms) · ripristino ${sn.ripristino.ms} ms (blocco massimo ${sn.ripristino.bloccoMaxMs} ms)`);

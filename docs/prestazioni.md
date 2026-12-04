@@ -495,9 +495,11 @@ CPU è quasi la stessa (0,6-0,7 s in 30 s): pesa una parte fissa (letture del co
 statici di ogni nave), non il messaggio. Un profilo con `--cpu-prof` a 200 msg/s (4.000 navi, 20 s) mette il costo vero per
 messaggio a circa 50 µs: `handle` 56 ms, `ingest` 34, `track.add` 25, `toMessages` 24, `cleanText` 22, `RecordReader.line`
 18, `onRecord` 16 su 3.980 messaggi. Soglia Render (0,1 CPU, ingestione sotto il 30 %): a 100 msg/s 2,3 % di un core = 23 %
-di Render, nel limite ma senza margine per l'unione con aisstream e Digitraffic; il traffico vero della Norvegia (navi e
-messaggi al secondo, `sources.barentswatch.lastMin` di `/api/status`) va controllato dopo il deploy sulla VM prima di dare le
-credenziali a Render. Dati statici: mandati solo se cambiano o dopo 10 min per nave (`statics`), quindi a regime quasi
+di Render, nel limite ma senza margine per l'unione con aisstream e Digitraffic. Le credenziali vanno su VM e Render insieme
+(decisione: tutte le fonti su tutti e due i server; BarentsWatch non ha staffetta, quindi Render sveglio tiene un secondo
+flusso). Dopo il deploy si controllano `sources.barentswatch.lastMin` di `/api/status` sulla VM (messaggi al minuto veri della
+Norvegia) e la CPU di Render (metriche di Render): se Render supera la soglia, si toglie `barentswatch` da `AIS_SOURCES` in
+`render.yaml` (solo configurazione, nessun cambio al codice). Dati statici: mandati solo se cambiano o dopo 10 min per nave (`statics`), quindi a regime quasi
 solo posizioni.
 
 ## Pagina

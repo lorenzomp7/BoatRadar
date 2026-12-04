@@ -6,9 +6,10 @@ const http = require('node:http');
 const ID = 'id-di-prova', SECRET = 'segreto-di-prova-123';
 
 // opzioni: expiresIn (s, durata dei token), clientId, clientSecret, latest (array della semina), reject401 (n token rifiutati
-// dal flusso con 401, dal primo), sse (righe «data:» col flusso)
+// dal flusso con 401, dal primo), sse (righe «data:» col flusso); tokenReply(n) / streamReply(n) → null (risposta normale)
+// o { status, headers } per la n-esima richiesta (da 1); tokenDelayMs = attesa prima di rispondere ai token
 async function fakeBarentsWatch({ expiresIn = 3600, clientId = ID, clientSecret = SECRET, latest = [], reject401 = 0,
-  sse = false } = {}) {
+  sse = false, tokenReply = () => null, streamReply = () => null, tokenDelayMs = 0 } = {}) {
   const st = { tokens: [], tokenRequests: [], streamRequests: [], latestRequests: [], streams: new Set(), latest,
     forms: [], rejected: new Set() };
   let n = 0;
@@ -17,10 +18,13 @@ async function fakeBarentsWatch({ expiresIn = 3600, clientId = ID, clientSecret 
     if (req.method === 'POST' && url.pathname === '/connect/token') {
       let body = '';
       req.on('data', c => { body += c; });
-      req.on('end', () => {
+      req.on('end', async () => {
         const f = new URLSearchParams(body);
         st.forms.push(Object.fromEntries(f));
         st.tokenRequests.push({ at: Date.now(), type: req.headers['content-type'], ua: req.headers['user-agent'] });
+        if (tokenDelayMs) await new Promise(r => setTimeout(r, tokenDelayMs));
+        const forced = tokenReply(st.tokenRequests.length);
+        if (forced) { res.writeHead(forced.status, forced.headers || {}); res.end(); return; }
         const ok = f.get('client_id') === clientId && f.get('client_secret') === clientSecret && f.get('scope') === 'ais'
           && f.get('grant_type') === 'client_credentials';
         if (!ok) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end('{"error":"invalid_client"}'); return; }
@@ -44,6 +48,8 @@ async function fakeBarentsWatch({ expiresIn = 3600, clientId = ID, clientSecret 
     }
     if (req.method === 'GET' && url.pathname === '/v1/combined') {
       st.streamRequests.push({ at: Date.now(), token, ua: req.headers['user-agent'], query: url.search });
+      const forced = streamReply(st.streamRequests.length);
+      if (forced) { res.writeHead(forced.status, forced.headers || {}); res.end(); return; }
       if (!valid) { res.writeHead(401); res.end(); return; }
       res.writeHead(200, { 'Content-Type': sse ? 'text/event-stream' : 'application/json' });
       res.flushHeaders();
@@ -57,7 +63,7 @@ async function fakeBarentsWatch({ expiresIn = 3600, clientId = ID, clientSecret 
   const url = `http://127.0.0.1:${server.address().port}`;
   // un oggetto (o un testo già pronto) a tutti i flussi aperti
   const send = rec => {
-    const line = typeof rec === 'string' ? rec : (sse ? 'data: ' : '') + JSON.stringify(rec) + (sse ? '\n\n' : '\n');
+    const line = typeof rec === 'string' || Buffer.isBuffer(rec) ? rec : (sse ? 'data: ' : '') + JSON.stringify(rec) + (sse ? '\n\n' : '\n');
     for (const r of st.streams) r.write(line);
   };
   const endStreams = () => { for (const r of st.streams) r.end(); st.streams.clear(); };

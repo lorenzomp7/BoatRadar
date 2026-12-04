@@ -5,28 +5,31 @@
 // API» ed «Examples» (verificate il 04/12/2026; l'OpenAPI di live.ais.barentswatch.no non si legge da fuori).
 //
 // Token: POST BARENTSWATCH_TOKEN_URL (form client_id, client_secret, scope=ais, grant_type=client_credentials) → access_token
-// ed expires_in (3600 s), poi «Authorization: Bearer». Rinnovo all'80 % della durata (in sottofondo con il flusso aperto e
-// prima di ogni connessione); 400/401 dal server dei token = credenziali rifiutate → pausa di 10 min. Token e segreto mai
-// nei log, negli errori o in /api/status (al più credentials: true).
+// ed expires_in (3600 s), poi «Authorization: Bearer». Rinnovo all'80 % della durata, fra 60 s e 12 h (in sottofondo con il
+// flusso aperto e prima di ogni connessione); 400/401 dal server dei token = credenziali rifiutate → pausa di 10 min (anche
+// al rinnovo in sottofondo: il flusso si chiude); 429 = almeno 60 s o Retry-After; altri errori del rinnovo in sottofondo in
+// renewError, il flusso resta. Token e segreto mai nei log, negli errori o in /api/status (al più credentials: true).
 // Semina: GET /v1/latest/combined (ultime posizioni di tutte le navi) all'avvio e dopo un buco di oltre 2 min senza dati,
-// al più una ogni 10 min. Flusso: GET /v1/combined?modelType=Full&modelFormat=Json, che non finisce mai: oggetti JSON uno
-// dopo l'altro (gli esempi della documentazione li mostrano su più righe, curl + jq --slurp su una riga ciascuno; SSE non
-// escluso). RecordReader li legge tutti: righe divise sul ritorno a capo, righe vuote saltate, prefisso «data:» tolto (e
+// al più una ogni 10 min, corpo letto a pezzi e annullato oltre 64 MB. Flusso: GET /v1/combined?modelType=Full&
+// modelFormat=Json, che non finisce mai: oggetti JSON uno dopo l'altro (gli esempi della documentazione li mostrano su più
+// righe, curl + jq --slurp su una riga ciascuno; SSE non escluso). RecordReader li legge tutti: righe divise sul ritorno a capo, righe vuote saltate, prefisso «data:» tolto (e
 // campi event/id/retry e commenti SSE ignorati), oggetti anche su più righe o più oggetti su una riga, array come quello
-// della semina; tetto di 64 KB per riga e per oggetto. 401 sul flusso → un solo rinnovo del token, poi backoff da
-// BARENTSWATCH_RETRY_MS (5 s) a 5 min (429: almeno 60 s o Retry-After); torna al minimo solo con un dato vero; 120 s senza
-// dati → abort e riconnessione.
+// della semina; tetto di 64 KB per riga e per oggetto; un oggetto troncato (stringa aperta a fine riga, o una riga dopo che
+// è da sola un oggetto) si scarta e ci si riallinea. 401 sul flusso → un solo rinnovo del token, poi backoff da
+// BARENTSWATCH_RETRY_MS (5 s) a 5 min (429: almeno 60 s o Retry-After); torna al minimo solo dopo un flusso rimasto aperto
+// con dati per almeno 60 s; 120 s senza dati → abort e riconnessione. stop() annulla anche token e semina in corso.
 // Conversione nel formato aisstream (ctx.emit, porta comune admit() di sources/merge.js con ts = msgtime):
 // latitude/longitude → PositionReport (StandardClassBPositionReport con reportClass 'B'); valori mancanti = «non
 // disponibile» AIS (Sog 102,3, Cog 360, TrueHeading 511, NavigationalStatus 15). RateOfTurn sempre −128 (n.d.): la
 // documentazione non dice l'unità e gli esempi (−88, 0, 5, 127) sono compatibili con la codifica grezza AIS ma non la
-// provano. Dati statici (solo i campi presenti) → ShipStaticData (A) o StaticDataReport (B), mandati solo se cambiati o
-// dopo 10 min per nave e mai per una posizione scaduta: eta «MMDDHHmm» (esempi «04221400», «00000000» = n.d.) o ISO →
-// {Month, Day, Hour, Minute} UTC; draught in decimi di metro come nell'AIS (esempi 38-80 per navi da 31 a 147 m) → metri.
+// provano. msgtime senza fuso = UTC. Dati statici (solo i campi presenti) → ShipStaticData (A) o StaticDataReport (B),
+// mandati solo se cambiati o dopo 10 min per nave e mai per una posizione scaduta: eta «MMDDHHmm» (esempi «04221400»,
+// «00000000» = n.d.) o ISO → {Month, Day, Hour, Minute} UTC; draught intero in decimi di metro come nell'AIS (esempi 38-80
+// per navi da 31 a 147 m) → metri, con decimali già in metri.
 //
 // Variabili: BARENTSWATCH_CLIENT_ID, BARENTSWATCH_CLIENT_SECRET (senza tutte e due: state 'off', nessun errore né avviso),
 // BARENTSWATCH_TOKEN_URL, BARENTSWATCH_URL, BARENTSWATCH_SEED (0 = niente semina); solo per test e misure:
-// BARENTSWATCH_RETRY_MS, BARENTSWATCH_SILENT_MS.
+// BARENTSWATCH_RETRY_MS, BARENTSWATCH_SILENT_MS, BARENTSWATCH_MIN_RENEW_MS.
 
 const { decodeEta } = require('../public/ais-logic');
 
@@ -36,7 +39,8 @@ const DEFAULTS = Object.freeze({
   retryMs: 5000, maxRetryMs: 5 * 60_000, rateLimitMs: 60_000, maxRateLimitMs: 10 * 60_000,
   silentMs: 120_000, pauseMs: 10 * 60_000,
   seedGapMs: 2 * 60_000, seedMinMs: 10 * 60_000, seedTimeoutMs: 60_000, seedMaxBytes: 64 * 1024 * 1024,
-  tokenTimeoutMs: 15_000, headersMs: 30_000, renewFrac: 0.8, minRenewMs: 1000,
+  tokenTimeoutMs: 15_000, headersMs: 30_000, renewFrac: 0.8, minRenewMs: 60_000, maxRenewMs: 12 * 3_600_000,
+  stableMs: 60_000,
   lineMax: 64 * 1024, objMax: 64 * 1024,
   activeMs: 3 * 60_000, staticEveryMs: 10 * 60_000, staticMax: 100_000,
 });
@@ -60,14 +64,18 @@ class RecordReader {
       if (nl < 0) return;
       s = s.slice(nl + 1); this.skipping = false;
     }
-    s = this.rest + s;
-    let start = 0;
-    for (;;) {
-      const nl = s.indexOf('\n', start);
-      if (nl < 0) break;
-      this.line(s.slice(start, nl));
-      start = nl + 1;
+    // il ritorno a capo si cerca solo nel pezzo nuovo: una riga lunga (la semina in un solo array) arrivata in tanti pezzi
+    // non si ricopia a ogni pezzo
+    let nl = s.indexOf('\n');
+    if (nl < 0) {
+      this.rest += s;
+      if (this.rest.length > this.lineMax) { this.tooLong++; this.rest = ''; this.skipping = true; this.reset(); }
+      return;
     }
+    this.line(this.rest + s.slice(0, nl));
+    this.rest = '';
+    let start = nl + 1;
+    while ((nl = s.indexOf('\n', start)) >= 0) { this.line(s.slice(start, nl)); start = nl + 1; }
     this.rest = s.slice(start);
     if (this.rest.length > this.lineMax) { this.tooLong++; this.rest = ''; this.skipping = true; this.reset(); }
   }
@@ -79,17 +87,23 @@ class RecordReader {
     if (l.length > this.lineMax) { this.tooLong++; this.reset(); return; }
     if (l.startsWith('data:')) l = l.slice(l.startsWith('data: ') ? 6 : 5);
     else if (l.startsWith(':') || /^(event|id|retry):/.test(l)) return;   // campi e commenti SSE
-    if (this.depth === 0) {
-      const t = l.trim();
-      if (!t) return;
-      // via veloce: una riga con un oggetto (NDJSON) o un array intero (semina)
-      if ((t[0] === '{' && t.endsWith('}')) || (t[0] === '[' && t.endsWith(']'))) {
-        let v;
-        try { v = JSON.parse(t); } catch { v = undefined; }
-        if (v !== undefined) { this.value(v); return; }
+    const t = l.trim();
+    if (this.depth === 0 && !t) return;
+    // via veloce: una riga con un oggetto (NDJSON) o un array intero (semina). Con un oggetto ancora aperto da righe prima,
+    // una riga che è da sola un oggetto valido e non vuoto vuol dire che quell'oggetto era troncato (riga NDJSON tagliata):
+    // si scarta (bad) e ci si riallinea qui, invece di inghiottire le righe dopo fino al tetto
+    if ((t[0] === '{' && t.endsWith('}') && t !== '{}') || (this.depth === 0 && t[0] === '[' && t.endsWith(']'))) {
+      let v;
+      try { v = JSON.parse(t); } catch { v = undefined; }
+      if (v !== undefined) {
+        if (this.depth > 0) { this.bad++; this.reset(); }
+        this.value(v);
+        return;
       }
     }
     this.scan(l + '\n');
+    // una stringa JSON non contiene mai un ritorno a capo: stringa aperta a fine riga = oggetto troncato
+    if (this.depth > 0 && this.inStr) { this.bad++; this.reset(); }
   }
   value(v) {
     if (Array.isArray(v)) { for (const x of v) this.value(x); return; }
@@ -153,6 +167,15 @@ function etaParts(eta) {
   return null;
 }
 
+// msgtime senza fuso (nessuna Z né ±hh:mm): UTC, come le altre ore di BarentsWatch (Date.parse la leggerebbe come ora locale)
+const withZone = t => (/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(t) ? t + 'Z' : t);
+// pescaggio: intero = decimi di metro come nell'AIS (esempi 38-80), con decimali = già metri; fino a 25,5 m (tetto AIS)
+function draughtM(d) {
+  if (!fin(d) || d <= 0) return null;
+  const m = Number.isInteger(d) ? d / 10 : d;
+  return m <= 25.5 ? m : null;
+}
+
 // Un oggetto del flusso o della semina → { mmsi, ts, position: { msg, ts, shipType } | null, static: msg | null }, o null
 // se manca l'MMSI. Anche una Feature GeoJSON (modelFormat=Geojson) con le proprietà e il punto.
 function toMessages(rec) {
@@ -167,7 +190,7 @@ function toMessages(rec) {
   const classB = r.reportClass === 'B';
   const name = text(r.name), shipType = intIn(r.shipType, 1, 99);
   const MetaData = name ? { MMSI: mmsi, ShipName: name } : { MMSI: mmsi };
-  const ts = typeof r.msgtime === 'string' ? Date.parse(r.msgtime) : fin(r.msgtime) ? r.msgtime : NaN;
+  const ts = typeof r.msgtime === 'string' ? Date.parse(withZone(r.msgtime.trim())) : fin(r.msgtime) ? r.msgtime : NaN;
   let position = null;
   if (fin(r.latitude) && fin(r.longitude) && Number.isFinite(ts)) {
     const p = { Latitude: r.latitude, Longitude: r.longitude,
@@ -207,7 +230,8 @@ function toMessages(rec) {
     if (dest) st.Destination = dest;
     const eta = etaParts(r.eta);
     if (eta) st.Eta = eta;
-    if (fin(r.draught) && r.draught > 0 && r.draught <= 255) st.MaximumStaticDraught = Math.round(r.draught) / 10;
+    const dr = draughtM(r.draught);
+    if (dr) st.MaximumStaticDraught = dr;
     if (Dimension) st.Dimension = Dimension;
     if (Object.keys(st).length) stat = { MessageType: 'ShipStaticData', MetaData, Message: { ShipStaticData: st } };
   }
@@ -216,31 +240,47 @@ function toMessages(rec) {
 
 // Errore delle credenziali (400/401 dal server dei token): pausa, mai i valori nel testo
 class CredentialsError extends Error {}
+// 429 dal server dei token: almeno 60 s (o Retry-After) come per il flusso
+class RateLimitError extends Error {
+  constructor(msg, waitMs) { super(msg); this.waitMs = waitMs; }
+}
 // messaggio di un errore di rete senza URL né corpi: codice di sistema (ECONNREFUSED…) o il testo corto
 const netError = err => (err?.name === 'TimeoutError' ? 'nessuna risposta in tempo'
-  : String(err?.cause?.code || err?.message || err).slice(0, 120));
+  : String(err?.cause?.code || err?.cause?.message || err?.message || err).slice(0, 120));
+// Retry-After in secondi (ms, 0 se assente o non numerico)
+const retryAfterMs = res => { const n = Number(res.headers.get('retry-after')); return fin(n) && n > 0 ? n * 1000 : 0; };
+const cancel = res => res?.body?.cancel().catch(() => {});
 
 // ctx (da server.js): emit(msg, { ts, shipType }) → esito di admit(), changed(), now(), env, userAgent, counter, log.
 function create(ctx) {
   const env = ctx.env || process.env, log = ctx.log || console, now = () => (ctx.now ? ctx.now() : Date.now());
   const num = (name, def) => { const n = Number(env[name]); return env[name] && Number.isFinite(n) && n > 0 ? n : def; };
-  const o = { ...DEFAULTS, retryMs: num('BARENTSWATCH_RETRY_MS', DEFAULTS.retryMs), silentMs: num('BARENTSWATCH_SILENT_MS', DEFAULTS.silentMs) };
+  // BARENTSWATCH_RETRY_MS, BARENTSWATCH_SILENT_MS e BARENTSWATCH_MIN_RENEW_MS solo per test e misure
+  const o = { ...DEFAULTS, retryMs: num('BARENTSWATCH_RETRY_MS', DEFAULTS.retryMs), silentMs: num('BARENTSWATCH_SILENT_MS', DEFAULTS.silentMs),
+    minRenewMs: num('BARENTSWATCH_MIN_RENEW_MS', DEFAULTS.minRenewMs) };
   const id = (env.BARENTSWATCH_CLIENT_ID || '').trim(), secret = (env.BARENTSWATCH_CLIENT_SECRET || '').trim();
   const hasCreds = !!(id && secret);
   const tokenUrl = (env.BARENTSWATCH_TOKEN_URL || '').trim() || o.tokenUrl;
   const base = ((env.BARENTSWATCH_URL || '').trim() || o.url).replace(/\/+$/, '');
   const seedOn = env.BARENTSWATCH_SEED !== '0';
   const ua = ctx.userAgent || 'BoatRadar';
+  const rateWait = ra => Math.min(o.maxRateLimitMs, Math.max(o.rateLimitMs, ra));
 
   let token = null, renewAt = 0, tokenPromise = null, renewTimer = null;
-  let timer = null, watch = null, ctl = null, started = false, stopped = false, running = false;
-  let connected = false, error = null, pausedUntil = 0, retry = o.retryMs, renewed401 = false;
-  let lastDataAt = null, lastRecordAt = 0, lastSeedAt = null, gotData = false;
+  let timer = null, watch = null, ctl = null, life = null, started = false, stopped = false, running = false;
+  let connected = false, error = null, renewError = null, pausedUntil = 0, retry = o.retryMs, renewed401 = false;
+  let lastDataAt = null, lastRecordAt = 0, lastSeedAt = null, gotData = false, live = null;
   const st = { tokens: 0, tokenErrors: 0, reconnects: 0, records: 0, positions: 0, statics: 0, seed: null };
-  const reader = { bad: 0, tooLong: 0 };
+  const reader = { bad: 0, tooLong: 0 };   // lettori chiusi; quello del flusso aperto (live) si somma in stats()
   const statics = new Map();   // mmsi → { sig, at }: dati statici mandati (solo se cambiano o dopo 10 min)
 
-  const schedule = ms => { clearTimeout(timer); timer = setTimeout(() => { timer = null; run(); }, Math.max(0, ms)); timer.unref?.(); };
+  const schedule = ms => {
+    clearTimeout(timer);
+    if (stopped) return;
+    timer = setTimeout(() => { timer = null; run(); }, Math.max(0, ms)); timer.unref?.();
+  };
+  // segnale di una richiesta: tempo massimo e stop() della fonte (life)
+  const signal = ms => AbortSignal.any([AbortSignal.timeout(ms), life.signal]);
 
   async function getToken(force) {
     if (!force && token && now() < renewAt) return token;
@@ -249,35 +289,49 @@ function create(ctx) {
       const body = new URLSearchParams({ client_id: id, client_secret: secret, scope: 'ais', grant_type: 'client_credentials' });
       let res;
       try {
-        res = await fetch(tokenUrl, { method: 'POST', body, signal: AbortSignal.timeout(o.tokenTimeoutMs),
+        res = await fetch(tokenUrl, { method: 'POST', body, signal: signal(o.tokenTimeoutMs),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': ua } });
       } catch (err) { st.tokenErrors++; throw new Error(`token non ottenuto (${netError(err)})`); }
       if (res.status === 400 || res.status === 401) {
-        st.tokenErrors++; await res.body?.cancel().catch(() => {});
+        st.tokenErrors++; await cancel(res);
         throw new CredentialsError(`credenziali rifiutate (HTTP ${res.status}): controlla i secret BARENTSWATCH_*`);
       }
+      if (res.status === 429) {
+        st.tokenErrors++; const ra = retryAfterMs(res); await cancel(res);
+        throw new RateLimitError('token: troppe richieste (HTTP 429)', rateWait(ra));
+      }
       let j = null;
-      try { j = res.ok ? await res.json() : (await res.body?.cancel().catch(() => {}), null); } catch { j = null; }
+      try { j = res.ok ? await res.json() : (await cancel(res), null); } catch { j = null; }
       if (!res.ok || !j || typeof j.access_token !== 'string' || !j.access_token) {
         st.tokenErrors++;
         throw new Error(res.ok ? 'token non valido nella risposta' : `token non ottenuto (HTTP ${res.status})`);
       }
-      const life = (fin(j.expires_in) && j.expires_in > 0 ? j.expires_in : 3600) * 1000;
+      if (stopped) throw new Error('fermata');
+      const lifeMs = (fin(j.expires_in) && j.expires_in > 0 ? j.expires_in : 3600) * 1000;
       token = j.access_token; st.tokens++;
-      renewAt = now() + Math.max(o.minRenewMs, life * o.renewFrac);
-      armRenew();
+      // rinnovo all'80 %, mai prima di minRenewMs (60 s: una durata brevissima non diventa un token al secondo) né oltre
+      // maxRenewMs (12 h: una durata enorme non supera il massimo di setTimeout)
+      renewAt = now() + Math.min(o.maxRenewMs, Math.max(o.minRenewMs, lifeMs * o.renewFrac));
+      armRenew(renewAt - now());
       return token;
     })().finally(() => { tokenPromise = null; });
     return tokenPromise;
   }
-  // rinnovo in sottofondo all'80 %, solo con il flusso aperto (prima di ogni connessione lo fa getToken)
-  function armRenew() {
+  // rinnovo in sottofondo, solo con il flusso aperto (prima di ogni connessione lo fa getToken). Credenziali rifiutate:
+  // flusso chiuso e pausa come all'avvio; altri errori: renewError e un nuovo tentativo più tardi (il flusso resta)
+  function armRenew(ms) {
     clearTimeout(renewTimer);
+    if (stopped) return;
     renewTimer = setTimeout(() => {
       renewTimer = null;
       if (stopped || !connected) return;
-      getToken(true).catch(err => { error = err.message; });
-    }, Math.max(o.minRenewMs, renewAt - now()));
+      getToken(true).then(() => { renewError = null; }, err => {
+        if (stopped) return;
+        if (err instanceof CredentialsError) { pausedUntil = now() + o.pauseMs; error = err.message; ctl?.abort(); return; }
+        renewError = err.message;
+        armRenew(err instanceof RateLimitError ? err.waitMs : o.minRenewMs);
+      });
+    }, Math.min(o.maxRenewMs, Math.max(o.minRenewMs, ms)));
     renewTimer.unref?.();
   }
 
@@ -296,14 +350,19 @@ function create(ctx) {
     schedule(delay);
     retry = Math.min(retry * 2, o.maxRetryMs);
   }
+  const tokenFailed = err => {
+    if (err instanceof CredentialsError) pause(err.message);
+    else fail(err.message, err instanceof RateLimitError ? err.waitMs : 0);
+  };
 
   // un oggetto del flusso o della semina
   function onRecord(rec) {
+    if (stopped) return;
     const r = toMessages(rec);
     if (!r) return;
     const t = now();
     st.records++; lastDataAt = t;
-    if (!gotData) { gotData = true; retry = o.retryMs; renewed401 = false; }
+    if (!gotData) { gotData = true; renewed401 = false; }
     let res = 'ok';
     if (r.position) { st.positions++; res = ctx.emit(r.position.msg, { ts: r.position.ts, shipType: r.position.shipType }); }
     if (!r.static || res === 'stale' || res === 'future') return;
@@ -316,29 +375,39 @@ function create(ctx) {
     ctx.emit(r.static);
   }
 
+  // semina: corpo letto a pezzi, annullato oltre seedMaxBytes
   async function seed(tok) {
     const t0 = Date.now();
     lastSeedAt = now();
     let n = 0;
+    const rr = new RecordReader({ onRecord: x => { n++; onRecord(x); }, lineMax: o.seedMaxBytes, objMax: o.objMax });
     try {
-      const res = await fetch(base + LATEST_PATH, { signal: AbortSignal.timeout(o.seedTimeoutMs),
+      const res = await fetch(base + LATEST_PATH, { signal: signal(o.seedTimeoutMs),
         headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json', 'User-Agent': ua } });
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => {});
+      if (!res.ok || !res.body) {
+        await cancel(res);
         if (res.status === 401) token = null;   // la connessione del flusso ne chiede uno nuovo
         throw new Error(`HTTP ${res.status}`);
       }
-      if (Number(res.headers.get('content-length')) > o.seedMaxBytes) { await res.body?.cancel().catch(() => {}); throw new Error('risposta troppo grande'); }
-      const body = await res.text();
-      if (body.length > o.seedMaxBytes) throw new Error('risposta troppo grande');
-      const rr = new RecordReader({ onRecord: x => { n++; onRecord(x); }, lineMax: o.seedMaxBytes, objMax: o.objMax });
-      rr.push(body); rr.end();
-      reader.bad += rr.bad; reader.tooLong += rr.tooLong;
+      if (Number(res.headers.get('content-length')) > o.seedMaxBytes) { await cancel(res); throw new Error('risposta troppo grande'); }
+      const dec = new TextDecoder();
+      let bytes = 0;
+      for await (const chunk of res.body) {
+        if (stopped) break;
+        bytes += chunk.length;
+        if (bytes > o.seedMaxBytes) throw new Error('risposta troppo grande');
+        rr.push(dec.decode(chunk, { stream: true }));
+      }
+      if (stopped) return;
+      rr.push(dec.decode()); rr.end();
       st.seed = { at: lastSeedAt, records: n, ms: Date.now() - t0, error: null };
       log.log?.(`BarentsWatch: semina, ${n} navi in ${Date.now() - t0} ms`);
     } catch (err) {
+      if (stopped) return;
       st.seed = { at: lastSeedAt, records: n, ms: Date.now() - t0, error: err?.name === 'TimeoutError' ? 'nessuna risposta in tempo' : String(err?.message || err).slice(0, 120) };
       log.log?.(`BarentsWatch: semina non riuscita (${st.seed.error})`);
+    } finally {
+      reader.bad += rr.bad; reader.tooLong += rr.tooLong;
     }
   }
 
@@ -351,22 +420,18 @@ function create(ctx) {
   }
   async function attempt() {
     let tok;
-    try { tok = await getToken(false); } catch (err) {
-      if (stopped) return;
-      if (err instanceof CredentialsError) pause(err.message); else fail(err.message);
-      return;
-    }
+    try { tok = await getToken(false); } catch (err) { if (!stopped) tokenFailed(err); return; }
     if (stopped) return;
     const t = now();
     if (seedOn && (lastDataAt == null || t - lastDataAt > o.seedGapMs) && (lastSeedAt == null || t - lastSeedAt >= o.seedMinMs)) {
       await seed(tok);
       if (stopped) return;
-      if (!token) { try { tok = await getToken(false); } catch (err) {
-        if (err instanceof CredentialsError) pause(err.message); else fail(err.message);
-        return;
-      } }
+      if (!token) { try { tok = await getToken(false); } catch (err) { if (!stopped) tokenFailed(err); return; } }
+      if (stopped) return;
     }
     const c = ctl = new AbortController();
+    const onStop = () => c.abort();
+    life.signal.addEventListener('abort', onStop, { once: true });
     let res, late = false;
     // intestazioni della risposta entro 30 s (poi vale il silenzio di 120 s)
     const ht = setTimeout(() => { late = true; c.abort(); }, o.headersMs);
@@ -374,48 +439,66 @@ function create(ctx) {
       res = await fetch(base + STREAM_PATH, { signal: c.signal,
         headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json', 'User-Agent': ua } });
     } catch (err) {
+      life.signal.removeEventListener('abort', onStop);
       if (stopped) return;
       fail(late ? 'flusso senza risposta in 30 s' : `flusso non raggiungibile (${netError(err)})`);
       return;
     } finally { clearTimeout(ht); }
     if (res.status === 401) {
-      await res.body?.cancel().catch(() => {});
+      life.signal.removeEventListener('abort', onStop);
+      await cancel(res);
       token = null;
       if (!renewed401) { renewed401 = true; log.log?.('BarentsWatch: flusso rifiutato (401), rinnovo il token'); schedule(0); return; }
       fail('flusso rifiutato (HTTP 401) anche con un token nuovo');
       return;
     }
     if (res.status === 429) {
-      await res.body?.cancel().catch(() => {});
-      const ra = Number(res.headers.get('retry-after'));
-      fail('troppe richieste (HTTP 429)', Math.min(o.maxRateLimitMs, Math.max(o.rateLimitMs, fin(ra) ? ra * 1000 : 0)));
+      life.signal.removeEventListener('abort', onStop);
+      const ra = retryAfterMs(res); await cancel(res);
+      fail('troppe richieste (HTTP 429)', rateWait(ra));
       return;
     }
-    if (!res.ok || !res.body) { await res.body?.cancel().catch(() => {}); fail(`flusso rifiutato (HTTP ${res.status})`); return; }
-    connected = true; error = null; gotData = false; lastRecordAt = now();
+    if (!res.ok || !res.body) {
+      life.signal.removeEventListener('abort', onStop);
+      await cancel(res); fail(`flusso rifiutato (HTTP ${res.status})`); return;
+    }
+    const openedAt = now();
+    connected = true; error = null; renewError = null; gotData = false; lastRecordAt = openedAt;
     log.log?.('BarentsWatch: flusso aperto');
     ctx.changed?.();
-    armRenew();
+    armRenew(renewAt - now());
     let silent = false;
     clearInterval(watch);
     watch = setInterval(() => {
       if (now() - lastRecordAt > o.silentMs) { silent = true; c.abort(); }
     }, Math.min(5000, Math.max(50, o.silentMs / 4)));
     watch.unref?.();
-    const rr = new RecordReader({ onRecord: x => { lastRecordAt = now(); onRecord(x); }, lineMax: o.lineMax, objMax: o.objMax });
+    const rr = live = new RecordReader({ onRecord: x => { lastRecordAt = now(); onRecord(x); }, lineMax: o.lineMax, objMax: o.objMax });
     const dec = new TextDecoder();
     let why = 'flusso chiuso dal server';
     try {
       for await (const chunk of res.body) rr.push(dec.decode(chunk, { stream: true }));
       rr.push(dec.decode()); rr.end();
     } catch (err) {
-      why = silent ? `nessun dato da ${o.silentMs / 1000}s, riapro il flusso` : `flusso interrotto (${netError(err)})`;
+      why = `flusso interrotto (${netError(err)})`;
     } finally {
-      clearInterval(watch); watch = null;
+      clearInterval(watch); watch = null; live = null;
+      life.signal.removeEventListener('abort', onStop);
       reader.bad += rr.bad; reader.tooLong += rr.tooLong;
     }
     if (stopped) { connected = false; return; }
     if (silent) why = `nessun dato da ${o.silentMs / 1000}s, riapro il flusso`;
+    // credenziali rifiutate al rinnovo in sottofondo: pausa come all'avvio
+    if (now() < pausedUntil) {
+      connected = false; token = null;
+      log.warn?.(`BarentsWatch: ${error}, riprovo tra ${Math.round((pausedUntil - now()) / 1000)}s`);
+      ctx.changed?.();
+      schedule(pausedUntil - now());
+      return;
+    }
+    // backoff di nuovo al minimo solo se il flusso è rimasto aperto con dati per almeno stableMs (60 s): un flusso che
+    // manda un dato e chiude non diventa 12 connessioni al minuto
+    if (gotData && now() - openedAt >= o.stableMs) retry = o.retryMs;
     fail(why);
   }
 
@@ -425,23 +508,25 @@ function create(ctx) {
     start() {
       if (started || !hasCreds) return;
       started = true; stopped = false;
+      life = new AbortController();
       schedule(0);
     },
     stop() {
       stopped = true; started = false; connected = false;
       clearTimeout(timer); timer = null; clearTimeout(renewTimer); renewTimer = null;
       clearInterval(watch); watch = null;
-      ctl?.abort();
+      life?.abort(); ctl?.abort();
     },
     active: t => lastDataAt != null && t - lastDataAt < o.activeMs,
     connected: () => connected,
     error: () => (hasCreds ? error : null),
     stats(t) {
       const c = ctx.counter ? ctx.counter.stats(t) : {};
-      return { ...c, state: state(t), connected, active: this.active(t), error: hasCreds ? error : null,
+      return { ...c, state: state(t), connected, active: this.active(t), error: hasCreds ? error : null, renewError,
         lastDataAt: c.lastDataAt ?? lastDataAt, credentials: hasCreds, tokens: st.tokens, tokenErrors: st.tokenErrors,
         reconnects: st.reconnects, pausedS: t < pausedUntil ? Math.ceil((pausedUntil - t) / 1000) : 0,
-        records: st.records, statics: st.statics, bad: reader.bad, tooLong: reader.tooLong, seed: st.seed };
+        records: st.records, statics: st.statics, bad: reader.bad + (live ? live.bad : 0),
+        tooLong: reader.tooLong + (live ? live.tooLong : 0), seed: st.seed };
     },
   };
 }

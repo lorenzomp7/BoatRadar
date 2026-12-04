@@ -1,7 +1,7 @@
 // Registro delle fonti AIS (gruppo 6, lotto A, Piano 87). Ogni fonte è un modulo di sources/ con create(ctx) → oggetto con
 // name, code (src delle posizioni; aisstream null), push (fonte a flusso: conta per UptimeLog), start(), stop(), active(now),
 // stats(now) e, solo Open Waters, want(box, now). Per aggiungere una fonte: il suo file in sources/ e una riga in REGISTRY
-// (il default contiene già digitraffic: finché la riga non c'è, il nome si ignora senza avvisi).
+// (il default contiene già digitraffic: finché la riga del lotto B non c'è, il nome si ignora senza avvisi).
 // AIS_SOURCES: nomi separati da virgola (assente = DEFAULT_SOURCES, '' = nessuna fonte); OPENWATERS_REST=1 aggiunge
 // openwaters e =0 lo toglie (compatibilità con test, compose e render.yaml di prima).
 
@@ -11,8 +11,8 @@ const REGISTRY = {
   barentswatch: require('./barentswatch'),
 };
 const DEFAULT_SOURCES = 'aisstream,openwaters,digitraffic,barentswatch';
-// nomi del default non ancora nel registro (lotti B e C): ignorati senza avviso
-const PLANNED = new Set(['digitraffic', 'barentswatch']);
+// nomi del default non ancora nel registro (lotto B): ignorati senza avviso
+const PLANNED = new Set(['digitraffic']);
 
 // → elenco ordinato dei nomi delle fonti accese, senza doppioni; warn(text) una volta per nome sconosciuto
 function parseSources(env = process.env, { registry = REGISTRY, warn = t => console.warn(t) } = {}) {
