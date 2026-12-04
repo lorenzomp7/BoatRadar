@@ -29,7 +29,8 @@
 //
 // Variabili: BARENTSWATCH_CLIENT_ID, BARENTSWATCH_CLIENT_SECRET (senza tutte e due: state 'off', nessun errore né avviso),
 // BARENTSWATCH_TOKEN_URL, BARENTSWATCH_URL, BARENTSWATCH_SEED (0 = niente semina); solo per test e misure:
-// BARENTSWATCH_RETRY_MS, BARENTSWATCH_SILENT_MS, BARENTSWATCH_MIN_RENEW_MS.
+// BARENTSWATCH_RETRY_MS, BARENTSWATCH_SILENT_MS, BARENTSWATCH_MIN_RENEW_MS, BARENTSWATCH_ACTIVE_MS (attiva = dati negli ultimi
+// 3 min).
 
 const { decodeEta } = require('../public/ais-logic');
 
@@ -255,9 +256,9 @@ const cancel = res => res?.body?.cancel().catch(() => {});
 function create(ctx) {
   const env = ctx.env || process.env, log = ctx.log || console, now = () => (ctx.now ? ctx.now() : Date.now());
   const num = (name, def) => { const n = Number(env[name]); return env[name] && Number.isFinite(n) && n > 0 ? n : def; };
-  // BARENTSWATCH_RETRY_MS, BARENTSWATCH_SILENT_MS e BARENTSWATCH_MIN_RENEW_MS solo per test e misure
+  // BARENTSWATCH_RETRY_MS, BARENTSWATCH_SILENT_MS, BARENTSWATCH_MIN_RENEW_MS e BARENTSWATCH_ACTIVE_MS solo per test e misure
   const o = { ...DEFAULTS, retryMs: num('BARENTSWATCH_RETRY_MS', DEFAULTS.retryMs), silentMs: num('BARENTSWATCH_SILENT_MS', DEFAULTS.silentMs),
-    minRenewMs: num('BARENTSWATCH_MIN_RENEW_MS', DEFAULTS.minRenewMs) };
+    minRenewMs: num('BARENTSWATCH_MIN_RENEW_MS', DEFAULTS.minRenewMs), activeMs: num('BARENTSWATCH_ACTIVE_MS', DEFAULTS.activeMs) };
   const id = (env.BARENTSWATCH_CLIENT_ID || '').trim(), secret = (env.BARENTSWATCH_CLIENT_SECRET || '').trim();
   const hasCreds = !!(id && secret);
   const tokenUrl = (env.BARENTSWATCH_TOKEN_URL || '').trim() || o.tokenUrl;

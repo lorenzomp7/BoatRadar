@@ -232,7 +232,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   `code` 'bw', `push` true; senza `BARENTSWATCH_CLIENT_ID` e `BARENTSWATCH_CLIENT_SECRET` `state 'off'` (nessun errore né
   richiesta). Token `client_credentials` (scope `ais`) da `BARENTSWATCH_TOKEN_URL` (default id.barentswatch.no), rinnovato
   all'80 % di `expires_in` fra `minRenewMs` 60 s (`BARENTSWATCH_MIN_RENEW_MS`, test) e `maxRenewMs` 12 h (in sottofondo col
-  flusso aperto, prima di ogni connessione); 400/401 → `paused` 10 min con «credenziali rifiutate (HTTP N): controlla i
+  flusso aperto, prima di ogni connessione; «attiva» = dati negli ultimi 3 min, `BARENTSWATCH_ACTIVE_MS` per i test, mentre
+  l'attribuzione segue `credits` del lotto A, test in fondo a `test/barentswatch.test.js`); 400/401 → `paused` 10 min con «credenziali rifiutate (HTTP N): controlla i
   secret BARENTSWATCH_*» (anche al rinnovo in sottofondo: il flusso si chiude), 429 (`RateLimitError`) → almeno 60 s o
   `Retry-After`, altri errori del rinnovo in sottofondo in `renewError` (il flusso resta, nuovo tentativo dopo 60 s); token e
   segreto mai in log, errori o `/api/status` (`credentials` booleano); `stop()` annulla anche token e semina in corso

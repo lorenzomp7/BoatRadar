@@ -377,8 +377,8 @@ sotto 45 m), licenza NLOD. Nel default di `AIS_SOURCES`: senza le credenziali re
   righe, array; righe e oggetti oltre 64 KB scartati, contati in `tooLong`; JSON non valido e oggetti troncati in `bad`, con
   riallineamento alla riga dopo). 401 sul flusso = un solo rinnovo del token, poi backoff da 5 s a 5 min (429: almeno 60 s o
   `Retry-After`), di nuovo 5 s solo dopo un flusso rimasto aperto con dati per almeno 60 s; 120 s senza dati → il flusso si
-  riapre. `BARENTSWATCH_TOKEN_URL`, `BARENTSWATCH_URL`, `BARENTSWATCH_RETRY_MS`, `BARENTSWATCH_SILENT_MS` e
-  `BARENTSWATCH_MIN_RENEW_MS` solo per test e misure (`test/finto-barentswatch.js`).
+  riapre. `BARENTSWATCH_TOKEN_URL`, `BARENTSWATCH_URL`, `BARENTSWATCH_RETRY_MS`, `BARENTSWATCH_SILENT_MS`,
+  `BARENTSWATCH_MIN_RENEW_MS` e `BARENTSWATCH_ACTIVE_MS` solo per test e misure (`test/finto-barentswatch.js`).
 - **Conversione** nel formato di aisstream, con l'ora `msgtime` della stazione (porta comune `admit()`): `PositionReport`
   (`StandardClassBPositionReport` con `reportClass 'B'`), valori mancanti = «non disponibile» AIS; accostata sempre n.d.
   (la documentazione non ne dà l'unità: gli esempi −88, 0, 5, 127 sembrano la codifica grezza AIS, da confermare su

@@ -560,3 +560,29 @@ test('deploy-backend.yml: il blocco della .env eseguito con bash su valori con $
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Punto 2 della revisione (dopo l'unione del lotto A): l'attribuzione segue credits (fonti con dati entro STALE_STILL_MS),
+// non sources (attive negli ultimi 3 min): «Data delivered by BarentsWatch» resta finché le navi bw possono essere in mappa
+test('attribuzione: «Data delivered by BarentsWatch» resta finché ci sono navi bw, anche col flusso fermo oltre il tempo di «attiva»', async () => {
+  const AL = require('../public/ais-logic');
+  const bw = await fakeBarentsWatch();
+  // attiva = dati negli ultimi 300 ms (al posto di 3 min), conservazione 2,5 s (al posto di 30 min e 6 h)
+  const s = await startServer(env(bw, { BARENTSWATCH_SEED: '0', BARENTSWATCH_ACTIVE_MS: '300', STALE_STILL_MS: '2500', STALE_MOVING_MS: '2500',
+    POSITIONS_CLEANUP_MS: '200' }), {}, { subscribe: false });
+  try {
+    await waitFor(() => bw.st.streams.size === 1, 'flusso aperto');
+    bw.send(record(257000080, { speedOverGround: 0, navigationalStatus: 5 }));   // ormeggiata: conservazione «ferma»
+    await waitFor(async () => (await s.getJson('/api/locations?include=257000080')).features.length === 1, 'nave bw');
+    await sleep(600);   // flusso aperto ma fermo oltre il tempo di «attiva»
+    let st = (await s.getJson('/api/locations?bbox=0,60,30,75&fmt=2')).status;
+    assert.deepEqual(st.sources, [], 'non più attiva');
+    assert.deepEqual(st.credits, ['barentswatch'], 'ancora da citare');
+    assert.equal((await s.getJson('/api/locations?include=257000080')).features.length, 1, 'la nave è ancora in mappa');
+    assert.match(AL.creditsHtml(st.credits), /<a href="https:\/\/www\.barentswatch\.no\/" rel="noopener">Data delivered by BarentsWatch<\/a>/);
+    assert.deepEqual((await status(s)).credits, ['barentswatch'], 'anche in /api/status');
+    // oltre la conservazione la nave non c'è più e la citazione nemmeno
+    await waitFor(async () => (st = (await s.getJson('/api/locations?bbox=0,60,30,75&fmt=2')).status).credits.length === 0, 'citazione tolta', 5000);
+    assert.equal((await s.getJson('/api/locations?include=257000080')).features.length, 0);
+    assert.doesNotMatch(AL.creditsHtml(st.credits), /BarentsWatch/);
+  } finally { await s.stop(); await bw.close(); }
+});
