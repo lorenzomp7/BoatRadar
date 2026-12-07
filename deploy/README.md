@@ -513,8 +513,11 @@ mettere in coda la successiva (per esempio fallisce già in «Set up job» duran
 il workflow *Guardia sentinella* (`guardia-sentinella.yml`): la avvia l'ultimo passo di ogni esecuzione della sentinella,
 anche annullata o scaduta (e `workflow_run` per le esecuzioni avviate da una persona: GitHub non crea `workflow_run` per
 quelle avviate con `GITHUB_TOKEN`, cioè per la catena), controlla ogni 5 min per al più un'ora che una sentinella sia in corso (di solito esce dopo un minuto),
-la riavvia se non c'è né in corso né in attesa (o se è in attesa da più di 15 min) e, se dopo un'ora non è ripartita,
-apre la issue «Sentinella ferma: non riparte da sola» e finisce in errore. Resta scoperto solo un guasto di GitHub
+la riavvia se non c'è né in corso né in attesa e, se dopo un'ora non è ripartita,
+apre la issue «Sentinella ferma: non riparte da sola» e finisce in errore. Un'esecuzione in attesa da più di 15 min
+senza nessuna in corso è bloccata (successo il 07/12/2026 a QuantTradingSystem: «Pending — waiting for another serialized
+run» per 3 h 24 min): tiene occupato il gruppo di concurrency e ogni esecuzione nuova le si mette dietro, quindi la guardia
+prima la annulla (annullamento forzato se dopo un minuto non è finita) e solo dopo ne avvia una nuova. Resta scoperto solo un guasto di GitHub
 Actions che blocca anche la guardia. Per controllare che giri: in *Actions → Sentinella VM* c'è sempre un'esecuzione
 «In progress» e una in attesa. Per spegnerla: «Disable workflow» su *Sentinella VM* e su *Guardia sentinella* (quella
 già in attesa può partire ancora una volta). La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
