@@ -45,6 +45,15 @@ In **Settings → Secrets and variables → Actions**:
 
 Gli altri secret dipendono dal progetto (vedi il README principale).
 
+In **Settings → Code security** (Advanced Security) tieni attivi **Secret scanning** e **Push protection** (su BoatRadar
+verificati il 10/12/2026): GitHub rifiuta un push con una chiave di un tipo che conosce. Per i tipi che GitHub non
+conosce (token Open Waters, client_id BarentsWatch, configurazione di Oracle Cloud, chiave aisstream…) copia identici da
+BoatRadar, la copia canonica, i tre file del controllo delle chiavi: `scripts/controlla_segreti.py`,
+`scripts/test_controlla_segreti.sh` e `.github/workflows/segreti.yml` (AGENTS.md, «Chiavi nei file (Piano 97)»). I
+modelli di un progetto nuovo si aggiungono qui in BoatRadar, nel suo blocco dello script, e poi si ricopia lo script in
+tutte le repo. Prima di copiarlo in una repo lancia `python3 -I scripts/controlla_segreti.py`: se trova una chiave vera,
+revocala prima di toglierla dal file (resta nella storia di git).
+
 Poi in **Settings → Pages → Build and deployment → Source** scegli **GitHub Actions**
 (se il progetto ha una parte su Pages) e lancia una volta da **Actions** i workflow
 *Deploy backend* e *GitHub Pages* (*Run workflow*). Il primissimo deploy installa Docker sulla VM:

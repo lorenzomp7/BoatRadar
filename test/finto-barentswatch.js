@@ -3,7 +3,7 @@
 // un file di test: npm test esegue solo *.test.js. Nessuna rete esterna.
 const http = require('node:http');
 
-const ID = 'id-di-prova', SECRET = 'segreto-di-prova-123';
+const ID = 'id-di-prova', SECRET = 'segreto-di-prova';
 
 // opzioni: expiresIn (s, durata dei token), clientId, clientSecret, latest (array della semina), reject401 (n token rifiutati
 // dal flusso con 401, dal primo), sse (righe «data:» col flusso); tokenReply(n) / streamReply(n) → null (risposta normale)

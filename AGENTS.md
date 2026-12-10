@@ -1263,6 +1263,7 @@ Lavora su `main_claude` salvo indicazione diversa.
 | **Verifica standard** | `npm test` (circa 50 s, soprattutto i test di rete e della pagina; gira anche in CI) |
 | Avvio | `node server.js` → http://localhost:8765 (con il default di `AIS_SOURCES` interroga anche Open Waters vero, e Digitraffic quando c'è; `AIS_SOURCES=aisstream` per la sola aisstream) |
 | Dati mondiali | `AISSTREAM_KEY=...` oppure file `aisstream-key.txt` (ignorato da git) |
+| Chiavi nei file | `python3 -I scripts/controlla_segreti.py` (uscita 0 = nessuna chiave) e la sua prova `bash scripts/test_controlla_segreti.sh` (anche in CI, `segreti.yml`) |
 
 Esegui la verifica standard prima di dichiarare finito un cambio a `server.js`.
 Per modifiche a `boatradar.html` verifica la pagina nel browser, anche su
@@ -1277,8 +1278,43 @@ e dillo esplicitamente se non hai potuto farlo.
 - Rispetta i limiti di aisstream.io: una sola connessione per chiave, niente
   riconnessioni aggressive (dopo un 429 si aspetta almeno un minuto).
 - Non salvare né committare mai la chiave aisstream.
+- Nessuna chiave nei file tracciati (la repo è pubblica): né vere né finte di un tipo che GitHub riconosce. Nei test le
+  chiavi finte sono brevi (meno di 20 caratteri, es. `chiave-di-test`) o costruite a pezzi a runtime; nei documenti
+  l'intestazione di una chiave privata si scrive «BEGIN … PRIVATE KEY», mai intera. Lo controlla
+  `scripts/controlla_segreti.py` (sotto).
 - Le fonti sui proprietari sono link a registri pubblici consultati dall'utente:
   non aggiungere scraping automatico di dati personali.
+
+### Chiavi nei file (Piano 97)
+
+- Su GitHub secret scanning e push protection sono attivi (verificato il 10/12/2026 con `gh api repos/lorenzomp7/BoatRadar`):
+  un push con una chiave di un tipo noto a GitHub viene rifiutato. Lo script copre anche i tipi che GitHub non conosce.
+- `scripts/controlla_segreti.py` (solo libreria standard, `python3 -I`): senza argomenti controlla tutti i file tracciati
+  (`git ls-files`), con argomenti solo quelli; esclude sé stesso. Cerca chiavi private (PEM e JSON di service account),
+  token GitHub, chiavi Anthropic, OpenRouter, OpenAI, xAI, Google, AWS, JWT, le chiavi dei servizi dei progetti (per
+  BoatRadar token Open Waters `ak1.…`, client_id BarentsWatch `utente@dominio:client` esclusi i domini `example.*`,
+  `fingerprint=`/`user=`/`tenancy=`/`key_file=` della configurazione di Oracle Cloud e gli OCID di utente e tenancy) e le
+  assegnazioni di un segreto (nome che finisce con KEY, SECRET, TOKEN, PASSWORD o PASSWD, anche `APIKey`, o in
+  `NOMI_SEGRETI`, seguito da `=` o `:` e da un valore di almeno 20 caratteri con lettere e cifre che non sia una variabile
+  `${…}`, `secrets.`, `process.env` o un percorso). aisstream non ha un formato pubblicato: la sua chiave la prende la
+  regola delle assegnazioni (`AISSTREAM_KEY=…`, `"APIKey": "…"`). Nomi di file mai tracciati: `.env`, `*.pem`, `*.key`,
+  `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa` e simili, `*_deploy`, `credentials.json`, `*service*account*.json`,
+  `oci/config`, e per BoatRadar `aisstream-key.txt`, `*.proxelar.json`, `*.har` (ammessi `.pub` ed `.env.example`).
+  File binari (NUL nei primi 8 KB) e oltre 5 MB: contenuto saltato, nome controllato. I file non UTF-8 si controllano.
+- Uscite: 0 `OK: nessuna chiave in N file controllati (E eccezioni usate)`; 1 elenco `percorso:riga: tipo (inizia con
+  «ghp_…»)`, mai la chiave intera (per le chiavi private solo il tipo), e «Togli la chiave, revocala e mettila in un
+  secret»; 2 errore (git che non va, eccezione senza motivo, opzione sconosciuta). `--modelli` elenca modelli, nomi ed
+  eccezioni; `--versione` la versione.
+- Eccezioni in `ECCEZIONI` dello script, solo per valori che non sono segreti: percorso esatto, tipo (o `*`), primi
+  caratteri del valore, motivo di almeno 10 caratteri (senza: uscita 2) e progetto. Un'eccezione non usata si segnala
+  solo se il suo file esiste. Oggi l'unica è quella di `prova/eccezione-dichiarata.txt`, file che crea solo la prova.
+- Prova: `bash scripts/test_controlla_segreti.sh` (chiavi costruite a pezzi a runtime in una cartella temporanea: si
+  fermano tutte, segnaposto, SHA, chiavi pubbliche e binari passano; in una repo git temporanea i nomi vietati, le
+  eccezioni e l'uscita 2). Girano tutti e due in `.github/workflows/segreti.yml` (ogni push e pull request,
+  `contents: read`); `test/segreti.test.js` lancia lo script sulla repo dentro `npm test` (saltato senza Python 3).
+- Copia canonica: questa repo. Lo script vale per tutti i progetti (un blocco di modelli e nomi per progetto): si cambia
+  qui e si ricopia identico nelle altre repo, con `scripts/test_controlla_segreti.sh` e `.github/workflows/segreti.yml`
+  (`deploy/README.md`, «Per ogni repository»).
 
 ## Diagnosi del flusso aisstream (Proxelar)
 

@@ -1,0 +1,24 @@
+name: Segreti
+
+# La repo è pubblica: nessuna chiave nei file tracciati (Piano 97). Gira su ogni ramo, così una chiave si vede prima
+# di arrivare su main. Copia canonica: lorenzomp7/BoatRadar, si ricopia identica nelle altre repo con
+# scripts/controlla_segreti.py e scripts/test_controlla_segreti.sh.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  segreti:
+    name: segreti · nessuna chiave nei file della repo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Controllo delle chiavi
+        run: python3 -I scripts/controlla_segreti.py
+      - name: Prova dello script
+        run: bash scripts/test_controlla_segreti.sh
