@@ -858,9 +858,10 @@ funzionante: la richiesta della vista riesce (senza navi). La pagina resta su qu
 il Baltico, senza passare all'altro.
 In quel caso sistema la chiave di quel server, oppure toglilo come sopra.
 
-## Servizi esterni della scheda (Open-Meteo, OpenSeaMap, Natural Earth)
+## Servizi esterni della scheda (Open-Meteo, OpenSeaMap, Natural Earth, UN/LOCODE)
 
-Gruppo 5, lotto C. Nessuno passa dal server (né dalla VM né da Render) e nessuno vuole una chiave: costi 0 €.
+Gruppo 5, lotto C (UN/LOCODE: Piano 37 e 69). Nessuno passa dal server (né dalla VM né da Render) e nessuno vuole una
+chiave: costi 0 €.
 
 - **Open-Meteo** (meteo e onde, punto 51): `api.open-meteo.com/v1/forecast` e `marine-api.open-meteo.com/v1/marine`
   chiesti dal browser di chi apre la scheda. API gratuita solo per uso **non commerciale** (BoatRadar lo è: niente
@@ -883,6 +884,22 @@ Gruppo 5, lotto C. Nessuno passa dal server (né dalla VM né da Render) e nessu
   (poi dalla cache del browser), molto sotto il limite morbido di 100 GB al mese. Dalla VM (o da Render) arriva senza
   gzip, 175 KB: `server.js` serve i file di `ASSETS` così come sono; la pagina normale sta su Pages. Una VM non ancora aggiornata risponde
   404 a `mari.json`: «Dove si trova» dice «non disponibile» finché non arriva il deploy (da Pages c'è sempre).
+- **UN/LOCODE** (porti di destinazione, Piano 37 e 69): elenco dei porti dell'UNECE dal pacchetto datasets/un-locode a un
+  commit fissato, ridotto in `vendor/unlocode/porti.json` (provenienza, SHA-256 e comando nel suo README). Licenza **non
+  chiara**: i termini del sito UNECE permettono l'uso personale e non commerciale senza ridistribuzione, il piè di pagina
+  dello stesso sito dice che gli standard UN/CEFACT sono CC BY 4.0, la GPL-3.0 del repository vale per il codice; scelta di
+  Lorenzo dell'11/12/2026: usarlo con l'attribuzione («Porti: UN/LOCODE (UNECE)» sotto la riga del porto, `ATTRIBUTION.txt`
+  nell'immagine Docker e su Pages). Se l'UNECE dicesse di no, si toglie come detto nel README (5 posti): la scheda dice
+  «Elenco dei porti non disponibile ora.» e il resto resta. Servito da Pages e dalla VM come `mari.json` (un giorno di cache
+  e `?v=` dallo SHA-256). Banda di Pages: ~174 KB con gzip alla prima scheda con una destinazione che non sia rumore
+  («FOR ORDERS», «AT SEA»…) di ogni visitatore (poi dalla cache del browser); dalla VM 328 KB senza gzip. Anche con il
+  risparmio dati, come il meteo: parte solo aprendo una scheda, una volta per pagina. Nessun dato della nave lascia la
+  pagina: il confronto con la destinazione si fa nel browser. Costi 0 €. Una VM non ancora aggiornata risponde 404: «Elenco dei porti non disponibile
+  ora.» finché non arriva il deploy (da Pages c'è sempre). Un porto trovato per nome che non torna si mostra come «Forse
+  <porto>, a N NM: potrebbe essere un altro porto con lo stesso nome.», senza le righe «Distanza» e «Arrivo stimato» né
+  linea; un'ETA dichiarata lo conferma solo se la velocità necessaria è fra 6 e 25 kn e vicina (±35 %) a quella della
+  nave e nessun porto del paese o dello stato di un omonimo è più vicino alla nave (terza revisione): regole e limiti in
+  `vendor/unlocode/README.md`, «Cosa mostra la scheda» e «Limiti noti».
 
 ## Comandi utili sulla VM
 

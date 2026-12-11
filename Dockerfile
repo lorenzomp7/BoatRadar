@@ -13,6 +13,7 @@ COPY vendor/leaflet/leaflet.js vendor/leaflet/leaflet.css vendor/leaflet/LICENSE
 COPY vendor/leaflet/images/ ./vendor/leaflet/images/
 # mari e porti di Natural Earth v5.1.2 (gruppo 5, lotto C, punto 50), pubblico dominio: LICENSE va con il file
 COPY vendor/naturalearth/mari.json vendor/naturalearth/LICENSE ./vendor/naturalearth/
+COPY vendor/unlocode/porti.json vendor/unlocode/ATTRIBUTION.txt ./vendor/unlocode/
 # dati statici fra un riavvio e l'altro (punto 22): /data è il volume di deploy/compose.yml, dell'utente node
 RUN mkdir -p /data && chown node:node /data
 # file leggibili dall'utente node qualunque sia il loro modo sulla VM (il cancello della VM, repo GateVM, li tiene root e non leggibili

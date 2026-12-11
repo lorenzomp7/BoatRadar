@@ -975,3 +975,21 @@ con gli anelli a differenze (il primo punto assoluto, gli altri come differenza)
 (19.261). Meteo: due richieste a Open-Meteo per cella di 0,25° ogni 30 min al più, solo a scheda aperta e visibile
 (dati sul traffico e sui limiti in `deploy/README.md`, «Servizi esterni della scheda»). Nessun lavoro in più ai fotogrammi
 dell'animatore: «Intorno» si riscrive solo da `render()` e solo nelle parti cambiate.
+
+### Porto di destinazione (Piano 37 e 69)
+
+Misure in Node 22.23 su questa macchina (`node -e` con le funzioni di `public/ais-logic.js`, mediane di 5-20 giri). Tutto
+gira solo con la scheda aperta di una nave con una destinazione, per quella nave.
+
+| Cosa | Misura | Soglia |
+|---|---|---|
+| `vendor/unlocode/porti.json` | 336.125 byte, 178.479 con gzip -9 da Pages, 328 KB dalla VM senza gzip (scaricato una volta, alla prima scheda con una destinazione che non sia rumore); seconda revisione: +16,5 KB per gli omonimi di posizione ignota (campo `u`, 2,8 KB) e i nomi condivisi (campo `s`, 14 KB); terza revisione: campo `s` solo per i nomi di porti con rango ma con i paesi (11 KB), campo `w` (0,2 KB), 5 alias: −2,5 KB, margine 12 KB sul limite | ≤ 340 KB, ≤ 185 KB gzip |
+| `JSON.parse` + `decodePorts` (12.299 porti, 127 alias, 11 nomi ambigui, 153 omonimi di posizione ignota, 360 nomi condivisi con i paesi, 28 parole, chiavi anche senza spazi) | 95 ms (mediana di 7, da 90 a 125), una volta per pagina (82 ms misurati alla seconda revisione, 47 ms prima delle chiavi con `nameKey`) | — |
+| `findPort` (codici e nomi dei primi 1.000 porti, con i controlli) | 9 µs a destinazione (mediana di 5; 14,5 µs misurati alla seconda revisione); la prima conferma con l'ETA che guarda i paesi degli omonimi raggruppa i porti per paese e stato una volta per elenco, 5 ms | 2.000 in ≤ 500 ms nel test |
+| `portRoute` Venezia → New York a 11,2 kn (ortodromia, 74 punti, 13 segni) | 0,14 ms; Pacifico → Los Angeles (77 punti, 14 segni, copia a -360) 0,13 ms; in cache per nave, porto, posizione, velocità e giorno | — |
+
+Sulla mappa: una linea (e la sua copia a ±360° quando esce da ±180), il cerchio del porto, al più 60 trattini e le date
+diradate a 64 px, nel pane `route` con un canvas suo; ridisegnata solo quando cambia la chiave
+(`route.stats.draws`/`skipped`), i segni anche al cambio di zoom. Ai fotogrammi dell'animatore, solo per la nave scelta e
+solo quando si sposta di almeno 0,5 px (`draw`), un `setLatLngs` del primo pezzo (al più 401 punti, due con la copia) per
+far partire la linea dalla nave disegnata (`route.stats.heads`), come il tratto finale della scia.
