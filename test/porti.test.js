@@ -13,7 +13,7 @@ const { startServer } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const FILE = 'vendor/unlocode/porti.json';
-const SHA = '2afb70568fa494a07c20b8cf185e73e23c5df9b6d95b38f4d973874c2726c478';
+const SHA = 'fd865668dc9c05b1e164c566fbbb0665b08c009303bfeae4235a59dbc1f0bbd1';
 const read = f => fs.readFileSync(path.join(ROOT, f));
 
 test('porti.json: SHA-256 fissato, al più 340 KB e 185 KB con gzip, struttura e provenienza', () => {
@@ -52,6 +52,42 @@ test('porti.json: SHA-256 fissato, al più 340 KB e 185 KB con gzip, struttura e
     assert.equal(data.codeAlias.get(from), spec.to, from);
     assert.ok(data.byCode.get(spec.to).name.startsWith(spec.name), from);
   }
+});
+
+// Seconda revisione: il riempimento da Natural Earth dava a porti senza coordinate quelle di un omonimo di un altro paese
+// (USBEL Belfast del Regno Unito, USFPO delle Bahamas, USROC del Kent, USSJC del Guatemala, GBNWK del New Jersey, GBCTM del
+// New Brunswick). Nel file rigenerato: quei porti non ci sono o stanno lontano dal posto sbagliato, e nessuna coppia di
+// porti con lo stesso nome e di paesi diversi è a meno di 30 km, salvo i codici doppi dello stesso luogo con le coordinate
+// della fonte (territori con un codice loro e del paese, un paese di confine).
+test('porti.json: nessun porto con le coordinate di un omonimo di un altro paese', () => {
+  const data = L.decodePorts(JSON.parse(read(FILE)));
+  for (const [code, lat, lon] of [['USBEL', 54.6, -5.9], ['USFPO', 26.5, -78.7], ['USROC', 51.4, 0.7], ['USSJC', 13.9, -90.8],
+    ['GBNWK', 40.7, -74.1], ['GBCTM', 47.0, -65.5]]) {
+    const p = data.byCode.get(code);
+    assert.ok(!p || L.distanceM(p, { lat, lon }) > 500000, code);
+  }
+  const pairs = [];
+  for (const codes of data.byName.values()) for (let i = 0; i < codes.length; i++) for (let j = i + 1; j < codes.length; j++) {
+    const a = data.byCode.get(codes[i]), b = data.byCode.get(codes[j]);
+    if (a.cc !== b.cc && L.distanceM(a, b) < 30000) pairs.push([a.code, b.code].sort().join('-'));
+  }
+  assert.deepEqual([...new Set(pairs)].sort(), ['AXMHQ-FIMHQ', 'BEBWN-FRWNT', 'BMHBI-BSHBI', 'BQSAB-NLSAB', 'GBBBN-IEBBG',
+    'GBPPO-GGSPT', 'GBPSM-IMPSM', 'GBTNR-JESTH', 'GPMSB-MFMAR', 'GPMSB-SXMAR', 'IDANO-XZANU', 'MFMAR-SXMAR']);
+  // omonimi di posizione ignota e nomi condivisi dei casi della revisione
+  const json = JSON.parse(read(FILE));
+  assert.deepEqual(json.u.ALBANY, ['US-NY']);
+  assert.ok(json.u.PORTLAND.includes('GB') && json.u.KINGSTON.includes('CA') && json.u.CHESTER.includes('US-PA'));
+  for (const k of ['BARCELONA', 'SANTA CRUZ', 'PALMA']) assert.ok(json.s.includes(k), k);
+  for (const k of ['NAPLES', 'VENICE', 'GENOA', 'PALMA']) assert.equal(json.u[k], undefined, `${k}: alias scritto a mano`);
+});
+
+// Con i file d'origine (PORTI_SRC = cartella con code-list.csv, alias.csv e ne_10m_ports.geojson) rigenera il file e lo
+// confronta byte per byte con quello committato; senza, saltato (in CI i file d'origine non ci sono).
+test('tools/porti-locode.js rigenera porti.json identico (con PORTI_SRC)', { skip: !process.env.PORTI_SRC && 'PORTI_SRC non impostata' }, () => {
+  const src = process.env.PORTI_SRC, f = n => fs.readFileSync(path.join(src, n));
+  for (const k of ['codes', 'alias', 'ports']) assert.equal(G.sha256(f(G.FILES[k].name)), G.FILES[k].sha256, k);
+  const { json } = G.build(f(G.FILES.codes.name).toString(), f(G.FILES.alias.name).toString(), JSON.parse(f(G.FILES.ports.name)));
+  assert.equal(G.sha256(JSON.stringify(json) + '\n'), SHA);
 });
 
 test('README e ATTRIBUTION.txt: fonte, commit, SHA-256, licenza non chiara e scelta di Lorenzo', () => {
@@ -96,25 +132,53 @@ test('tools/porti-locode.js: solo porti con posizione, riempimento da Natural Ea
     ',CN,NGB,Ningbo Apt,Ningbo Apt,ZJ,AS,---4----,1601,,,',     // aeroporto: codice in più verso CNNBG
     ',EG,ALY,Alexandria,Alexandria,ALX,AI,1-------,1601,,3111N 02955E,', // porto di NE con lo stesso nome a 25 km: grande
     ',US,PEB,Port Elizabeth,Port Elizabeth,NJ,RL,1-------,0601,,3918N 07458W,',
+    // seconda revisione: riquadro della suddivisione (TX), omonimo di un altro paese, un porto di Natural Earth per due paesi,
+    // omonimi di posizione ignota (campo u) e nomi condivisi (campo s)
+    ...['2946N 09522W', '2918N 09448W', '2742N 09719W', '2554N 09730W', '3108N 09709W'].map((c, i) => `,US,TX${i + 2},Texas ${i},Texas ${i},TX,RL,--3-----,0601,,${c},`),
+    ',US,MIA,Miami,Miami,FL,AI,1--4----,0601,,2546N 08011W,',
+    ',US,FPO,Freeport,Freeport,TX,RN,1-3-----,0105,,,',       // il porto «Freeport» di Natural Earth è alle Bahamas
+    ',BS,FPO,"Freeport, Grand Bahama","Freeport, Grand Bahama",,AI,1--4----,9601,,2632N 07842W,',
+    ',US,TWN,Twin,Twin,MI,RL,1-------,0601,,,',               // «Twin» di Natural Earth a 2 km da Twin del Canada
+    ',CA,TWN,Twin,Twin,ON,RL,--3-----,0601,,4210N 08300W,',
+    ',AA,DUE,Duplo,Duplo,,RL,1-------,0601,,,',               // lo stesso «Duplo» di Natural Earth per due paesi
+    ',AA,AAA,Alfa,Alfa,,RL,--3-----,0601,,1000N 01000E,',
+    ',BB,DUE,Duplo,Duplo,,RL,1-------,0601,,,',
+    ',BB,BBB,Beta,Beta,,RL,--3-----,0601,,1030N 01030E,',
+    ',ES,BCN,Barcelona,Barcelona,B,AI,12345---,0601,,4121N 00210E,',
+    ',BR,BAQ,Barcelona,Barcelona,RN,RL,--3-----,0601,,0556S 03555W,', // luogo di strada: BARCELONA è un nome condiviso
+    ',CA,KIN,Kingston,Kingston,ON,AI,1--4----,9601,,,',        // porto senza posizione: omonimo di posizione ignota
+    ',JM,KIN,Kingston,Kingston,,AI,1--4----,9601,,1758N 07648W,',
   ].join('\n') + '\n';
   const alias = 'Country,Name,NameWoDiacritics\nFR,Massilia = Marseille,Massilia = Marseille\n';
   const pt = (id, name, rank, lon, lat) => ({ properties: { name, scalerank: rank, ne_id: id }, geometry: { type: 'Point', coordinates: [lon, lat] } });
   const ne = { features: [pt(1, 'Savona', 6, 8.48, 44.31), pt(2, 'Marseille', 3, 5.36, 43.31), pt(3, 'Portland', 7, -122.784, 45.606),
-    pt(4, 'Ningbo', 5, 121.553, 29.867), pt(5, 'Alexandria', 7, 30.168, 31.335), pt(6, 'Port Elizabeth', 4, 25.635, -33.961)] };
+    pt(4, 'Ningbo', 5, 121.553, 29.867), pt(5, 'Alexandria', 7, 30.168, 31.335), pt(6, 'Port Elizabeth', 4, 25.635, -33.961),
+    pt(7, 'Freeport', 8, -78.73, 26.53), pt(8, 'Twin', 8, -83.02, 42.17), pt(9, 'Duplo', 8, 10.2, 10.2)] };
   const coords = { USPDX: { ne: 3, name: 'Portland' } }, codes = { CNNGB: { to: 'CNNBG', ne: 4, name: 'Ningbo' } };
   const { json, stats } = G.build(csv, alias, ne, { MARSIGLIA: 'FRMRS', MARSEILLES: 'FRMRS' }, coords, codes);
   assert.deepEqual(json, { v: 2, src: 'un-locode 15762f4 + natural-earth v5.1.2',
-    c: { CN: 'NBG|Ningbo Pt|1795|7300|5', EG: 'ALY|Alexandria|1871|1795|7', FR: 'MRS|Marseille|2598|322|3',
-      IT: 'GOA|Genova|2665|537;SVN|Savona|2659|509|6', US: 'MR2|Marseilles|2480|-5323||IL;PDX|Portland|2736|-7367|7|OR;PEB|Port Elizabeth|2358|-4498||NJ' },
+    c: { BS: 'FPO|Freeport, Grand Bahama|1592|-4722|8', CN: 'NBG|Ningbo Pt|1795|7300|5', EG: 'ALY|Alexandria|1871|1795|7',
+      ES: 'BCN|Barcelona|2481|130', FR: 'MRS|Marseille|2598|322|3', IT: 'GOA|Genova|2665|537;SVN|Savona|2659|509|6',
+      JM: 'KIN|Kingston|1078|-4608',
+      US: 'MIA|Miami|1546|-4811||FL;MR2|Marseilles|2480|-5323||IL;PDX|Portland|2736|-7367|7|OR;PEB|Port Elizabeth|2358|-4498||NJ' },
     a: { GENOA: 'ITGOA', MARSEILLES: 'FRMRS', MARSIGLIA: 'FRMRS', MASSILIA: 'FRMRS' }, k: { CNNGB: 'CNNBG' },
-    x: { 'PORT ELIZABETH': [[-2038, 1538]] } });
-  assert.deepEqual(stats, { ports: 8, filled: 1, extra: 1, major: 5, dropped: 1, alias: 4, codeAlias: 1, ambiguous: 1 });
+    x: { 'PORT ELIZABETH': [[-2038, 1538]] }, u: { FREEPORT: ['US-TX'], KINGSTON: ['CA'] }, s: ['BARCELONA'] });
+  // USFPO: col riquadro del paese (da Miami all'Oregon) avrebbe preso il Freeport delle Bahamas, con quello del Texas no;
+  // USTWN rifiutato per Twin del Canada a 2 km; AADUE e BBDUE rifiutati tutti e due (lo stesso porto di Natural Earth)
+  assert.deepEqual(stats, { ports: 12, filled: 1, extra: 1, major: 6, dropped: 6, refused: 3, alias: 4, codeAlias: 1, ambiguous: 1,
+    unknown: 2, shared: 1 });
   const data = L.decodePorts(json);
   assert.equal(L.findPort('MASSILIA', data).port.code, 'FRMRS');
   assert.equal(L.findPort('MARSEILLES', data, { lat: 41, lon: -88 }).port.code, 'FRMRS');
   // nave vicino a Port Elizabeth del Sudafrica: l'omonimo degli Stati Uniti è «Forse»
   assert.equal(L.findPort('PORT ELIZABETH', data, { lat: -34, lon: 26 }).doubt, 'homonym');
   assert.equal(L.findPort('PORT ELIZABETH', data, { lat: 39, lon: -74 }).doubt, null);
+  // KINGSTON dal lago Ontario (il porto del Canada è senza posizione) → «Forse»; vicino alla Giamaica → Kingston
+  assert.equal(L.findPort('KINGSTON', data, { lat: 44, lon: -76.6 }).doubt, 'homonym');
+  assert.equal(L.findPort('KINGSTON', data, { lat: 17.9, lon: -76.7 }).doubt, null);
+  // BARCELONA dal Venezuela (oltre 2.000 NM, nome condiviso) → «Forse»; dal Mediterraneo → Barcellona
+  assert.equal(L.findPort('BARCELONA', data, { lat: 10.3, lon: -64.7 }).doubt, 'far');
+  assert.equal(L.findPort('BARCELONA', data, { lat: 40, lon: 3 }).doubt, null);
   // tabelle scritte a mano sbagliate: build lancia
   assert.throws(() => G.build(csv, alias, ne, { NAPLES: 'ITNAP' }, coords, codes), /ITNAP/);
   assert.throws(() => G.build(csv, alias, ne, {}, { USPDX: { ne: 3, name: 'Seattle' } }, codes), /non è «Seattle»/);

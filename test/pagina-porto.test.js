@@ -52,7 +52,7 @@ test('«IT SPE»: porti.json chiesto una volta con ?v=, righe Porto, Distanza e 
   assert.equal(portRequests(page).length, 0, 'niente prima di una scheda con destinazione');
   await card(page, SHIP, { name: 'ROSA', destination: 'IT SPE', staticTs: 1 });
   await until(() => /ITSPE/.test(facts(page)), 'porto');
-  assert.match(portRequests(page)[0].url, /^vendor\/unlocode\/porti\.json\?v=2afb70568fa4$/);
+  assert.match(portRequests(page)[0].url, /^vendor\/unlocode\/porti\.json\?v=fd865668dc9c$/);
   const html = facts(page);
   assert.match(html, /<tr id="port-name"><td>Porto<\/td><td><span aria-hidden="true">🇮🇹 <\/span>La Spezia, Italia \(ITSPE\)/);
   assert.match(html, /<a href="https:\/\/unlocode\.unece\.org\/" target="_blank" rel="noopener">UN\/LOCODE<\/a> \(UNECE\)/);

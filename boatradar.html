@@ -5064,12 +5064,13 @@ map.on('zoomend', syncSeamarksNote);
 syncSeamarks();
 // --- Porto di destinazione (Piano 37 e 69) ---------------------------------------------------------------------------
 // Il porto dichiarato dalla nave («IT GOA», «ITGOA», «GENOVA») cercato fra i porti UN/LOCODE dell'UNECE con posizione
-// (vendor/unlocode/porti.json, ~174 KB con gzip da Pages, 322 KB dalla VM: chiesto solo aprendo la scheda di una nave con
+// (vendor/unlocode/porti.json, ~176 KB con gzip da Pages, 331 KB dalla VM: chiesto solo aprendo la scheda di una nave con
 // una destinazione che non sia rumore come «FOR ORDERS», una volta; in errore di nuovo dopo PORTS_RETRY_MS; anche con il
 // risparmio dati, come il meteo: parte solo aprendo una scheda). In scheda, sotto «Prossimo porto», tre righe (segnaposto
 // port-name, port-dist, port-time di facts(), riempiti da liveParts → portParts): porto riconosciuto con la fonte, distanza
 // in linea d'aria, tempo d'arrivo alla velocità attuale. Un porto trovato per nome che non torna (lontano senza un'ETA che
-// lo confermi, omonimo noto più vicino, ETA irraggiungibile: findPort, doubt) è «Forse …», senza distanza, tempo né linea.
+// lo confermi, omonimo noto più vicino o di posizione ignota, scelta incerta fra omonimi, ETA irraggiungibile: findPort,
+// doubt) è «Forse …, a N NM: …» (la distanza solo come motivo del dubbio), senza le righe Distanza e Arrivo stimato né linea.
 // Sulla mappa, con «Linea verso il porto…» (acceso di default), una linea tratteggiata rosa dalla nave al porto
 // (ortodromia oltre 1.500 NM o alle latitudini alte, lossodromia sotto; longitudini srotolate rispetto alla nave e copia
 // a ±360° quando esce da ±180, come le zone) con un segno perpendicolare ogni 24 h e la sua data in UTC, diradata a 64 px:
@@ -5078,7 +5079,7 @@ syncSeamarks();
 // senza velocità nota. Pane route (360, sotto scia e navi) con un canvas suo, date in routeDays (385).
 const { decodePorts, findPort, destParts, portRoute, portEstimate, portWords, thinMarks, dayLabel, flagEmoji, ROUTE, rhumbDestination,
   unwrapLon } = AisLogic;
-const PORTI_V = '2afb70568fa4', PORTS_RETRY_MS = 5 * 60000, ROUTE_KEY = 'boatradar:linea-porto';
+const PORTI_V = 'fd865668dc9c', PORTS_RETRY_MS = 5 * 60000, ROUTE_KEY = 'boatradar:linea-porto';
 const PORT_SRC = '<small class="portsrc">Porti: <a href="https://unlocode.unece.org/" target="_blank" rel="noopener">UN/LOCODE</a> (UNECE)</small>';
 const portData = { data: null, state: 'idle', at: 0 };
 const route = { on: (() => { try { return localStorage.getItem(ROUTE_KEY) !== '0'; } catch { return true; } })(),

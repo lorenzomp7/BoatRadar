@@ -53,17 +53,26 @@ test('findPort: nome di più porti → il più vicino alla nave, il più grande 
   assert.equal(L.findPort('DOPPIO', tiny, { lat: 0.1, lon: 0.1 }).port.code, 'AAAAA');
   assert.deepEqual(L.findPort('DOPPIO', tiny), { port: null, why: 'ambiguous', alts: 1 });
   // grande (rango 3) a distanza simile → il grande; grande lontano → il più vicino; il più vicino senza rango con un grande
-  // lontano → «Forse» (choice)
+  // lontano, e la nave a oltre 100 NM da lui → «Forse» (choice); entro 100 NM il più vicino è quello (seconda revisione:
+  // VICTORIA a 11 NM dalle Seychelles)
   const two = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0', BB: 'BBB|Doppio|0|60|3' } });
   const rt = L.findPort('DOPPIO', two, { lat: 0, lon: 0.4 });
   assert.equal(rt.port.code, 'BBBBB');
   assert.equal(rt.rule, 'major');
   const far = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0', BB: 'BBB|Doppio|0|3000|3' } });
-  const c = L.findPort('DOPPIO', far, { lat: 0, lon: -1 });
+  const c = L.findPort('DOPPIO', far, { lat: 0, lon: -3 });
   assert.equal(c.port.code, 'AAAAA');
   assert.equal(c.doubt, 'choice');
+  for (const lon of [-1, -1.6]) assert.equal(L.findPort('DOPPIO', far, { lat: 0, lon }).doubt, null, `${lon}: a ${Math.round(-lon * 60)} NM`);
   const ranked = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0|7', BB: 'BBB|Doppio|0|3000|3' } });
-  assert.equal(L.findPort('DOPPIO', ranked, { lat: 0, lon: -1 }).doubt, null);
+  assert.equal(L.findPort('DOPPIO', ranked, { lat: 0, lon: -3 }).doubt, null);
+  // il grande a distanza simile (entro 2 × il più vicino + 50 NM) ma oltre 200 NM più lontano: nessuno dei due certo
+  // (MANZANILLO dal Pacifico: Messico 4.624 NM, Panamá 6.140), con o senza rango il più vicino; entro 200 NM il grande
+  const sim = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0|6', BB: 'BBB|Doppio|0|-600|3' } });
+  const s1 = L.findPort('DOPPIO', sim, { lat: 0, lon: 10 });
+  assert.deepEqual([s1.port.code, s1.doubt], ['AAAAA', 'choice']);
+  const s2 = L.findPort('DOPPIO', sim, { lat: 0, lon: -4 });
+  assert.deepEqual([s2.port.code, s2.rule, s2.doubt], ['BBBBB', 'major', null]);
 });
 
 // Casi dei rapporti di revisione e QA del lotto g8: posizione della nave → porto (o «Forse», o niente). Mai un porto
@@ -94,6 +103,62 @@ test('findPort: casi dei rapporti (omonimi lontani, rumore, alias) → il porto 
   for (const d of ['ANCHORAGE', 'ANCH', 'ROADS', 'RADA', 'OPL', 'AT ANCHOR', 'WAITING FOR ORDERS']) assert.equal(L.findPort(d, DATA, AT.lig).why, 'noise', d);
   for (const d of ['GENOVA ANCH', 'GENOVA ANCHORAGE', 'GENOVA ROADS', 'GENOVA RADA', 'GENOVA OPL']) assert.equal(show(L.findPort(d, DATA, AT.lig)), 'ITGOA', d);
   assert.equal(show(L.findPort('US ANC', DATA, AT.lig)), 'USANC');
+});
+
+// Seconda revisione del lotto g8: porti riempiti con le coordinate di un omonimo di un altro paese (1), MANZANILLO dal
+// Pacifico (2), omonimi lontani dati come certi quando il porto vero non è nell'elenco (3), «Forse» in casi ovvi (4), nomi
+// comuni non trovati (6). Mai un porto sbagliato mostrato come certo.
+const AT2 = { belfastLough: { lat: 54.68, lon: -5.75 }, maine: { lat: 44.2, lon: -68.8 }, nyEntr: { lat: 40.45, lon: -73.95 },
+  thames: { lat: 51.5, lon: 0.9 }, txCoast: { lat: 28.8, lon: -95.2 }, nb: { lat: 47, lon: -64.9 }, ontario: { lat: 43.4, lon: -77.6 },
+  guate: { lat: 13.8, lon: -90.9 }, sfBay: { lat: 37.7, lon: -122.6 }, p30n170e: { lat: 30, lon: 170 }, p33n140w: { lat: 33, lon: -140 },
+  panama: { lat: 9.5, lon: -79.9 }, mx: { lat: 19, lon: -104.5 }, channel: { lat: 50.2, lon: -2.5 }, dorset: { lat: 50.55, lon: -2.4 },
+  penang: { lat: 5.4, lon: 100.2 }, cayman: { lat: 19.3, lon: -81.4 }, tasmania: { lat: -41.5, lon: 146.9 }, tenerife: { lat: 28.5, lon: -16.1 },
+  gib: { lat: 36, lon: -5.5 }, caSantaCruz: { lat: 36.9, lon: -122.1 }, kingstonLake: { lat: 44, lon: -76.6 }, venez: { lat: 10.3, lon: -64.7 },
+  baleari: { lat: 39.3, lon: 2.8 }, delaware: { lat: 39, lon: -75.1 }, albanyAU: { lat: -35.2, lon: 117.9 }, seych: { lat: -4.5, lon: 55.65 },
+  gomFl: { lat: 27.5, lon: -83.3 }, gom: { lat: 28.8, lon: -89 }, livorno: { lat: 43.5, lon: 10.2 }, northSea: { lat: 52.2, lon: 3.5 },
+  malacca: { lat: 3, lon: 100.8 }, atlNY: { lat: 39.5, lon: -70 }, suez: { lat: 31.6, lon: 32.3 } };
+test('findPort: casi della seconda revisione → il porto giusto, «Forse» o niente', () => {
+  const now = Date.UTC(2026, 11, 11, 12), day = 86400000;
+  for (const [dest, at, want, eta] of [
+    // 1: omonimi di un altro paese (i porti riempiti male non ci sono più; il codice non porta al posto sbagliato)
+    ['BELFAST', 'belfastLough', 'GBBEL'], ['BELFAST', 'maine', 'GBBEL?'], ['NEWARK', 'nyEntr', 'USEWR'], ['NEWARK', 'thames', 'USEWR?'],
+    ['FREEPORT TX', 'txCoast', 'USXAS?'], ['FREEPORT', 'txCoast', 'USXAS?'], ['CHATHAM', 'thames', 'CACHN?'], ['CHATHAM', 'nb', 'CACHN'],
+    ['ROCHESTER', 'ontario', 'GBRCS?'], ['ROCHESTER', 'thames', 'GBRCS'], ['SAN JOSE', 'guate', 'GTSNJ'], ['SAN JOSE', 'sfBay', 'GTSNJ?'],
+    ['USFPO', 'txCoast', '-unknown'], ['USROC', 'ontario', '-unknown'], ['USSJC', 'sfBay', '-unknown'], ['USBEL', 'maine', '-unknown'],
+    ['GBNWK', 'thames', '-unknown'], ['GBCTM', 'thames', '-unknown'],
+    // 2: MANZANILLO dal Pacifico: mai Panamá certo, anche con l'ETA a 14 giorni
+    ['MANZANILLO', 'p30n170e', 'MXZLO?'], ['MANZANILLO', 'p33n140w', 'MXZLO?'], ['MANZANILLO', 'p30n170e', 'MXZLO?', 14],
+    ['MANZANILLO', 'p33n140w', 'MXZLO?', 14], ['MANZANILLO', 'panama', 'PAMIT'], ['MANZANILLO', 'mx', 'MXZLO'],
+    // 3: omonimi lontani con il porto vero senza posizione (u) o con un nome condiviso (s); vicino al porto o con un'ETA
+    // che lo conferma, certo
+    ['ALBANY', 'nyEntr', 'AUALH?'], ['ALBANY', 'albanyAU', 'AUALH'], ['ALBANY', 'albanyAU', 'AUALH', 30], ['PORTLAND', 'channel', 'USPWM?'],
+    ['PORTLAND', 'dorset', 'USPWM?'], ['GEORGE TOWN', 'penang', 'MYPEN'], ['GEORGE TOWN', 'cayman', 'KYGEC'], ['GEORGE TOWN', 'tasmania', 'AUGEE'],
+    ['SANTA CRUZ', 'tenerife', 'USSRU?'], ['SANTA CRUZ', 'gib', 'USSRU?'], ['SANTA CRUZ', 'caSantaCruz', 'USSRU'],
+    ['KINGSTON', 'kingstonLake', 'JMKIN?'], ['BARCELONA', 'venez', 'ESBCN?'], ['BARCELONA', 'baleari', 'ESBCN'], ['CHESTER', 'delaware', 'USCR5?'],
+    ['ALBANY', 'nyEntr', 'AUALH?', 1], ['KINGSTON', 'kingstonLake', 'JMKIN?', 1], ['BARCELONA', 'venez', 'ESBCN?', 1],
+    ['SANTA CRUZ', 'tenerife', 'USSRU?', 1],
+    // 4: niente «Forse» con il più vicino entro 100 NM; i casi ovvi restano certi
+    ['VICTORIA', 'seych', 'SCVIC'], ['SAINT PETERSBURG', 'gomFl', 'USPIE'], ['ST PETERSBURG', 'gom', 'USPIE?'], ['FREEPORT', 'gom', 'USXAS?'],
+    ['GENOVA', 'livorno', 'ITGOA'], ['ROTTERDAM', 'northSea', 'NLRTM'], ['SINGAPORE', 'malacca', 'SGSIN'], ['NEW YORK', 'atlNY', 'USNYC'],
+    ['NEW YORK', 'nyEntr', 'USNYC'],
+    // 6: PALMA (alias controllato con la distanza e il nome condiviso), nomi attaccati
+    ['PALMA', 'baleari', 'ESPMI'], ['PALMA', 'livorno', 'ESPMI'], ['PALMA', 'gom', 'ESPMI?'], ['NEWYORK', 'atlNY', 'USNYC'],
+    ['PORTSAID', 'suez', 'EGPSD'], ['GEORGETOWN', 'cayman', 'KYGEC'], ['LASPEZIA', 'livorno', 'ITSPE'],
+  ]) assert.equal(show(L.findPort(dest, DATA, AT2[at], eta ? { now, etaMs: now + eta * day } : { now })), want, `${dest} da ${at}${eta ? ` ETA ${eta} g` : ''}`);
+  // chiave senza spazi: niente falsi riconoscimenti
+  for (const d of ['NEWYORKER', 'PORTSAIDA', 'NEWY ORKCITY', 'GENOVAX']) assert.equal(L.findPort(d, DATA, AT2.atlNY).why, 'unknown', d);
+  // MANZANILLO: «Forse» con il porto più vicino, mai Panamá; con il paese scritto è certo
+  assert.equal(L.findPort('MANZANILLO', DATA, AT2.p30n170e, { now }).doubt, 'choice');
+  assert.equal(show(L.findPort('MANZANILLO MX', DATA, AT2.p30n170e, { now, etaMs: now + 14 * day })), 'MXZLO');
+  // paese o stato scritto: contano solo gli omonimi di posizione ignota di quel paese o stato
+  assert.equal(show(L.findPort('PORTLAND ME', DATA, AT2.channel, { now, etaMs: now + 9 * day })), 'USPWM');
+  assert.equal(show(L.findPort('PORTLAND, UNITED STATES', DATA, AT2.maine, { now })), 'USPWM');
+  assert.equal(show(L.findPort('ALBANY AU', DATA, AT2.nyEntr, { now, etaMs: now + 30 * day })), 'AUALH');
+  assert.equal(show(L.findPort('CHESTER PA', DATA, AT2.delaware, { now })), 'USCR5?');
+  // testo di «Forse»: la distanza resta come motivo del dubbio, nient'altro
+  const w = L.portWords(L.findPort('ALBANY', DATA, AT2.nyEntr, { now }), { d: 1, why: null }, { sog: 12, marks: [{ t: now }] });
+  assert.equal(w.port, 'Forse Albany, Australia (AUALH), a 10159 NM: potrebbe essere un altro porto con lo stesso nome.');
+  assert.deepEqual([w.alt, w.dist, w.time, w.note, w.mapNote], ['', '', '', '', '']);
 });
 
 test('findPort: controllo con l\'ETA dichiarata e con la distanza (porti senza rango oltre 2.000 NM)', () => {
@@ -168,17 +233,22 @@ test('decodePorts: file reale e file non validi (null, mai eccezioni)', () => {
   assert.ok(Number.isInteger(DATA.byCode.get('NLRTM').rank));
   assert.equal(DATA.byCode.get('USHOU').sub, 'TX');
   assert.equal(DATA.codeAlias.get('CNNGB'), 'CNNBG');
-  assert.ok(DATA.amb.get('PORT ELIZABETH').length >= 1);
+  assert.ok(DATA.amb.get('PORTELIZABETH').length >= 1);   // chiavi senza spazi
   const ok = { v: 2, c: { IT: 'GOA|G|0|0' } };
   assert.ok(L.decodePorts(ok));
-  assert.ok(L.decodePorts({ v: 2, c: { US: 'HOU|Houston|0|0||TX;NYC|New York|1|1|3|NY' }, k: { USXXX: 'USHOU' }, x: { HOUSTON: [[2, 3]] } }));
+  const v2 = L.decodePorts({ v: 2, c: { US: 'HOU|Houston|0|0||TX;NYC|New York|1|1|3|NY' }, k: { USXXX: 'USHOU' }, x: { HOUSTON: [[2, 3]] },
+    u: { 'NEW YORK': ['GB', 'US-NY'] }, s: ['HOUSTON'] });
+  assert.ok(v2);
+  assert.deepEqual([v2.byCompact.get('NEWYORK'), v2.unk.get('NEWYORK'), v2.shared.has('HOUSTON')], [['USNYC'], ['GB', 'US-NY'], true]);
   for (const bad of [null, 1, {}, { v: 1, c: { IT: 'GOA|G|0|0' } }, { v: 2 }, { v: 2, c: { it: 'GOA|G|0|0' } }, { v: 2, c: { IT: 'GOA|G|0' } },
     { v: 2, c: { IT: 'goa|G|0|0' } }, { v: 2, c: { IT: 'GOA||0|0' } }, { v: 2, c: { IT: 'GOA|G|5401|0' } },
     { v: 2, c: { IT: 'GOA|G|0|10801' } }, { v: 2, c: { IT: 'GOA|G|0.5|0' } }, { v: 2, c: { IT: 'GOA|G|0|0|99' } },
     { v: 2, c: { IT: 'GOA|G|0|0|' } }, { v: 2, c: { IT: 'GOA|G|0|0||tx' } }, { v: 2, c: { IT: 'GOA|G|0|0|1|TX|X' } },
     { v: 2, c: { IT: 'GOA|G|0|0;GOA|H|1|1' } }, { ...ok, a: { GENOA: 'ITXXX' } }, { ...ok, a: { genoa: 'ITGOA' } }, { ...ok, a: 'x' },
     { ...ok, k: { ITGOA: 'ITGOA' } }, { ...ok, k: { CNNGB: 'CNXXX' } }, { ...ok, k: [] }, { ...ok, x: { GENOVA: [] } },
-    { ...ok, x: { GENOVA: ['ITGOA'] } }, { ...ok, x: { genova: [[0, 0]] } }, { ...ok, x: { GENOVA: [[0.5, 0]] } }])
+    { ...ok, x: { GENOVA: ['ITGOA'] } }, { ...ok, x: { genova: [[0, 0]] } }, { ...ok, x: { GENOVA: [[0.5, 0]] } },
+    { ...ok, u: [] }, { ...ok, u: { GENOVA: [] } }, { ...ok, u: { GENOVA: ['it'] } }, { ...ok, u: { GENOVA: ['US-'] } },
+    { ...ok, u: { genova: ['IT'] } }, { ...ok, u: { GENOVA: 'IT' } }, { ...ok, s: {} }, { ...ok, s: ['genova'] }, { ...ok, s: [1] }])
     assert.equal(L.decodePorts(bad), null, JSON.stringify(bad));
   // nomi ripuliti (cleanText): niente caratteri di controllo
   assert.ok(!/\u0000/.test(L.decodePorts({ v: 2, c: { IT: 'GOA|Ge\u0000nova|0|0' } }).byCode.get('ITGOA').name));

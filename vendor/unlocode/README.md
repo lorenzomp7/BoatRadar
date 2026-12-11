@@ -47,8 +47,20 @@ Cosa fa:
 
 - solo le righe con la funzione «porto» (1 al primo posto di Function) e non cancellate, una per codice (quella con le
   coordinate, poi la più recente); coordinate in primi d'arco interi (la precisione della fonte);
-- senza coordinate: quelle del porto di Natural Earth con lo stesso nome, se è uno solo nel riquadro del paese allargato di
-  1°; per i porti in `EXTRA_COORDS` quelle del porto di Natural Earth scelto a mano per `ne_id` (mai coordinate scritte a
+- senza coordinate: quelle del porto di Natural Earth con lo stesso nome, se è uno solo nel riquadro della suddivisione
+  (lo stato, la contea, la provincia: con almeno 5 righe con coordinate; allargato di 2°, perché le coordinate della fonte
+  sono rade, e con almeno 50 righe dal 2° al 98° percentile, perché anche lì ci sono coordinate sbagliate) o, senza, del
+  paese (min/max allargato di 1°), e se non c'è un luogo UN/LOCODE con lo stesso nome di un altro paese a meno di 50 km;
+  un porto di Natural Earth che andrebbe bene per codici di due paesi non riempie nessuno dei due. Prima (fino alla
+  seconda revisione) il riquadro era quello del paese da min a max: per gli Stati Uniti e il Regno Unito quasi tutto il
+  mondo, e sei porti avevano le coordinate di un omonimo di un altro paese (USBEL di Belfast in Irlanda del Nord, USFPO
+  delle Bahamas, USROC del Kent, USSJC del Guatemala, GBNWK del New Jersey, GBCTM del New Brunswick), più CNCYH (Haimen
+  del Guangdong con quelle di Haimen dello Zhejiang), USCRW (Charleston, Virginia Occidentale, con quelle della Carolina
+  del Sud) e USDTT (Detroit, Illinois, con quelle del Michigan). Ora non ci sono più, con IDKOE (Kupang) e WSAPW (Apia),
+  rifiutati per un omonimo di un altro paese nella fonte, AUTIS (Thursday Island) e AUWYN (Wyndham), fuori dal riquadro
+  della loro suddivisione; in più CAHAM (Hamilton, Ontario), GBNPT (Newport, Galles), GBPME e USPSM (le due Portsmouth),
+  JPWKJ (Wakkanai), USBAY (Bayonne) e USILG (Wilmington, Delaware), che col riquadro del paese avevano due candidati;
+- per i porti in `EXTRA_COORDS` quelle del porto di Natural Earth scelto a mano per `ne_id` (mai coordinate scritte a
   mano): USPDX e USPWM (le due Portland, Oregon e Maine, che col solo nome si annullano a vicenda), CAVAN (Vancouver),
   USNPT (Newport, Rhode Island), USJAX (Jacksonville, Florida), NGLOS (Lagos: il porto di Natural Earth è «Tin Can
   Island», controllato a meno di 30 km dalla città NGLAG), PAMIT (Manzanillo, Panamá: il porto di Natural Earth è «Colon»,
@@ -62,16 +74,29 @@ Cosa fa:
 - alias (campo `a`): i nomi alternativi della fonte, `alias.csv` e gli esonimi scritti a mano in `EXTRA_ALIASES` (GENOA,
   LEGHORN, VENICE, NAPLES, SPEZIA, MARSEILLES, MARSIGLIA, ANVERSA, AMBURGO, LISBONA, LISBON, PIREO, BARCELLONA, ODESSA,
   ODESA, GOTHENBURG, COPENHAGEN, COPENAGHEN, DUNKIRK, FLUSHING, CORUNNA, BOMBAY, MADRAS, CALCUTTA, SAIGON, RANGOON, PUSAN,
-  DAMMAM, PORT KELANG, CHITTAGONG), scritti sempre e vincenti anche sopra un nome dell'elenco (NAPLES è anche un paese
-  del Maine, VENICE uno della Louisiana, ODESSA uno dell'Ontario);
+  DAMMAM, PORT KELANG, CHITTAGONG, PALMA), scritti sempre e vincenti anche sopra un nome dell'elenco (NAPLES è anche un
+  paese del Maine, VENICE uno della Louisiana, ODESSA uno dell'Ontario). PALMA → ESPMI (Palma di Maiorca): è il modo più
+  comune di scriverla in AIS e nessun porto dell'elenco si chiama Palma (quella del Mozambico è un aeroporto, quella del
+  Brasile un luogo di strada, e fanno di PALMA un nome condiviso: da lontano «Forse»);
 - nomi ambigui (campo `x`): se un porto di Natural Earth ha un nome dell'elenco ma è a oltre 50 km da tutti i porti
   dell'elenco con quel nome (per esempio Port Elizabeth del Sudafrica, che nell'elenco si chiama Gqeberha), la sua
-  posizione, così la pagina non mostra come certo un omonimo lontano a una nave vicina a quello.
+  posizione, così la pagina non mostra come certo un omonimo lontano a una nave vicina a quello;
+- omonimi di posizione ignota (campo `u`): per ogni nome dell'elenco o di un alias generato, i paesi («US-PA» per gli
+  Stati Uniti, con lo stato) dei porti con quel nome scartati perché senza posizione, salvo quelli nello stesso paese e
+  nella stessa suddivisione di un porto tenuto (lo stesso luogo con due codici) e salvo gli alias scritti a mano: ALBANY
+  (USALB, Albany NY), PORTLAND (GBPTL del Dorset, e uno del Michigan), KINGSTON (CAKIN, Ontario, e uno dell'Australia
+  Meridionale), CHESTER (USCHT, Pennsylvania), FREEPORT (USFPO, Texas, e uno delle Bermuda) e altri 148 nomi;
+- nomi condivisi (campo `s`, solo i nomi: con le posizioni sarebbero 58 KB in più): un luogo UN/LOCODE di ogni funzione
+  con coordinate e con quel nome a oltre 50 km da tutti i porti dell'elenco con quel nome (BARCELONA: Barcelona del
+  Brasile; SANTA CRUZ; PALMA): 1.308 nomi;
+- chiavi dei nomi anche senza spazi nella pagina («NEWYORK», «PORTSAID», «GEORGE TOWN» = «GEORGETOWN»).
 
-Risultato: 12.303 porti (460 con la posizione da Natural Earth per nome, 7 per codice, 2.407 grandi; 5.264 scartati
-perché senza posizione), 121 alias, 2 codici in più, 16 nomi ambigui; 322.102 byte, 173.954 byte con gzip -9 (da Pages
+Risultato: 12.297 porti (454 con la posizione da Natural Earth per nome, 7 per codice, 2.401 grandi; 5.270 scartati
+perché senza posizione, di cui 2 con un porto di Natural Earth rifiutato per un omonimo di un altro paese), 122 alias, 2
+codici in più, 11 nomi ambigui, 153 nomi con omonimi di posizione ignota, 1.308 nomi condivisi; 338.652 byte, 180.504
+byte con gzip -9 (da Pages
 arriva compresso; dalla VM no: `server.js` serve i file di `ASSETS` senza gzip). SHA-256
-`2afb70568fa494a07c20b8cf185e73e23c5df9b6d95b38f4d973874c2726c478`, fissato in `test/porti.test.js`. La pagina lo chiede
+`fd865668dc9c05b1e164c566fbbb0665b08c009303bfeae4235a59dbc1f0bbd1`, fissato in `test/porti.test.js`. La pagina lo chiede
 solo aprendo la scheda di una nave con una destinazione che non sia rumore («FOR ORDERS», «AT SEA», «ANCHORAGE» da
 solo…), una volta, anche con il risparmio dati (come il meteo: parte solo aprendo una scheda), con `?v=` uguale ai primi
 12 caratteri dello SHA-256 (`PORTI_V` in `boatradar.html`): rigenerandolo vanno cambiati tutti e due.
@@ -83,10 +108,27 @@ solo…), una volta, anche con il risparmio dati (come il meteo: parte solo apre
   principale (Natural Earth)», cioè a distanza simile dal più vicino o senza la posizione della nave, «scelto l'unico
   raggiungibile entro l'ETA dichiarata»); poi «Distanza» e «Arrivo stimato»;
 - un porto trovato per nome che non torna: «Forse <porto>, <paese> (<codice>), a N NM:
-  potrebbe essere un altro porto con lo stesso nome.», senza distanza, tempo né linea. Succede se il porto è a oltre 2.000 NM senza rango e senza un'ETA
-  dichiarata che lo confermi, se un omonimo noto (di Natural Earth, o un porto dell'elenco con lo stesso nome di un alias)
-  è a meno di metà strada dalla nave, se il più vicino è piccolo e c'è uno più grande lontano, o se per arrivare entro
-  l'ETA dichiarata servirebbero oltre 40 kn (allora lo dice: «per arrivare entro l'ETA dichiarata servirebbero 52,3 kn»);
+  potrebbe essere un altro porto con lo stesso nome.». La distanza resta nel testo come motivo del dubbio (decisione del coordinatore), ma senza le righe
+  «Distanza» e «Arrivo stimato» e senza la linea sulla mappa. Succede (codici e alias scritti a mano a parte, vedi sotto):
+  - se il porto è a oltre 2.000 NM (circa una settimana a 12 kn) senza un'ETA dichiarata che lo confermi (velocità
+    necessaria fra 3 e 40 kn), quando non ha rango oppure ha rango ma il nome è anche di altri luoghi (campi `x`, `u`,
+    `s`): il rango di Natural Earth non misura l'importanza (Albany in Australia ha 6, Napoli 8), e da lontano la distanza
+    non dice quale dei luoghi con quel nome;
+  - se un omonimo noto (di Natural Earth, o un porto dell'elenco con lo stesso nome di un alias) è a meno di metà strada
+    dalla nave;
+  - se il nome è anche di un porto senza posizione (campo `u`) e la nave è a oltre 100 NM dal porto trovato, salvo
+    un'ETA che lo confermi (ALBANY dall'ingresso di New York, PORTLAND dalla Manica, KINGSTON dal lago Ontario, CHESTER
+    dalla baia del Delaware);
+  - fra più porti con quel nome e la nave a oltre 100 NM dal più vicino: se il più vicino è piccolo e ce n'è uno più grande,
+    o se il più grande è a distanza simile (entro 2 volte il più vicino più 50 NM) ma oltre 200 NM più lontano (MANZANILLO
+    dal Pacifico: Messico a 4.624 NM, Panamá a 6.140 dall'altra parte del canale). Il più grande è scelto solo a distanza
+    simile e al più 200 NM più lontano del più vicino;
+  - se per arrivare entro l'ETA dichiarata servirebbero oltre 40 kn (allora lo dice: «per arrivare entro l'ETA dichiarata
+    servirebbero 52,3 kn»);
+
+  con il paese o lo stato scritti («PORTLAND ME», «ALBANY AU», «PORTLAND, UNITED STATES») contano solo gli omonimi di
+  posizione ignota di quel paese o stato. Entro 100 NM dal porto più vicino con quel nome nessun «Forse» per la scelta fra
+  omonimi né per un omonimo di posizione ignota (VICTORIA a 11 NM dalle Seychelles);
 - «Non trovato nell'elenco dei porti UN/LOCODE con posizione.» quando il nome o il codice non c'è;
 - «Nome di più porti: non scelto.» con più porti dello stesso rango e senza la posizione della nave;
 - «Elenco dei porti non disponibile ora.» se il file non arriva o non è valido;
@@ -99,11 +141,16 @@ solo…), una volta, anche con il risparmio dati (come il meteo: parte solo apre
   Med, Jebel Ali, Kuwait, Mundra, Nagoya, Tanjung Priok (con «JAKARTA» sì), CNSZX (codice di un aeroporto: «SHENZHEN» e
   «YANTIAN» sì). La World Port Index della NGA, che ha le coordinate con il codice UN/LOCODE, non era raggiungibile da qui:
   è la prossima fonte da valutare (pubblico dominio).
-- Un nome libero può ancora finire su un omonimo sbagliato a meno di 2.000 NM quando il porto vero non è nell'elenco né
-  fra i porti di Natural Earth (per esempio una località omonima nella stessa regione): la scheda lo mostra come certo.
+- Un nome libero può ancora finire su un omonimo sbagliato dato per certo quando il porto vero non c'è in nessuna forma:
+  né nell'elenco (con o senza posizione) né fra i porti di Natural Earth né fra i luoghi UN/LOCODE con coordinate, e la
+  nave è entro 2.000 NM dal porto trovato (per un porto con rango e un nome usato solo da lui anche oltre). Un'ETA
+  dichiarata coerente con il porto trovato lo conferma anche se la nave stesse andando a un omonimo di posizione ignota.
   Codici («IT GOA») e nomi con il paese («GENOVA, ITALIA», «ROTTERDAM NL», «HOUSTON TX») evitano il problema.
-- Il controllo dei 2.000 NM fa dire «Forse» anche a porti giusti senza rango quando la nave è lontana e non dichiara
-  un'ETA (Genova da Singapore): è voluto, un «Forse» costa meno di un porto sbagliato dato per certo.
+- Il controllo dei 2.000 NM fa dire «Forse» anche a porti giusti quando la nave è lontana e non dichiara un'ETA: senza
+  rango (Genova da Singapore) o con un nome condiviso (Hamburg, New York, Valencia, Manzanillo hanno omonimi altrove). È
+  voluto: un «Forse» costa meno di un porto sbagliato dato per certo, e con un'ETA dichiarata il porto torna certo.
+- Il riempimento per nome perde alcuni porti veri ai margini delle suddivisioni con poche coordinate (Thursday Island,
+  Wyndham) o con un omonimo di un altro paese nella fonte (Apia, Kupang): la scheda dice «Non trovato».
 - Le coordinate sono al primo d'arco (circa 1,8 km) e spesso sono quelle della città, non delle banchine.
 - Distanza e tempo sono in linea d'aria (ortodromia oltre 1.500 NM o alle latitudini alte, lossodromia sotto), non la
   rotta reale; la linea sulla mappa taglia le terre.
