@@ -192,6 +192,36 @@ default), da zoom 7, quando la vista chiesta cambia o ogni 5 min: al massimo 1.5
 0,3 MB per ora a vista ferma. Sulla quota di 5 GB di Render (sezione «Costi e quote di Render») pesano poco: 100 ore di
 scheda con la scia aperta e lo strato acceso sono circa 32 MB.
 
+**Scia da Open Waters** (Piano 88.4, dal 10/12/2026). Con la fonte `openwaters` accesa (in `AIS_SOURCES` o
+`OPENWATERS_REST=1`: attiva su tutti e due i server, sulla VM con `OPENWATERS_REST: "1"` in `deploy/compose.yml` e su
+Render con `render.yaml`; anche `DEFAULT_SOURCES` comprende `openwaters`) e una nave nota con la scia locale corta (meno di 2 punti
+o il primo di meno di 6 h fa, cioè metà di `TRACK_MAX_AGE_MS`; mai per una nave ferma con almeno un punto), la risposta
+completa di `/api/track` (all'apertura della scheda, mai negli aggiornamenti con `since`) chiede a Open Waters
+`GET /v1/vessels/<MMSI a 9 cifre>/track?from=<adesso − 12 h>&interval=300&limit=200` e mette i suoi punti prima di quelli
+locali, mai dentro l'intervallo coperto dalla scia locale. Le righe di Open Waters restano solo nella risposta: mai nella
+scia in memoria, nelle posizioni, nella copertura, nella salute o nei delta. Il server aspetta al più 2,5 s
+(`TRACK_EXT_WAIT_MS`, da cambiare solo nei test); oltre risponde con la sola scia locale e `ext.state: 'pending'`, la
+richiesta continua e riempie la cache, e la pagina rifà una sola richiesta completa dopo 5 s (un `setTimeout` suo, annullato
+chiudendo la scheda; parte anche con il risparmio dati, perché completa l'apertura della scheda; a scheda del browser
+nascosta la fa il primo giro al ritorno); se anche quella risponde `pending`, la riga «Scia» toglie «in arrivo» e la pagina
+non chiede più la parte di Open Waters per quella nave (fino alla prossima scelta). In `ext` della risposta lo
+stato (`ok`, `pending`, `none` per una nave che Open Waters non conosce, `error`, `limited` per pausa o budget finito, `off`
+dopo un 503 di un server Open Waters senza archivio), le righe venute da Open Waters, l'ora dell'ultima e l'attribuzione,
+che la pagina scrive nella riga «Scia» («… · fino alle 14:05 da Open Waters AIS (https://openwaters.io/ais/). AISHub …»,
+al più 120 caratteri di attribuzione, poi «…»: quella completa è nell'attribuzione della mappa) finché la scia mostrata ha
+punti di Open Waters (dopo 12 h escono, e la riga e l'attribuzione non la citano più). Il corpo di `/track` si legge a
+stream con un tetto di 2 MB (`maxBytes`; 200 punti sono ~20 KB): un `Content-Length` oltre o un corpo che lo supera →
+`error` (contatore `tooLarge`), mai un corpo grande in memoria; al più `limit` righe; un'ora senza fuso vale UTC.
+Carico: al più 145 punti in 12 h, 15-25 KB di JSON per scia (meno in gzip), 1-2 ms di CPU; al più 20 richieste al minuto,
+2 in volo; cache di al più 200 scie (ok 15 min, nave sconosciuta 30 min, errore 2 min), circa 3 MB. Costo 0 €. Contatori in
+`openwaters.tracks` di `/api/status` (`requests`, `ok`, `none`, `errors`, `limited`, `off`, `cached`, `pending`,
+`tooLarge`, `lastError`, `entries`, `lastMin`, `inFlight`, `offS`). Limiti accettati: senza scia locale, i giri dopo la
+pagina chiede `since` = l'ultima riga di Open Waters (le righe locali nuove arrivano comunque, sono più recenti); con 2
+scie già in volo (`maxInFlight`) o il budget del minuto finito, la nave chiesta in quel momento riceve `limited`, che non
+va in cache, e la pagina non riprova: la parte di Open Waters arriva solo riaprendo la scheda di quella nave (le
+aperture contemporanee di tre navi diverse sono rare: Open Waters risponde in meno di un secondo). Un errore imprevisto
+dentro `/api/track` risponde 500 con CORS e `{ "error": … }`.
+
 ## Oltre le navi: memoria e traffico
 
 Lotto A (media-4, punto 17): sulla stessa connessione con aisstream (una per chiave) arrivano anche boe e fari
@@ -577,6 +607,16 @@ qui sopra; la copia *Chiavi su Render*). Con `OPENWATERS_REST=1` (già in `rende
   copriva la mappa sopra il pannello), dal gruppo 6 solo quando il server la dichiara attiva; le licenze delle fonti
   (Kystverket NLOD, AISHub, ricevitori volontari ODbL) nella riga «Fonte» della scheda di ogni nave arrivata da Open Waters
   e nella riga «Fonti» della legenda.
+- Scia della nave aperta (Piano 88.4, sezione «Storico: memoria e traffico», paragrafo «Scia da Open Waters»):
+  `/v1/vessels/{mmsi}/track` quando la scia locale è corta, con un budget suo di 20 richieste al minuto: con le 60 delle
+  celle sono al più 80 delle 120 al minuto per indirizzo che Open Waters concede agli anonimi, contate insieme su
+  `/v1/vessels`, `/track` e gli altri endpoint. La pausa è condivisa: un 429 (o un 403 senza token) di una scia ferma per un
+  minuto anche le celle, e viceversa (un 401 o 403 con il token: 10 min). Gli errori della scia non cambiano lo stato
+  della fonte né `lastError` (hanno i loro contatori in `openwaters.tracks`), salvo il token rifiutato: un 401 (o 403 con il
+token) di una scia mette la fonte in `paused` con il motivo («token rifiutato (401): controlla OPENWATERS_TOKEN») in
+`sources.openwaters.error`, come per le celle. Su Render l'indirizzo è condiviso con altri
+  servizi, quindi i 429 possono arrivare prima: la pausa è voluta. L'attribuzione che Open Waters manda con la scia va nella
+  riga «Scia» della scheda e, finché la scia mostrata ha punti suoi, Open Waters resta fra le fonti citate sulla mappa.
 
 `config.js` contiene l'elenco nell'ordine VM, poi Render:
 
@@ -720,6 +760,8 @@ qui sotto = prima dei lotti A e C (sette categorie, solo GeoJSON); «nuovo» = c
 | nuova (gruppo 5, lotto A) | senza diretta né `health` | niente `status.stream`: la pagina non apre mai la diretta (polling come prima); «Stato del server» dice «Il server non dà questi dati.»; niente `rep`/`approx`: niente puntini né «via ripetitore» |
 | vecchia | con diretta e salute | colonne `rep` e `approx` in coda a `cols` ignorate; `status.stream` e `health` ignorati, `/api/stream` mai chiesto; le copie ritrasmesse entro 60 s da un fix diretto non spostano più le navi (meglio anche per lei) |
 | nuova (gruppo 5) | Render (`STREAM_MAX=0`, `sleeps`) | mai la diretta: `/api/stream` 503 anche a mano |
+| nuova (Piano 88.4, scia da Open Waters) | senza `ext` in `/api/track` | riga «Scia» come prima, nessuna riprova, Open Waters citato solo se lo dicono le fonti del server |
+| vecchia | con la scia da Open Waters | la pagina vecchia riceve le righe di Open Waters in `rows` della risposta completa e le disegna, ma ignora `ext`: né la riga «Scia» né l'attribuzione citano Open Waters per quella scia (lo citano solo se Open Waters è già fra le fonti del server, come oggi su VM e Render) finché la scheda non si ricarica |
 | nuova | nuovo | nessun problema: `filter` torna sempre uguale a quello mandato (la pagina scrive solo chiavi nuove, mai `service`; test in `test/filtri-logica.test.js`). Un filtro salvato dalla pagina vecchia (senza il marcatore `v=2`) con `other` viene letto con `highspeed` in più. |
 
 Ordine consigliato: prima il deploy della VM e di Render (il server nuovo capisce anche la pagina vecchia, tranne il caso

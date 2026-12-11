@@ -300,6 +300,9 @@ function startPage({ eventSource = false, notification = null, routes, config = 
   const setMedia = (q, v) => { media[q] = v; for (const fn of mediaList(q).listeners) fn({ matches: !!v, media: q }); };
   const retryTimers = new Set();   // setTimeout(tick, …) in attesa
   const allTimers = new Set();
+  // registro di ogni setTimeout della pagina (non i risvegli dell'animatore): { fn, ms, ran, cleared }, per i test che
+  // devono provare che un timer è stato annullato e non solo che la sua callback non ha fatto niente (page.timers)
+  const timerLog = new Map();
   let stopped = false;             // stop(): pagina chiusa, nessun timer parte più (il test può finire)
   // coda di requestAnimationFrame (raf): id → callback, eseguiti da page.frame()
   const rafQueue = new Map();
@@ -347,12 +350,19 @@ function startPage({ eventSource = false, notification = null, routes, config = 
       if (stopped) return 0;
       if (manual != null && fn === ctx.animWake) { animTimers.set(--animTimerId, { due: pageNow() + (ms || 0), fn }); return animTimerId; }
       const isTick = fn === ctx.tick;
-      const id = setTimeout((...b) => { retryTimers.delete(id); allTimers.delete(id); if (!stopped) fn(...b); }, (ms || 0) / timeScale, ...a);
+      const rec = { fn, ms, ran: false, cleared: false };
+      const id = setTimeout((...b) => { retryTimers.delete(id); allTimers.delete(id); if (!stopped) { rec.ran = true; fn(...b); } }, (ms || 0) / timeScale, ...a);
       allTimers.add(id);
+      timerLog.set(id, rec);
       if (isTick) retryTimers.add(id);
       return id;
     },
-    clearTimeout: id => { if (animTimers.delete(id)) return; retryTimers.delete(id); allTimers.delete(id); clearTimeout(id); },
+    clearTimeout: id => {
+      if (animTimers.delete(id)) return;
+      const rec = timerLog.get(id);
+      if (rec && !rec.ran) rec.cleared = true;
+      retryTimers.delete(id); allTimers.delete(id); clearTimeout(id);
+    },
     setInterval: () => 0,   // gli aggiornamenti periodici li fa il test chiamando tick()
     ResizeObserver: class { observe() {} }, matchMedia: q => mediaList(q),
     localStorage, navigator: { ...nav }, innerWidth: viewport.w, innerHeight: viewport.h,
@@ -388,7 +398,8 @@ function startPage({ eventSource = false, notification = null, routes, config = 
   return { ctx, el, get, requests, dispatch, stop, bodyClasses, cssVar, child: childOf, frame, rafPending: () => rafQueue.size + animTimers.size, rafOnly: () => rafQueue.size,
     animTimers: () => [...animTimers.values()].map(t => t.due - pageNow()), setMedia, moves: () => moves,
     setNow: t => { manual = t; }, setBounds, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; for (const m of get('markers').values()) reproject(m.marker); }, setCenter: c => { centerNow = c; },
-    sources, urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow, status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
+    sources, urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow,
+    timers: fn => [...timerLog.values()].filter(t => !fn || t.fn === fn), status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
     map, canvasOptions, mapOptions, zoomOptions, keydown, document, layers,
     waitStatus: (re, what = String(re), ms) => until(() => re.test(status()), `${what} (stato: «${status()}»)`, ms) };
 }

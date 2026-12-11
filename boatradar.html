@@ -1045,7 +1045,10 @@ let balticWitnessAt = null;
 const balticStats = { skipped: 0, metaSkipped: 0 };
 const serverHasBaltic = () => balticServer != null && balticServer === api();
 function noteServerSources(server, st) { if (st) balticServer = AisLogic.balticFromBrowser(st) ? null : server; }
-const credits = { html: '', line: '', sources: null };
+const credits = { html: '', line: '', sources: null, st: null };
+// Piano 88.4: la scia mostrata ha righe di Open Waters → Open Waters fra le fonti citate (attribuzione e riga «Fonti»);
+// scritta da syncTrailCredits (sezione dello storico)
+let trailOwCredit = false;
 function creditSources(st) {
   if (!st || typeof st !== 'object') return null;
   const list = Array.isArray(st.credits) ? st.credits : Array.isArray(st.sources) ? st.sources
@@ -1053,7 +1056,9 @@ function creditSources(st) {
   return list ? list.filter(n => typeof n === 'string') : null;
 }
 function syncCredits(st) {
-  const active = creditSources(st);
+  credits.st = st;
+  let active = creditSources(st);
+  if (trailOwCredit && Array.isArray(active) && !active.includes('openwaters')) active = [...active, 'openwaters'];
   // gruppo 6, lotto B: Fintraffic dai credits del server o perché la pagina legge il Baltico da sé
   const html = creditsHtml(active, { baltic: !serverHasBaltic() }), ctl = map.attributionControl;
   credits.sources = active;
@@ -3401,15 +3406,26 @@ $('map').addEventListener('keydown', e => { if (follow && e.target === $('map') 
 // mergeTrack; cambio di server (api()) → completa. Tratteggio [6, 6] dove fra due punti passano più di 2 h (segmentStyle),
 // linea spezzata all'antimeridiano (splitAntimeridian), frecce diradate per zoom (thinTrack) come piccoli triangoli nel
 // pane trail, ridisegnate a zoomend.
-const { sampleStep, mergeTrack, speedColor, trailWords, thinTrack, segmentStyle, splitAntimeridian } = AisLogic;
+const { sampleStep, mergeTrack, speedColor, trailWords, trailExtWords, thinTrack, segmentStyle, splitAntimeridian } = AisLogic;
 const TRAIL_WEIGHT = 3, TRAIL_OPACITY = [0.35, 0.53, 0.72, 0.9], TRAIL_DASH = '6 6';
 const TRACK_REFRESH_MS = 60000, TRACK_KEEP_MS = 12 * 3600e3;   // aggiornamento della scia; righe tenute nella pagina
+// Piano 88.4: scia di Open Waters «in arrivo» (ext.state 'pending'): una sola richiesta completa di nuovo dopo 5 s, con un
+// setTimeout suo (trail.retryTimer, annullato da trailClear; revisione 3: prima partiva da trailRound, quindi fra 5 e 20 s,
+// e mai con il risparmio dati). Parte anche con il risparmio dati: è il completamento dell'apertura della scheda, una sola
+// richiesta. Con la scheda del browser nascosta in quel momento la fa trailRound al ritorno.
+const TRAIL_EXT_RETRY_MS = 5000;
 const ARROW_LEN_PX = 9, ARROW_HALF_PX = 3.5;                   // freccia: lunghezza e mezza base in px
 // rows: righe del server [t, lon, lat, sog, cog]; local: righe del campionamento locale; state: 'idle' | 'loading' |
 // 'done' | 'none' (non disponibile); seq: richiesta in corso (una superata non scrive); layers: tratti disegnati
 // fetchedAt: ora (clock) dell'ultima richiesta, per l'aggiornamento
+// Piano 88.4: ext = parte di Open Waters dell'ultima risposta completa ({ state, rows, until, local, credits } ripulito, o
+// null: le risposte con since lo lasciano com'è); extRetried = la riprova dopo un pending è già stata fatta (se risponde
+// ancora pending, ext = null: niente «in arrivo» per sempre, revisione 2 e QA 3); retryTimer = setTimeout della riprova;
+// forceFull = la riprova è dovuta: la prossima richiesta è completa (seconda revisione: boot resta, così una since già in
+// volo si unisce alla scia invece di sostituirla), azzerato quando la completa parte
 const trail = { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', seq: 0, ctl: null,
-  fetchedAt: -Infinity, layers: [], head: null, pane: null, renderer: null };
+  fetchedAt: -Infinity, layers: [], head: null, pane: null, renderer: null, ext: null, extRetried: false, retryTimer: null,
+  forceFull: false };
 const CAN_TRAIL = typeof L.polyline === 'function' && typeof map.createPane === 'function';
 const trailPoints = () => mergeTrack(trail.rows, trail.local);
 function trailRendererOf() {
@@ -3430,10 +3446,29 @@ function trailRemoveLayers() {
 function trailClear() {
   trail.seq++;
   trail.ctl?.abort?.();
+  clearTimeout(trail.retryTimer);
   trailRemoveLayers();
   if (ghost.layer) drawGhosts();   // punto 45: via l'anello giallo di una nave sparita deselezionata (solo se c'era)
   Object.assign(trail, { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', ctl: null,
-    fetchedAt: -Infinity });
+    fetchedAt: -Infinity, ext: null, extRetried: false, retryTimer: null, forceFull: false });
+  syncTrailCredits();
+}
+// Piano 88.4: ext di /api/track ripulito (testi al più 3 da 160 caratteri), null se assente o non valido
+const EXT_STATES = ['ok', 'pending', 'none', 'error', 'limited', 'off'];
+function cleanExt(e) {
+  if (!e || typeof e !== 'object' || !EXT_STATES.includes(e.state)) return null;
+  const n = x => (Number.isInteger(x) && x >= 0 ? x : 0);
+  return { state: e.state, rows: n(e.rows), local: n(e.local), until: Number.isFinite(e.until) ? e.until : null,
+    credits: (Array.isArray(e.credits) ? e.credits : []).filter(c => typeof c === 'string').slice(0, 3).map(c => c.slice(0, 160)) };
+}
+// la scia mostrata ha ancora righe di Open Waters (le più vecchie escono dopo 12 h)?
+const trailHasOw = () => trail.mmsi != null && trail.ext?.state === 'ok' && trail.ext.rows > 0 && trail.ext.until != null
+  && trail.rows.length > 0 && trail.rows[0][0] <= trail.ext.until;
+function syncTrailCredits() {
+  const on = trailHasOw();
+  if (on === trailOwCredit) return;
+  trailOwCredit = on;
+  syncCredits(credits.st);
 }
 // righe valide del server (t e coordinate finite), t crescente senza doppioni
 const cleanRows = rows => mergeTrack([], (Array.isArray(rows) ? rows : []).filter(r => Array.isArray(r)
@@ -3447,7 +3482,8 @@ function trailOpen(mmsi) {
 function trailFetch() {
   const seq = trail.seq, server = api(), mmsi = trail.mmsi;
   const last = trail.rows[trail.rows.length - 1];
-  const since = server === trail.server && trail.boot && last ? last[0] : null;
+  const since = !trail.forceFull && server === trail.server && trail.boot && last ? last[0] : null;
+  if (since == null) trail.forceFull = false;   // parte la completa (anche la riprova dovuta dopo un pending)
   if (server !== trail.server) Object.assign(trail, { boot: null, rows: [] });
   if (trail.state === 'idle') trail.state = 'loading';
   trail.server = server; trail.fetchedAt = clock.now();
@@ -3463,18 +3499,44 @@ function trailFetch() {
         const rows = cleanRows(b.rows), boot = typeof b.boot === 'string' ? b.boot : null, from = clock.now() - TRACK_KEEP_MS;
         const merged = since != null && b.full === false && boot === trail.boot ? mergeTrack(trail.rows, rows) : rows;
         Object.assign(trail, { state: 'done', boot, rows: merged.filter(r => r[0] >= from) });
+        // Piano 88.4: la parte di Open Waters arriva solo con le risposte complete; con pending una sola riprova completa
+        // dopo TRAIL_EXT_RETRY_MS (trailExtRetry); se anche la riprova risponde pending, ext = null (revisione 2, QA 3)
+        if (since == null || b.full !== false) {
+          trail.ext = cleanExt(b.ext);
+          if (trail.ext?.state === 'pending') {
+            if (trail.extRetried) trail.ext = null;
+            else {
+              trail.extRetried = true;
+              clearTimeout(trail.retryTimer);
+              trail.retryTimer = setTimeout(trailExtRetry, TRAIL_EXT_RETRY_MS, seq);
+            }
+          }
+        }
       }
       drawTrail();
       syncTrailInfo();
+      syncTrailCredits();
     });
 }
-// testo della riga «Scia»
+// Piano 88.4: la riprova dopo un pending (richiesta completa: forceFull = niente since; seconda revisione: boot non si
+// tocca, così una since in volo si unisce alla scia e non cancella la riprova). Scelta superata (seq) → niente; scheda
+// del browser nascosta o richiesta in corso → la fa trailRound (fetchedAt indietro) quando può
+function trailExtRetry(seq) {
+  if (seq !== trail.seq) return;
+  trail.retryTimer = null;
+  trail.forceFull = true;
+  if (document.hidden || trail.ctl) { trail.fetchedAt = -Infinity; return; }
+  trailFetch();
+}
+// testo della riga «Scia»; la coda di Open Waters solo per pending o finché la scia mostrata ha ancora righe sue (QA 4: le
+// più vecchie escono dopo 12 h, e allora la riga non la cita più, come l'attribuzione)
 function trailText(mmsi, now = clock.now()) {
   if (trail.mmsi !== mmsi || trail.state === 'idle') return '';
   if (trail.state === 'loading') return 'in caricamento…';
   const pts = trailPoints();
   if (trail.state === 'none' && !pts.length) return 'non disponibile su questo server';
-  return trailWords(pts, now);
+  const ext = trail.ext?.state === 'pending' || trailHasOw() ? trail.ext : null;
+  return trailWords(pts, now) + trailExtWords(ext);   // Piano 88.4: « · fino alle HH:MM da Open Waters AIS …»
 }
 function syncTrailInfo() { if (selected != null && selected === trail.mmsi && $('panel').style.display === 'block') syncLive(selected, 'trail-info'); }
 // tratti della scia: punti consecutivi con lo stesso stile (colore, opacità, tratteggio) in una sola linea, un pezzo per lato

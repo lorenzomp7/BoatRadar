@@ -121,7 +121,11 @@
 #      PRIMA una sola richiesta /api/track (window.fetch avvolto) e nessuna nei 2 giri dopo; poi, con un server tutto suo
 #      (smoke-server.js --storico, porta + 2: scia con un fix ogni 5 s, la nave SPARITA mandata una volta sola), a 1280 e
 #      390: dopo 30 s la scia di LAGUNA PRIMA ha almeno 3 punti, il pane trail sta sotto le navi (zIndex) e la riga «Scia»
-#      della scheda li conta (screenshot <dim>-scia.png); un clic vero sulla riga «Navi sparite» (≥ 44 px a 390) mostra
+#      della scheda li conta (screenshot <dim>-scia.png); Piano 88.4: lo stesso server ha --openwaters (finto Open Waters
+#      nello stesso processo), e VELA BLU (247987650), con la scia locale corta, riceve dal server anche i 6 punti di Open
+#      Waters: almeno 6 punti, «Open Waters AIS» nella riga «Scia» e nell'attribuzione per la scia (trailOwCredit: il finto
+#      /v1/vessels lo cita già come fonte), la riga «Scia» scorsa in vista nella scheda (screenshot <dim>-scia-ow.png;
+#      LAGUNA PRIMA riceve un 404 e il suo controllo non cambia); un clic vero sulla riga «Navi sparite» (≥ 44 px a 390) mostra
 #      SPARITA come pallino sbiadito (opacità 0,4); un clic vero sul pallino apre la scheda con «Perché non si vede»
 #      (screenshot <dim>-sparite.png); nessun errore JavaScript.
 #   9. (solo con il server locale, lotto A, media-4, punti 17, 19; sezione «oltre») con un server tutto suo
@@ -2564,15 +2568,16 @@ JS
   done
 
   # --- storico (lotto A, media-3, punti 20, 65, 45) ----------------------------
-  # Server tutto suo (smoke-server.js --storico, porta + 2): scia con un fix ogni 5 s, SPARITA (247000999) mandata una
-  # volta sola, che dopo circa 20 s diventa una nave sparita. A 1280 e 390: scia di LAGUNA PRIMA con almeno 3 punti sotto
-  # le navi, clic vero sull'interruttore «Navi sparite» e sul pallino di SPARITA.
+  # Server tutto suo (smoke-server.js --storico --openwaters, porta + 2): scia con un fix ogni 5 s, SPARITA (247000999)
+  # mandata una volta sola, che dopo circa 20 s diventa una nave sparita, e il finto Open Waters con la scia precedente di
+  # VELA BLU (Piano 88.4). A 1280 e 390: scia di LAGUNA PRIMA con almeno 3 punti sotto le navi, scia di VELA BLU con i punti
+  # di Open Waters, clic vero sull'interruttore «Navi sparite» e sul pallino di SPARITA.
   # le sessioni di prima si chiudono qui: con troppi browser aperti il demone di agent-browser smette di rispondere
   for s in "" -40min riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono; do
     agent-browser --session "$SESSION$([ -n "$s" ] && [ "$s" != -40min ] && echo "-$s" || echo "$s")" close >/dev/null 2>&1 || true
   done
   SPORT=$((PORT + 2))
-  node tools/smoke-server.js "$SPORT" --storico > "$TMP/storico.log" 2>&1 &
+  node tools/smoke-server.js "$SPORT" --storico --openwaters > "$TMP/storico.log" 2>&1 &
   STORICO_PID=$!
   for _ in $(seq 1 150); do
     grep -q '^pronto ' "$TMP/storico.log" && break
@@ -2612,6 +2617,36 @@ JS
     "${AB[@]}" wait --fn "/punti/.test(document.getElementById('trail-info')?.textContent || '')" >/dev/null || fail "storico $1: la riga «Scia» non conta i punti"
     "${AB[@]}" screenshot "$OUT/$1-scia.png" >/dev/null
     ok "storico $1: scia di LAGUNA PRIMA con $npts punti ($nlayers tratti e frecce), pane trail $ztrail sotto le navi $zover · «$(js "document.getElementById('trail-info').textContent" | tr -d '"')»"
+    js "(closePanel(), true)" >/dev/null
+    # Piano 88.4: VELA BLU (247987650) ha la scia locale corta: il server le unisce i 6 punti del finto Open Waters
+    js "(map.setView([44.4056, 8.9201], 11, { animate: false }), true)" >/dev/null   # QA: VELA BLU è a Genova
+    "${AB[@]}" wait --fn "markers.has(247987650)" >/dev/null || fail "storico $1: VELA BLU non arriva"
+    js "(map.setView(markers.get(247987650).marker.getLatLng(), 11, { animate: false }), select(247987650), true)" >/dev/null
+    "${AB[@]}" wait --fn "trail.mmsi === 247987650 && trail.state === 'done' && trail.ext?.rows > 0 && trail.layers.length > 0" >/dev/null \
+      || fail "storico $1: la scia di Open Waters di VELA BLU non arriva (stato $(js "trail.state"), ext $(js "JSON.stringify(trail.ext)"))"
+    "${AB[@]}" wait --fn "/Open Waters AIS/.test(document.getElementById('trail-info')?.textContent || '')" >/dev/null \
+      || fail "storico $1: la riga «Scia» non cita Open Waters AIS («$(js "document.getElementById('trail-info')?.textContent" | tr -d '"')»)"
+    owpts=$(js "trailPoints().length")
+    [ "$owpts" -ge 6 ] || fail "storico $1: la scia di VELA BLU ha $owpts punti (almeno 6)"
+    # QA 5: il finto /v1/vessels rende già Open Waters fonte citata dal server; la citazione per la scia è trailOwCredit
+    "${AB[@]}" wait --fn "trailOwCredit === true && credits.sources?.includes('openwaters')
+      && /Open Waters/.test(document.querySelector('.leaflet-control-attribution')?.textContent || '')" >/dev/null \
+      || fail "storico $1: l'attribuzione della mappa non cita Open Waters per la scia mostrata (trailOwCredit $(js "trailOwCredit"))"
+    # tutta la scia nell'area libera (a sinistra della scheda su computer, sopra la scheda a metà su telefono); un giro della
+    # vista di Venezia partito prima di setView può togliere VELA BLU per un giro: torna con include= al giro dopo
+    "${AB[@]}" wait --fn "markers.has(247987650)" >/dev/null || fail "storico $1: VELA BLU non è in mappa dopo la scelta"
+    js "(() => { const b = L.latLngBounds(trailPoints().map(r => [r[2], r[1]])), m = markers.get(247987650);
+      if (m) b.extend(m.marker.getLatLng());
+      const phone = innerWidth <= 640; map.fitBounds(b, { animate: false, maxZoom: 12, paddingTopLeft: [30, phone ? 170 : 130],
+        paddingBottomRight: [phone ? 30 : 460, phone ? Math.round(innerHeight * 0.55) : 40] }); return true; })()" >/dev/null
+    # QA 7: la riga «Scia» in vista nella scheda (su telefono, a metà, sta sotto: si scorre il contenuto della scheda)
+    js "(document.getElementById('trail-info').scrollIntoView({ block: 'nearest' }), true)" >/dev/null
+    "${AB[@]}" wait 500 >/dev/null
+    vis=$(js "(() => { const r = document.getElementById('trail-info').getBoundingClientRect(), p = document.getElementById('panel').getBoundingClientRect();
+      return r.height > 0 && r.top >= Math.max(0, p.top) && r.bottom <= Math.min(innerHeight, p.bottom) + 1; })()")
+    [ "$vis" = true ] || fail "storico $1: la riga «Scia» non è visibile nella scheda prima dello screenshot"
+    "${AB[@]}" screenshot "$OUT/$1-scia-ow.png" >/dev/null
+    ok "storico $1: scia di VELA BLU con $owpts punti ($(js "trail.ext.rows") da Open Waters) · «$(js "document.getElementById('trail-info').textContent" | tr -d '"')»"
     js "(closePanel(), true)" >/dev/null
     # SPARITA diventa nave sparita sul server (circa 20 s dopo l'avvio, pulizia ogni 2 s)
     wait_server "(await (await fetch('/api/ghosts?bbox=12,45,13,46')).json()).rows.some(x => x[0] === 247000999)" \

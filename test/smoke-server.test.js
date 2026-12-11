@@ -62,3 +62,20 @@ test('smoke-server --oltre (lotto A, media-4): messaggi di aisstream-oltre.json,
   const sart = base.find(m => m.MetaData.MMSI === 970247001).Message.PositionReport;
   assert.deepEqual([sart.Latitude, sart.Longitude, sart.NavigationalStatus], [45.425, 12.35, 14], 'SART attivo vicino a Venezia');
 });
+
+test('smoke-server --openwaters (Piano 88.4): finto Open Waters, scia di 6 punti di VELA BLU, il resto 404', () => {
+  const { openWatersReply, OW_TRACK_MMSI } = require('../tools/smoke-server');
+  const { toTrackRows } = require('../sources/openwaters');
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  assert.equal(OW_TRACK_MMSI, 247987650);
+  assert.ok(byMmsi(OW_TRACK_MMSI, 'StandardClassBPositionReport'), 'VELA BLU è nella fixture');
+  const r = openWatersReply('/v1/vessels/247987650/track?from=2026-12-10T00:00:00Z&interval=300&limit=200', now);
+  assert.equal(r.status, 200);
+  const t = toTrackRows(JSON.parse(r.body), now);
+  assert.equal(t.rows.length, 6);
+  assert.equal(t.rows[0][0], now - 6 * 3600e3);
+  assert.equal(t.rows[5][0], now - 3600e3);
+  assert.match(t.credits[0], /^Open Waters AIS/);
+  assert.equal(openWatersReply('/v1/vessels/247123450/track', now).status, 404, 'LAGUNA PRIMA: nessuna scia');
+  assert.equal(JSON.parse(openWatersReply('/v1/vessels?bbox=40,0,50,10', now).body).features.length, 0);
+});

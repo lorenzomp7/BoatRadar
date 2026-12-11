@@ -195,3 +195,179 @@ test('revisione 2: nave scelta a scheda del browser nascosta → la scia arriva 
   await until(() => trackReqs(page).length === 1 && page.get('trail.state') === 'done', 'scia dopo il ritorno');
   assert.ok(lines(page).length > 0);
 });
+
+// --- Piano 88.4: parte della scia da Open Waters (ext di /api/track) -------------------------------------------------
+const OWC = 'Open Waters AIS (https://openwaters.io/ais/). AISHub (https://www.aishub.net)';
+const OW_ROWS = [[T0 - 5 * 60 * MIN, 10.5, 44.1, 9, 90], [T0 - 4 * 60 * MIN, 10.7, 44.1, 9, 90]];
+const extRoutes = reply => (url, now) => {
+  if (url.startsWith('/api/track?')) return { body: reply(new URL(url, 'http://x').searchParams) };
+  if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 1, serverTime: now(), sources: ['aisstream'] }) };
+  return routes()(url, now);
+};
+const fullTracks = page => trackReqs(page).filter(r => !/since=/.test(r.url));
+
+test('Piano 88.4: ext ok → «fino alle HH:MM da Open Waters AIS …» nella riga «Scia» e Open Waters nell\'attribuzione', async () => {
+  const untilT = OW_ROWS[1][0];
+  const page = startPage({ manualTime: T0, raf: false, routes: extRoutes(() => ({ ...TRACK, rows: [...OW_ROWS, ...TRACK.rows],
+    ext: { src: 'openwaters', state: 'ok', rows: 2, until: untilT, local: 4, credits: [OWC, 7, '<b>x</b>'] } })) });
+  await until_(page);
+  assert.doesNotMatch(page.map.attribution()[0] || '', /Open Waters/, 'prima della scia solo aisstream');
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done', 'scia');
+  const hhmm = page.get(`new Date(${untilT}).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })`);
+  assert.equal(page.get(`liveParts(${SHIP})['trail-info']`),
+    `6 punti nelle ultime 5 h · 1 buco · fino alle ${hhmm} da ${OWC}; &lt;b&gt;x&lt;/b&gt;`, 'testo semplice, passato da esc()');
+  assert.match(page.map.attribution()[0], /Open Waters/, 'la scia mostrata ha righe di Open Waters: citato');
+  assert.equal(page.get('trail.rows.length'), 6);
+  // chiusa la scheda: Open Waters non più citato
+  page.get('closePanel()');
+  assert.doesNotMatch(page.map.attribution()[0] || '', /Open Waters/);
+});
+const until_ = page => until(() => page.markers().has(SHIP) && /in mappa/.test(page.status()), 'primo giro');
+
+test('Piano 88.4: ext pending → una sola seconda richiesta completa dopo 5 s, mai una terza; poi since', async () => {
+  let n = 0;
+  const page = startPage({ manualTime: T0, raf: false, routes: extRoutes(q => {
+    if (q.has('since')) return { ...TRACK, full: false, since: Number(q.get('since')), rows: [] };
+    n++;
+    return { ...TRACK, ext: { src: 'openwaters', state: 'pending', rows: 0, until: null, local: 4, credits: [] } };
+  }) });
+  await until_(page);
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done', 'scia');
+  assert.match(page.get(`liveParts(${SHIP})['trail-info']`), /^4 punti negli ultimi 3\d min · scia precedente in arrivo da Open Waters AIS…$/);
+  await page.tick();
+  assert.equal(fullTracks(page).length, 1, 'prima dei 5 s niente');
+  page.advance(5100);
+  await page.tick();
+  await until(() => fullTracks(page).length === 2, 'riprova completa');
+  await until(() => !page.get('trail.ctl'), 'risposta');
+  // revisione 2 e QA 3: ancora pending → ext null, la riga «Scia» non dice più «in arrivo»
+  assert.equal(page.get('trail.ext'), null);
+  assert.match(page.get(`liveParts(${SHIP})['trail-info']`), /^4 punti negli ultimi 3\d min$/);
+  // ancora pending: nessuna terza completa, né dopo 5 s né dopo 60 s (allora con since)
+  page.advance(5100);
+  await page.tick();
+  page.advance(61000);
+  await page.tick();
+  await until(() => trackReqs(page).length === 3, 'aggiornamento con since');
+  assert.equal(fullTracks(page).length, 2, 'mai una terza completa');
+  assert.match(trackReqs(page)[2].url, /since=/);
+  assert.equal(n, 2);
+  assert.doesNotMatch(page.get(`liveParts(${SHIP})['trail-info']`), /in arrivo/, 'anche dopo minuti');
+});
+
+test('Piano 88.4 (revisione 3): la riprova dopo un pending parte da sola dopo 5 s (setTimeout suo, senza giri), poi ok', async () => {
+  let n = 0;
+  const page = startPage({ manualTime: T0, raf: false, routes: extRoutes(q => {
+    if (q.has('since')) return { ...TRACK, full: false, since: Number(q.get('since')), rows: [] };
+    n++;
+    return n === 1 ? { ...TRACK, ext: { src: 'openwaters', state: 'pending', rows: 0, until: null, local: 4, credits: [] } }
+      : { ...TRACK, rows: [...OW_ROWS, ...TRACK.rows], ext: { src: 'openwaters', state: 'ok', rows: 2, until: OW_ROWS[1][0], local: 4, credits: [] } };
+  }) });
+  await until_(page);
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done' && page.get('trail.ext?.state') === 'pending', 'pending');
+  assert.ok(page.get('trail.retryTimer') != null, 'timer della riprova');
+  // nessun tick(): il timer da solo (5 s della pagina = 0,5 s veri)
+  await until(() => fullTracks(page).length === 2 && !page.get('trail.ctl'), 'riprova senza giri');
+  assert.equal(page.get('trail.ext.state'), 'ok');
+  assert.match(page.get(`liveParts(${SHIP})['trail-info']`), / · fino alle \d\d:\d\d da Open Waters AIS$/);
+  assert.equal(page.get('trail.retryTimer'), null);
+});
+
+test('Piano 88.4 (revisione 3): chiusa la scheda prima dei 5 s, la riprova non parte (trailClear annulla il timer)', async () => {
+  const page = startPage({ manualTime: T0, raf: false, routes: extRoutes(q => (q.has('since')
+    ? { ...TRACK, full: false, since: Number(q.get('since')), rows: [] }
+    : { ...TRACK, ext: { src: 'openwaters', state: 'pending', rows: 0, until: null, local: 4, credits: [] } })) });
+  await until_(page);
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.ext?.state') === 'pending', 'pending');
+  const timers = () => page.timers(page.ctx.trailExtRetry);
+  assert.equal(timers().length, 1, 'un solo timer della riprova');
+  page.get('closePanel()');
+  assert.equal(page.get('trail.retryTimer'), null);
+  // seconda revisione: il timer è annullato da trailClear (clearTimeout), non solo reso innocuo dal seq cambiato
+  assert.equal(timers()[0].cleared, true, 'timer annullato');
+  await new Promise(r => setTimeout(r, 1200));   // oltre i 5 s della pagina
+  assert.equal(timers()[0].ran, false, 'la callback della riprova non è mai partita');
+  assert.equal(fullTracks(page).length, 1, 'nessuna riprova');
+});
+
+test('Piano 88.4 (seconda revisione): la riprova che scatta con una since in volo non si perde e la since non sostituisce la scia', async () => {
+  const NEW = [T0 + 30000, 11.095, 44.1, 21, 90];
+  let full = 0;
+  const page = startPage({ manualTime: T0, raf: false, routes: (url, now) => {
+    if (url.startsWith('/api/track?') && url.includes('since=')) {
+      return { delay: 700, body: { ...TRACK, full: false, since: Number(new URL(url, 'http://x').searchParams.get('since')), rows: [NEW] } };
+    }
+    if (url.startsWith('/api/track?')) {
+      full++;
+      return { body: { ...TRACK, ext: { src: 'openwaters', state: 'pending', rows: 0, until: null, local: 4, credits: [] } } };
+    }
+    return extRoutes(() => TRACK)(url, now);
+  } });
+  await until_(page);
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done' && page.get('trail.ext?.state') === 'pending', 'pending');
+  assert.equal(page.get('trail.rows.length'), 4);
+  // aggiornamento dei 60 s: la since parte e resta in volo 700 ms veri, oltre i 5 s della riprova (0,5 s veri)
+  page.advance(61000);
+  await page.tick();
+  assert.equal(trackReqs(page).length, 2);
+  assert.match(trackReqs(page)[1].url, /&since=\d+&boot=b1$/);
+  const retry = page.timers(page.ctx.trailExtRetry)[0];
+  await until(() => retry.ran, 'riprova scattata con la since in volo');
+  assert.ok(page.get('trail.ctl'), 'since ancora in volo');
+  await until(() => !page.get('trail.ctl'), 'risposta della since');
+  // la since si unisce alla scia (4 + 1 righe), non la sostituisce
+  assert.equal(page.get('trail.rows.length'), 5, 'righe unite');
+  assert.equal(page.get('trail.boot'), 'b1');
+  // al giro dopo parte la riprova completa, non un'altra since
+  await page.tick();
+  assert.equal(trackReqs(page).length, 3);
+  assert.doesNotMatch(trackReqs(page)[2].url, /since=/, 'riprova completa');
+  await until(() => !page.get('trail.ctl') && full === 2, 'risposta della riprova');
+  assert.equal(page.get('trail.forceFull'), false);
+  assert.equal(page.get('trail.ext'), null, 'ancora pending dopo la riprova: niente «in arrivo» (revisione 2)');
+});
+
+test('Piano 88.4 (QA 4): righe di Open Waters uscite dalle 12 h → né la riga «Scia» né l\'attribuzione citano Open Waters', async () => {
+  const OWR = [[T0 - 11.9 * 60 * MIN, 10.5, 44.1, 9, 90]];
+  const C = 'Open Waters AIS (https://openwaters.io/ais/)';
+  const page = startPage({ manualTime: T0, raf: false, routes: extRoutes(q => (q.has('since')
+    ? { ...TRACK, full: false, since: Number(q.get('since')), rows: [] }
+    : { ...TRACK, rows: [...OWR, ...TRACK.rows], ext: { src: 'openwaters', state: 'ok', rows: 1, until: OWR[0][0], local: 4, credits: [C] } })) });
+  await until_(page);
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done', 'scia');
+  assert.match(page.get(`liveParts(${SHIP})['trail-info']`), /Open Waters/);
+  assert.match(page.map.attribution()[0] || '', /Open Waters/);
+  page.advance(20 * MIN);
+  await page.tick();
+  await until(() => trackReqs(page).length === 2 && !page.get('trail.ctl'), 'aggiornamento');
+  assert.equal(page.get('trail.rows.length'), 4, 'la riga di Open Waters è uscita');
+  assert.doesNotMatch(page.get(`liveParts(${SHIP})['trail-info']`), /Open Waters/);
+  assert.doesNotMatch(page.map.attribution()[0] || '', /Open Waters/);
+});
+
+test('Piano 88.4: una risposta con since non cancella ext; server senza ext → testo come prima', async () => {
+  const page = startPage({ manualTime: T0, raf: false, routes: extRoutes(q => (q.has('since')
+    ? { ...TRACK, full: false, since: Number(q.get('since')), rows: [[T0 + 30000, 11.095, 44.1, 21, 90]] }
+    : { ...TRACK, rows: [...OW_ROWS, ...TRACK.rows], ext: { src: 'openwaters', state: 'ok', rows: 2, until: OW_ROWS[1][0], local: 4, credits: [] } })) });
+  await until_(page);
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done', 'scia');
+  page.advance(61000);
+  await page.tick();
+  await until(() => page.get('trail.rows.length') === 7, 'righe unite');
+  assert.equal(page.get('trail.ext.state'), 'ok');
+  assert.match(page.get(`liveParts(${SHIP})['trail-info']`), / · fino alle \d\d:\d\d da Open Waters AIS$/);
+  // server di prima (nessun ext): la riga come prima
+  const old = startPage({ manualTime: T0, raf: false, routes: extRoutes(() => TRACK) });
+  await until_(old);
+  old.get(`select(${SHIP})`);
+  await until(() => old.get('trail.state') === 'done', 'scia');
+  assert.equal(old.get('trail.ext'), null);
+  assert.match(old.get(`liveParts(${SHIP})['trail-info']`), /^4 punti negli ultimi 3\d min$/);
+});

@@ -230,3 +230,29 @@ test('punto 65: trailWords conta i buchi (oltre 2 h fra due punti)', () => {
   assert.equal(AL.trailWords(rows, now), '4 punti nelle ultime 9 h · 2 buchi');
   assert.equal(AL.trailWords(rows.slice(0, 3), now), '3 punti nelle ultime 9 h · 1 buco');
 });
+
+test('Piano 88.4: trailExtWords, coda della riga «Scia» per la parte di Open Waters', () => {
+  const fmt = t => `@${t}`, C = 'Open Waters AIS (https://openwaters.io/ais/). AISHub (https://www.aishub.net)';
+  assert.equal(AL.trailExtWords({ state: 'ok', rows: 6, until: 1000, local: 3, credits: [C] }, fmt), ` · fino alle @1000 da ${C}`);
+  assert.equal(AL.trailExtWords({ state: 'ok', rows: 6, until: 1000, local: 0, credits: [C] }, fmt), ` · da ${C}`, 'senza scia locale');
+  assert.equal(AL.trailExtWords({ state: 'ok', rows: 2, until: 5, local: 1, credits: [] }, fmt), ' · fino alle @5 da Open Waters AIS');
+  assert.equal(AL.trailExtWords({ state: 'ok', rows: 2, until: 5, local: 1, credits: ['a', ' ', 'b', 'c', 'd', 7] }, fmt),
+    ' · fino alle @5 da a; b; c', 'al più 3 testi, vuoti e non stringhe saltati');
+  assert.equal(AL.trailExtWords({ state: 'pending', rows: 0 }, fmt), ' · scia precedente in arrivo da Open Waters AIS…');
+  for (const state of ['none', 'error', 'limited', 'off']) assert.equal(AL.trailExtWords({ state, rows: 0, local: 1 }, fmt), '', state);
+  assert.equal(AL.trailExtWords({ state: 'ok', rows: 0, until: null, local: 1 }, fmt), '', 'ok senza righe di Open Waters');
+  assert.equal(AL.trailExtWords(null, fmt), '');
+  assert.equal(AL.trailExtWords('x', fmt), '');
+  assert.match(AL.trailExtWords({ state: 'ok', rows: 1, until: Date.parse('2026-12-10T08:05:00Z'), local: 1 }), /^ · fino alle \d\d:\d\d da Open Waters AIS$/);
+});
+
+test('Piano 88.4 (QA 7): trailExtWords accorcia i testi di attribuzione oltre TRAIL_CREDIT_MAX caratteri', () => {
+  const fmt = t => `@${t}`, long = ['A'.repeat(160), 'B'.repeat(160), 'C'.repeat(160)];
+  const out = AL.trailExtWords({ state: 'ok', rows: 2, until: 5, local: 1, credits: long }, fmt);
+  const who = out.replace(' · fino alle @5 da ', '');
+  assert.equal(AL.TRAIL_CREDIT_MAX, 120);
+  assert.equal(who.length, AL.TRAIL_CREDIT_MAX);
+  assert.ok(who.endsWith('…') && who.startsWith('A'.repeat(119)));
+  const C = 'Open Waters AIS (https://openwaters.io/ais/). AISHub (https://www.aishub.net)';
+  assert.equal(AL.trailExtWords({ state: 'ok', rows: 2, until: 5, local: 1, credits: [C] }, fmt), ` · fino alle @5 da ${C}`, 'sotto il tetto: intero');
+});
