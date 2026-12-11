@@ -178,7 +178,8 @@ test('pagina: decimali con la virgola in tutta la scheda (velocità, rotta, pesc
 });
 
 // gruppi della tabella: [titolo, righe] di ogni <tbody> nell'ordine della pagina
-const table = html => html.slice(html.indexOf('<table'), html.indexOf('</table>'));
+// (senza le righe del porto riconosciuto del Piano 37, sotto «Prossimo porto»: test/pagina-porto.test.js)
+const table = html => html.slice(html.indexOf('<table'), html.indexOf('</table>')).replace(/<tr id="port-[a-z]+">.*?<\/tr>/gs, '');
 const groups = html => [...visible(html.replace(/<\/(td|th)>/g, '|').replace(/<tbody>/g, '§')).split('§').slice(1)]
   .map(b => b.split('|').map(x => x.trim()).filter(Boolean));
 test('pagina: gruppi in <tbody> con <th scope="rowgroup">: Viaggio subito dopo il nominativo, poi Movimento', async () => {

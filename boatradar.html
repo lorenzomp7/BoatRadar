@@ -123,6 +123,7 @@
   #legend svg .vec { fill:none; stroke:#c9d4e0; stroke-width:1.5; }
   /* Lotto A (media-3, punti 20, 65, 45): scia della nave scelta nella legenda (tre tratti dei colori di speedColor) */
   #legend svg .trail { fill:none; stroke-width:2; stroke-linecap:round; }
+  #legend svg .route { fill:none; stroke:#ff8ad8; stroke-width:2; stroke-dasharray:3 2; }   /* Piano 69: linea verso il porto */
   #legend svg .tr1 { stroke:#6886e0; } #legend svg .tr2 { stroke:#3fbfa6; } #legend svg .tr3 { stroke:#fff3a0; }
   #legend svg .ghost { fill:var(--text); fill-opacity:.4; stroke:none; }
   #ghosts-note { margin:0 0 4px 24px; }
@@ -502,6 +503,10 @@
   #near-list .empty { color:var(--muted); font-size:12.5px; padding:4px 2px; }
   /* punto 53: segnali nautici di OpenSeaMap mai invertiti come la mappa di base (.tiles): i colori di boe e fari contano */
   .seamarks { filter:none; }
+  /* Piano 37 e 69: date dei segni ogni 24 h sulla linea verso il porto (testo chiaro con alone scuro come le etichette) */
+  .route-day { color:#e6edf3; font:11px/1 system-ui, sans-serif; white-space:nowrap; text-shadow:0 0 3px #0b1118, 0 0 3px #0b1118; pointer-events:none; }
+  .route-day span { position:absolute; left:6px; top:-14px; }
+  #facts .portsrc { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
   @media (max-width: 640px) {
     #near-list .row { min-height:44px; }
   }
@@ -693,6 +698,8 @@
     <!-- punto 45: navi sparite, pallini sbiaditi nel colore del tipo (con «Navi sparite» acceso) -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><circle r="3" class="ghost"/></svg>pallino sbiadito = nave sparita, ultima posizione nota (con «Navi sparite»)</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M-5,6L-2,1" class="trail tr1"/><path d="M-2,1L2,-3" class="trail tr2"/><path d="M2,-3L5,-8" class="trail tr3"/></svg>scia della nave scelta: colore = velocità, dal blu (lenta) al giallo (veloce)</div>
+    <!-- Piano 37 e 69: linea indicativa dalla nave scelta al porto dichiarato (con «Linea verso il porto…») -->
+    <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M-5,6L5,-8" class="route"/></svg>linea rosa tratteggiata = verso il porto dichiarato, un segno ogni 24 h alla velocità attuale (indicativa, non la rotta reale)</div>
     <!-- lotto A (media-4, punto 17): oggetti che non sono navi (strati «Oltre le navi»; i radiofari attivi sempre) -->
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-5L5,0L0,5L-5,0Z" class="aton"/></svg>rombo = boa o faro (pieno galleggiante, con il punto fisso, vuoto virtuale)</div>
     <div class="sym"><svg viewBox="-6 -9 12 16" aria-hidden="true"><path d="M0,-6L1,-2L5,1V2L1,1L1,4L2.5,5.5V6.5L0,6L-2.5,6.5V5.5L-1,4L-1,1L-5,2V1L-1,-2Z" class="air"/></svg>aereo = aereo o elicottero di soccorso (SAR)</div>
@@ -707,6 +714,9 @@
   <label class="smooth"><input type="checkbox" id="smooth"> Movimento fluido e posizione stimata</label>
   <!-- punto 14: vettori di rotta di tutte le navi da zoom 12 (la selezionata lo ha sempre), localStorage['boatradar:vettori'] -->
   <label class="smooth"><input type="checkbox" id="vectors"> Vettori di rotta di tutte le navi (zoom ≥ 12)</label>
+  <!-- Piano 37 e 69: linea indicativa dalla nave scelta al porto di destinazione dichiarato, con un segno ogni 24 h alla
+       velocità attuale; acceso di default, localStorage['boatradar:linea-porto'] ('0' = spento) -->
+  <label class="smooth"><input type="checkbox" id="route-line"> Linea verso il porto della nave scelta (indicativa)</label>
   <!-- gruppo 5, lotto C (punto 53): segnali nautici di OpenSeaMap sopra la mappa di base (mai invertiti: i colori di boe e
        fari sono informazione), spento di default, da zoom 9; localStorage['boatradar:segnali'] -->
   <label class="smooth"><input type="checkbox" id="seamarks" aria-describedby="seamarks-note"> Segnali nautici (OpenSeaMap, zoom ≥ 9)</label>
@@ -2325,6 +2335,7 @@ function deselect() {
   selectedProps = null;
   trailClear();   // lotto A (punto 20)
   aroundClear();   // gruppo 5, lotto C: «Intorno» (richieste del meteo annullate)
+  routeSync();   // Piano 69: linea verso il porto tolta
   requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
   requestStacks();   // gruppo 5, punto 78: la nave torna nelle pile
 }
@@ -2563,7 +2574,9 @@ function facts(mmsi) {
   // Le navi di classe B (messaggio 24) non trasmettono destinazione, ETA né pescaggio.
   const notSent = 'Dati di viaggio non trasmessi dalla nave' + (v.aisClass === 'B' ? ' (le navi di classe B non li trasmettono)' : '');
   const voyage = (v.destination || eta || draught
-    ? row('Prossimo porto', v.destination) + (eta ? '<tr><td>ETA</td><td id="eta-val"></td></tr>' : row('ETA', null)) + row('Pescaggio', draught)
+    ? row('Prossimo porto', v.destination)
+      // Piano 37 e 69: porto riconosciuto (UN/LOCODE), distanza e tempo d'arrivo; segnaposto riempiti da liveParts
+      + (v.destination ? '<tr id="port-name"></tr><tr id="port-dist"></tr><tr id="port-time"></tr>' : '') + (eta ? '<tr><td>ETA</td><td id="eta-val"></td></tr>' : row('ETA', null)) + row('Pescaggio', draught)
     : v.staticTs ? `<tr><td colspan="2" class="wait">${esc(notSent)}</td></tr>`
     : loading ? html('Prossimo porto', SK_HTML) + html('ETA', SK_HTML) : '')
     + (hazard ? row('Carico', `pericoloso o inquinante, categoria ${hazard} (dichiarato)`) : '');
@@ -2630,7 +2643,7 @@ function liveParts(mmsi) {
   return { 'last-seen': `<td>Ultimo segnale</td><td>${age ? ageDot(p) + esc(age) : ND_HTML}</td>`,
     'pos-mode': esc(positionWords(mmsi)), 'eta-val': eta ? esc(`${eta.date} (${eta.rel})`) : '',
     'voyage-title': esc(voyageTitle(v.staticTs, now)), 'trail-info': esc(trailText(mmsi, now)),
-    'why-gone': esc(whyGone(p, now)?.text || ''), coords: coordsHtml(mmsi) };
+    'why-gone': esc(whyGone(p, now)?.text || ''), coords: coordsHtml(mmsi), ...portParts(mmsi) };
 }
 // gruppo 5, punto 59: coordinate dell'ultimo segnale (fix del marker, altrimenti la posizione nota della scheda) nel
 // formato scelto, con la copia per esteso per i lettori di schermo (alcuni non leggono «′»)
@@ -2640,7 +2653,7 @@ function coordsHtml(mmsi) {
   return text ? `<span aria-hidden="true">${esc(text)}</span><span class="sr-only">${esc(coordWords(p.lat, p.lon, unitPrefs))}</span>` : ND_HTML;
 }
 // html di facts() con i segnaposto riempiti (replace con una funzione: i testi non diventano modelli come $&)
-const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title|trail-info|why-gone|coords)"><\/\1>/g;
+const LIVE_RE = /<(tr|td|th)([^>]*) id="(last-seen|pos-mode|eta-val|voyage-title|trail-info|why-gone|coords|port-name|port-dist|port-time)"><\/\1>/g;
 const fillLive = (html, parts) => html.replace(LIVE_RE, (_, tag, attrs, id) => `<${tag}${attrs} id="${id}">${parts[id]}</${tag}>`);
 // segnaposto della scheda aperta aggiornati a parte, solo quelli cambiati (only: solo quella chiave, es. 'pos-mode')
 function syncLive(mmsi, only = null) {
@@ -5010,6 +5023,7 @@ function renderAround(mmsi) {
   renderTime(mmsi, pos);
   renderWx(mmsi, pos, fmt);
   renderNear(mmsi, pos, fmt);
+  routeSync();   // Piano 69: linea verso il porto (ridisegnata solo se cambia)
 }
 function aroundClear() {
   around.ctl?.abort();
@@ -5046,6 +5060,149 @@ function syncSeamarks() {
 $('seamarks').addEventListener('change', () => setSeamarks($('seamarks').checked));
 map.on('zoomend', syncSeamarksNote);
 syncSeamarks();
+// --- Porto di destinazione (Piano 37 e 69) ---------------------------------------------------------------------------
+// Il porto dichiarato dalla nave («IT GOA», «ITGOA», «GENOVA») cercato fra i porti UN/LOCODE dell'UNECE con posizione
+// (vendor/unlocode/porti.json, ~170 KB con gzip da Pages, 315 KB dalla VM: chiesto solo aprendo la scheda di una nave con
+// una destinazione, una volta; in errore di nuovo dopo PORTS_RETRY_MS). In scheda, sotto «Prossimo porto», tre righe
+// (segnaposto port-name, port-dist, port-time di facts(), riempiti da liveParts → portParts): porto riconosciuto con la
+// fonte, distanza in linea d'aria, tempo d'arrivo alla velocità attuale. Sulla mappa, con «Linea verso il porto…» (acceso
+// di default), una linea tratteggiata rosa dall'ultimo segnale al porto (ortodromia oltre 1.500 NM, lossodromia sotto,
+// divisa all'antimeridiano) con un segno perpendicolare ogni 24 h e la sua data, diradata a 64 px: indicativa, non la
+// rotta reale (la linea taglia le terre). Pane route (360, sotto scia e navi) con un canvas suo, date in routeDays (385).
+const { decodePorts, findPort, portRoute, portEstimate, portWords, thinMarks, dayLabel, flagEmoji, ROUTE, rhumbDestination } = AisLogic;
+const PORTI_V = '1a10dab649d7', PORTS_RETRY_MS = 5 * 60000, ROUTE_KEY = 'boatradar:linea-porto';
+const PORT_SRC = '<small class="portsrc">Porti: <a href="https://unlocode.unece.org/" target="_blank" rel="noopener">UN/LOCODE</a> (UNECE)</small>';
+const portData = { data: null, state: 'idle', at: 0 };
+const route = { on: (() => { try { return localStorage.getItem(ROUTE_KEY) !== '0'; } catch { return true; } })(),
+  geoKey: null, geo: null, drawnKey: null, markKey: null, lines: [], port: null, ticks: [], days: [], renderer: null,
+  stats: { draws: 0, skipped: 0, marks: 0 } };
+const CAN_ROUTE = typeof L.polyline === 'function' && typeof map.createPane === 'function';
+function loadPorts() {
+  if (portData.state === 'loading' || portData.state === 'done' || (portData.state === 'failed' && clock.now() - portData.at < PORTS_RETRY_MS)) return;
+  portData.state = 'loading';
+  fetchApi(`vendor/unlocode/porti.json?v=${PORTI_V}`, 20000)
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('porti.json ' + r.status))))
+    .then(json => { const d = decodePorts(json); if (!d) throw new Error('porti.json non valido'); portData.data = d; portData.state = 'done'; })
+    .catch(() => { portData.state = 'failed'; portData.at = clock.now(); })
+    .finally(() => { if (selected != null && $('facts')) { syncLive(selected); routeSync(); } });
+}
+// Porto, stima e linea della nave mmsi adesso: null senza destinazione; { state: 'loading' | 'failed' } mentre l'elenco non
+// c'è; altrimenti { hit (findPort), est (portEstimate), geo (portRoute, in cache per nave, porto, posizione, velocità e
+// giorno UTC), key, sog, etaMs }
+function portInfo(mmsi) {
+  const v = meta.get(mmsi) || {};
+  if (!v.destination) return null;
+  if (portData.state !== 'done') { loadPorts(); return { state: portData.state === 'failed' ? 'failed' : 'loading' }; }
+  const pos = aroundPos(mmsi), p = propsOf(mmsi), now = clock.now();
+  const hit = findPort(v.destination, portData.data, pos);
+  if (!hit.port || !pos) return { state: 'done', hit, est: null, geo: null, key: null };
+  const stale = !!(p.ghost || ageOf(p, now).dashed);
+  const est = portEstimate({ ...pos, sog: p.sog, navStat: p.navStat, stale }, hit.port, now);
+  const sog = validSog(p.sog) && !stale ? p.sog : null;
+  const key = `${mmsi}|${hit.port.code}|${pos.lat.toFixed(4)}|${pos.lon.toFixed(4)}|${sog == null ? '' : sog.toFixed(1)}|${Math.floor(now / 86400000)}`;
+  if (key !== route.geoKey) { route.geoKey = key; route.geo = portRoute(pos, hit.port, { sogKn: sog, now }); }
+  return { state: 'done', hit, est, geo: route.geo, key, sog: p.sog, etaMs: etaTime(v.eta, now) };
+}
+// linea mostrata per questa nave? (interruttore acceso, porto trovato e non già in porto)
+const routeShown = (mmsi, info) => route.on && CAN_ROUTE && mmsi === selected && !!info?.geo && info.est?.why !== 'near';
+// contenuto delle tre righe (HTML; '' = riga vuota, non mostrata). Testi da portWords, sempre passati da esc()
+function portParts(mmsi) {
+  const out = { 'port-name': '', 'port-dist': '', 'port-time': '' };
+  const info = portInfo(mmsi);
+  if (!info) return out;
+  if (info.state === 'loading') { out['port-name'] = `<td>Porto</td><td>${SK_HTML}</td>`; return out; }
+  if (info.state === 'failed') { out['port-name'] = `<td>Porto</td><td>${esc(portWords({ port: null, why: 'nodata' }, null).port)}</td>`; return out; }
+  const w = portWords(info.hit, info.est, { fmt: unitFmt(), sog: info.sog, etaMs: info.etaMs,
+    marks: routeShown(mmsi, info) ? info.geo.marks : null });
+  if (!w.port) return out;
+  const p = info.hit.port, flag = p ? flagEmoji(p.cc) : '';
+  out['port-name'] = `<td>Porto</td><td>${flag ? `<span aria-hidden="true">${flag} </span>` : ''}${esc(w.port)}`
+    + `${w.alt ? `<small class="portsrc">${esc(w.alt)}</small>` : ''}${PORT_SRC}</td>`;
+  if (w.dist) out['port-dist'] = `<td>Distanza</td><td>${esc(w.dist)}</td>`;
+  if (w.time) out['port-time'] = `<td>Arrivo stimato</td><td>${esc(w.time)}`
+    + `${w.note ? `<small class="portsrc">${esc([w.note, w.mapNote].filter(Boolean).join(' '))}</small>` : ''}</td>`;
+  return out;
+}
+function routeRenderer() {
+  if (!route.renderer) {
+    const pane = map.createPane('route');
+    pane.style.zIndex = '360';
+    pane.style.pointerEvents = 'none';
+    const days = map.createPane('routeDays');
+    days.style.zIndex = '385';
+    days.style.pointerEvents = 'none';
+    route.renderer = L.canvas({ pane: 'route', padding: 0.5 });
+  }
+  return route.renderer;
+}
+function routeRemoveMarks() {
+  for (const l of route.ticks.concat(route.days)) l.remove();
+  route.ticks = [];
+  route.days = [];
+  route.markKey = null;
+}
+function routeRemove() {
+  for (const l of route.lines) l.remove();
+  route.lines = [];
+  route.port?.remove();
+  route.port = null;
+  routeRemoveMarks();
+}
+// segni ogni 24 h: trattini perpendicolari di ROUTE.tickPx px (lunghezza in metri dallo zoom) e date diradate a
+// ROUTE.labelPx px fra loro e da nave e porto; rifatti a ogni cambio di zoom
+function routeMarks(geo, pos, port) {
+  const z = map.getZoom(), key = `${route.drawnKey}|${z}`;
+  if (key === route.markKey) return;
+  routeRemoveMarks();
+  route.markKey = key;
+  if (!geo.marks.length) return;
+  const renderer = routeRenderer(), opts = { renderer, color: ROUTE.color, weight: 2, opacity: 0.9, interactive: false };
+  for (const m of geo.marks) {
+    const half = metersPerPixel(m.lat, z) * ROUTE.tickPx / 2;
+    const a = rhumbDestination(m.lat, m.lon, m.b - 90, half), b = rhumbDestination(m.lat, m.lon, m.b + 90, half);
+    if ([a.lat, a.lon, b.lat, b.lon].every(Number.isFinite)) route.ticks.push(L.polyline([[a.lat, a.lon], [b.lat, b.lon]], opts).addTo(map));
+  }
+  route.stats.marks += geo.marks.length;
+  if (typeof L.marker !== 'function' || typeof L.divIcon !== 'function') return;
+  const px = ll => { const q = map.latLngToContainerPoint(ll); return q && Number.isFinite(q.x) ? [q.x, q.y] : null; };
+  const keep = thinMarks(geo.marks.map(m => px([m.lat, m.lon])), ROUTE.labelPx, [px([pos.lat, pos.lon]), px([port.lat, port.lon])]);
+  for (const i of keep) {
+    const m = geo.marks[i];
+    route.days.push(L.marker([m.lat, m.lon], { pane: 'routeDays', interactive: false, keyboard: false,
+      icon: L.divIcon({ className: 'route-day', html: `<span aria-hidden="true">${esc(dayLabel(m.t))}</span>`, iconSize: [0, 0] }) }).addTo(map));
+  }
+}
+// Linea della nave scelta: ridisegnata solo quando cambia la chiave (nave, porto, posizione, velocità, giorno), tolta
+// senza nave, con l'interruttore spento, senza porto o con la nave già in porto
+function routeSync() {
+  const mmsi = selected, info = mmsi != null && route.on && CAN_ROUTE ? portInfo(mmsi) : null;
+  const key = routeShown(mmsi, info) ? info.key : null;
+  if (key === route.drawnKey) {
+    route.stats.skipped++;
+    if (key) routeMarks(info.geo, aroundPos(mmsi), info.hit.port);
+    return;
+  }
+  routeRemove();
+  route.drawnKey = key;
+  if (!key) return;
+  route.stats.draws++;
+  const renderer = routeRenderer(), geo = info.geo, port = info.hit.port;
+  for (const piece of geo.pieces) route.lines.push(L.polyline(piece, { renderer, color: ROUTE.color, weight: 2, opacity: 0.9,
+    dashArray: ROUTE.dash, interactive: false }).addTo(map));
+  route.port = L.circleMarker([port.lat, port.lon], { renderer, radius: 5, color: ROUTE.color, weight: 2, fill: false,
+    interactive: false }).addTo(map);
+  routeMarks(geo, aroundPos(mmsi), port);
+}
+function setRouteLine(on) {
+  route.on = !!on;
+  try { localStorage.setItem(ROUTE_KEY, route.on ? '1' : '0'); } catch { /* vale solo in memoria */ }
+  $('route-line').checked = route.on;
+  routeSync();
+  if (selected != null && $('facts')) syncLive(selected);   // la nota «Sulla mappa: …» c'è solo con la linea
+}
+$('route-line').checked = route.on;
+$('route-line').addEventListener('change', () => setRouteLine($('route-line').checked));
+map.on('zoomend', () => { if (route.drawnKey) routeSync(); });
 // riga di una vicina → la sua scheda (select la tiene in vista con keepVisible)
 $('content').addEventListener('click', e => {
   const b = e.target?.closest?.('[data-near]'), mmsi = Number(b?.dataset?.near);

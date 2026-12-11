@@ -254,6 +254,9 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     // lotto A (media-4, punto 19): celle della copertura ([[s, w], [n, e]])
     rectangle: (bounds, o) => newLayer('rectangle', bounds, o),
     circleMarker: (ll, o) => newLayer('circle', ll, o),
+    // Piano 37 e 69: date dei segni ogni 24 h sulla linea verso il porto (kind 'marker', HTML in options.icon.options.html)
+    marker: (ll, o) => newLayer('marker', ll, o),
+    divIcon: o => ({ options: { ...o } }),
     layerGroup: () => newGroup(),
     CircleMarker: { extend(proto) { class M extends FakeMarker {} Object.assign(M.prototype, proto); return M; } } };
   const abortError = () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
