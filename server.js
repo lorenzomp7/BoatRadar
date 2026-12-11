@@ -1233,10 +1233,12 @@ http.createServer((req, res) => {
   if (url === '/api/vessel') return json(req, res, vesselJson(vessels.get(Number(query.get('mmsi')))));
   if (url === '/api/search') return json(req, res, search(query.get('q') || ''));
   // lotto A, punto 20; Piano 88.4: asincrona (scia di Open Waters), un errore non esce mai dal server
+  // revisione 4: il 500 di ripiego con CORS e { error } (la pagina su Pages lo legge); intestazioni già partite → solo end
   if (url === '/api/track') return void sendTrack(req, res, query).catch(err => {
     console.error('track:', err?.message || err);
-    if (!res.headersSent) res.writeHead(500);
-    res.end();
+    if (res.headersSent) { res.end(); return; }
+    res.writeHead(500, { ...apiHeaders(), ...timeHeaders() });
+    res.end(JSON.stringify({ error: 'errore interno' }));
   });
   if (url === '/api/ghosts') return sendGhosts(req, res, query); // lotto A, punto 45
   if (url === '/api/objects') return sendObjects(req, res, query); // lotto A media-4, punto 17

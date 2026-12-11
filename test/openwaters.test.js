@@ -6,7 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller, CELL_DEG, TRACK_DEFAULTS, trackPath, isoSeconds, trackQuery,
-  toTrackRows, create } = require('../sources/openwaters');
+  toTrackRows, parseUtc, create } = require('../sources/openwaters');
 const AL = require('../public/ais-logic');
 const { startServer, waitFor } = require('./helpers');
 
@@ -328,6 +328,93 @@ test('Piano 88.4: poller, 503 → off 10 min per tutte; 5xx, JSON non valido, Fe
   const st = auth.p.stats(Date.now());
   assert.ok(st.pausedS > 60 && st.pausedS <= 600, `pausa ${st.pausedS} s`);
   assert.match(st.tracks.lastError, /token rifiutato \(401\)/);
+});
+
+test('Piano 88.4 (QA 7): ore di /track senza fuso lette come UTC, non nel fuso del processo; al più max righe (QA 2)', () => {
+  assert.equal(parseUtc('2026-12-10T08:00:00'), Date.parse('2026-12-10T08:00:00Z'));
+  assert.equal(parseUtc('2026-12-10T08:00'), Date.parse('2026-12-10T08:00:00Z'));
+  assert.equal(parseUtc('2026-12-10 08:00:00.5'), Date.parse('2026-12-10T08:00:00.500Z'));
+  assert.equal(parseUtc('2026-12-10T08:00:00+01:00'), Date.parse('2026-12-10T07:00:00Z'), 'con lo scostamento resta il suo');
+  assert.equal(parseUtc('2026-12-10T08:00:00Z'), Date.parse('2026-12-10T08:00:00Z'));
+  assert.ok(Number.isNaN(parseUtc('ieri')) && Number.isNaN(parseUtc(5)) && Number.isNaN(parseUtc(null)));
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const r = toTrackRows(trackFeature([[9, 44], [9.1, 44.1]], ['2026-12-10T08:00:00', '2026-12-10T08:05:00']), now);
+  assert.deepEqual(r.rows.map(x => x[0]), [Date.parse('2026-12-10T08:00:00Z'), Date.parse('2026-12-10T08:05:00Z')]);
+  const many = toTrackRows(trackFeature([[9, 44], [9.1, 44.1], [9.2, 44.2]],
+    ['2026-12-10T08:00:00Z', '2026-12-10T08:05:00Z', '2026-12-10T08:10:00Z']), now, 2);
+  assert.deepEqual(many.rows.map(x => x[1]), [9.1, 9.2], 'le più recenti');
+});
+
+test('Piano 88.4 (QA 2): corpo di /track oltre maxBytes (2 MB di default) → error senza leggerlo tutto; Content-Length oltre → nemmeno una lettura', async () => {
+  assert.equal(TRACK_DEFAULTS.maxBytes, 2 * 1024 * 1024);
+  const now = Date.now();
+  // Content-Length oltre il tetto: rifiutata prima di leggere (stream mai letto, annullato)
+  let pulled = 0, cancelled = 0;
+  const big = () => new Response(new ReadableStream({ pull(c) { pulled++; c.enqueue(new Uint8Array(400)); }, cancel() { cancelled++; } }),
+    { status: 200, headers: { 'Content-Length': '5000' } });
+  const a = trackPoller(big, { track: { maxBytes: 1000 } });
+  const ra = await a.p.trackFor(1, now);
+  assert.equal(ra.state, 'error');
+  assert.equal(cancelled, 1, 'corpo annullato');
+  assert.ok(pulled <= 1, `letture ${pulled}`);
+  assert.match(a.p.stats(now).tracks.lastError, /oltre/);
+  assert.equal(a.p.stats(now).tracks.tooLarge, 1);
+  assert.equal((await a.p.trackFor(1, now + 60_000)).state, 'error', 'in cache come gli altri errori');
+  assert.equal(a.calls.length, 1);
+  // senza Content-Length (gzip, chunked): letto a pezzi, fermo appena supera il tetto
+  pulled = 0; cancelled = 0;
+  const endless = () => new Response(new ReadableStream({ pull(c) { pulled++; c.enqueue(new TextEncoder().encode('['.repeat(400))); },
+    cancel() { cancelled++; } }), { status: 200 });
+  const b = trackPoller(endless, { track: { maxBytes: 1000 } });
+  assert.equal((await b.p.trackFor(2, now)).state, 'error');
+  assert.ok(pulled >= 3 && pulled <= 5, `letture ${pulled}`);
+  assert.equal(cancelled, 1);
+  // sotto il tetto, con lo stream vero: ok
+  const body = JSON.stringify(trackFeature([[9, 44]], [new Date(now - 3600e3).toISOString()]));
+  const c = trackPoller(() => new Response(body, { status: 200, headers: { 'Content-Type': 'application/geo+json' } }));
+  const rc = await c.p.trackFor(3, now);
+  assert.equal(rc.state, 'ok');
+  assert.equal(rc.rows.length, 1);
+  // fetch finto senza stream né text, sotto e sopra il tetto
+  const d = trackPoller(() => trackRes(200, { type: 'Feature', geometry: null, properties: { pad: 'x'.repeat(2000) } }), { track: { maxBytes: 1000 } });
+  assert.equal((await d.p.trackFor(4, now)).state, 'error');
+});
+
+test('Piano 88.4 (revisione 5): 403 senza token su /track → limited e pausa di 1 min condivisa, nessuna richiesta durante', async () => {
+  const { p, calls } = trackPoller(() => trackRes(403, null));
+  const now = Date.now();
+  assert.equal((await p.trackFor(1, now)).state, 'limited');
+  const st = p.stats(Date.now());
+  assert.ok(st.pausedS > 55 && st.pausedS <= 60, `pausa ${st.pausedS} s`);
+  assert.equal(st.pausedBy, 'track');
+  assert.equal(st.pauseReason, null, 'un limite non è un motivo da mostrare');
+  assert.match(st.tracks.lastError, /403/);
+  assert.equal((await p.trackFor(2, Date.now())).state, 'limited');
+  assert.equal(calls.length, 1, 'in pausa nessuna richiesta');
+  assert.equal(p.tick(Date.now()), 0);
+  assert.equal(p.trackCached(1, Date.now()), null, 'un limite non va in cache');
+});
+
+test('Piano 88.4 (QA 6): 401 o 403 con il token su /track → fonte in pausa (\'paused\') con il motivo, anche dopo un 429', async () => {
+  for (const status of [401, 403]) {
+    const ctx = { env: { OPENWATERS_URL: 'https://x.test', OPENWATERS_TOKEN: 'tk' }, now: () => Date.now(), userAgent: 'u', changed() {}, emit() {} };
+    const src = create(ctx);
+    src.poller.fetchFn = async () => trackRes(status, null);
+    assert.equal(src.stats(Date.now()).state, 'connecting');
+    assert.equal((await src.trackFor(1, Date.now())).state, 'error');
+    const st = src.stats(Date.now());
+    assert.equal(st.state, 'paused');
+    assert.equal(st.error, `token rifiutato (${status}): controlla OPENWATERS_TOKEN`);
+    assert.equal(src.error(), st.error, 'error() per la riga di stato');
+    assert.equal(src.poller.st.lastError, null, 'st.lastError resta delle celle');
+    // un 429 dopo (pausa più corta: niente) e una pausa 'track' più lunga non tolgono il motivo
+    src.poller.pause(Date.now(), 60_000, 'track');
+    src.poller.pause(Date.now(), 11 * 60_000, 'track');
+    assert.equal(src.stats(Date.now()).state, 'paused');
+    assert.match(src.stats(Date.now()).error, /token rifiutato/);
+    // finita la pausa: nessun motivo
+    assert.equal(src.poller.pauseText(Date.now() + 12 * 60_000), null);
+  }
 });
 
 test('Piano 88.4: poller, cache di al più maxEntries scie (la meno usata esce)', async () => {

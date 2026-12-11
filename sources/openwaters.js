@@ -96,9 +96,40 @@ function creditsOf(body) {
 // al minuto in una finestra loro (le celle restano a perMin 60: in tutto ≤ 80 delle 120 al minuto per indirizzo), al più
 // maxInFlight in volo, risposta entro timeoutMs. Cache per MMSI (al più maxEntries, la meno usata esce): ok okTtlMs, none
 // (404 o nessuna posizione) noneTtlMs, error (tempo scaduto, rete, 5xx, 400, JSON non valido) errorTtlMs; 503 (server senza
-// ClickHouse) = scie spente per offMs per tutte le navi.
+// ClickHouse) = scie spente per offMs per tutte le navi. QA 2: corpo letto a stream con il tetto maxBytes (2 MB: 200 punti
+// sono ~20 KB) e rifiutato subito con un Content-Length oltre: esito 'error' (in cache come gli altri errori), mai un corpo
+// grande in memoria né un JSON.parse lungo che ferma il ciclo degli eventi.
 const TRACK_DEFAULTS = Object.freeze({ intervalS: 300, limit: 200, perMin: 20, maxInFlight: 2, timeoutMs: 10_000,
-  okTtlMs: 15 * 60_000, noneTtlMs: 30 * 60_000, errorTtlMs: 2 * 60_000, offMs: 10 * 60_000, maxEntries: 200 });
+  okTtlMs: 15 * 60_000, noneTtlMs: 30 * 60_000, errorTtlMs: 2 * 60_000, offMs: 10 * 60_000, maxEntries: 200,
+  maxBytes: 2 * 1024 * 1024 });
+class TooLargeError extends Error {}
+// Corpo JSON di una risposta di fetch al più maxBytes byte (decompressi, come li dà fetch): Content-Length oltre → rifiuto
+// prima di leggere; letto a pezzi, oltre il tetto annullato. → oggetto, o eccezione (TooLargeError, JSON non valido).
+async function readJsonCapped(res, maxBytes) {
+  const len = Number(res.headers?.get?.('content-length'));
+  if (Number.isFinite(len) && len > maxBytes) { res.body?.cancel?.().catch(() => {}); throw new TooLargeError(); }
+  if (!res.body?.getReader) {   // fetch finti dei test senza stream
+    const text = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json());
+    if (Buffer.byteLength(text) > maxBytes) throw new TooLargeError();
+    return JSON.parse(text);
+  }
+  const reader = res.body.getReader(), chunks = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > maxBytes) { reader.cancel().catch(() => {}); throw new TooLargeError(); }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+// Ora di /track: RFC 3339; una data-ora senza «Z» né scostamento (QA 7) vale UTC, non il fuso del processo. NaN se non valida.
+function parseUtc(text) {
+  if (typeof text !== 'string') return NaN;
+  const t = text.trim();
+  return Date.parse(/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(t) ? `${t.replace(' ', 'T')}Z` : t);
+}
 // Percorso della scia: MMSI sempre a 9 cifre (un segmento di 7 cifre Open Waters lo legge come IMO, 403 per gli anonimi)
 const trackPath = mmsi => `/v1/vessels/${String(mmsi).padStart(9, '0')}/track`;
 // Ora RFC 3339 ai secondi interi, senza millesimi: 2026-12-10T08:00:00Z
@@ -111,9 +142,10 @@ const r5 = x => Math.round(x * 1e5) / 1e5 + 0;
 // in properties times, sog, cog allineati alle coordinate) → { rows, credits, truncated } con le righe di /api/track
 // [t, lon, lat, sog, cog] arrotondate come TrackStore.rows (5 decimali, sog 1 decimale o null fuori da 0-102,2, cog intero
 // o null fuori da 0-359), t crescente senza doppioni; ore oltre now + 60 s scartate, entro 60 s riportate ad adesso;
-// coordinate non valide scartate; con array di lunghezze diverse solo gli indici che ci sono in tutti. null se il corpo non
-// è una Feature o la geometria non è di quei tre tipi. Pura, mai eccezioni.
-function toTrackRows(body, now = Date.now()) {
+// coordinate non valide scartate; con array di lunghezze diverse solo gli indici che ci sono in tutti; al più max righe, le
+// più recenti (QA 2). Ore con parseUtc. null se il corpo non è una Feature o la geometria non è di quei tre tipi. Pura, mai
+// eccezioni.
+function toTrackRows(body, now = Date.now(), max = Infinity) {
   if (!body || typeof body !== 'object' || body.type !== 'Feature') return null;
   const g = body.geometry, p = body.properties && typeof body.properties === 'object' ? body.properties : {};
   let coords;
@@ -127,7 +159,7 @@ function toTrackRows(body, now = Date.now()) {
   for (let i = 0; i < n; i++) {
     const c = coords[i], lon = Array.isArray(c) ? c[0] : NaN, lat = Array.isArray(c) ? c[1] : NaN;
     if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
-    const parsed = typeof times[i] === 'string' ? Date.parse(times[i]) : NaN;
+    const parsed = parseUtc(times[i]);
     if (!Number.isFinite(parsed) || parsed > now + 60_000) continue;
     const t = Math.min(parsed, now), s = sog?.[i], k = cog?.[i];
     const sv = typeof s === 'number' && s >= 0 && s < 102.3 ? Math.round(s * 10) / 10 : null;
@@ -135,7 +167,9 @@ function toTrackRows(body, now = Date.now()) {
     byT.delete(t);
     byT.set(t, [t, r5(lon), r5(lat), sv, kv]);
   }
-  return { rows: [...byT.values()].sort((a, b) => a[0] - b[0]), credits: creditsOf(body).slice(0, 3), truncated: !!p.truncated };
+  const rows = [...byT.values()].sort((a, b) => a[0] - b[0]);
+  return { rows: rows.length > max ? rows.slice(rows.length - max) : rows, credits: creditsOf(body).slice(0, 3),
+    truncated: !!p.truncated };
 }
 
 class OpenWatersPoller {
@@ -151,10 +185,12 @@ class OpenWatersPoller {
     this.fetched = new Map();   // cella → ora dell'ultima richiesta partita
     this.inFlight = new Set();
     this.sent = [];             // ore delle richieste dell'ultimo minuto
-    // pausa CONDIVISA da celle e scie (429, 403, 401): pausedBy dice chi l'ha cominciata; lo stato della fonte diventa
-    // 'paused' solo per una pausa delle celle (gli errori della scia non cambiano lo stato della fonte)
+    // pausa CONDIVISA da celle e scie (429, 403, 401): pausedBy dice chi l'ha cominciata ('cells', 'track' o 'track-auth');
+    // lo stato della fonte diventa 'paused' per una pausa delle celle o per il token rifiutato da una scia (QA 6, con il
+    // motivo in pauseReason); un limite di una scia (429, 403 anonimo) non cambia lo stato della fonte
     this.pausedUntil = 0;
     this.pausedBy = null;
+    this.pauseReason = null;
     this.credits = new Set();
     this.st = { requests: 0, ok: 0, errors: 0, rateLimited: 0, features: 0, truncated: 0, tooLarge: 0, lastOkAt: null,
       lastError: null };
@@ -164,14 +200,16 @@ class OpenWatersPoller {
     this.tracks = new Map();      // mmsi → { state, rows, credits, exp }, ordine = ultimo uso
     this.trackInFlight = new Map();   // mmsi → Promise della richiesta in corso
     this.tracksOffUntil = 0;
-    this.tst = { requests: 0, ok: 0, none: 0, errors: 0, limited: 0, off: 0, cached: 0, pending: 0, lastError: null };
+    this.tst = { requests: 0, ok: 0, none: 0, errors: 0, limited: 0, off: 0, cached: 0, pending: 0, tooLarge: 0, lastError: null };
   }
-  // pausa condivisa: mai accorciata
-  pause(now, ms, by) {
+  // pausa condivisa: mai accorciata; una pausa visibile ('cells', 'track-auth') non diventa 'track' allungandola
+  pause(now, ms, by, reason = null) {
     if (now + ms <= this.pausedUntil) return;
-    if (now >= this.pausedUntil || this.pausedBy !== 'cells') this.pausedBy = by;
+    if (now >= this.pausedUntil || this.pausedBy === 'track' || by !== 'track') { this.pausedBy = by; this.pauseReason = reason; }
     this.pausedUntil = now + ms;
   }
+  // motivo da mostrare per una pausa del token rifiutato da una scia (QA 6), altrimenti null
+  pauseText(now) { return now < this.pausedUntil && this.pausedBy === 'track-auth' ? this.pauseReason : null; }
   // Una vista: le sue celle diventano da aggiornare. → numero di celle, o null se la vista è troppo grande.
   want(box, now) {
     const cells = cellsFor(box, this.o.maxCells);
@@ -275,13 +313,15 @@ class OpenWatersPoller {
       const res = await this.fetchFn(`${this.base}${trackPath(mmsi)}?${trackQuery({ from, intervalS: this.to.intervalS, limit: this.to.limit })}`,
         { headers, signal: AbortSignal.timeout(this.to.timeoutMs) });
       const t = Date.now();
+      if (!res.ok) res.body?.cancel?.().catch(() => {});   // corpo di un errore: non serve
       if (res.status === 429 || (res.status === 403 && !this.token)) {
         this.pause(t, this.o.pauseMs, 'track');
         return fail('limited', `scia: ${res.status === 429 ? 'troppe richieste (429)' : 'richiesta rifiutata (403)'}, pausa di 1 min`, false);
       }
       if (res.status === 401 || res.status === 403) {
-        this.pause(t, this.o.authPauseMs, 'track');
-        return fail('error', `scia: token rifiutato (${res.status}): controlla OPENWATERS_TOKEN`, false);
+        const text = `token rifiutato (${res.status}): controlla OPENWATERS_TOKEN`;
+        this.pause(t, this.o.authPauseMs, 'track-auth', text);
+        return fail('error', `scia: ${text}`, false);
       }
       if (res.status === 503) {
         this.tracksOffUntil = now + this.to.offMs;
@@ -289,7 +329,12 @@ class OpenWatersPoller {
       }
       if (res.status === 404) { this.tst.none++; return this.trackStore(mmsi, 'none', [], [], now); }
       if (!res.ok) return fail('error', `scia: HTTP ${res.status}`);
-      const r = toTrackRows(await res.json(), t);
+      let body;
+      try { body = await readJsonCapped(res, this.to.maxBytes); } catch (err) {
+        if (err instanceof TooLargeError) { this.tst.tooLarge++; return fail('error', `scia: risposta oltre ${Math.round(this.to.maxBytes / 1048576)} MB, scartata`); }
+        throw err;
+      }
+      const r = toTrackRows(body, t, this.to.limit);
       if (!r) return fail('error', 'scia: risposta non valida');
       if (!r.rows.length) { this.tst.none++; return this.trackStore(mmsi, 'none', [], r.credits, now); }
       this.tst.ok++;
@@ -324,7 +369,8 @@ class OpenWatersPoller {
     while (this.trackSent.length && now - this.trackSent[0] >= 60_000) this.trackSent.shift();
     return { ...this.st, ok: this.st.ok, active: this.ok(now), cells: this.wanted.size, lastMin: this.sent.length,
       pausedS: now < this.pausedUntil ? Math.ceil((this.pausedUntil - now) / 1000) : 0,
-      pausedBy: now < this.pausedUntil ? this.pausedBy : null, token: !!this.token, credits: [...this.credits],
+      pausedBy: now < this.pausedUntil ? this.pausedBy : null, pauseReason: this.pauseText(now), token: !!this.token,
+      credits: [...this.credits],
       tracks: { ...this.tst, entries: this.tracks.size, lastMin: this.trackSent.length, inFlight: this.trackInFlight.size,
         offS: now < this.tracksOffUntil ? Math.ceil((this.tracksOffUntil - now) / 1000) : 0 } };
   }
@@ -369,16 +415,17 @@ function create(ctx) {
     trackFor: (mmsi, now, opts) => poller.trackFor(mmsi, now, opts),   // Piano 88.4, /api/track
     active: now => poller.ok(now),
     connected: () => false,
-    error: () => poller.st.lastError,
+    // QA 6: con il token rifiutato da una scia (pausa di 10 min anche per le celle) il motivo è l'errore della fonte
+    error: () => poller.pauseText(ctx.now()) || poller.st.lastError,
     stats(now) {
       const st = poller.stats(now), c = ctx.counter ? ctx.counter.stats(now) : {};
-      // Piano 88.4: una pausa cominciata da una scia non cambia lo stato della fonte
+      // Piano 88.4: un limite di una scia (429, 403 anonimo) non cambia lo stato della fonte; il token rifiutato sì (QA 6)
       const state = st.pausedS > 0 && st.pausedBy !== 'track' ? 'paused' : st.active ? 'connected' : st.lastError ? 'error' : 'connecting';
-      return { ...c, state, connected: st.active, active: st.active, error: st.lastError,
+      return { ...c, state, connected: st.active, active: st.active, error: st.pauseReason || st.lastError,
         lastDataAt: c.lastDataAt ?? st.lastOkAt, requests: st.requests, cells: st.cells, token: st.token };
     },
   };
 }
 
 module.exports = { CELL_DEG, OPENWATERS_DEFAULTS: DEFAULTS, TRACK_DEFAULTS, cellsFor, cellBbox, toMessage, creditsOf, trackPath,
-  isoSeconds, trackQuery, toTrackRows, OpenWatersPoller, create };
+  isoSeconds, trackQuery, parseUtc, readJsonCapped, toTrackRows, OpenWatersPoller, create };

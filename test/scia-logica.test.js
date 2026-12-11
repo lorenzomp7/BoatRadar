@@ -245,3 +245,14 @@ test('Piano 88.4: trailExtWords, coda della riga «Scia» per la parte di Open W
   assert.equal(AL.trailExtWords('x', fmt), '');
   assert.match(AL.trailExtWords({ state: 'ok', rows: 1, until: Date.parse('2026-12-10T08:05:00Z'), local: 1 }), /^ · fino alle \d\d:\d\d da Open Waters AIS$/);
 });
+
+test('Piano 88.4 (QA 7): trailExtWords accorcia i testi di attribuzione oltre TRAIL_CREDIT_MAX caratteri', () => {
+  const fmt = t => `@${t}`, long = ['A'.repeat(160), 'B'.repeat(160), 'C'.repeat(160)];
+  const out = AL.trailExtWords({ state: 'ok', rows: 2, until: 5, local: 1, credits: long }, fmt);
+  const who = out.replace(' · fino alle @5 da ', '');
+  assert.equal(AL.TRAIL_CREDIT_MAX, 120);
+  assert.equal(who.length, AL.TRAIL_CREDIT_MAX);
+  assert.ok(who.endsWith('…') && who.startsWith('A'.repeat(119)));
+  const C = 'Open Waters AIS (https://openwaters.io/ais/). AISHub (https://www.aishub.net)';
+  assert.equal(AL.trailExtWords({ state: 'ok', rows: 2, until: 5, local: 1, credits: [C] }, fmt), ` · fino alle @5 da ${C}`, 'sotto il tetto: intero');
+});

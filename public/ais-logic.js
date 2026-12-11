@@ -626,14 +626,17 @@
   }
   // Piano 88.4: coda della riga «Scia» per la parte di Open Waters (ext di /api/track): ok con righe → « · fino alle HH:MM da
   // <attribuzione>» (senza scia locale « · da <attribuzione>»; attribuzione = i testi di Open Waters, al più 3, o «Open
-  // Waters AIS»); pending → « · scia precedente in arrivo da Open Waters AIS…»; altrimenti ''. Testo semplice (la pagina lo
+  // Waters AIS»; QA 7: al più TRAIL_CREDIT_MAX caratteri in tutto, poi «…»: l'attribuzione completa resta quella della
+  // mappa); pending → « · scia precedente in arrivo da Open Waters AIS…»; altrimenti ''. Testo semplice (la pagina lo
   // passa da esc()); fmtTime(ms) → «HH:MM» (default: ora del browser). Mai eccezioni.
+  const TRAIL_CREDIT_MAX = 120;
   function trailExtWords(ext, fmtTime = hhmm) {
     if (!ext || typeof ext !== 'object') return '';
     if (ext.state === 'pending') return ' · scia precedente in arrivo da Open Waters AIS…';
     if (ext.state !== 'ok' || !(ext.rows > 0)) return '';
     const list = Array.isArray(ext.credits) ? ext.credits.filter(c => typeof c === 'string' && c.trim()).slice(0, 3) : [];
-    const who = list.length ? list.map(c => c.trim()).join('; ') : 'Open Waters AIS';
+    let who = list.length ? list.map(c => c.trim()).join('; ') : 'Open Waters AIS';
+    if (who.length > TRAIL_CREDIT_MAX) who = who.slice(0, TRAIL_CREDIT_MAX - 1).trimEnd() + '…';
     return ext.local > 0 && finite(ext.until) ? ` · fino alle ${fmtTime(ext.until)} da ${who}` : ` · da ${who}`;
   }
   // Una freccia ogni quanti ms di scia allo zoom z: 5760 × (1/5760)^(z/15) min, cioè 4 giorni a zoom 0, ~5,4 h a zoom 5 e
@@ -3333,7 +3336,7 @@
     SOURCE_CREDIT, SOURCE_ORDER, creditNames, creditsHtml, sourcesLine, sourcesWords, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
     KN, R_EARTH, ANIM_DELAY_MS, estimateLimitMs, canEstimate, rhumbDestination, project, lerpAngle, interpolate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority, pickAnimated, frameInterval, inViewBox, boundsBox,
-    SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords, trailExtWords,
+    SAMPLER, idleBand, crossTrackM, sampleStep, mergeTrack, SPEED_COLORS, SPEED_ND, speedColor, trailWords, trailExtWords, TRAIL_CREDIT_MAX,
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,

@@ -5,6 +5,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const path = require('node:path');
 const { startServer, waitFor } = require('./helpers');
 
 const H = 3600e3;
@@ -213,5 +214,49 @@ test('(i) scia locale lunga (più vecchia di TRACK_MAX_AGE_MS / 2): nessuna rich
     const b = await t.getJson(`/api/track?mmsi=${A}`);
     assert.equal(b.ext, undefined, JSON.stringify(b));
     assert.equal(o.tracks().length, 0);
+  } finally { await t.stop(); await o.close(); }
+});
+
+test('(k) revisione 5: client che chiude prima della risposta (Open Waters lento): il server non cade e risponde dopo', async () => {
+  // server suo: quello comune è in pausa dopo il 429 di (f)
+  const o = await fakeOpenWaters();
+  const t = await startServer({ AIS_SOURCES: 'aisstream,openwaters', OPENWATERS_URL: o.url, TRACK_EXT_WAIT_MS: '300' });
+  try {
+    t.socket.send(report(A, 9));
+    await known(t, A);
+    o.behave.set(A, { delayMs: 600 });
+    await new Promise(resolve => {
+      const req = http.request({ host: '127.0.0.1', port: t.port, path: `/api/track?mmsi=${A}`, agent: false });
+      req.on('error', () => resolve());
+      req.end();
+      setTimeout(() => { req.destroy(); resolve(); }, 50);
+    });
+    await sleep(900);   // oltre TRACK_EXT_WAIT_MS e la risposta di Open Waters: sendTrack scrive su una connessione chiusa
+    assert.equal(t.child.exitCode, null, 'processo vivo');
+    assert.doesNotMatch(t.log(), /Uncaught|ERR_STREAM|track:/);
+    const b = await t.getJson(`/api/track?mmsi=${A}`);
+    assert.equal(b.ext.state, 'ok', 'la richiesta partita ha riempito la cache');
+    assert.equal(o.tracks().length, 1);
+    assert.equal((await t.get('/api/status')).status, 200);
+  } finally { await t.stop(); await o.close(); }
+});
+
+test('(l) revisione 4: un errore dentro sendTrack → 500 con CORS, no-store e { error }, il server resta su', async () => {
+  const o = await fakeOpenWaters();
+  const t = await startServer({ AIS_SOURCES: 'aisstream,openwaters', OPENWATERS_URL: o.url,
+    NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, 'scia-guasta.js'))}` });
+  try {
+    t.socket.send(report(A, 9));
+    await known(t, A);
+    const r = await t.get(`/api/track?mmsi=${A}`);
+    assert.equal(r.status, 500);
+    assert.equal(r.headers['access-control-allow-origin'], '*');
+    assert.equal(r.headers['cache-control'], 'no-store');
+    assert.match(r.headers['content-type'], /application\/json/);
+    assert.ok(r.headers['x-server-time']);
+    assert.deepEqual(JSON.parse(r.body.toString('utf8')), { error: 'errore interno' });
+    assert.match(t.log(), /track: guasto di prova/);
+    assert.equal((await t.get('/api/status')).status, 200, 'il server resta su');
+    assert.equal((await t.get('/api/track?mmsi=0')).status, 400, 'il 400 dell\'MMSI non valido resta prima');
   } finally { await t.stop(); await o.close(); }
 });

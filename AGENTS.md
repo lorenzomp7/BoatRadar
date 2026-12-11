@@ -277,19 +277,24 @@ Lavora su `main_claude` salvo indicazione diversa.
   In fondo `create(ctx)`, l'adattatore del registro (`name` 'openwaters', `label` 'Open Waters', `code` 'ow', `push` false,
   `want`, `tick` ogni secondo, `stats`, `trackFor`). Piano 88.4, scia della nave aperta (`server/track_api.go` di aiscast):
   `TRACK_DEFAULTS` (`intervalS` 300, `limit` 200, `perMin` 20, `maxInFlight` 2, `timeoutMs` 10 s, `okTtlMs` 15 min,
-  `noneTtlMs` 30 min, `errorTtlMs` 2 min, `offMs` 10 min, `maxEntries` 200), `trackPath(mmsi)` (`/v1/vessels/<9 cifre>/track`,
+  `noneTtlMs` 30 min, `errorTtlMs` 2 min, `offMs` 10 min, `maxEntries` 200, `maxBytes` 2 MB), `readJsonCapped(res, maxBytes)`
+  (QA 2: `Content-Length` oltre → rifiuto senza leggere, corpo letto a stream e annullato oltre il tetto, `TooLargeError`),
+  `parseUtc` (QA 7: data-ora senza fuso = UTC), `trackPath(mmsi)` (`/v1/vessels/<9 cifre>/track`,
   zeri davanti: 7 cifre sarebbero un IMO, 403 agli anonimi), `isoSeconds` (RFC 3339 senza millesimi), `trackQuery({ from,
-  intervalS, limit })` (`to` omesso = adesso), `toTrackRows(body, now)` (Feature LineString/Point/geometria null → `{ rows,
+  intervalS, limit })` (`to` omesso = adesso), `toTrackRows(body, now, max)` (al più `max` righe, le più recenti; Feature LineString/Point/geometria null → `{ rows,
   credits, truncated }` con le righe `[t, lon, lat, sog, cog]` arrotondate come `TrackStore.rows`, ore oltre 60 s nel futuro
   scartate ed entro riportate ad adesso, coordinate non valide scartate, array di lunghezze diverse solo negli indici comuni,
   t crescente senza doppioni; null se non è una Feature); nel poller `trackSent` (finestra del minuto sua), `tracks` (cache
-  LRU per MMSI: ok, none per 404 o nessuna posizione, error per tempo scaduto, rete, 5xx, 400, JSON o corpo non validi),
+  LRU per MMSI: ok, none per 404 o nessuna posizione, error per tempo scaduto, rete, 5xx, 400, JSON o corpo non validi o
+  oltre `maxBytes`, contatore `tooLarge`),
   `trackInFlight` (una richiesta per nave, al più 2), `tracksOffUntil` (503 = server senza archivio: scie spente 10 min per
   tutte), `tst` (contatori suoi: gli errori della scia non toccano `st.lastError`, `ok()`, `active` né lo stato della fonte),
   `canFetchTrack`, `fetchTrack` (mai un rifiuto), `trackFor(mmsi, now, { from, waitMs })` (cache, poi la richiesta attesa al
   più `waitMs`: oltre `pending`, e la richiesta continua e riempie la cache; con pausa o budget finito `limited` subito, senza
-  richiesta) e `tracks` in `stats()`; pausa CONDIVISA con le celle (`pause(now, ms, by)`, `pausedBy`: 429 o 403 anonimo 1 min,
-  401 o 403 con il token 10 min; lo stato della fonte diventa `paused` solo per una pausa delle celle). `server.js`: acceso con `OPENWATERS_REST=1` o con `openwaters` in `AIS_SOURCES`
+  richiesta) e `tracks` in `stats()`; pausa CONDIVISA con le celle (`pause(now, ms, by, reason)`, `pausedBy` 'cells' | 'track' |
+  'track-auth': 429 o 403 anonimo 1 min, 401 o 403 con il token 10 min; lo stato della fonte diventa `paused` per una pausa
+  delle celle o per il token rifiutato da una scia, QA 6: `pauseText(now)` = motivo, in `stats().pauseReason`, nell'`error`
+  dello stato della fonte e in `error()`; un 429 o 403 anonimo di una scia no). `server.js`: acceso con `OPENWATERS_REST=1` o con `openwaters` in `AIS_SOURCES`
   (`OPENWATERS_TOKEN`, `OPENWATERS_URL` per i test, `OPENWATERS_PER_MIN`, `OPENWATERS_CELL_MS`); `sources.want` in
   `sendLocations` per ogni vista non `include=`; ogni nave passa da `ctx.emit` → `ingest` → `admit()` → `handle(msg, { ts,
   src: 'ow', shipType })` (revisione 1, controlli spostati nella porta comune del gruppo 6) solo se non è un radiofaro
@@ -1079,18 +1084,22 @@ Lavora su `main_claude` salvo indicazione diversa.
   posizione), `trackFor` con `from` = adesso − `TRACK_MAX_AGE_MS` e attesa `TRACK_EXT_WAIT_MS` (2,5 s, variabile solo per i
   test), poi `tracks.rows` ricalcolate e `joinTrack`, e `ext: { src: 'openwaters', state: 'ok'|'pending'|'none'|'error'|
   'limited'|'off', rows, until, local, credits }` (senza le condizioni nessun `ext`: risposta come prima); un errore risponde
-  comunque (stato `error`, `catch` anche nel router). Limite accettato: senza scia locale la pagina chiede poi `since` =
+  comunque (stato `error`; `catch` anche nel router, revisione 4: 500 con `apiHeaders()`, `X-Server-Time` e `{ error }`, test
+  con `test/scia-guasta.js` precaricato). Limite accettato: senza scia locale la pagina chiede poi `since` =
   l'ultima riga di Open Waters. Pagina: `trail` (`{ mmsi, server, boot, rows, local,
-  localSt, state, seq, ctl, fetchedAt, layers, head, ext, extRetried }`), `trailOpen` da `select` (una richiesta a scheda del browser
+  localSt, state, seq, ctl, fetchedAt, layers, head, ext, extRetried, retryTimer }`), `trailOpen` da `select` (una richiesta a scheda del browser
   visibile; 404 o errore = `state: 'none'`, nessun nuovo tentativo fino alla prossima scelta), `trailClear` da `deselect`,
   `drawTrail` (pane `trail` zIndex 380 sotto le navi e `L.canvas({ pane: 'trail' })` creati alla prima scia; un tratto per
   colore, opacità da 0,35 a 0,9 in 4 gradini e tratteggio; tratto finale fino alla posizione mostrata, `syncTrailHead` da
   `draw`), `trailRound` a fine giro (scelta a scheda del browser nascosta: la prima richiesta quando torna visibile; navi solo del
   Baltico senza scia dal server: `sampleStep` sui giri, `trail.local`), riga
   «Scia» in scheda (segnaposto `trail-info` di `liveParts`) e riga in legenda. Piano 88.4: `trail.ext` (`cleanExt`, solo
-  dalle risposte complete: una con `since` lo lascia), con `pending` una sola riprova completa (`trail.boot = null`,
-  `fetchedAt` indietro di `TRACK_REFRESH_MS − TRAIL_EXT_RETRY_MS`, 5 s; `extRetried`); `trailText` = `trailWords` +
-  `trailExtWords(ext, fmtTime)` di `public/ais-logic.js` (« · fino alle HH:MM da <attribuzione>», senza scia locale « · da
+  dalle risposte complete: una con `since` lo lascia), con `pending` una sola riprova completa dopo `TRAIL_EXT_RETRY_MS` (5 s)
+  con un `setTimeout` suo (`trail.retryTimer`, `trailExtRetry(seq)`: `boot = null` e `trailFetch`; scheda del browser nascosta
+  o richiesta in corso → `fetchedAt = -Infinity`, la fa `trailRound`; annullato da `trailClear`; revisione 3: parte anche col
+  risparmio dati), `extRetried`; se anche la riprova risponde `pending` → `ext = null` (revisione 2, QA 3); `trailText` =
+  `trailWords` + `trailExtWords(ext, fmtTime)` di `public/ais-logic.js` (la coda solo per `pending` o con `trailHasOw()`, QA 4;
+  attribuzione al più `TRAIL_CREDIT_MAX` 120 caratteri, poi «…», QA 7) (« · fino alle HH:MM da <attribuzione>», senza scia locale « · da
   …», `pending` « · scia precedente in arrivo da Open Waters AIS…», gli altri stati niente; testo semplice, passato da
   `esc()`); `syncTrailCredits` (`trailOwCredit`: con righe di Open Waters nella scia mostrata `syncCredits` aggiunge
   `openwaters` alle fonti citate; `credits.st` = ultimo stato). Il disegno non cambia. Test in `test/scia-openwaters.test.js`
@@ -1401,7 +1410,9 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   --storico --openwaters`, porta + 2), a 1280 e 390: scia di LAGUNA PRIMA con almeno 3 punti, pane `trail` sotto le navi e riga «Scia»
   (screenshot `<dim>-scia.png`; con `--openwaters` LAGUNA PRIMA riceve un 404 e non cambia); Piano 88.4: scheda di VELA BLU
   (247987650, scia locale corta) → `trail.ext.rows > 0`, almeno 6 punti, «Open Waters AIS» nella riga «Scia» e «Open Waters»
-  nell'attribuzione della mappa (screenshot `<dim>-scia-ow.png`, con tutta la scia nell'area libera); clic vero sulla riga «Navi sparite» (≥ 44 px a 390) → SPARITA come pallino con opacità 0,4;
+  nell'attribuzione della mappa con `trailOwCredit` vero (QA 5: il finto `/v1/vessels` lo cita già come fonte), riga «Scia»
+  scorsa in vista nella scheda (screenshot `<dim>-scia-ow.png`, con tutta la scia nell'area libera; QA 1: mappa riportata
+  su Genova prima di aspettare VELA BLU); clic vero sulla riga «Navi sparite» (≥ 44 px a 390) → SPARITA come pallino con opacità 0,4;
   clic vero sul pallino → scheda con «Perché non si vede» (screenshot `<dim>-sparite.png`); nessun errore JavaScript.
 - Oltre le navi (lotto A, media-4, punti 17, 19): sezione «oltre» con un server tutto suo (`tools/smoke-server.js --oltre`,
   porta + 3: i messaggi di `test/fixtures/aisstream-oltre.json` ogni 5 s), a 1280 e 390: con gli strati spenti nessuna
