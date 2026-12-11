@@ -22,11 +22,11 @@ I modelli si provano nell'ordine: se due coprono lo stesso punto vince il primo,
 Come aggiungere un'eccezione (solo per un valore che non è un segreto, per esempio una chiave pubblica per natura come
 la chiave web di Firebase, o una chiave finta di un test che non si può costruire a runtime): una riga in ECCEZIONI con
 il percorso esatto, il tipo (o '*'), i primi caratteri del valore (o ''), il motivo (almeno 10 caratteri: senza, lo
-script esce con 2) e il progetto. Come inizio va un prefisso lungo della chiave precisa (16 caratteri o più), non solo
-quello del tipo («AIza»): l'eccezione vale per quel percorso in ogni repo in cui lo script è copiato, e con il solo
-prefisso del tipo ammetterebbe anche un'altra chiave vera finita nello stesso file. Un'eccezione non usata si segnala
-solo se il suo file esiste. Una chiave vera trovata copiando lo script in un'altra repo va revocata prima di toglierla
-dal file (resta nella storia di git).
+script esce con 2) e il progetto. Come inizio va un prefisso lungo della chiave precisa (16 caratteri o più, se no un
+avviso su stderr), non solo quello del tipo («AIza»): l'eccezione vale per quel percorso in ogni repo in cui lo script
+è copiato, e con il solo prefisso del tipo ammetterebbe anche un'altra chiave vera finita nello stesso file.
+Un'eccezione non usata si segnala solo se il suo file esiste. Una chiave vera trovata copiando lo script in un'altra
+repo va revocata prima di toglierla dal file (resta nella storia di git).
 
 Limiti noti:
 - si legge il file sul disco, non quello nell'indice di git: una chiave aggiunta con git add e poi tolta solo dal disco
@@ -42,6 +42,10 @@ Limiti noti:
   nome `key` da solo (`key = valore` di un file INI: `key` è quasi sempre un nome di campo, si prende solo dopo un
   trattino, `X-Api-Key`), un valore che comincia con «/» (scartato come percorso), un valore di meno di 20 caratteri o
   senza cifre;
+- il `<string>` Android si vede solo con il valore sulla stessa riga del tag di apertura: con il valore a capo
+  (`<string name="api_key">` e il valore sulla riga dopo) no;
+- i token il cui corpo contiene «-» (JWT, sk-…, AIza…, ak1.…) non si prendono attaccati a un «-» davanti («x-eyJ…»):
+  è il prezzo dei tempi lineari (vedi INIZIO); dopo spazi, «=», «:», virgolette o «Bearer » sì;
 - di un valore si guardano al più i primi 256 caratteri (tempi lineari anche su una riga lunghissima senza spazi): un
   segreto più lungo si prende lo stesso se il suo inizio è plausibile.
 
@@ -58,7 +62,7 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-VERSIONE = "3 (11/12/2026)"
+VERSIONE = "4 (11/12/2026)"
 RADICE = Path(__file__).resolve().parents[1]
 SE_STESSO = "scripts/controlla_segreti.py"
 MAX_BYTE = 5 * 1024 * 1024  # oltre, il contenuto si salta (il nome si controlla sempre)
@@ -79,7 +83,7 @@ PAROLE_SEGRETE = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CHIAVE", "SEG
 PAROLE_NON_SEGRETE_DOPO = {
     "URL", "URI", "PATH", "FILE", "FILES", "DIR", "NAME", "NAMES", "ID", "IDS", "TYPE", "LEN", "LENGTH", "SIZE",
     "HEADER", "PARAM", "FIELD", "VAR", "ENV", "MODE", "TTL", "EXPIRY", "EXPIRES", "AT", "COUNT", "MS", "PREFIX",
-    "FORMAT", "HINT", "LABEL", "REF",
+    "FORMAT", "HINT", "LABEL", "REF", "LINK",
 }
 
 TIPO_PEM = "chiave privata"
@@ -131,18 +135,24 @@ def _non_esempio(m):
     return not re.search(r"@(?:[\w-]+\.)*example\.(?:com|org|net):", m.group(0), re.I)
 
 
+# Inizio dei token il cui corpo contiene «-»: davanti né lettera, cifra, «_» né «-». Con «\b» un token poteva
+# cominciare subito dopo un «-», cioè a ogni ripetizione di «eyJ-», e per ogni partenza il corpo del JWT scorreva tutta
+# la riga cercando il «.» che non c'è: tempi quadratici (eyJ- × 10.000 0,5 s, × 50.000 9,4 s). Così una sequenza di
+# caratteri del corpo ha una partenza sola: eyJ- × 1.000.000 (4 MB) 0,9 s per tutto lo script.
+INIZIO = r"(?<![A-Za-z0-9_-])"
+
 MODELLI_COMUNI = [
     Modello(TIPO_PEM_SA, re.compile(r'"private_key"\s*:\s*"-----BEGIN', re.M)),
     Modello("chiave di service account", re.compile(r'"private_key_id"\s*:\s*"([0-9a-f]{40})"', re.M), 1),
     Modello(TIPO_PEM, re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----", re.M)),
     Modello("token GitHub", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b", re.M)),
     Modello("token GitHub", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}", re.M)),
-    Modello("chiave Anthropic", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}", re.M)),
-    Modello("chiave OpenRouter", re.compile(r"\bsk-or-[A-Za-z0-9_-]{20,}", re.M)),
-    Modello("chiave OpenAI", re.compile(r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}", re.M)),
+    Modello("chiave Anthropic", re.compile(INIZIO + r"sk-ant-[A-Za-z0-9_-]{20,}", re.M)),
+    Modello("chiave OpenRouter", re.compile(INIZIO + r"sk-or-[A-Za-z0-9_-]{20,}", re.M)),
+    Modello("chiave OpenAI", re.compile(INIZIO + r"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}", re.M)),
     Modello("chiave xAI", re.compile(r"\bxai-[A-Za-z0-9]{20,}", re.M)),
-    Modello("chiave Google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])", re.M)),
-    Modello("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*", re.M)),
+    Modello("chiave Google", re.compile(INIZIO + r"AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])", re.M)),
+    Modello("JWT", re.compile(INIZIO + r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*", re.M)),
     Modello("chiave AWS", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", re.M)),
 ]
 
@@ -154,7 +164,7 @@ MODELLI_PROGETTI = [
     # OCID di utente e tenancy, key_file; a inizio riga dopo spazi o BOM, mai dopo righe vuote: con «\s» ogni inizio di
     # riga scorreva tutte le righe vuote che seguono, 20.000 righe vuote 2,6 s, quadratico). aisstream non ha un formato
     # pubblicato (un modello «40 esadecimali» prenderebbe gli SHA dei commit): la prende la regola delle assegnazioni.
-    Modello("token Open Waters", re.compile(r"\bak1\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}", re.M)),
+    Modello("token Open Waters", re.compile(INIZIO + r"ak1\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}", re.M)),
     Modello("client_id BarentsWatch",
             re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:[A-Za-z][A-Za-z0-9._-]*(?![\w./-])",
                        re.M), 0, _non_esempio),
@@ -278,11 +288,16 @@ def ammesso(rel, tipo, valore):
 
 
 def controlla_eccezioni():
+    tipi_di_nome = {tipo for _, tipo in NOMI_FILE}  # per un nome di file l'inizio è sempre '' (non c'è un valore)
     for n, ecc in enumerate(ECCEZIONI, 1):
         if not isinstance(ecc, tuple) or len(ecc) != 5 or not all(isinstance(x, str) for x in ecc):
             raise Errore(f"eccezione n. {n} scritta male: servono 5 testi (file, tipo, inizio, motivo, progetto)")
         if len(ecc[3].strip()) < 10:
             raise Errore(f"eccezione senza motivo (almeno 10 caratteri): {ecc[0]!r}, {ecc[1]!r}")
+        if 0 < len(ecc[2]) < 16 and ecc[1] not in tipi_di_nome:
+            print(f"Avviso: eccezione n. {n} ({ecc[0]!r}, {ecc[1]!r}): l'inizio del valore ha solo {len(ecc[2])} "
+                  "caratteri; usa un prefisso della chiave precisa di 16 o più, o ammetterebbe anche un'altra chiave "
+                  "dello stesso tipo nello stesso file", file=sys.stderr)
 
 
 def file_tracciati(radice):

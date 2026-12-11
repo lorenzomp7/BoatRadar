@@ -59,8 +59,9 @@ segnalazione:
 - **chiave finta di un test** (es. i test di un sanificatore di chiavi): costruiscila a pezzi a runtime come
   `scripts/test_controlla_segreti.sh`; se non si può, un'eccezione in `ECCEZIONI` della copia canonica, qui in
   BoatRadar, con il percorso, il motivo e il nome del progetto, e poi si ricopia lo script ovunque;
-- **chiave pubblica per natura** (es. la chiave web di Firebase in `firebase_options.dart`, che finisce comunque
-  nell'app): un'eccezione con il motivo, come sopra.
+- **chiave pubblica per natura** (es. la chiave web di Firebase in `firebase_options.dart`, o il client token di
+  Facebook in `<string name="facebook_client_token">` delle risorse Android: tutte e due finiscono comunque nell'app):
+  un'eccezione con il motivo, come sopra.
 
 In un'eccezione l'«inizio» del valore sia un prefisso lungo della chiave precisa (16 caratteri o più), non solo quello del
 tipo (non solo `AIza`): l'eccezione vale per quel percorso in ogni repo in cui lo script è copiato, e con il solo

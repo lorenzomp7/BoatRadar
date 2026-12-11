@@ -64,7 +64,12 @@ ferma "$(scrivi or.txt "$S-or-v1-$X36")" "chiave OpenRouter (sk-or-v1-)" "chiave
 ferma "$(scrivi ant.txt "$S-ant-api03-$X36")" "chiave Anthropic (sk-ant-)" "chiave Anthropic"
 ferma "$(scrivi xai.txt "$XA-$X36")" "chiave xAI" "chiave xAI"
 ferma "$(scrivi google.txt "la chiave è $GOOGLE.")" "chiave Google (AIza…)" "chiave Google"
-ferma "$(scrivi jwt.txt "Bearer $E$X12.$E$X12.$X12")" "JWT" "JWT"
+JWT="$E$X12.$E$X12.$X12"
+ferma "$(scrivi jwt.txt "Authorization: Bearer $JWT")" "JWT dopo «Bearer »" "JWT"
+ferma "$(scrivi jwt-url.txt "https://esempio.it/x?token=$JWT&y=1")" "JWT dopo «token=»" "JWT"
+ferma "$(scrivi jwt-json.json "{\"jwt\": \"$JWT\"}")" "JWT fra virgolette" "JWT"
+ferma "$(scrivi ant-env.txt "ANTHROPIC_API_KEY=\"$S-ant-api03-$X36\"")" "ANTHROPIC_API_KEY=\"sk-ant-…\"" "chiave Anthropic"
+ferma "$(scrivi google-url.txt "https://maps.example/api?key=$GOOGLE&v=3")" "?key=AIza… in un URL" "chiave Google"
 ferma "$(scrivi ow.txt "$AK.$X36.$X36")" "token Open Waters (ak1.…)" "token Open Waters"
 ferma "$(scrivi fingerprint.ini "fingerprint=$FP")" "riga fingerprint= della configurazione OCI" "fingerprint OCI"
 printf '\xef\xbb\xbffingerprint=%s\n' "$FP" > "$W/fp-bom.ini"
@@ -121,6 +126,8 @@ passa "$(scrivi env.example 'JWT_SECRET=cambia-questa-stringa-con-almeno-32-cara
   "JWT_SECRET=<parole minuscole separate da trattini>"
 passa "$(scrivi url-env.txt "BARENTSWATCH_TOKEN_URL=https://id.barentswatch.example/connect/token$L24")" \
   "BARENTSWATCH_TOKEN_URL=… (dopo TOKEN viene URL)"
+passa "$(scrivi reset-env.txt "PASSWORD_RESET_LINK=https://app.boatradar.example/reset/$L24")" \
+  "PASSWORD_RESET_LINK=https://… (dopo PASSWORD viene LINK)"
 passa "$(scrivi strings-ok.xml "<string name=\"app_name\">BoatRadar $X40</string>")" "<string name=\"app_name\"> (nome non segreto)"
 passa "$(scrivi strings-rif.xml "<string name=\"api_key\">@string/chiave_di_produzione_$L24</string>")" \
   "<string name=\"api_key\">@string/…</string> (riferimento, non un valore)"
@@ -165,6 +172,9 @@ awk 'BEGIN { for (i = 0; i < 2000000; i++) printf "a:"; print "" }' > "$W/duepun
 lineare "$W/duepunti.txt" "«a:» × 2.000.000 su una riga (4 MB)"
 awk 'BEGIN { for (i = 0; i < 1000000; i++) print "" }' > "$W/vuote.txt"
 lineare "$W/vuote.txt" "1.000.000 di righe vuote"
+# un token non comincia subito dopo un «-»: prima ogni «eyJ-» era una partenza del JWT che scorreva tutta la riga
+"${PY[@]}" -I -c 'import sys; print(sys.argv[1] * 1000000)' "$E-" > "$W/eyj.txt"
+lineare "$W/eyj.txt" "«eyJ-» × 1.000.000 su una riga (4 MB)"
 
 # Modalità git: una repo temporanea con una copia identica dello script in scripts/.
 repo() {  # repo <nome> [file contenuto]…: crea la repo, scrive i file, git add, stampa la cartella
@@ -219,6 +229,18 @@ eccezione "$R" "$ECC_GOOGLE"
 [ "$(git_esito "$R")" = 1 ] || { cat "$W/out.txt"; ko "un'altra chiave Google nello stesso file"; }
 grep -qF 'prova/eccezione-dichiarata.txt:2: chiave Google' "$W/out.txt" || { cat "$W/out.txt"; ko "riga 2 segnalata"; }
 ok "un'altra chiave Google nel file dell'eccezione → si ferma (l'inizio è della chiave precisa)"
+! grep -q 'Avviso' "$W/out.txt" || { cat "$W/out.txt"; ko "inizio di 16 caratteri: nessun avviso"; }
+ok "inizio di 16 caratteri → nessun avviso"
+R="$(repo inizio-corto prova/eccezione-dichiarata.txt "chiave di prova: $GOOGLE")"
+eccezione "$R" "(\"prova/eccezione-dichiarata.txt\", \"chiave Google\", \"${AZ}a\", \"file creato solo da questa prova\", \"tutti\"),"
+[ "$(git_esito "$R")" = 0 ] || { cat "$W/out.txt"; ko "eccezione con l'inizio corto"; }
+grep -q "^Avviso: eccezione n. 1 .*solo 4 caratteri" "$W/out.txt" || { cat "$W/out.txt"; ko "inizio corto: avviso"; }
+ok "eccezione con l'inizio di 4 caratteri → avviso su stderr, uscita 0"
+R="$(repo nome-corto boatradar_deploy "niente")"
+eccezione "$R" '("boatradar_deploy", "chiave di deploy", "", "file finto creato solo da questa prova", "tutti"),'
+[ "$(git_esito "$R")" = 0 ] || { cat "$W/out.txt"; ko "eccezione su un nome di file"; }
+! grep -q 'Avviso' "$W/out.txt" || { cat "$W/out.txt"; ko "eccezione su un nome di file: nessun avviso"; }
+ok "eccezione su un nome di file (inizio vuoto) → nessun avviso"
 R="$(repo senza-motivo)"; eccezione "$R" '("prova/x.txt", "chiave Google", "AIza", "breve", "tutti"),'
 [ "$(git_esito "$R")" = 2 ] || { cat "$W/out.txt"; ko "eccezione senza motivo"; }; ok "eccezione senza motivo → 2"
 R="$(repo corta)"; eccezione "$R" '("prova/x.txt", "chiave Google"),'

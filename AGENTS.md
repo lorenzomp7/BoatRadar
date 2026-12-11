@@ -1318,15 +1318,20 @@ e dillo esplicitamente se non hai potuto farlo.
   controllano. Un link simbolico tracciato si controlla come percorso (quello che git salva), non il file a cui punta.
   Tempi lineari nel numero di segnalazioni (30.000 token in un file: meno di un secondo) e nella lunghezza delle righe:
   nessun modello scorre senza tetto una riga per ogni punto di partenza (prima 120 s per 80.000 `a=1&` su una riga,
-  senza il tetto di 256 caratteri al valore, e 2,6 s per 20.000 righe vuote, con `\s` invece di spazi e tabulazioni a
-  inizio riga nei modelli di Oracle Cloud). Ora 4 MB in pochi secondi: `a:` × 2.000.000 0,8 s, `KEY:` × 1.000.000
-  (caso peggiore, 256 caratteri per nome) 4,5 s, 1.000.000 di righe vuote 1 s.
+  senza il tetto di 256 caratteri al valore; 2,6 s per 20.000 righe vuote, con `\s` invece di spazi e tabulazioni a
+  inizio riga nei modelli di Oracle Cloud; 9,4 s per `eyJ-` × 50.000, con `\b` davanti al JWT, che vale anche dopo un
+  `-`: ogni `eyJ-` era una partenza e il corpo scorreva la riga fino in fondo cercando il `.`). I token con un `-` nel
+  corpo (JWT, `sk-…`, `AIza…`, `ak1.…`) cominciano solo dove davanti non c'è né una lettera, una cifra, `_` né `-`
+  (`INIZIO`, `(?<![A-Za-z0-9_-])`): dopo spazi, `=`, `:`, virgolette o `Bearer ` si prendono, attaccati a un `-`
+  davanti (`x-eyJ…`) no. Ora 4 MB in pochi secondi: `a:` × 2.000.000 0,8 s, `eyJ-` × 1.000.000 0,9 s, `KEY:` ×
+  1.000.000 (caso peggiore, 256 caratteri per nome) 4,7 s (6 s su una macchina più lenta), 1.000.000 di righe vuote 1 s.
 - Limiti noti (nel docstring): si legge il disco, non l'indice di git (in CI coincidono); il contenuto dei file oltre
   5 MB non si controlla (elencati, nome controllato); un file UTF-16 senza BOM con anche un solo carattere fuori da
   Latin-1 nei primi 8 KB (`€`, greco, cirillico) è trattato come binario (contato fra i binari saltati); un segreto senza
   formato si vede solo come assegnazione sulla stessa riga o come `<string>` Android: non `setx NOME valore`, non
   `NOME := valore` di Go o Python, non il nome `key` da solo (`key = …` di un file INI), non un valore che comincia con
-  `/` (scartato come percorso), non un valore di meno di 20 caratteri o senza cifre.
+  `/` (scartato come percorso), non un valore di meno di 20 caratteri o senza cifre; il `<string>` Android solo con il
+  valore sulla stessa riga del tag di apertura; un token con un `-` nel corpo non attaccato a un `-` davanti.
 - Uscite: 0 `OK: nessuna chiave in N file controllati (E eccezioni usate, B binari saltati)`; 1 elenco `percorso:riga:
   tipo (inizia con «ghp_…»)`, mai la chiave intera (per le chiavi private solo il tipo), e «Togli la chiave, revocala e
   mettila in un secret»; 2 errore (git che non va, eccezione senza motivo o con meno di 5 campi, opzione sconosciuta,
@@ -1334,7 +1339,8 @@ e dillo esplicitamente se non hai potuto farlo.
   ed eccezioni; `--versione` la versione.
 - Eccezioni in `ECCEZIONI` dello script, solo per valori che non sono segreti: percorso esatto, tipo (o `*`), primi
   caratteri del valore, motivo di almeno 10 caratteri (senza: uscita 2) e progetto. Come inizio un prefisso lungo della
-  chiave precisa (16 caratteri o più), non solo quello del tipo (non solo `AIza`): l'eccezione vale per quel percorso in
+  chiave precisa (16 caratteri o più; con meno, salvo per i nomi di file, un avviso su stderr), non solo quello del tipo
+  (non solo `AIza`): l'eccezione vale per quel percorso in
   ogni repo in cui lo script è copiato, e con il solo prefisso del tipo ammetterebbe anche un'altra chiave vera nello
   stesso file. Un'eccezione non usata si segnala
   solo se il suo file esiste. Nella copia canonica oggi non ce n'è nessuna (lo controlla `test/segreti.test.js`): la
@@ -1342,14 +1348,17 @@ e dillo esplicitamente se non hai potuto farlo.
 - Copiandolo in un'altra repo: una chiave vera trovata va revocata prima di toglierla dal file (resta nella storia di
   git); le chiavi finte dei test si costruiscono a pezzi a runtime o, se non si può, si ammettono con un'eccezione nella
   copia canonica col nome del progetto; le chiavi pubbliche per natura (es. la chiave web di Firebase in
-  `firebase_options.dart`) si ammettono con un'eccezione e il motivo.
+  `firebase_options.dart` o `facebook_client_token` nelle risorse Android) si ammettono con un'eccezione e il motivo.
 - Prova: `bash scripts/test_controlla_segreti.sh` (Python 3 come `python3`, `python` o `py -3`; variabili `GIT_*`
   dell'ambiente tolte e `GIT_CEILING_DIRECTORIES` sulla cartella temporanea; niente `sed -i`). Chiavi costruite a pezzi
   a runtime: ogni caso che si ferma controlla anche il tipo nell'elenco (un modello rotto non si nasconde dietro un
   altro); le assegnazioni su due righe di compose e workflow, PowerShell `$env:`, `os.environ[…]`, `--env=`,
   `?apikey=`, JSON annidato, UTF-16; segnaposto, SHA, chiavi pubbliche, `git@github.com:…`, `[KEY]: '…'` e binari
   passano; `<string>` Android (segreto sì, `app_name` e `@string/…` no), un valore di 320 caratteri; 30.000 token in un
-  file, 100.000 coppie `aN=1&` su una riga, `a:` × 2.000.000 (4 MB) e 1.000.000 di righe vuote, ognuno entro 10 s; in
+  file, 100.000 coppie `aN=1&` su una riga, `a:` × 2.000.000 (4 MB), `eyJ-` × 1.000.000 (4 MB) e 1.000.000 di righe
+  vuote, ognuno entro 10 s; un JWT dopo `Bearer `, `token=` e fra virgolette, `sk-ant-…` fra virgolette, `?key=AIza…`;
+  `PASSWORD_RESET_LINK=https://…` passa (dopo la parola da segreto viene `LINK`); un'eccezione con l'inizio sotto i 16
+  caratteri dà un avviso su stderr (non su un nome di file, dove l'inizio è vuoto); in
   repo git temporanee i nomi vietati e ammessi, i binari contati, i link, le eccezioni (con l'inizio della chiave
   precisa: un'altra chiave Google nello stesso file si ferma) e le uscite 2. Girano tutti e due in `.github/workflows/segreti.yml` (ogni push e pull request,
   `contents: read`, checkout con `persist-credentials: false`; controlla i file dell'ultimo commit, non la storia);
