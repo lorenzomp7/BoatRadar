@@ -52,7 +52,7 @@ test('«IT SPE»: porti.json chiesto una volta con ?v=, righe Porto, Distanza e 
   assert.equal(portRequests(page).length, 0, 'niente prima di una scheda con destinazione');
   await card(page, SHIP, { name: 'ROSA', destination: 'IT SPE', staticTs: 1 });
   await until(() => /ITSPE/.test(facts(page)), 'porto');
-  assert.match(portRequests(page)[0].url, /^vendor\/unlocode\/porti\.json\?v=fd865668dc9c$/);
+  assert.match(portRequests(page)[0].url, /^vendor\/unlocode\/porti\.json\?v=82e266ca77b4$/);
   const html = facts(page);
   assert.match(html, /<tr id="port-name"><td>Porto<\/td><td><span aria-hidden="true">🇮🇹 <\/span>La Spezia, Italia \(ITSPE\)/);
   assert.match(html, /<a href="https:\/\/unlocode\.unece\.org\/" target="_blank" rel="noopener">UN\/LOCODE<\/a> \(UNECE\)/);
@@ -202,6 +202,22 @@ test('nome di un porto lontano senza ETA che lo confermi: «Forse …», niente 
   assert.doesNotMatch(facts(page), /Distanza|Arrivo stimato|🇺🇸/);
   assert.equal(lines(page).length, 0);
   assert.equal(pink(page).length, 0);
+});
+
+// terza revisione: la pagina passa a findPort la velocità della nave, che serve all'ETA per confermare un porto lontano
+test('porto lontano trovato per nome con un\'ETA coerente con la velocità della nave: certo; con un\'ETA troppo vicina «Forse»', async () => {
+  const L = require('../public/ais-logic.js');
+  const page = startPage({ routes: routes({ extra: true }) });
+  await until(() => page.markers().size >= 5, 'cinque navi');
+  const goa = PORTI.c.IT.split(';').find(x => x.startsWith('GOA|')).split('|').slice(2, 4).map(x => Number(x) / 60);
+  const d = L.distanceM({ lat: 33, lon: 164.5 }, { lat: goa[0], lon: goa[1] }), now = page.get('clock.now()');
+  const eta = t => { const x = new Date(t); return { month: x.getUTCMonth() + 1, day: x.getUTCDate(), hour: x.getUTCHours(), minute: x.getUTCMinutes() }; };
+  page.get(`meta.set(${FAR}, ${JSON.stringify({ name: 'PACIFICO', destination: 'GENOVA', staticTs: 1, eta: eta(now + d / 1852 / 11.2 * 3600000) })}); select(${FAR})`);
+  await until(() => /Genova/.test(facts(page)), 'Genova');
+  assert.match(facts(page), /<td>Porto<\/td><td><span aria-hidden="true">🇮🇹 <\/span>Genova, Italia \(ITGOA\)/);
+  page.get(`meta.set(${FAR}, ${JSON.stringify({ name: 'PACIFICO', destination: 'GENOVA', staticTs: 1, eta: eta(now + 3 * 86400000) })}); render()`);
+  await until(() => /Forse Genova/.test(facts(page)), 'Forse');
+  await until(() => lines(page).length === 0, 'linea tolta');
 });
 
 test('nave all\'ancora a 2 kn (navStat 1) verso un porto lontano: «Nave ferma», linea senza segni ogni 24 h', async () => {

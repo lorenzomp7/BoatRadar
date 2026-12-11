@@ -161,11 +161,73 @@ test('findPort: casi della seconda revisione → il porto giusto, «Forse» o ni
   assert.deepEqual([w.alt, w.dist, w.time, w.note, w.mapNote], ['', '', '', '', '']);
 });
 
+// Terza revisione del lotto g8: un'ETA qualunque fra 3 e 40 kn toglieva il «Forse» degli omonimi lontani (1); AQABA letto
+// come codice compatto AQ ABA, in Antartide (2). Ora l'ETA conferma solo con una velocità necessaria fra 6 e 25 kn, vicina
+// (±35 %) a quella della nave, e se nessun porto del paese o dello stato di un omonimo è più vicino alla nave.
+const AT3 = { ...AT2, gc: { lat: 28.2, lon: -15.2 }, ma: { lat: 41.95, lon: -70.5 }, chesapeake: { lat: 37, lon: -76 },
+  aqabaGulf: { lat: 29.3, lon: 34.9 }, redSea: { lat: 20, lon: 38.5 }, norway: { lat: 66.5, lon: 12 }, panamaN: { lat: 9.5, lon: -79.9 },
+  aegean: { lat: 37.5, lon: 24.5 }, bayOfSeine: { lat: 50, lon: -0.5 }, elbe: { lat: 54.5, lon: 7.5 }, brazil: { lat: -27, lon: -47.5 } };
+test('findPort: casi della terza revisione → l\'ETA conferma un omonimo lontano solo con la velocità e senza omonimi vicini', () => {
+  const now = Date.UTC(2026, 11, 11, 12), day = 86400000, h = 3600000;
+  const at = (dest, where, eta, sog) => show(L.findPort(dest, DATA, AT3[where], eta == null ? { now } : { now, etaMs: now + eta, sog }));
+  // KINGSTON dal lago Ontario: Kingston del Canada è senza posizione e i porti del Canada sono vicini → sempre «Forse»
+  for (const d of [2, 3, 6]) for (const sog of [null, 11, 13]) assert.equal(at('KINGSTON', 'kingstonLake', d * day, sog), 'JMKIN?', `${d} g ${sog}`);
+  // i casi della tabella, con ETA lunghe e la nave a una velocità coerente con l'omonimo lontano
+  for (const [dest, where, d, sog, want] of [
+    ['LAS PALMAS', 'gc', 6, 12, 'ESLPA'], ['LAS PALMAS', 'gc', 7, 12, 'ESLPA'], ['LAS PALMAS', 'gc', 14, 13, 'ESLPA'],
+    ['SANTA CRUZ', 'tenerife', 6, 13, 'USSRU?'], ['SANTA CRUZ', 'tenerife', 16, 13, 'USSRU?'],
+    ['BARCELONA', 'venez', 6, 13, 'ESBCN?'], ['BARCELONA', 'venez', 11, 13, 'ESBCN?'],
+    ['PORTLAND', 'channel', 6, 14, 'USPWM?'], ['PORTLAND', 'channel', 9, 12, 'USPWM?'],
+    ['ALBANY', 'nyEntr', 20, 13, 'AUALH?'], ['ALBANY', 'nyEntr', 30, 14, 'AUALH?'],
+    ['PLYMOUTH', 'ma', 5, 13, 'MSPLY?'], ['PLYMOUTH', 'ma', 5, 12, 'MSPLY?'],
+  ]) assert.equal(at(dest, where, d * day, sog), want, `${dest} da ${where} ETA ${d} g a ${sog} kn`);
+  // senza ETA nessun cambiamento
+  for (const [dest, where, want] of [['LAS PALMAS', 'gc', 'ESLPA'], ['PLYMOUTH', 'ma', 'MSPLY?'], ['SANTA CRUZ', 'tenerife', 'USSRU?']])
+    assert.equal(at(dest, where), want, dest);
+  // BALTIMORE dalla baia di Chesapeake (140 NM; Baltimore dell'Irlanda è senza posizione, ma lontana): «Forse» senza ETA,
+  // certo con un'ETA a 13 h e la nave a 11 kn, «Forse» con la stessa ETA e la velocità non nota
+  assert.equal(at('BALTIMORE', 'chesapeake'), 'USBAL?');
+  assert.equal(at('BALTIMORE', 'chesapeake', 13 * h, 11), 'USBAL');
+  assert.equal(at('BALTIMORE', 'chesapeake', 13 * h, null), 'USBAL?');
+  // un omonimo di posizione ignota lontano dalla nave non blocca la conferma: KINGSTON da Colón (520 NM) con l'ETA a 2
+  // giorni e la nave a 11 kn è Kingston della Giamaica; con l'ETA a 1 giorno (21,6 kn contro 11) no
+  assert.equal(at('KINGSTON', 'panamaN'), 'JMKIN?');
+  assert.equal(at('KINGSTON', 'panamaN', 2 * day, 11), 'JMKIN');
+  assert.equal(at('KINGSTON', 'panamaN', day, 11), 'JMKIN?');
+  // limiti della velocità: 6-25 kn necessari, ±35 % da quella della nave, nave oltre 3 kn
+  assert.equal(at('KINGSTON', 'panamaN', 2 * day, 7.5), 'JMKIN?');     // 10,8 kn necessari, 44 % oltre
+  assert.equal(at('KINGSTON', 'panamaN', 2 * day, 15), 'JMKIN');      // 28 % sotto
+  assert.equal(at('KINGSTON', 'panamaN', 4 * day, 5.4), 'JMKIN?');     // 5,4 kn necessari: sotto 6
+  // i casi ovvi restano certi, anche con un'ETA coerente
+  for (const [dest, where, want] of [['GENOVA', 'livorno', 'ITGOA'], ['ROTTERDAM', 'northSea', 'NLRTM'], ['SINGAPORE', 'malacca', 'SGSIN'],
+    ['NEW YORK', 'atlNY', 'USNYC'], ['HAMBURG', 'elbe', 'DEHAM'], ['VALENCIA', 'baleari', 'ESVLC'], ['LE HAVRE', 'bayOfSeine', 'FRLEH'],
+    ['PIRAEUS', 'aegean', 'GRPIR'], ['PIREO', 'aegean', 'GRPIR']]) {
+    assert.equal(at(dest, where), want, dest);
+    const d = L.findPort(dest, DATA, AT3[where]).d;
+    assert.equal(at(dest, where, d / 1852 / 12 * h, 12), want, `${dest} con l'ETA`);
+  }
+  // 2: AQABA, AKABA e TRANA (Træna senza Æ) sono alias; prima erano codici compatti (Aboa in Antartide, Anamur in Turchia)
+  for (const [dest, where, want] of [['AQABA', 'aqabaGulf', 'JOAQJ'], ['AQABA', 'redSea', 'JOAQJ'], ['AKABA', 'aqabaGulf', 'JOAQJ'],
+    ['TRANA', 'norway', 'NOTRN'], ['TRAENA', 'norway', 'NOTRN']]) assert.equal(at(dest, where), want, `${dest} da ${where}`);
+  // una parola che è anche il nome di un luogo (campo w) letta come codice compatto: controllo di lontananza; SEARA (Seara,
+  // Brasile) è SE ARA, Arboga in Svezia
+  assert.ok(DATA.words.has('SEARA'));
+  const seara = L.findPort('SEARA', DATA, AT3.brazil, { now });
+  assert.equal(show(seara), 'SEARA?');
+  assert.equal(seara.how, 'compact');
+  assert.equal(L.portWords(seara, null).port.endsWith('la destinazione potrebbe non essere un codice UN/LOCODE.'), true);
+  // un codice compatto che non è una parola resta senza controlli, come quello con lo spazio
+  assert.equal(at('ITGOA', 'sg'), 'ITGOA');
+  assert.equal(at('IT GOA', 'sg'), 'ITGOA');
+});
+
 test('findPort: controllo con l\'ETA dichiarata e con la distanza (porti senza rango oltre 2.000 NM)', () => {
   const now = Date.UTC(2026, 11, 11, 12), day = 86400000;
-  // Genova da Singapore (5.561 NM): senza ETA «Forse» (lontano), con un'ETA a 20 giorni sì (11,6 kn), a 1 giorno no (232 kn)
+  // Genova da Singapore (5.561 NM): senza ETA «Forse» (lontano), con un'ETA a 20 giorni (11,6 kn) e una nave a 12 kn sì;
+  // la stessa ETA con la nave ferma, senza velocità o a 20 kn no (terza revisione: conferma solo con la velocità)
   assert.equal(L.findPort('GENOVA', DATA, AT.sg, { now }).doubt, 'far');
-  assert.equal(L.findPort('GENOVA', DATA, AT.sg, { now, etaMs: now + 20 * day }).doubt, null);
+  assert.equal(L.findPort('GENOVA', DATA, AT.sg, { now, etaMs: now + 20 * day, sog: 12 }).doubt, null);
+  for (const sog of [undefined, null, 0, 2.5, 20, 102.3]) assert.equal(L.findPort('GENOVA', DATA, AT.sg, { now, etaMs: now + 20 * day, sog }).doubt, 'far', String(sog));
   const r = L.findPort('GENOVA', DATA, AT.sg, { now, etaMs: now + day });
   assert.equal(r.doubt, 'eta');
   assert.ok(r.needKn > 200 && r.needKn < 260, String(r.needKn));
@@ -237,9 +299,10 @@ test('decodePorts: file reale e file non validi (null, mai eccezioni)', () => {
   const ok = { v: 2, c: { IT: 'GOA|G|0|0' } };
   assert.ok(L.decodePorts(ok));
   const v2 = L.decodePorts({ v: 2, c: { US: 'HOU|Houston|0|0||TX;NYC|New York|1|1|3|NY' }, k: { USXXX: 'USHOU' }, x: { HOUSTON: [[2, 3]] },
-    u: { 'NEW YORK': ['GB', 'US-NY'] }, s: ['HOUSTON'] });
+    u: { 'NEW YORK': ['GB', 'US-NY'] }, s: { HOUSTON: ['MX', 'US-OH'] }, w: ['USHOU'] });
   assert.ok(v2);
-  assert.deepEqual([v2.byCompact.get('NEWYORK'), v2.unk.get('NEWYORK'), v2.shared.has('HOUSTON')], [['USNYC'], ['GB', 'US-NY'], true]);
+  assert.deepEqual([v2.byCompact.get('NEWYORK'), v2.unk.get('NEWYORK'), v2.shared.get('HOUSTON'), v2.words.has('USHOU')],
+    [['USNYC'], ['GB', 'US-NY'], ['MX', 'US-OH'], true]);
   for (const bad of [null, 1, {}, { v: 1, c: { IT: 'GOA|G|0|0' } }, { v: 2 }, { v: 2, c: { it: 'GOA|G|0|0' } }, { v: 2, c: { IT: 'GOA|G|0' } },
     { v: 2, c: { IT: 'goa|G|0|0' } }, { v: 2, c: { IT: 'GOA||0|0' } }, { v: 2, c: { IT: 'GOA|G|5401|0' } },
     { v: 2, c: { IT: 'GOA|G|0|10801' } }, { v: 2, c: { IT: 'GOA|G|0.5|0' } }, { v: 2, c: { IT: 'GOA|G|0|0|99' } },
@@ -248,7 +311,9 @@ test('decodePorts: file reale e file non validi (null, mai eccezioni)', () => {
     { ...ok, k: { ITGOA: 'ITGOA' } }, { ...ok, k: { CNNGB: 'CNXXX' } }, { ...ok, k: [] }, { ...ok, x: { GENOVA: [] } },
     { ...ok, x: { GENOVA: ['ITGOA'] } }, { ...ok, x: { genova: [[0, 0]] } }, { ...ok, x: { GENOVA: [[0.5, 0]] } },
     { ...ok, u: [] }, { ...ok, u: { GENOVA: [] } }, { ...ok, u: { GENOVA: ['it'] } }, { ...ok, u: { GENOVA: ['US-'] } },
-    { ...ok, u: { genova: ['IT'] } }, { ...ok, u: { GENOVA: 'IT' } }, { ...ok, s: {} }, { ...ok, s: ['genova'] }, { ...ok, s: [1] }])
+    { ...ok, u: { genova: ['IT'] } }, { ...ok, u: { GENOVA: 'IT' } }, { ...ok, s: [] }, { ...ok, s: ['GENOVA'] }, { ...ok, s: { GENOVA: [] } },
+    { ...ok, s: { genova: ['IT'] } }, { ...ok, s: { GENOVA: ['it'] } }, { ...ok, w: {} }, { ...ok, w: ['GENOVA'] }, { ...ok, w: ['itgoa'] },
+    { ...ok, w: [1] }])
     assert.equal(L.decodePorts(bad), null, JSON.stringify(bad));
   // nomi ripuliti (cleanText): niente caratteri di controllo
   assert.ok(!/\u0000/.test(L.decodePorts({ v: 2, c: { IT: 'GOA|Ge\u0000nova|0|0' } }).byCode.get('ITGOA').name));

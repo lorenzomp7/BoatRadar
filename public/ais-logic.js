@@ -3336,21 +3336,31 @@
     nearM: NM, maxMs: 60 * DAY_MS, color: '#ff8ad8', dash: '10 6', tickPx: 10, labelPx: 64 });
   // Controlli di un porto trovato per nome. farM: oltre 2.000 NM (circa una settimana a 12 kn: un viaggio dentro il
   // Mediterraneo, il Mare del Nord e il Baltico o i Caraibi sta sotto) è «Forse», salvo un'ETA dichiarata che lo conferma
-  // (velocità necessaria fra etaMinKn e etaMaxKn), un porto senza rango (non fra quelli di Natural Earth) e un porto con
-  // rango il cui nome è anche di altri luoghi (omonimi di Natural Earth, porti senza posizione, luoghi UN/LOCODE di ogni
-  // funzione: campi x, u, s): il rango non misura l'importanza (Albany in Australia 6, Napoli 8) e da lontano la distanza non
-  // dice quale dei luoghi con quel nome; nei controlli delle revisioni ogni omonimo sbagliato trovato per nome era a 270-10.200
-  // NM. nearM: entro 100 NM (mezza giornata a 8 kn) il porto più vicino con quel nome è quello: niente «Forse» per un omonimo
-  // di posizione ignota né per una scelta fra omonimi. etaMaxKn: oltre 40 kn necessari per arrivare entro l'ETA dichiarata un
-  // porto non è scelto (sotto etaMinM, 200 NM, l'ETA non conta: vicino al porto l'ETA è spesso quella della stazione dei
-  // piloti o vecchia). Fra omonimi: il più grande (rango più basso) solo se non è più lontano di ratio × il più vicino + sameM
+  // (sotto), un porto senza rango (non fra quelli di Natural Earth) e un porto con rango il cui nome è anche di altri luoghi
+  // (omonimi di Natural Earth, porti senza posizione, luoghi UN/LOCODE di ogni funzione: campi x, u, s): il rango non misura
+  // l'importanza (Albany in Australia 6, Napoli 8) e da lontano la distanza non dice quale dei luoghi con quel nome; nei
+  // controlli delle revisioni ogni omonimo sbagliato trovato per nome era a 270-10.200 NM. nearM: entro 100 NM (mezza giornata
+  // a 8 kn) il porto più vicino con quel nome è quello: niente «Forse» per un omonimo di posizione ignota né per una scelta fra
+  // omonimi. etaMaxKn: oltre 40 kn necessari per arrivare entro l'ETA dichiarata un porto non è scelto fra omonimi (sotto
+  // etaMinM, 200 NM, l'ETA non conta: vicino al porto l'ETA è spesso quella della stazione dei piloti o vecchia).
+  // Conferma con l'ETA (terza revisione): un omonimo più vicino è compatibile con qualsiasi ETA (si arriva prima e si
+  // aspetta), quindi un'ETA qualunque fra 3 e 40 kn non distingue fra i due porti (KINGSTON dal lago Ontario con l'ETA fra
+  // 2 giorni dava Kingston della Giamaica, PLYMOUTH dal Massachusetts Montserrat). Ora l'ETA conferma solo se la velocità
+  // necessaria in linea d'aria è da nave mercantile (confMinKn-confMaxKn, 6-25 kn) e vicina a quella della nave (entro
+  // sogTol, ±35 %, con la velocità nota oltre sogMinKn, 3 kn: senza, nessuna conferma), e mai se un porto dell'elenco del
+  // paese o dello stato di un omonimo (campi u e s) è più vicino alla nave del porto trovato: l'omonimo può essere lì
+  // (KINGSTON dal lago Ontario, con Kingston del Canada senza posizione; PORTLAND dalla Manica, con Portland del Dorset).
+  // Scelta fra le due correzioni proposte dalla revisione: la velocità (b) da sola lascia KINGSTON certo con un'ETA a 6
+  // giorni e una nave a 11 kn; l'ETA mai sufficiente per u (a) toglieva BALTIMORE dalla baia di Chesapeake (Baltimore
+  // dell'Irlanda); il paese o lo stato vicino tiene i due casi. Vale per ogni conferma con l'ETA di checkFound, anche dei
+  // porti senza rango oltre farM, così il campo s serve solo per i porti con rango. Fra omonimi: il più grande (rango più basso) solo se non è più lontano di ratio × il più vicino + sameM
   // e al più majorExtraM più del più vicino (seconda revisione: MANZANILLO dal Pacifico dava Manzanillo di Panamá, 1.500 NM
   // oltre quello del Messico e dall'altra parte del canale), altrimenti il più vicino; «Forse» (choice), con il più vicino
   // oltre nearM, se il grande è a distanza simile (ratio) o se il più vicino non ha rango (ROTTERDAM a 130 NM da New York è
   // quasi sempre Rotterdam dei Paesi Bassi, non il piccolo porto omonimo dello stato di New York). homonymRatio: «Forse» se
   // un omonimo noto che non è nell'elenco (Natural Earth) è più vicino alla nave di metà della distanza del porto scelto
-  const PORT_CHECK = Object.freeze({ farM: 2000 * NM, nearM: 100 * NM, etaMaxKn: 40, etaMinKn: 3, etaMinM: 200 * NM, ratio: 2,
-    sameM: 50 * NM, majorExtraM: 200 * NM, homonymRatio: 0.5 });
+  const PORT_CHECK = Object.freeze({ farM: 2000 * NM, nearM: 100 * NM, etaMaxKn: 40, etaMinM: 200 * NM, confMinKn: 6, confMaxKn: 25,
+    sogTol: 0.35, sogMinKn: 3, ratio: 2, sameM: 50 * NM, majorExtraM: 200 * NM, homonymRatio: 0.5 });
   // destinazioni che non sono un porto, nella forma compatta (solo lettere e cifre): ordini, mare aperto, «in rada» da solo
   // (ANCHORAGE da solo è il testo AIS di una nave all'ancora, non Anchorage in Alaska: «US ANC» resta), pesca, prove
   const DEST_NOISE = new Set(['FORORDERS', 'FORORDER', 'ORDERS', 'ORDER', 'AWAITINGORDERS', 'WAITINGORDERS', 'WAITINGFORORDERS',
@@ -3380,19 +3390,20 @@
     for (const k of [...out]) { const t = k.replace(/ PORT$/, ''); if (t !== k) add(t); }
     return [...out];
   }
-  // vendor/unlocode/porti.json → { src, byCode, byName, byCompact, alias, aliasC, codeAlias, amb, unk, shared, subs, countries,
-  // size } (Map e Set), o null se il file non è valido. c: paese → «LOC|Nome|latMin|lonMin[|r[|stato]]» separati da ';' (primi
+  // vendor/unlocode/porti.json → { src, byCode, byName, byCompact, alias, aliasC, codeAlias, amb, unk, shared, words, subs,
+  // countries, size } (Map e Set), o null se il file non è valido. c: paese → «LOC|Nome|latMin|lonMin[|r[|stato]]» separati da ';' (primi
   // d'arco interi, r = rango del porto di Natural Earth vicino: porto grande, stato = suddivisione dei porti degli Stati
   // Uniti); a: nome → codice (alias, vincono sui nomi); k: codice usato in AIS che nell'elenco non è un porto → codice; x: nome
   // ambiguo → posizioni [latMin, lonMin] dei porti di Natural Earth con quel nome che nell'elenco non ci sono; u: nome → paesi
-  // («US-PA» con lo stato) di porti con quel nome scartati perché senza posizione (omonimi di posizione ignota); s: nomi di
-  // altri luoghi UN/LOCODE con coordinate (nomi condivisi). byCompact, aliasC e le chiavi di amb, unk e shared sono senza
-  // spazi (compactKey). Mai eccezioni.
+  // («US-PA» con lo stato) di porti con quel nome scartati perché senza posizione (omonimi di posizione ignota); s: nome di
+  // un porto con rango → paesi («US-PA») di altri luoghi UN/LOCODE con coordinate e con quel nome (nomi condivisi); w: parole
+  // che sono il nome di un luogo e che lette come codice compatto sono un porto. byCompact, aliasC e le chiavi di amb, unk e
+  // shared sono senza spazi (compactKey). Mai eccezioni.
   function decodePorts(json) {
     try {
       if (!json || typeof json !== 'object' || json.v !== 2 || !json.c || typeof json.c !== 'object') return null;
       const byCode = new Map(), byName = new Map(), byCompact = new Map(), alias = new Map(), aliasC = new Map(), codeAlias = new Map(),
-        amb = new Map(), unk = new Map(), shared = new Set(), subs = new Set(), countries = new Set();
+        amb = new Map(), unk = new Map(), shared = new Map(), words = new Set(), subs = new Set(), countries = new Set();
       const add = (m, k, v) => { const l = m.get(k); if (l) { if (!l.includes(v)) l.push(v); } else m.set(k, [v]); };
       const isMin = (v, max) => Number.isInteger(v) && Math.abs(v) <= max;
       for (const [cc, list] of Object.entries(json.c)) {
@@ -3414,7 +3425,7 @@
         }
       }
       const obj = o => o == null || (typeof o === 'object' && !Array.isArray(o));
-      if (!obj(json.a) || !obj(json.k) || !obj(json.x) || !obj(json.u) || (json.s != null && !Array.isArray(json.s))) return null;
+      if (!obj(json.a) || !obj(json.k) || !obj(json.x) || !obj(json.u) || !obj(json.s) || (json.w != null && !Array.isArray(json.w))) return null;
       const badC = new Set();
       for (const [k, code] of Object.entries(json.a || {})) {
         if (typeof code !== 'string' || !byCode.has(code) || nameKey(k) !== k || !k) return null;
@@ -3438,18 +3449,23 @@
         const c = compactKey(k);
         amb.set(c, (amb.get(c) || []).concat(spots));
       }
-      for (const [k, items] of Object.entries(json.u || {})) {
-        if (nameKey(k) !== k || !k || !Array.isArray(items) || !items.length) return null;
-        if (!items.every(t => typeof t === 'string' && /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/.test(t))) return null;
-        const c = compactKey(k);
-        unk.set(c, [...new Set((unk.get(c) || []).concat(items))]);
-      }
-      for (const k of json.s || []) {
-        if (typeof k !== 'string' || nameKey(k) !== k || !k) return null;
-        shared.add(compactKey(k));
+      // u e s: nome → paesi o stati («CA», «US-NY»)
+      const tagged = (o, m) => {
+        for (const [k, items] of Object.entries(o || {})) {
+          if (nameKey(k) !== k || !k || !Array.isArray(items) || !items.length) return false;
+          if (!items.every(t => typeof t === 'string' && /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/.test(t))) return false;
+          const c = compactKey(k);
+          m.set(c, [...new Set((m.get(c) || []).concat(items))]);
+        }
+        return true;
+      };
+      if (!tagged(json.u, unk) || !tagged(json.s, shared)) return null;
+      for (const w of json.w || []) {
+        if (typeof w !== 'string' || !/^[A-Z]{2}[A-Z2-9]{3}$/.test(w)) return null;
+        words.add(w);
       }
       return { src: typeof json.src === 'string' ? cleanText(json.src) : '', byCode, byName, byCompact, alias, aliasC, codeAlias, amb, unk,
-        shared, subs, countries, size: byCode.size };
+        shared, words, subs, countries, size: byCode.size };
     } catch { return null; }
   }
   // Destinazione AIS → { text, parts, noise, dash }: maiuscole senza accenti, emoji e simboli tolti, punti fra lettere
@@ -3483,6 +3499,25 @@
   const etaUsable = ctx => finite(ctx?.etaMs) && finite(ctx?.now) && ctx.etaMs > ctx.now;
   // velocità (kn) necessaria per fare d metri entro l'ETA dichiarata; null se l'ETA non c'è o è passata
   const neededKn = (d, ctx) => (etaUsable(ctx) ? d / ((ctx.etaMs - ctx.now) / 1000) / KN : null);
+  // l'ETA dichiarata conferma un porto a d metri (PORT_CHECK, terza revisione): velocità necessaria da nave mercantile e
+  // vicina a quella della nave (ctx.sog, kn)
+  function etaConfirms(d, ctx) {
+    const kn = neededKn(d, ctx), sog = ctx?.sog;
+    return kn != null && kn >= PORT_CHECK.confMinKn && kn <= PORT_CHECK.confMaxKn && validSog(sog) && sog > PORT_CHECK.sogMinKn
+      && Math.abs(kn - sog) <= PORT_CHECK.sogTol * sog;
+  }
+  // porti dell'elenco per paese e per stato USA («CA», «US», «US-NY»), una volta per elenco
+  const regionPorts = new WeakMap();
+  function portsOfRegion(data, tag) {
+    let m = regionPorts.get(data);
+    if (!m) {
+      m = new Map();
+      const put = (t, p) => { const l = m.get(t); if (l) l.push(p); else m.set(t, [p]); };
+      for (const p of data.byCode.values()) { put(p.cc, p); if (p.cc === 'US' && p.sub) put(`US-${p.sub}`, p); }
+      regionPorts.set(data, m);
+    }
+    return m.get(tag) || [];
+  }
   // Fra più porti con lo stesso nome (codici codes), ship = posizione della nave, ctx = { etaMs, now }: prima solo quelli
   // raggiungibili entro l'ETA dichiarata (rule 'eta' se ne resta uno; nessuno → doubt 'eta'); senza posizione il più grande
   // (rango più basso, rule 'major') o nessuno (ambiguous); con la posizione il più vicino (rule 'nearest') salvo un porto
@@ -3534,15 +3569,15 @@
   const PORT_HEAD = /^(PORT OF|PORTO DI|PORTO|PORT) /, PORT_TAIL = / (ANCH|ANCHORAGE|ROADS|RADA|OPL|PORT)$/;
   // codici dei porti con il nome t (anche senza «PORT OF», «… ANCHORAGE», e senza spazi: «NEWYORK», «PORTSAID»): l'alias
   // (vince), altrimenti i porti con quel nome; spots = posizioni di omonimi noti: di Natural Earth che nell'elenco non ci sono
-  // (amb) e, con l'alias, gli altri porti dell'elenco con quel nome; unk = paesi di omonimi di posizione ignota; shared = il
-  // nome è anche di altri luoghi UN/LOCODE
+  // (amb) e, con l'alias, gli altri porti dell'elenco con quel nome; unk = paesi di omonimi di posizione ignota; shared = paesi
+  // di altri luoghi UN/LOCODE con quel nome (solo per i nomi di porti con rango)
   function nameCands(t, data) {
     const k0 = nameKey(t);
     for (const k of new Set([k0, k0.replace(PORT_HEAD, ''), k0.replace(PORT_TAIL, ''), k0.replace(PORT_HEAD, '').replace(PORT_TAIL, '')])) {
       if (k.replace(/[^A-Z0-9]/g, '').length < 3) continue;
       const c = compactKey(k), byC = data.byCompact || data.byName;
       const al = data.alias.get(k) || data.aliasC?.get(c), direct = byC.get(data.byCompact ? c : k) || [];
-      const spots = data.amb.get(c) || [], unk = data.unk?.get(c) || [], shared = !!data.shared?.has(c);
+      const spots = data.amb.get(c) || [], unk = data.unk?.get(c) || [], shared = data.shared?.get(c) || [];
       // l'alias vince, ma i porti dell'elenco con lo stesso nome restano omonimi noti (VENICE della Louisiana per una nave
       // nel golfo del Messico)
       if (al) return { codes: [al], how: 'alias', spots: spots.concat(direct.filter(x => x !== al).map(x => data.byCode.get(x))), unk, shared };
@@ -3571,23 +3606,25 @@
     for (let i = 1; i <= 3 && i < w.length; i++) tag(w.slice(0, -i).join(' ').replace(/,$/, ''), w.slice(-i).join(' '));
     return out;
   }
-  // controlli di un porto trovato per nome (PORT_CHECK): r = risultato di choosePort, f = nameCands (spots, unk, shared),
-  // scope = paese ({ cc }) o stato USA ({ sub }) scritto nella destinazione: allora contano solo gli omonimi di posizione
-  // ignota di quel paese o stato (posizioni e nomi condivisi non dicono il paese)
-  function checkFound(r, ship, f, ctx, scope) {
-    const spots = scope ? [] : f.spots || [];
-    const unk = (f.unk || []).filter(u => !scope || (scope.cc ? u.slice(0, 2) === scope.cc : u === 'US' || u === `US-${scope.sub}`));
-    const shared = spots.length > 0 || unk.length > 0 || (!scope && !!f.shared);
+  // controlli di un porto trovato per nome (PORT_CHECK): r = risultato di choosePort, f = nameCands (spots, unk, shared; word:
+  // una parola letta come codice compatto, campo w), ctx = { etaMs, now, sog }, scope = paese ({ cc }) o stato USA ({ sub })
+  // scritto nella destinazione: allora contano solo gli omonimi di quel paese o stato (le posizioni di Natural Earth non
+  // dicono il paese)
+  function checkFound(r, ship, f, ctx, scope, data) {
+    const inScope = t => !scope || (scope.cc ? t.slice(0, 2) === scope.cc : t === 'US' || t === `US-${scope.sub}`);
+    const spots = scope ? [] : f.spots || [], unk = (f.unk || []).filter(inScope), tags = (f.shared || []).filter(inScope);
+    const shared = spots.length > 0 || unk.length > 0 || tags.length > 0 || !!f.word;
     if (!okLatLon(ship)) { if ((spots.length || unk.length) && !r.doubt) r.doubt = 'homonym'; return r; }
     const d = distanceM(ship, r.port);
     r.d = d;
     if (!r.doubt && spots.some(s => distanceM(ship, s) < d * PORT_CHECK.homonymRatio)) r.doubt = 'homonym';
-    const kn = neededKn(d, ctx), etaOk = kn != null && kn >= PORT_CHECK.etaMinKn && kn <= PORT_CHECK.etaMaxKn;
+    // l'ETA conferma (etaConfirms) se nessun porto del paese o dello stato di un omonimo è più vicino alla nave
+    const confirmed = () => etaConfirms(d, ctx) && !unk.concat(tags).some(t => portsOfRegion(data, t).some(p => distanceM(ship, p) < d));
     // omonimo di posizione ignota (un porto dell'elenco senza coordinate): il porto trovato solo se la nave gli è vicina o
     // l'ETA dichiarata lo conferma
-    if (!r.doubt && unk.length && d > PORT_CHECK.nearM && !etaOk) r.doubt = 'homonym';
-    if (!r.doubt && d > PORT_CHECK.farM && !etaOk && (r.port.rank == null || shared)) r.doubt = 'far';
-    if (r.doubt === 'eta') r.needKn = kn;
+    if (!r.doubt && unk.length && d > PORT_CHECK.nearM && !confirmed()) r.doubt = 'homonym';
+    if (!r.doubt && d > PORT_CHECK.farM && (r.port.rank == null || shared) && !confirmed()) r.doubt = 'far';
+    if (r.doubt === 'eta') r.needKn = neededKn(d, ctx);
     return r;
   }
   function matchPart(t, data, ship, ctx) {
@@ -3596,8 +3633,15 @@
     const code = m ? m[1] + m[2] : null, byCode = c => data.byCode.get(c) || data.byCode.get(data.codeAlias.get(c));
     if (m && tn.length === 6 && byCode(code)) return { port: byCode(code), how: 'code', alts: 0, rule: null };
     const found = nameCands(t, data);
-    if (m && !found && byCode(code)) return { port: byCode(code), how: 'compact', alts: 0, rule: null };
-    const pick = (codes, how, f, scope) => { const r = choosePort(codes, data, ship, ctx); return r && r.port ? checkFound({ ...r, how }, ship, f, ctx, scope) : r; };
+    // codice compatto (terza revisione: AQABA era AQ ABA, Aboa in Antartide, ora alias): se la parola è anche il nome di un
+    // luogo (campo w: «TRANA», Trana in Italia, è TR ANA, Anamur) il controllo di lontananza come per un nome con omonimi.
+    // Dalle sole lettere non si capisce se una parola «non sembra un codice» (DEHAM e PAMIT sembrano parole, AQABA un codice),
+    // e il controllo per tutti i porti senza rango darebbe «Forse» a ITGOA da Singapore senza ETA (Genova non ha rango)
+    if (m && !found && byCode(code)) {
+      const r = { port: byCode(code), how: 'compact', alts: 0, rule: null };
+      return data.words?.has(code) ? checkFound(r, ship, { word: true }, ctx, null, data) : r;
+    }
+    const pick = (codes, how, f, scope) => { const r = choosePort(codes, data, ship, ctx); return r && r.port ? checkFound({ ...r, how }, ship, f, ctx, scope, data) : r; };
     // paese davanti: «IT GENOVA»
     m = /^([A-Z]{2}) (.{3,})$/.exec(tn);
     if (m && data.countries.has(m[1])) {
@@ -3618,8 +3662,8 @@
     return plain ? pick(plain.codes, plain.how, plain) : null;
   }
   // Porto della destinazione dest (testo AIS) in data (decodePorts), ship = posizione della nave per scegliere fra omonimi
-  // e per i controlli, ctx = { etaMs (ETA dichiarata, ms), now } → { port, how ('code'|'compact'|'name'|'alias'), alts (altri
-  // porti con quel nome), rule ('major'|'nearest'|'eta'|null), doubt (null o 'far'|'homonym'|'eta'|'choice': porto che non
+  // e per i controlli, ctx = { etaMs (ETA dichiarata, ms), now, sog (velocità della nave, kn) } → { port, how ('code'|
+  // 'compact'|'name'|'alias'), alts (altri porti con quel nome), rule ('major'|'nearest'|'eta'|null), doubt (null o 'far'|'homonym'|'eta'|'choice': porto che non
   // torna, da mostrare come «Forse»), d (m dalla nave, con la posizione), needKn (con doubt 'eta'), text } o { port: null,
   // why: 'empty'|'noise'|'nodata'|'unknown'|'ambiguous' }. Si usa solo l'ultima parte del percorso (con un trattino fra due
   // codici non riconosciuti il testo intero; fra due nomi, «LIVORNO-OLBIA», anche l'ultimo nome), mai l'origine. Mai eccezioni.
@@ -3779,7 +3823,7 @@
     if (found.doubt) {
       out.port = `Forse ${label}` + (finite(found.d) ? `, a ${fmt.dist(found.d)}` : '') + ': '
         + (found.doubt === 'eta' && finite(found.needKn) ? `per arrivare entro l'ETA dichiarata servirebbero ${fmt.speed(found.needKn)}; ` : '')
-        + 'potrebbe essere un altro porto con lo stesso nome.';
+        + (found.how === 'compact' ? 'la destinazione potrebbe non essere un codice UN/LOCODE.' : 'potrebbe essere un altro porto con lo stesso nome.');
       return out;
     }
     out.port = label;

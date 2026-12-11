@@ -499,22 +499,26 @@ Lavora su `main_claude` salvo indicazione diversa.
   di `mari.json` fissato in `test/mari.test.js`; la pagina lo chiede con `?v=` = primi 12 caratteri (`MARI_V`):
   rigenerandolo vanno cambiati tutti e due. `ASSETS` con `VENDOR_CACHE` (README e LICENSE 404), `COPY` del `Dockerfile`
   con `LICENSE`, copiati da `pages.yml` in `_site/vendor/naturalearth/`; `vendor/**` è già nei `paths` e nel `buildFilter`.
-- `vendor/unlocode/` (Piano 37 e 69): `porti.json` (formato `v` 2: 12.297 porti UN/LOCODE con posizione, 122 alias, 2
-  codici in più, 11 nomi ambigui, 153 nomi con omonimi di posizione ignota, 1.308 nomi condivisi; 331 KB, 176 KB gzip da
-  Pages; la VM lo serve senza gzip), generato da
+- `vendor/unlocode/` (Piano 37 e 69): `porti.json` (formato `v` 2: 12.299 porti UN/LOCODE con posizione, 127 alias, 2
+  codici in più, 11 nomi ambigui, 153 nomi con omonimi di posizione ignota, 360 nomi condivisi, 28 parole; 328 KB, 174 KB
+  gzip da Pages; la VM lo serve senza gzip; limite del test 340 KB), generato da
   `tools/porti-locode.js` (scarica `code-list.csv` e `alias.csv` di datasets/un-locode al commit `COMMIT` 15762f4 e
   `ne_10m_ports.geojson` di Natural Earth v5.1.2 o li legge con `--da`, controlla i loro SHA-256; solo righe con la funzione
   porto non cancellate, una per codice, primi d'arco interi, coordinate mancanti dal porto di Natural Earth con lo stesso
   nome se unico nel riquadro della suddivisione (almeno `SUB_MIN` 5 righe con coordinate, + `SUB_PAD_DEG` 2°, dal `PCT` 2°
-  al 98° percentile con almeno `PCT_MIN` 50 righe) o del paese (min/max + `BOX_PAD_DEG` 1°), senza un luogo con lo stesso
-  nome di un altro paese entro `OTHER_KM` 50 km e non voluto da codici di due paesi (seconda revisione: col riquadro del
-  paese USBEL, USFPO, USROC, USSJC, GBNWK, GBCTM avevano le coordinate di un omonimo straniero), o da quello scelto per
+  al 98° percentile con almeno `PCT_MIN` 50 righe) o del paese (min/max + `BOX_PAD_DEG` 1°), senza un porto (Function con
+  «1») con lo stesso nome di un altro paese entro `OTHER_KM` 50 km (terza revisione: solo i porti, così WSAPW Apia e IDKOE
+  Kupang tornano) e non voluto da codici di due paesi (seconda revisione: col riquadro del paese USBEL, USFPO, USROC,
+  USSJC, GBNWK, GBCTM avevano le coordinate di un omonimo straniero), o da quello scelto per
   `ne_id` in `EXTRA_COORDS`, `r` = scalerank del porto di Natural Earth entro 15 km o con lo stesso nome entro 50 km
   (porto grande), stato dei porti USA, alias da nomi alternativi, `alias.csv` e `EXTRA_ALIASES` (sempre scritti e
-  vincenti, anche PALMA → ESPMI), `CODE_ALIASES` (campo `k`), nomi ambigui (campo `x`), omonimi di posizione ignota
-  (campo `u`: nome → paesi, «US-PA» con lo stato, dei porti con quel nome scartati senza posizione, salvo stesso paese e
-  suddivisione di un porto tenuto e salvo gli alias scritti a mano), nomi condivisi (campo `s`: un luogo UN/LOCODE di ogni
-  funzione con coordinate e con quel nome a oltre 50 km dai porti con quel nome); `build(…, extra, coords, codeAliases)`;
+  vincenti, anche PALMA → ESPMI, AQABA/AKABA → JOAQJ, TRANA/TRAENA → NOTRN, LAS PALMAS → ESLPA), `CODE_ALIASES` (campo
+  `k`), nomi ambigui (campo `x`), omonimi di posizione ignota (campo `u`: nome → paesi, «US-PA» con lo stato, dei porti con
+  quel nome scartati senza posizione, salvo stesso paese e suddivisione di un porto tenuto e salvo gli alias scritti a
+  mano), nomi condivisi (campo `s`, solo per i nomi di porti con rango: nome → paesi, «US-PA» con lo stato, dei luoghi
+  UN/LOCODE di ogni funzione con coordinate e con quel nome a oltre 50 km dai porti con quel nome), parole (campo `w`: nomi
+  di 5 lettere di luoghi UN/LOCODE o porti di Natural Earth, non di porti dell'elenco né alias, che letti come codice
+  compatto sono un porto); `build(…, extra, coords, codeAliases)`;
   deterministico; con `PORTI_SRC` `test/porti.test.js` lo rigenera e lo confronta), `ATTRIBUTION.txt` (copia identica del pacchetto: licenza
   non chiara) e `README.md` (fonte, commit, SHA-256, situazione della licenza, scelta di Lorenzo dell'11/12/2026: UN/LOCODE
   con attribuzione, come toglierlo, testi della scheda, limiti). SHA-256 di `porti.json` fissato in `test/porti.test.js`;
@@ -1065,11 +1069,12 @@ Lavora su `main_claude` salvo indicazione diversa.
   `ROUTE` (ortodromia oltre `gcMinM` 1.500 NM o se la lossodromia sarebbe più lunga di `rhumbMax` 1,02 volte, un punto
   ogni 50 NM fino a 400, al più 60 segni, niente segni sotto 0,5 kn, `nearM` 1 NM, oltre 60 giorni niente ora d'arrivo,
   `color` `#ff8ad8` ≥ 3:1 sul fondo e sulla mappa invertita, `dash` '10 6', `tickPx` 10, `labelPx` 64), `PORT_CHECK`
-  (`farM` 2.000 NM, `nearM` 100 NM, `etaMaxKn` 40, `etaMinKn` 3, `etaMinM` 200 NM, `ratio` 2, `sameM` 50 NM, `majorExtraM`
-  200 NM, `homonymRatio` 0,5; perché nel commento), `DEST_NOISE` (anche ANCHORAGE, ANCH, ROADS, RADA, OPL, WAITING… da soli), `nameKey` (norm senza apostrofi
+  (`farM` 2.000 NM, `nearM` 100 NM, `etaMaxKn` 40, `etaMinM` 200 NM, `confMinKn` 6, `confMaxKn` 25, `sogTol` 0,35,
+  `sogMinKn` 3, `ratio` 2, `sameM` 50 NM, `majorExtraM` 200 NM, `homonymRatio` 0,5; perché nel commento), `DEST_NOISE` (anche ANCHORAGE, ANCH, ROADS, RADA, OPL, WAITING… da soli), `nameKey` (norm senza apostrofi
   né virgole, SAINT → ST, PT → PORT, PTO → PUERTO), `portNameKeys` (varianti del nome: senza parentesi, fra parentesi,
   prima della virgola, senza « PORT»; la usa anche il generatore), `decodePorts(json)` (`v` 2 → `{ src, byCode, byName,
-  byCompact, alias, aliasC, codeAlias, amb, unk, shared, subs, countries, size }` o null, mai eccezioni; voce
+  byCompact, alias, aliasC, codeAlias, amb, unk, shared (Map nome → paesi), words, subs, countries, size }` o null, mai
+  eccezioni; voce
   `LOC|Nome|latMin|lonMin[|r[|stato]]`; `byCompact`, `aliasC` e le chiavi di `amb`, `unk`, `shared` senza spazi:
   «NEWYORK», «PORTSAID», «GEORGE TOWN» = «GEORGETOWN»),
   `destParts` (emoji e simboli, «ETA», date e ore tolte; punti fra lettere singole tolti, «A.T.SEA» → rumore; percorso
@@ -1079,15 +1084,18 @@ Lavora su `main_claude` salvo indicazione diversa.
   `sameM` e al più `majorExtraM` oltre il più vicino (seconda revisione: MANZANILLO dal Pacifico dava Panamá); con il più
   vicino oltre `nearM` doubt 'choice' se è senza rango e ce n'è uno più grande o se il grande è a distanza simile ma oltre
   `majorExtraM`), `findPort(dest, data, ship, {
-  etaMs, now })` (solo l'ultima parte, mai l'origine; con il trattino fra due nomi, «LIVORNO-OLBIA», anche l'ultimo nome:
-  codice «IT SPE»/«IT-SPE»/«IT.SPE», compatto «ITSPE» se nessun nome lo copre, codici del campo `k` (CNNGB), paese + nome
+  etaMs, now, sog })` (solo l'ultima parte, mai l'origine; con il trattino fra due nomi, «LIVORNO-OLBIA», anche l'ultimo nome:
+  codice «IT SPE»/«IT-SPE»/«IT.SPE», compatto «ITSPE» se nessun nome lo copre (con il controllo di lontananza se la parola
+  è nel campo `w`), codici del campo `k` (CNNGB), paese + nome
   «IT GENOVA», nome e alias anche senza «PORT OF», «PORTO», «ANCH»…, l'alias vince sui nomi, paese o stato USA in coda
   «ROTTERDAM NL», «GENOVA, ITALIA», «HOUSTON TX» (paesi dai nomi di `Intl.DisplayNames` in italiano e inglese); controlli
-  per i porti trovati per nome, `checkFound(r, ship, f, ctx, scope)`: omonimo noto più vicino di metà strada → doubt
+  per i porti trovati per nome, `checkFound(r, ship, f, ctx, scope, data)`: omonimo noto più vicino di metà strada → doubt
   'homonym' (gli omonimi di Natural Earth del campo `x` e, con un alias, i porti dell'elenco con quel nome); omonimo di
   posizione ignota (campo `u`) e nave oltre `nearM` senza un'ETA che confermi → doubt 'homonym'; oltre `farM` senza un'ETA
-  che lo confermi, senza rango o con un nome condiviso (`x`, `u`, `s`) → doubt 'far'; con il paese o lo stato scritti
-  (`scope`) solo gli omonimi di posizione ignota di quel paese o stato; → `{ port, how, alts, rule, doubt, d, needKn, text }` o `{ port: null, why: 'empty'|'noise'|
+  che lo confermi, senza rango o con un nome condiviso (`x`, `u`, `s`) o una parola `w` → doubt 'far'; conferma con l'ETA
+  (terza revisione, `etaConfirms` e `portsOfRegion`): velocità necessaria fra 6 e 25 kn, entro ±35 % da `ctx.sog` (nave
+  oltre 3 kn; senza velocità nessuna conferma) e nessun porto del paese o dello stato di un omonimo (`u`, `s`) più vicino
+  alla nave del porto trovato; con il paese o lo stato scritti (`scope`) solo gli omonimi (`u`, `s`) di quel paese o stato; → `{ port, how, alts, rule, doubt, d, needKn, text }` o `{ port: null, why: 'empty'|'noise'|
   'nodata'|'unknown'|'ambiguous' }`), `rhumbBearing`, `rhumbDistanceM`, `gcPoint`, `portRoute(from, to, { sogKn, now })`
   (→ `{ d, dPath, gc, pieces (longitudini srotolate rispetto alla nave, nuovo pezzo solo passando vicino a un polo), end
   (porto srotolato), copies ([-360] o [360] se la linea esce da ±180), marks: [{ k, d, lat, lon, b, t }] }`, segni in
@@ -1096,13 +1104,15 @@ Lavora su `main_claude` salvo indicazione diversa.
   UTC), `portEstimate(p, port, now)` (`why`: near, still con `isStill`, nospeed, stale, far), `durationWords`,
   `flagEmoji`, `arrivalWords` (ai 10 minuti, UTC), `PORT_NOT_FOUND`, `PORT_RULE` (la regola davvero usata) e
   `portWords(found, est, { fmt, sog, etaMs, marks })` (→ `{ port, alt, dist, time, note, mapNote }`, testo semplice; con
-  `doubt` «Forse <porto>, <paese> (<codice>), a N NM: potrebbe essere un altro porto con lo stesso nome.» e nient'altro;
+  `doubt` «Forse <porto>, <paese> (<codice>), a N NM: potrebbe essere un altro porto con lo stesso nome.», o «… la
+  destinazione potrebbe non essere un codice UN/LOCODE.» per un codice compatto, e nient'altro;
   «Stima in linea d'aria, non la rotta reale.» solo con una stima, `why` null o 'far'; «Sulla mappa: linea indicativa con
   un segno ogni 24 h (date UTC: …)»). Generatore `tools/porti-locode.js` (deterministico): `EXTRA_ALIASES` (esonimi,
   sempre scritti e vincenti), `EXTRA_COORDS` (posizione del porto di Natural Earth scelto per `ne_id`, nome e distanza
   dalla città UN/LOCODE controllati), `CODE_ALIASES` (campo `k`), rango anche da un porto di Natural Earth con lo stesso
   nome entro 50 km, stato dei porti USA, nomi ambigui (campo `x`: porto di Natural Earth con un nome dell'elenco a oltre
-  50 km da tutti i suoi porti), omonimi di posizione ignota (campo `u`) e nomi condivisi (campo `s`), riempimento per nome
+  50 km da tutti i suoi porti), omonimi di posizione ignota (campo `u`), nomi condivisi (campo `s`) e parole (campo `w`),
+  riempimento per nome
   nel riquadro della suddivisione (vedi `vendor/unlocode/`). Pagina: `PORTI_V`, `portData` (`loadPorts` come `loadSeas`: chiesto solo da `portInfo` per
   una nave con una `destination` che `destParts` non dice vuota o rumore, anche con il risparmio dati come il meteo, 20 s, in
   errore di nuovo dopo `PORTS_RETRY_MS` 5 min, alla fine `syncLive` e `routeSync`), `portInfo(mmsi)` (posizione

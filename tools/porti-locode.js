@@ -9,7 +9,8 @@
 //   raw.githubusercontent.com. In ogni caso controlla lo SHA-256 dei tre file contro quelli fissati qui sotto ed esce con 1
 //   se non tornano.
 // Uscita deterministica (stesso ingresso → stessi byte): { v: 2, src, c: { paese: 'LOC|Nome|latMin|lonMin[|r[|stato]]';… },
-// a: { nome: codice }, k: { codice: codice }, x: { nome: [[latMin, lonMin], …] }, u: { nome: [paese, …] }, s: [nome, …] } con
+// a: { nome: codice }, k: { codice: codice }, x: { nome: [[latMin, lonMin], …] }, u: { nome: [paese, …] }, s: { nome: [paese, …] },
+// w: [parola, …] } con
 // chiavi in ordine alfabetico, coordinate in primi d'arco interi con segno (precisione della fonte), r = scalerank del porto
 // di Natural Earth più importante entro 15 km o con lo stesso nome entro 50 km (porto grande), stato = suddivisione per i
 // porti degli Stati Uniti («HOUSTON TX»). Solo i porti (Function con «1» al primo posto, righe non cancellate) con una
@@ -18,8 +19,10 @@
 // per codice (EXTRA_COORDS). a = alias (EXTRA_ALIASES scritti a mano: sempre, anche sopra un nome dell'elenco); k = codici
 // usati in AIS che nell'elenco non sono porti (CODE_ALIASES); x = nomi ambigui: un porto di Natural Earth con lo stesso nome
 // a oltre 50 km da tutti i porti dell'elenco con quel nome (la sua posizione); u = omonimi di posizione ignota: paesi
-// («US-PA» con lo stato) dei porti con quel nome scartati perché senza posizione; s = nomi condivisi: un luogo UN/LOCODE di
-// ogni funzione con coordinate e con quel nome a oltre 50 km da tutti i porti dell'elenco con quel nome.
+// («US-PA» con lo stato) dei porti con quel nome scartati perché senza posizione; s = nomi condivisi, solo per i nomi di porti
+// con rango: paesi («US-PA» con lo stato) dei luoghi UN/LOCODE di ogni funzione con coordinate e con quel nome a oltre 50 km da
+// tutti i porti dell'elenco con quel nome; w = parole di 5 lettere che sono il nome di un luogo UN/LOCODE o di un porto di
+// Natural Earth e che lette come codice compatto sono un porto dell'elenco (TRANA: Trana in Italia, TR ANA Anamur).
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,12 +40,16 @@ const FILES = {
 };
 const NEAR_KM = 15, SAME_NAME_KM = 50, AMBIGUOUS_KM = 50;
 // Riempimento da Natural Earth (seconda revisione), riquadro in cui cercare il porto con lo stesso nome: quello della
-// suddivisione se ha almeno SUB_MIN righe con coordinate, allargato di SUB_PAD_DEG gradi (le coordinate della fonte sono rade:
-// Wyndham è a 2° dall'ultima riga dell'Australia Occidentale con coordinate), altrimenti quello del paese allargato di
+// suddivisione se ha almeno SUB_MIN righe con coordinate, allargato di SUB_PAD_DEG gradi (le coordinate della fonte sono rade e
+// un porto vero può stare oltre l'ultima riga con coordinate della sua suddivisione), altrimenti quello del paese allargato di
 // BOX_PAD_DEG. Le suddivisioni con almeno PCT_MIN righe vanno dal PCT-esimo al (100 − PCT)-esimo percentile invece che da min
 // a max: anche lì ci sono coordinate sbagliate (il Guangdong ha righe a 29 N e 35 N, e CNCYH Haimen prendeva il porto
-// omonimo dello Zhejiang). Niente riempimento con un luogo con lo stesso nome di un altro paese entro OTHER_KM (Belfast del
-// Regno Unito per USBEL, Newark del New Jersey per GBNWK)
+// omonimo dello Zhejiang). Il percentile costa due porti veri ai margini dell'Australia Occidentale (oltre 50 righe), che il
+// margine di 2° non recupera: AUWYN Wyndham e AUTIS Thursday Island restano senza posizione (vendor/unlocode/README.md,
+// «Limiti noti»). Niente riempimento con un porto UN/LOCODE (Function con «1») con lo stesso nome di un altro paese entro
+// OTHER_KM (Belfast del Regno Unito per USBEL, Newark del New Jersey per GBNWK); i luoghi stranieri che non sono porti non
+// contano (terza revisione: «Apia» delle Samoa Americane, un luogo di strada, toglieva WSAPW; «Kupang» di Timor Est, un
+// aeroporto, toglieva IDKOE)
 const BOX_PAD_DEG = 1, SUB_PAD_DEG = 2, SUB_MIN = 5, PCT_MIN = 50, PCT = 2, OTHER_KM = 50;
 // nomi comuni nelle destinazioni AIS che non sono il nome UN/LOCODE del porto (esonimi inglesi e italiani, nomi vecchi): ognuno
 // deve indicare un codice dell'elenco, altrimenti build() lancia (test/porti.test.js). Scritti sempre e vincenti sui nomi
@@ -56,6 +63,10 @@ const EXTRA_ALIASES = Object.freeze({
   // PALMA: il modo più comune di scrivere Palma di Maiorca in AIS; nessun porto dell'elenco si chiama Palma (Palma del
   // Mozambico è un aeroporto, quella del Brasile un luogo di strada, e fanno di PALMA un nome condiviso, campo s)
   PALMA: 'ESPMI',
+  // terza revisione: AQABA (l'elenco dice «Al 'Aqabah») era letto come codice compatto AQ ABA, Aboa in Antartide; TRANA e
+  // TRAENA sono Træna scritta con l'alfabeto AIS (senza Æ), letta come TR ANA, Anamur in Turchia; LAS PALMAS è come si
+  // scrive Las Palmas de Gran Canaria (ARLPS, Las Palmas del Chaco sul Paraná, era scelto da Gran Canaria con un'ETA lunga)
+  AQABA: 'JOAQJ', AKABA: 'JOAQJ', TRANA: 'NOTRN', TRAENA: 'NOTRN', 'LAS PALMAS': 'ESLPA',
 });
 // porti senza coordinate nella fonte e senza un omonimo unico in Natural Earth: posizione del porto di Natural Earth scelto a
 // mano per ne_id (mai coordinate scritte a mano). name = nome del porto di Natural Earth, controllato da build() e dal test;
@@ -143,7 +154,7 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES, coords = EXTRA_
       if (sub) push(pts, `${cc}|${sub}`, xy);
       for (const k of portNameKeys(r[col.Name])) {
         push(cities, `${cc}|${k}`, { sub, xy });
-        push(places, k, { cc, xy });
+        push(places, k, { cc, sub, xy, port: r[col.Function][0] === '1' });
       }
     }
     if (r[col.Function][0] !== '1') continue;
@@ -174,14 +185,16 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES, coords = EXTRA_
     return boxes.get(key);
   };
   const fillBox = (cc, sub) => (sub && (pts.get(`${cc}|${sub}`) || []).length >= SUB_MIN ? boxOf(`${cc}|${sub}`, SUB_PAD_DEG) : boxOf(cc, BOX_PAD_DEG));
-  // un luogo con lo stesso nome in un altro paese entro OTHER_KM dal porto di Natural Earth: il porto è suo (Belfast, Newark)
-  const otherCountry = (cc, keys, p) => keys.some(k => (places.get(k) || []).some(c => c.cc !== cc && havKm([c.xy[0] / 60, c.xy[1] / 60], [p.lat, p.lon]) <= OTHER_KM));
+  // un porto con lo stesso nome in un altro paese entro OTHER_KM dal porto di Natural Earth: il porto è suo (Belfast, Newark)
+  const otherCountry = (cc, keys, p) => keys.some(k => (places.get(k) || []).some(c => c.port && c.cc !== cc
+    && havKm([c.xy[0] / 60, c.xy[1] / 60], [p.lat, p.lon]) <= OTHER_KM));
   for (const code of Object.keys(coords)) if (!ports.has(code)) throw new Error(`EXTRA_COORDS ${code}: non è un porto dell'elenco`);
   const neByKey = new Map();
   for (const p of ne) for (const k of portNameKeys(p.name)) { if (!neByKey.has(k)) neByKey.set(k, []); neByKey.get(k).push(p); }
   const out = new Map();     // paese → [voci]
   const pos = new Map();     // codice → [latMin, lonMin] dei porti tenuti
   const keptRow = new Map();  // codice → riga scelta dei porti tenuti
+  const ranked = new Set();   // codici dei porti tenuti con rango
   const stats = { ports: 0, filled: 0, extra: 0, major: 0, dropped: 0, refused: 0 };
   // primo giro: la riga di ogni codice, la posizione della fonte o di EXTRA_COORDS, o il porto di Natural Earth candidato
   const entries = [], fillUse = new Map();   // porto di Natural Earth → paesi dei codici che lo vorrebbero
@@ -237,7 +250,7 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES, coords = EXTRA_
       const km = havKm(here, [p.lat, p.lon]);
       if (km <= NEAR_KM || (km <= SAME_NAME_KM && portNameKeys(p.name).some(k => keys.has(k)))) rank = p.rank;
     }
-    if (rank != null) stats.major++;
+    if (rank != null) { stats.major++; ranked.add(code); }
     if (!out.has(best.cc)) out.set(best.cc, []);
     const sub = best.cc === 'US' ? best.sub : '';
     out.get(best.cc).push(`${best.loc}|${best.name}|${xy[0]}|${xy[1]}` + (sub ? `|${rank ?? ''}|${sub}` : rank != null ? `|${rank}` : ''));
@@ -287,20 +300,34 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES, coords = EXTRA_
   // nomi ambigui (campo x): un porto di Natural Earth con un nome dell'elenco (o di un alias) ma a oltre AMBIGUOUS_KM da tutti
   // i porti dell'elenco con quel nome (PORT ELIZABETH del Sudafrica, oggi Gqeberha, e degli Stati Uniti): la sua posizione,
   // così la pagina non mostra come certo un omonimo lontano quando la nave è vicina a questo. Nomi condivisi (campo s, senza
-  // posizioni: con tutte sarebbero 58 KB in più): un luogo UN/LOCODE di ogni funzione con coordinate e con quel nome a oltre
-  // AMBIGUOUS_KM da tutti i porti dell'elenco con quel nome (BARCELONA: Barcelona del Brasile; il porto del Venezuela non è
-  // nell'elenco)
+  // posizioni: con tutte sarebbero 58 KB in più; i paesi, «US-PA» con lo stato, dei luoghi UN/LOCODE di ogni funzione con
+  // coordinate e con quel nome a oltre AMBIGUOUS_KM da tutti i porti dell'elenco con quel nome (BARCELONA: Barcelona del
+  // Brasile; il porto del Venezuela non è nell'elenco). Solo per i nomi di porti con rango (terza revisione): per un porto
+  // senza rango la pagina fa comunque il controllo di lontananza, e il campo s dava 14 KB per 1.308 nomi di cui ne servivano
+  // 361
   const named = new Map();   // chiave di nome → codici dei porti tenuti con quel nome (o alias)
   for (const [key, set] of primary) named.set(key, new Set(set));
   for (const [key, code] of alias) { if (!named.has(key)) named.set(key, new Set()); named.get(key).add(code); }
   const away = (key, ll) => [...named.get(key)].every(c => havKm([pos.get(c)[0] / 60, pos.get(c)[1] / 60], ll) > AMBIGUOUS_KM);
-  const amb = new Map(), shared = new Set();
+  const amb = new Map(), shared = new Map();
+  const region = c => (c.cc === 'US' && c.sub ? `US-${c.sub}` : c.cc);
   for (const p of ne) for (const key of portNameKeys(p.name)) {
     if (!named.has(key) || !away(key, [p.lat, p.lon])) continue;
     if (!amb.has(key)) amb.set(key, new Set());
     amb.get(key).add(`${Math.round(p.lat * 60)},${Math.round(p.lon * 60)}`);
   }
-  for (const key of named.keys()) if ((places.get(key) || []).some(c => away(key, [c.xy[0] / 60, c.xy[1] / 60]))) shared.add(key);
+  for (const key of named.keys()) {
+    if (![...named.get(key)].some(c => ranked.has(c))) continue;
+    const tags = new Set((places.get(key) || []).filter(c => away(key, [c.xy[0] / 60, c.xy[1] / 60])).map(region));
+    if (tags.size) shared.set(key, tags);
+  }
+  // parole (campo w): nome di 5 lettere di un luogo UN/LOCODE di ogni funzione o di un porto di Natural Earth che non è il nome
+  // di un porto dell'elenco (né un alias) e che letto come codice compatto («TRANA» → TR ANA) è un porto dell'elenco o un
+  // codice in più: la pagina controlla la distanza anche per questa lettura
+  const words = new Set();
+  const wordOf = k => (/^[A-Z]{2}[A-Z2-9]{3}$/.test(k) && !named.has(k) && (kept.has(k) || codeAlias.has(k)) ? k : null);
+  for (const key of places.keys()) if (wordOf(key)) words.add(key);
+  for (const key of neByKey.keys()) if (wordOf(key)) words.add(key);
   // omonimi di posizione ignota (campo u): porti dell'elenco scartati perché senza coordinate con un nome dell'elenco o di un
   // alias generato, per paese («US-PA» per gli Stati Uniti, con lo stato): USALB Albany per ALBANY, GBPTL Portland (Dorset)
   // per PORTLAND, CAKIN Kingston per KINGSTON. Non conta se un porto tenuto con quel nome sta nello stesso paese e nella
@@ -326,8 +353,11 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES, coords = EXTRA_
   }
   const u = {};
   for (const key of [...unk.keys()].sort()) u[key] = [...unk.get(key)].sort();
-  return { json: { v: 2, src: `un-locode ${COMMIT.slice(0, 7)} + natural-earth ${NE.TAG}`, c, a, k, x, u, s: [...shared].sort() },
-    stats: { ...stats, alias: alias.size, codeAlias: codeAlias.size, ambiguous: amb.size, unknown: unk.size, shared: shared.size } };
+  const s = {};
+  for (const key of [...shared.keys()].sort()) s[key] = [...shared.get(key)].sort();
+  return { json: { v: 2, src: `un-locode ${COMMIT.slice(0, 7)} + natural-earth ${NE.TAG}`, c, a, k, x, u, s, w: [...words].sort() },
+    stats: { ...stats, alias: alias.size, codeAlias: codeAlias.size, ambiguous: amb.size, unknown: unk.size, shared: shared.size,
+      words: words.size } };
 }
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -348,7 +378,7 @@ async function main() {
   console.log(`${out}: ${stats.ports} porti (${stats.filled} con la posizione da Natural Earth per nome, ${stats.extra} per codice, `
     + `${stats.major} grandi, ${stats.dropped} senza posizione scartati, di cui ${stats.refused} con un porto di Natural Earth rifiutato), `
     + `${stats.alias} alias, ${stats.codeAlias} codici in più, ${stats.ambiguous} nomi ambigui, ${stats.unknown} omonimi di posizione `
-    + `ignota, ${stats.shared} nomi condivisi, ${Buffer.byteLength(text)} byte, ${gz} con gzip -9, SHA-256 ${sha256(text)}`);
+    + `ignota, ${stats.shared} nomi condivisi, ${stats.words} parole, ${Buffer.byteLength(text)} byte, ${gz} con gzip -9, SHA-256 ${sha256(text)}`);
 }
 
 if (require.main === module) main().catch(err => { console.error(err); process.exit(1); });

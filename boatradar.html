@@ -5079,7 +5079,7 @@ syncSeamarks();
 // senza velocità nota. Pane route (360, sotto scia e navi) con un canvas suo, date in routeDays (385).
 const { decodePorts, findPort, destParts, portRoute, portEstimate, portWords, thinMarks, dayLabel, flagEmoji, ROUTE, rhumbDestination,
   unwrapLon } = AisLogic;
-const PORTI_V = 'fd865668dc9c', PORTS_RETRY_MS = 5 * 60000, ROUTE_KEY = 'boatradar:linea-porto';
+const PORTI_V = '82e266ca77b4', PORTS_RETRY_MS = 5 * 60000, ROUTE_KEY = 'boatradar:linea-porto';
 const PORT_SRC = '<small class="portsrc">Porti: <a href="https://unlocode.unece.org/" target="_blank" rel="noopener">UN/LOCODE</a> (UNECE)</small>';
 const portData = { data: null, state: 'idle', at: 0 };
 const route = { on: (() => { try { return localStorage.getItem(ROUTE_KEY) !== '0'; } catch { return true; } })(),
@@ -5105,7 +5105,7 @@ function portInfo(mmsi) {
   if (!dp.parts.length || dp.noise) return null;
   if (portData.state !== 'done') { loadPorts(); return { state: portData.state === 'failed' ? 'failed' : 'loading' }; }
   const pos = aroundPos(mmsi), p = propsOf(mmsi), now = clock.now(), etaMs = etaTime(v.eta, now);
-  const hit = findPort(v.destination, portData.data, pos, { etaMs, now });
+  const hit = findPort(v.destination, portData.data, pos, { etaMs, now, sog: p.sog });
   if (!hit.port || !pos || hit.doubt) return { state: 'done', hit, est: null, geo: null, key: null, etaMs };
   const stale = !!(p.ghost || ageOf(p, now).dashed);
   const est = portEstimate({ ...pos, sog: p.sog, navStat: p.navStat, stale }, hit.port, now);
