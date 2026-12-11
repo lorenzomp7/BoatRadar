@@ -1682,6 +1682,7 @@ function draw(m, pos, zoom = map.getZoom(), force = false) {
   m.movedAt = perfNow();
   m.marker.setLatLng([pos.lat, pos.lon]);
   if (m.marker.options.selected) syncTrailHead(pos);   // lotto A (punto 20): tratto finale della scia fino alla nave
+  if (m.marker.options.selected && route.drawnKey) syncRouteHead(pos);   // Piano 69: la linea verso il porto parte dalla nave disegnata
   return true;
 }
 const lastFix = m => m.track[m.track.length - 1];
@@ -5063,20 +5064,26 @@ map.on('zoomend', syncSeamarksNote);
 syncSeamarks();
 // --- Porto di destinazione (Piano 37 e 69) ---------------------------------------------------------------------------
 // Il porto dichiarato dalla nave («IT GOA», «ITGOA», «GENOVA») cercato fra i porti UN/LOCODE dell'UNECE con posizione
-// (vendor/unlocode/porti.json, ~170 KB con gzip da Pages, 315 KB dalla VM: chiesto solo aprendo la scheda di una nave con
-// una destinazione, una volta; in errore di nuovo dopo PORTS_RETRY_MS). In scheda, sotto «Prossimo porto», tre righe
-// (segnaposto port-name, port-dist, port-time di facts(), riempiti da liveParts → portParts): porto riconosciuto con la
-// fonte, distanza in linea d'aria, tempo d'arrivo alla velocità attuale. Sulla mappa, con «Linea verso il porto…» (acceso
-// di default), una linea tratteggiata rosa dall'ultimo segnale al porto (ortodromia oltre 1.500 NM, lossodromia sotto,
-// divisa all'antimeridiano) con un segno perpendicolare ogni 24 h e la sua data, diradata a 64 px: indicativa, non la
-// rotta reale (la linea taglia le terre). Pane route (360, sotto scia e navi) con un canvas suo, date in routeDays (385).
-const { decodePorts, findPort, portRoute, portEstimate, portWords, thinMarks, dayLabel, flagEmoji, ROUTE, rhumbDestination } = AisLogic;
-const PORTI_V = '1a10dab649d7', PORTS_RETRY_MS = 5 * 60000, ROUTE_KEY = 'boatradar:linea-porto';
+// (vendor/unlocode/porti.json, ~174 KB con gzip da Pages, 322 KB dalla VM: chiesto solo aprendo la scheda di una nave con
+// una destinazione che non sia rumore come «FOR ORDERS», una volta; in errore di nuovo dopo PORTS_RETRY_MS; anche con il
+// risparmio dati, come il meteo: parte solo aprendo una scheda). In scheda, sotto «Prossimo porto», tre righe (segnaposto
+// port-name, port-dist, port-time di facts(), riempiti da liveParts → portParts): porto riconosciuto con la fonte, distanza
+// in linea d'aria, tempo d'arrivo alla velocità attuale. Un porto trovato per nome che non torna (lontano senza un'ETA che
+// lo confermi, omonimo noto più vicino, ETA irraggiungibile: findPort, doubt) è «Forse …», senza distanza, tempo né linea.
+// Sulla mappa, con «Linea verso il porto…» (acceso di default), una linea tratteggiata rosa dalla nave al porto
+// (ortodromia oltre 1.500 NM o alle latitudini alte, lossodromia sotto; longitudini srotolate rispetto alla nave e copia
+// a ±360° quando esce da ±180, come le zone) con un segno perpendicolare ogni 24 h e la sua data in UTC, diradata a 64 px:
+// indicativa, non la rotta reale (la linea taglia le terre). Il primo punto segue la nave disegnata (syncRouteHead da
+// draw, come syncTrailHead della scia); segni e date contano dall'ultimo segnale. Niente segni per una nave ferma o
+// senza velocità nota. Pane route (360, sotto scia e navi) con un canvas suo, date in routeDays (385).
+const { decodePorts, findPort, destParts, portRoute, portEstimate, portWords, thinMarks, dayLabel, flagEmoji, ROUTE, rhumbDestination,
+  unwrapLon } = AisLogic;
+const PORTI_V = '2afb70568fa4', PORTS_RETRY_MS = 5 * 60000, ROUTE_KEY = 'boatradar:linea-porto';
 const PORT_SRC = '<small class="portsrc">Porti: <a href="https://unlocode.unece.org/" target="_blank" rel="noopener">UN/LOCODE</a> (UNECE)</small>';
 const portData = { data: null, state: 'idle', at: 0 };
 const route = { on: (() => { try { return localStorage.getItem(ROUTE_KEY) !== '0'; } catch { return true; } })(),
-  geoKey: null, geo: null, drawnKey: null, markKey: null, lines: [], port: null, ticks: [], days: [], renderer: null,
-  stats: { draws: 0, skipped: 0, marks: 0 } };
+  geoKey: null, geo: null, drawnKey: null, markKey: null, lines: [], heads: [], ports: [], ticks: [], days: [], renderer: null,
+  stats: { draws: 0, skipped: 0, marks: 0, heads: 0 } };
 const CAN_ROUTE = typeof L.polyline === 'function' && typeof map.createPane === 'function';
 function loadPorts() {
   if (portData.state === 'loading' || portData.state === 'done' || (portData.state === 'failed' && clock.now() - portData.at < PORTS_RETRY_MS)) return;
@@ -5087,25 +5094,28 @@ function loadPorts() {
     .catch(() => { portData.state = 'failed'; portData.at = clock.now(); })
     .finally(() => { if (selected != null && $('facts')) { syncLive(selected); routeSync(); } });
 }
-// Porto, stima e linea della nave mmsi adesso: null senza destinazione; { state: 'loading' | 'failed' } mentre l'elenco non
-// c'è; altrimenti { hit (findPort), est (portEstimate), geo (portRoute, in cache per nave, porto, posizione, velocità e
-// giorno UTC), key, sog, etaMs }
+// Porto, stima e linea della nave mmsi adesso: null senza destinazione o con una destinazione che non è un porto (rumore:
+// niente righe e niente download); { state: 'loading' | 'failed' } mentre l'elenco non c'è; altrimenti { hit (findPort),
+// est (portEstimate), geo (portRoute, in cache per nave, porto, posizione, velocità e giorno UTC), key, sog, etaMs }
 function portInfo(mmsi) {
   const v = meta.get(mmsi) || {};
   if (!v.destination) return null;
+  const dp = destParts(v.destination);
+  if (!dp.parts.length || dp.noise) return null;
   if (portData.state !== 'done') { loadPorts(); return { state: portData.state === 'failed' ? 'failed' : 'loading' }; }
-  const pos = aroundPos(mmsi), p = propsOf(mmsi), now = clock.now();
-  const hit = findPort(v.destination, portData.data, pos);
-  if (!hit.port || !pos) return { state: 'done', hit, est: null, geo: null, key: null };
+  const pos = aroundPos(mmsi), p = propsOf(mmsi), now = clock.now(), etaMs = etaTime(v.eta, now);
+  const hit = findPort(v.destination, portData.data, pos, { etaMs, now });
+  if (!hit.port || !pos || hit.doubt) return { state: 'done', hit, est: null, geo: null, key: null, etaMs };
   const stale = !!(p.ghost || ageOf(p, now).dashed);
   const est = portEstimate({ ...pos, sog: p.sog, navStat: p.navStat, stale }, hit.port, now);
-  const sog = validSog(p.sog) && !stale ? p.sog : null;
+  // segni ogni 24 h solo con una stima del tempo (non per una nave ferma, senza velocità o con la posizione vecchia)
+  const sog = validSog(p.sog) && (est.why == null || est.why === 'far') ? p.sog : null;
   const key = `${mmsi}|${hit.port.code}|${pos.lat.toFixed(4)}|${pos.lon.toFixed(4)}|${sog == null ? '' : sog.toFixed(1)}|${Math.floor(now / 86400000)}`;
   if (key !== route.geoKey) { route.geoKey = key; route.geo = portRoute(pos, hit.port, { sogKn: sog, now }); }
-  return { state: 'done', hit, est, geo: route.geo, key, sog: p.sog, etaMs: etaTime(v.eta, now) };
+  return { state: 'done', hit, est, geo: route.geo, key, sog: p.sog, etaMs };
 }
-// linea mostrata per questa nave? (interruttore acceso, porto trovato e non già in porto)
-const routeShown = (mmsi, info) => route.on && CAN_ROUTE && mmsi === selected && !!info?.geo && info.est?.why !== 'near';
+// linea mostrata per questa nave? (interruttore acceso, porto trovato senza dubbi, non già in porto, punti non antipodali)
+const routeShown = (mmsi, info) => route.on && CAN_ROUTE && mmsi === selected && !!info?.geo?.pieces?.length && info.est?.why !== 'near';
 // contenuto delle tre righe (HTML; '' = riga vuota, non mostrata). Testi da portWords, sempre passati da esc()
 function portParts(mmsi) {
   const out = { 'port-name': '', 'port-dist': '', 'port-time': '' };
@@ -5116,7 +5126,7 @@ function portParts(mmsi) {
   const w = portWords(info.hit, info.est, { fmt: unitFmt(), sog: info.sog, etaMs: info.etaMs,
     marks: routeShown(mmsi, info) ? info.geo.marks : null });
   if (!w.port) return out;
-  const p = info.hit.port, flag = p ? flagEmoji(p.cc) : '';
+  const p = info.hit.port, flag = p && !info.hit.doubt ? flagEmoji(p.cc) : '';
   out['port-name'] = `<td>Porto</td><td>${flag ? `<span aria-hidden="true">${flag} </span>` : ''}${esc(w.port)}`
     + `${w.alt ? `<small class="portsrc">${esc(w.alt)}</small>` : ''}${PORT_SRC}</td>`;
   if (w.dist) out['port-dist'] = `<td>Distanza</td><td>${esc(w.dist)}</td>`;
@@ -5143,15 +5153,20 @@ function routeRemoveMarks() {
   route.markKey = null;
 }
 function routeRemove() {
-  for (const l of route.lines) l.remove();
+  for (const l of route.lines.concat(route.ports)) l.remove();
   route.lines = [];
-  route.port?.remove();
-  route.port = null;
+  route.heads = [];
+  route.ports = [];
   routeRemoveMarks();
 }
-// segni ogni 24 h: trattini perpendicolari di ROUTE.tickPx px (lunghezza in metri dallo zoom) e date diradate a
-// ROUTE.labelPx px fra loro e da nave e porto; rifatti a ogni cambio di zoom
-function routeMarks(geo, pos, port) {
+// spostamenti a cui disegnare: la linea com'è e, se esce da ±180, la copia del mondo accanto (worldCopyJump riporta la
+// vista fra -180 e 180)
+const routeOffsets = geo => [0, ...(geo.copies || [])];
+const shiftLL = (ll, off) => [ll[0], ll[1] + off];
+// segni ogni 24 h: trattini perpendicolari di ROUTE.tickPx px (lunghezza in metri dallo zoom, estremi srotolati rispetto
+// al segno: niente righe attraverso la mappa a ±180) e date (UTC) diradate a ROUTE.labelPx px fra loro e da nave e porto;
+// rifatti a ogni cambio di zoom
+function routeMarks(geo, pos) {
   const z = map.getZoom(), key = `${route.drawnKey}|${z}`;
   if (key === route.markKey) return;
   routeRemoveMarks();
@@ -5161,38 +5176,59 @@ function routeMarks(geo, pos, port) {
   for (const m of geo.marks) {
     const half = metersPerPixel(m.lat, z) * ROUTE.tickPx / 2;
     const a = rhumbDestination(m.lat, m.lon, m.b - 90, half), b = rhumbDestination(m.lat, m.lon, m.b + 90, half);
-    if ([a.lat, a.lon, b.lat, b.lon].every(Number.isFinite)) route.ticks.push(L.polyline([[a.lat, a.lon], [b.lat, b.lon]], opts).addTo(map));
+    if (![a.lat, a.lon, b.lat, b.lon].every(Number.isFinite)) continue;
+    const ends = [[a.lat, unwrapLon(a.lon, m.lon)], [b.lat, unwrapLon(b.lon, m.lon)]];
+    for (const off of routeOffsets(geo)) route.ticks.push(L.polyline(ends.map(ll => shiftLL(ll, off)), opts).addTo(map));
   }
   route.stats.marks += geo.marks.length;
   if (typeof L.marker !== 'function' || typeof L.divIcon !== 'function') return;
   const px = ll => { const q = map.latLngToContainerPoint(ll); return q && Number.isFinite(q.x) ? [q.x, q.y] : null; };
-  const keep = thinMarks(geo.marks.map(m => px([m.lat, m.lon])), ROUTE.labelPx, [px([pos.lat, pos.lon]), px([port.lat, port.lon])]);
-  for (const i of keep) {
+  const keep = thinMarks(geo.marks.map(m => px([m.lat, m.lon])), ROUTE.labelPx, [px([pos.lat, unwrapLon(pos.lon, geo.pieces[0][0][1])]),
+    px([geo.end.lat, geo.end.lon])]);
+  for (const i of keep) for (const off of routeOffsets(geo)) {
     const m = geo.marks[i];
-    route.days.push(L.marker([m.lat, m.lon], { pane: 'routeDays', interactive: false, keyboard: false,
+    route.days.push(L.marker([m.lat, m.lon + off], { pane: 'routeDays', interactive: false, keyboard: false,
       icon: L.divIcon({ className: 'route-day', html: `<span aria-hidden="true">${esc(dayLabel(m.t))}</span>`, iconSize: [0, 0] }) }).addTo(map));
   }
 }
+// primo punto della linea sulla nave disegnata (posizione dell'animatore, chiamata da draw come syncTrailHead)
+function syncRouteHead(pos) {
+  if (!route.heads.length || !Number.isFinite(pos?.lat) || !Number.isFinite(pos?.lon)) return;
+  const base = route.geo?.pieces?.[0];
+  if (!base) return;
+  const pts = base.slice();
+  pts[0] = [pos.lat, unwrapLon(pos.lon, base[0][1])];
+  for (const h of route.heads) h.line.setLatLngs(pts.map(ll => shiftLL(ll, h.off)));
+  route.stats.heads++;
+}
 // Linea della nave scelta: ridisegnata solo quando cambia la chiave (nave, porto, posizione, velocità, giorno), tolta
-// senza nave, con l'interruttore spento, senza porto o con la nave già in porto
+// senza nave, con l'interruttore spento, senza porto, con un porto «Forse» o con la nave già in porto
 function routeSync() {
   const mmsi = selected, info = mmsi != null && route.on && CAN_ROUTE ? portInfo(mmsi) : null;
   const key = routeShown(mmsi, info) ? info.key : null;
   if (key === route.drawnKey) {
     route.stats.skipped++;
-    if (key) routeMarks(info.geo, aroundPos(mmsi), info.hit.port);
+    if (key) routeMarks(info.geo, aroundPos(mmsi));
     return;
   }
   routeRemove();
   route.drawnKey = key;
   if (!key) return;
   route.stats.draws++;
-  const renderer = routeRenderer(), geo = info.geo, port = info.hit.port;
-  for (const piece of geo.pieces) route.lines.push(L.polyline(piece, { renderer, color: ROUTE.color, weight: 2, opacity: 0.9,
-    dashArray: ROUTE.dash, interactive: false }).addTo(map));
-  route.port = L.circleMarker([port.lat, port.lon], { renderer, radius: 5, color: ROUTE.color, weight: 2, fill: false,
-    interactive: false }).addTo(map);
-  routeMarks(geo, aroundPos(mmsi), port);
+  const renderer = routeRenderer(), geo = info.geo;
+  for (const off of routeOffsets(geo)) {
+    geo.pieces.forEach((piece, i) => {
+      const line = L.polyline(piece.map(ll => shiftLL(ll, off)), { renderer, color: ROUTE.color, weight: 2, opacity: 0.9,
+        dashArray: ROUTE.dash, interactive: false }).addTo(map);
+      route.lines.push(line);
+      if (i === 0) route.heads.push({ line, off });
+    });
+    route.ports.push(L.circleMarker([geo.end.lat, geo.end.lon + off], { renderer, radius: 5, color: ROUTE.color, weight: 2, fill: false,
+      interactive: false }).addTo(map));
+  }
+  routeMarks(geo, aroundPos(mmsi));
+  const shown = markers.get(mmsi)?.shown;
+  if (shown) syncRouteHead(shown);
 }
 function setRouteLine(on) {
   route.on = !!on;

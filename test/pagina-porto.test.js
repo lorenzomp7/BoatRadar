@@ -18,6 +18,7 @@ const SPE = PORTI.c.IT.split(';').find(x => x.startsWith('SPE|')).split('|').sli
 const APOS = "(&#39;|')";   // esc() scrive l'apostrofo come &#39;
 const ship = (mmsi, lat, lon, props) => ({ type: 'Feature', mmsi, geometry: { type: 'Point', coordinates: [lon, lat] },
   properties: { mmsi, ...props } });
+const FAR = 247500004, DRIFT = 247500005;
 const routes = (opts = {}) => (url, now) => {
   if (url.startsWith('vendor/unlocode/porti.json')) return opts.fail ? { status: 500 } : { delay: opts.delay || 0, body: PORTI };
   if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
@@ -27,6 +28,9 @@ const routes = (opts = {}) => (url, now) => {
     ship(SHIP, 43.9, 9.0, { name: 'ROSA', shipType: 70, sog: 5, cog: 80, navStat: 0, timestampExternal: now() - 1000 }),
     ship(OTHER, 44.0, 10.0, { name: 'ALTRA', shipType: 70, sog: 12, cog: 270, navStat: 0, timestampExternal: now() - 1000 }),
     ship(STILL, SPE[0], SPE[1], { name: 'FERMA', shipType: 70, sog: 0, navStat: 5, timestampExternal: now() - 1000 }),
+    // QA: nave nel Pacifico verso Los Angeles (la linea attraversa l'antimeridiano) e nave all'ancora a 2 kn (navStat 1)
+    ...(opts.extra ? [ship(FAR, 33, 164.5, { name: 'PACIFICO', shipType: 70, sog: 11.2, cog: 60, navStat: 0, timestampExternal: now() - 1000 }),
+      ship(DRIFT, 43.8, 9.2, { name: 'ANCORA', shipType: 70, sog: 2, cog: 10, navStat: 1, timestampExternal: now() - 1000 })] : []),
   ] }) };
 };
 const portRequests = page => page.requests.filter(r => r.url.startsWith('vendor/unlocode/porti.json'));
@@ -38,7 +42,7 @@ const lines = page => pink(page).filter(l => l.kind === 'polyline' && l.options.
 const ticks = page => pink(page).filter(l => l.kind === 'polyline' && !l.options.dashArray);
 const days = page => page.layers.filter(l => l.inMap && l.kind === 'marker' && l.options.pane === 'routeDays');
 async function card(page, mmsi, v) {
-  await until(() => page.markers().size === 3, 'tre navi');
+  await until(() => page.markers().size >= 3, 'tre navi');
   page.get(`meta.set(${mmsi}, ${JSON.stringify(v)}); select(${mmsi})`);
 }
 
@@ -48,13 +52,13 @@ test('«IT SPE»: porti.json chiesto una volta con ?v=, righe Porto, Distanza e 
   assert.equal(portRequests(page).length, 0, 'niente prima di una scheda con destinazione');
   await card(page, SHIP, { name: 'ROSA', destination: 'IT SPE', staticTs: 1 });
   await until(() => /ITSPE/.test(facts(page)), 'porto');
-  assert.match(portRequests(page)[0].url, /^vendor\/unlocode\/porti\.json\?v=1a10dab649d7$/);
+  assert.match(portRequests(page)[0].url, /^vendor\/unlocode\/porti\.json\?v=2afb70568fa4$/);
   const html = facts(page);
   assert.match(html, /<tr id="port-name"><td>Porto<\/td><td><span aria-hidden="true">🇮🇹 <\/span>La Spezia, Italia \(ITSPE\)/);
   assert.match(html, /<a href="https:\/\/unlocode\.unece\.org\/" target="_blank" rel="noopener">UN\/LOCODE<\/a> \(UNECE\)/);
   assert.match(html, new RegExp(`<tr id="port-dist"><td>Distanza</td><td>\\d+ NM in linea d${APOS}aria</td></tr>`));
   assert.match(html, /<tr id="port-time"><td>Arrivo stimato<\/td><td>Circa \d+ h( \d+ min)? alla velocità attuale \(5,0 kn\): arrivo verso /);
-  assert.match(html, new RegExp(`Stima in linea d${APOS}aria, non rotta reale\\.`));
+  assert.match(html, new RegExp(`Stima in linea d${APOS}aria, non la rotta reale\\.`));
   // righe sotto «Prossimo porto»
   assert.ok(html.indexOf('Prossimo porto') < html.indexOf('id="port-name"'));
   // linea: un pezzo dalla nave al porto, il cerchio del porto, nessun segno (meno di 24 h)
@@ -94,7 +98,8 @@ test('porto lontano (USNYC): un segno ogni 24 h con la data, nota «Sulla mappa�
   const html = days(page)[0].options.icon.options.html;
   assert.match(html, /^<span aria-hidden="true">\d{1,2} (gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)<\/span>$/);
   assert.equal(days(page)[0].options.icon.options.className, 'route-day');
-  assert.match(facts(page), /Sulla mappa: linea indicativa, non la rotta reale, con un segno ogni 24 h \(\d+ \w+ … \d+ \w+\)\./);
+  assert.match(facts(page), /Sulla mappa: linea indicativa con un segno ogni 24 h \(date UTC: \d+ \w+ … \d+ \w+\)\./);
+  assert.equal((facts(page).match(/rotta reale/g) || []).length, 1, '«non la rotta reale» una volta sola');
   assert.equal(page.map.panes.get('routeDays').style.zIndex, '385');
   // cambio di zoom: segni rifatti, linea no
   const draws = page.get('route.stats.draws');
@@ -175,4 +180,65 @@ test('legenda: interruttore dopo «Vettori di rotta» e riga del simbolo', () =>
   assert.ok(v > 0 && r > v && r - v < 600);
   assert.match(html, /Linea verso il porto della nave scelta \(indicativa\)<\/label>/);
   assert.match(html, /linea rosa tratteggiata = verso il porto dichiarato, un segno ogni 24 h alla velocità attuale \(indicativa, non la rotta reale\)/);
+});
+
+test('destinazione di solo rumore («FOR ORDERS», «TBA», «AT SEA», «ANCHORAGE»): nessuna richiesta di porti.json, nessuna riga', async () => {
+  const page = startPage({ routes: routes() });
+  for (const d of ['FOR ORDERS', 'TBA', 'AT SEA', 'A.T.SEA', 'ANCHORAGE', '00000']) {
+    await card(page, SHIP, { name: 'ROSA', destination: d, staticTs: 1 });
+    await page.tick();
+    assert.match(facts(page), /<tr id="port-name"><\/tr>/, d);
+  }
+  await sleep(20);
+  assert.equal(portRequests(page).length, 0);
+  assert.equal(lines(page).length, 0);
+});
+
+test('nome di un porto lontano senza ETA che lo confermi: «Forse …», niente distanza, tempo né linea', async () => {
+  const page = startPage({ routes: routes() });
+  await card(page, SHIP, { name: 'ROSA', destination: 'DELTA', staticTs: 1 });
+  await until(() => /Forse/.test(facts(page)), 'forse');
+  assert.match(facts(page), /<td>Porto<\/td><td>Forse Delta, Stati Uniti \(US[A-Z0-9]{3}\), a [\d.]+ NM: potrebbe essere un altro porto con lo stesso nome\./);
+  assert.doesNotMatch(facts(page), /Distanza|Arrivo stimato|🇺🇸/);
+  assert.equal(lines(page).length, 0);
+  assert.equal(pink(page).length, 0);
+});
+
+test('nave all\'ancora a 2 kn (navStat 1) verso un porto lontano: «Nave ferma», linea senza segni ogni 24 h', async () => {
+  const page = startPage({ routes: routes({ extra: true }) });
+  await card(page, DRIFT, { name: 'ANCORA', destination: 'US NYC', staticTs: 1 });
+  await until(() => /USNYC/.test(facts(page)), 'New York');
+  assert.match(facts(page), /Nave ferma: tempo non stimato\./);
+  assert.doesNotMatch(facts(page), /segno ogni 24 h|Stima in linea/);
+  assert.equal(lines(page).length, 1);
+  assert.equal(ticks(page).length, 0);
+  assert.equal(days(page).length, 0);
+});
+
+test('antimeridiano (QA: Pacifico → Los Angeles): linea, trattini, date e porto con le longitudini srotolate e la copia a -360', async () => {
+  const page = startPage({ routes: routes({ extra: true }) });
+  await card(page, FAR, { name: 'PACIFICO', destination: 'US LAX', staticTs: 1 });
+  await until(() => /USLAX/.test(facts(page)), 'Los Angeles');
+  await until(() => lines(page).length === 2, 'linea e copia');
+  const [a, b] = lines(page).map(l => l.latlngs);
+  for (const pts of [a, b]) for (let i = 1; i < pts.length; i++) assert.ok(Math.abs(pts[i][1] - pts[i - 1][1]) < 5, 'nessun salto');
+  assert.deepEqual(Array.from(a[0], x => +x.toFixed(4)), [33, 164.5]);
+  assert.ok(a.at(-1)[1] > 180, String(a.at(-1)[1]));
+  assert.ok(Math.abs(b.at(-1)[1] - (a.at(-1)[1] - 360)) < 1e-9);
+  const n = ticks(page).length;
+  assert.ok(n >= 8 && n % 2 === 0, String(n));
+  for (const t of ticks(page)) assert.ok(Math.abs(t.latlngs[0][1] - t.latlngs[1][1]) < 1, 'trattino corto');
+  const rings = pink(page).filter(l => l.kind === 'circle').map(l => l.latlngs[1]);
+  assert.equal(rings.length, 2);
+  assert.ok(rings.some(x => x > 180) && rings.some(x => x < -100 && x > -180));
+  assert.ok(days(page).length % 2 === 0);
+});
+
+test('la linea parte dalla nave disegnata (posizione dell\'animatore), come la scia', async () => {
+  const page = startPage({ routes: routes() });
+  await card(page, OTHER, { name: 'ALTRA', destination: 'US NYC', staticTs: 1 });
+  await until(() => lines(page).length === 1, 'linea');
+  page.get(`draw(markers.get(${OTHER}), { lat: 44.0, lon: 9.98 }, map.getZoom(), true)`);
+  assert.deepEqual(Array.from(lines(page)[0].latlngs[0], x => +x.toFixed(4)), [44, 9.98]);
+  assert.ok(page.get('route.stats.heads') >= 1);
 });
