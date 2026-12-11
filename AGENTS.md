@@ -1087,7 +1087,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   comunque (stato `error`; `catch` anche nel router, revisione 4: 500 con `apiHeaders()`, `X-Server-Time` e `{ error }`, test
   con `test/scia-guasta.js` precaricato). Limite accettato: senza scia locale la pagina chiede poi `since` =
   l'ultima riga di Open Waters. Pagina: `trail` (`{ mmsi, server, boot, rows, local,
-  localSt, state, seq, ctl, fetchedAt, layers, head, ext, extRetried, retryTimer }`), `trailOpen` da `select` (una richiesta a scheda del browser
+  localSt, state, seq, ctl, fetchedAt, layers, head, ext, extRetried, retryTimer, forceFull }`), `trailOpen` da `select` (una richiesta a scheda del browser
   visibile; 404 o errore = `state: 'none'`, nessun nuovo tentativo fino alla prossima scelta), `trailClear` da `deselect`,
   `drawTrail` (pane `trail` zIndex 380 sotto le navi e `L.canvas({ pane: 'trail' })` creati alla prima scia; un tratto per
   colore, opacità da 0,35 a 0,9 in 4 gradini e tratteggio; tratto finale fino alla posizione mostrata, `syncTrailHead` da
@@ -1095,7 +1095,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   Baltico senza scia dal server: `sampleStep` sui giri, `trail.local`), riga
   «Scia» in scheda (segnaposto `trail-info` di `liveParts`) e riga in legenda. Piano 88.4: `trail.ext` (`cleanExt`, solo
   dalle risposte complete: una con `since` lo lascia), con `pending` una sola riprova completa dopo `TRAIL_EXT_RETRY_MS` (5 s)
-  con un `setTimeout` suo (`trail.retryTimer`, `trailExtRetry(seq)`: `boot = null` e `trailFetch`; scheda del browser nascosta
+  con un `setTimeout` suo (`trail.retryTimer`, `trailExtRetry(seq)`: `forceFull = true` e `trailFetch`, che con `forceFull` chiede la completa e lo azzera quando parte; seconda revisione: `boot` non si tocca più, così una `since` già in volo si unisce alla scia invece di sostituirla e la riprova non si perde; scheda del browser nascosta
   o richiesta in corso → `fetchedAt = -Infinity`, la fa `trailRound`; annullato da `trailClear`; revisione 3: parte anche col
   risparmio dati), `extRetried`; se anche la riprova risponde `pending` → `ext = null` (revisione 2, QA 3); `trailText` =
   `trailWords` + `trailExtWords(ext, fmtTime)` di `public/ais-logic.js` (la coda solo per `pending` o con `trailHasOw()`, QA 4;

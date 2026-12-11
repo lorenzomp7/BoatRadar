@@ -3420,9 +3420,12 @@ const ARROW_LEN_PX = 9, ARROW_HALF_PX = 3.5;                   // freccia: lungh
 // fetchedAt: ora (clock) dell'ultima richiesta, per l'aggiornamento
 // Piano 88.4: ext = parte di Open Waters dell'ultima risposta completa ({ state, rows, until, local, credits } ripulito, o
 // null: le risposte con since lo lasciano com'è); extRetried = la riprova dopo un pending è già stata fatta (se risponde
-// ancora pending, ext = null: niente «in arrivo» per sempre, revisione 2 e QA 3); retryTimer = setTimeout della riprova
+// ancora pending, ext = null: niente «in arrivo» per sempre, revisione 2 e QA 3); retryTimer = setTimeout della riprova;
+// forceFull = la riprova è dovuta: la prossima richiesta è completa (seconda revisione: boot resta, così una since già in
+// volo si unisce alla scia invece di sostituirla), azzerato quando la completa parte
 const trail = { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', seq: 0, ctl: null,
-  fetchedAt: -Infinity, layers: [], head: null, pane: null, renderer: null, ext: null, extRetried: false, retryTimer: null };
+  fetchedAt: -Infinity, layers: [], head: null, pane: null, renderer: null, ext: null, extRetried: false, retryTimer: null,
+  forceFull: false };
 const CAN_TRAIL = typeof L.polyline === 'function' && typeof map.createPane === 'function';
 const trailPoints = () => mergeTrack(trail.rows, trail.local);
 function trailRendererOf() {
@@ -3447,7 +3450,7 @@ function trailClear() {
   trailRemoveLayers();
   if (ghost.layer) drawGhosts();   // punto 45: via l'anello giallo di una nave sparita deselezionata (solo se c'era)
   Object.assign(trail, { mmsi: null, server: null, boot: null, rows: [], local: [], localSt: null, state: 'idle', ctl: null,
-    fetchedAt: -Infinity, ext: null, extRetried: false, retryTimer: null });
+    fetchedAt: -Infinity, ext: null, extRetried: false, retryTimer: null, forceFull: false });
   syncTrailCredits();
 }
 // Piano 88.4: ext di /api/track ripulito (testi al più 3 da 160 caratteri), null se assente o non valido
@@ -3479,7 +3482,8 @@ function trailOpen(mmsi) {
 function trailFetch() {
   const seq = trail.seq, server = api(), mmsi = trail.mmsi;
   const last = trail.rows[trail.rows.length - 1];
-  const since = server === trail.server && trail.boot && last ? last[0] : null;
+  const since = !trail.forceFull && server === trail.server && trail.boot && last ? last[0] : null;
+  if (since == null) trail.forceFull = false;   // parte la completa (anche la riprova dovuta dopo un pending)
   if (server !== trail.server) Object.assign(trail, { boot: null, rows: [] });
   if (trail.state === 'idle') trail.state = 'loading';
   trail.server = server; trail.fetchedAt = clock.now();
@@ -3514,12 +3518,13 @@ function trailFetch() {
       syncTrailCredits();
     });
 }
-// Piano 88.4: la riprova dopo un pending (richiesta completa: boot null = niente since). Scelta superata (seq) → niente;
-// scheda del browser nascosta o richiesta in corso → la fa trailRound (fetchedAt indietro) quando può
+// Piano 88.4: la riprova dopo un pending (richiesta completa: forceFull = niente since; seconda revisione: boot non si
+// tocca, così una since in volo si unisce alla scia e non cancella la riprova). Scelta superata (seq) → niente; scheda
+// del browser nascosta o richiesta in corso → la fa trailRound (fetchedAt indietro) quando può
 function trailExtRetry(seq) {
   if (seq !== trail.seq) return;
   trail.retryTimer = null;
-  trail.boot = null;
+  trail.forceFull = true;
   if (document.hidden || trail.ctl) { trail.fetchedAt = -Infinity; return; }
   trailFetch();
 }

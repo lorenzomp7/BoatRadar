@@ -283,10 +283,53 @@ test('Piano 88.4 (revisione 3): chiusa la scheda prima dei 5 s, la riprova non p
   await until_(page);
   page.get(`select(${SHIP})`);
   await until(() => page.get('trail.ext?.state') === 'pending', 'pending');
+  const timers = () => page.timers(page.ctx.trailExtRetry);
+  assert.equal(timers().length, 1, 'un solo timer della riprova');
   page.get('closePanel()');
   assert.equal(page.get('trail.retryTimer'), null);
+  // seconda revisione: il timer è annullato da trailClear (clearTimeout), non solo reso innocuo dal seq cambiato
+  assert.equal(timers()[0].cleared, true, 'timer annullato');
   await new Promise(r => setTimeout(r, 1200));   // oltre i 5 s della pagina
+  assert.equal(timers()[0].ran, false, 'la callback della riprova non è mai partita');
   assert.equal(fullTracks(page).length, 1, 'nessuna riprova');
+});
+
+test('Piano 88.4 (seconda revisione): la riprova che scatta con una since in volo non si perde e la since non sostituisce la scia', async () => {
+  const NEW = [T0 + 30000, 11.095, 44.1, 21, 90];
+  let full = 0;
+  const page = startPage({ manualTime: T0, raf: false, routes: (url, now) => {
+    if (url.startsWith('/api/track?') && url.includes('since=')) {
+      return { delay: 700, body: { ...TRACK, full: false, since: Number(new URL(url, 'http://x').searchParams.get('since')), rows: [NEW] } };
+    }
+    if (url.startsWith('/api/track?')) {
+      full++;
+      return { body: { ...TRACK, ext: { src: 'openwaters', state: 'pending', rows: 0, until: null, local: 4, credits: [] } } };
+    }
+    return extRoutes(() => TRACK)(url, now);
+  } });
+  await until_(page);
+  page.get(`select(${SHIP})`);
+  await until(() => page.get('trail.state') === 'done' && page.get('trail.ext?.state') === 'pending', 'pending');
+  assert.equal(page.get('trail.rows.length'), 4);
+  // aggiornamento dei 60 s: la since parte e resta in volo 700 ms veri, oltre i 5 s della riprova (0,5 s veri)
+  page.advance(61000);
+  await page.tick();
+  assert.equal(trackReqs(page).length, 2);
+  assert.match(trackReqs(page)[1].url, /&since=\d+&boot=b1$/);
+  const retry = page.timers(page.ctx.trailExtRetry)[0];
+  await until(() => retry.ran, 'riprova scattata con la since in volo');
+  assert.ok(page.get('trail.ctl'), 'since ancora in volo');
+  await until(() => !page.get('trail.ctl'), 'risposta della since');
+  // la since si unisce alla scia (4 + 1 righe), non la sostituisce
+  assert.equal(page.get('trail.rows.length'), 5, 'righe unite');
+  assert.equal(page.get('trail.boot'), 'b1');
+  // al giro dopo parte la riprova completa, non un'altra since
+  await page.tick();
+  assert.equal(trackReqs(page).length, 3);
+  assert.doesNotMatch(trackReqs(page)[2].url, /since=/, 'riprova completa');
+  await until(() => !page.get('trail.ctl') && full === 2, 'risposta della riprova');
+  assert.equal(page.get('trail.forceFull'), false);
+  assert.equal(page.get('trail.ext'), null, 'ancora pending dopo la riprova: niente «in arrivo» (revisione 2)');
 });
 
 test('Piano 88.4 (QA 4): righe di Open Waters uscite dalle 12 h → né la riga «Scia» né l\'attribuzione citano Open Waters', async () => {
