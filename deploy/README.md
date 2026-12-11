@@ -891,9 +891,10 @@ chiave: costi 0 €.
   Lorenzo dell'11/12/2026: usarlo con l'attribuzione («Porti: UN/LOCODE (UNECE)» sotto la riga del porto, `ATTRIBUTION.txt`
   nell'immagine Docker e su Pages). Se l'UNECE dicesse di no, si toglie come detto nel README (5 posti): la scheda dice
   «Elenco dei porti non disponibile ora.» e il resto resta. Servito da Pages e dalla VM come `mari.json` (un giorno di cache
-  e `?v=` dallo SHA-256). Banda di Pages: ~171 KB con gzip alla prima scheda con una destinazione di ogni visitatore (poi
-  dalla cache del browser); dalla VM 315 KB senza gzip. Nessun dato della nave lascia la pagina: il confronto con la
-  destinazione si fa nel browser. Costi 0 €. Una VM non ancora aggiornata risponde 404: «Elenco dei porti non disponibile
+  e `?v=` dallo SHA-256). Banda di Pages: ~174 KB con gzip alla prima scheda con una destinazione che non sia rumore
+  («FOR ORDERS», «AT SEA»…) di ogni visitatore (poi dalla cache del browser); dalla VM 322 KB senza gzip. Anche con il
+  risparmio dati, come il meteo: parte solo aprendo una scheda, una volta per pagina. Nessun dato della nave lascia la
+  pagina: il confronto con la destinazione si fa nel browser. Costi 0 €. Una VM non ancora aggiornata risponde 404: «Elenco dei porti non disponibile
   ora.» finché non arriva il deploy (da Pages c'è sempre).
 
 ## Comandi utili sulla VM

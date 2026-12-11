@@ -983,11 +983,13 @@ gira solo con la scheda aperta di una nave con una destinazione, per quella nave
 
 | Cosa | Misura | Soglia |
 |---|---|---|
-| `vendor/unlocode/porti.json` | 314.594 byte, 170.988 con gzip -9 da Pages, 315 KB dalla VM senza gzip (scaricato una volta, alla prima scheda con una destinazione) | ≤ 340 KB, ≤ 185 KB gzip |
-| `JSON.parse` + `decodePorts` (12.288 porti, 103 alias) | 47 ms, una volta per pagina | — |
-| `findPort` (codici e nomi dei primi 1.000 porti) | 7,7 µs a destinazione | 2.000 in ≤ 500 ms nel test |
-| `portRoute` Venezia → New York a 11,2 kn (ortodromia, 73 punti, 13 segni) | 0,11 ms; in cache per nave, porto, posizione, velocità e giorno | — |
+| `vendor/unlocode/porti.json` | 322.102 byte, 173.954 con gzip -9 da Pages, 322 KB dalla VM senza gzip (scaricato una volta, alla prima scheda con una destinazione che non sia rumore) | ≤ 340 KB, ≤ 185 KB gzip |
+| `JSON.parse` + `decodePorts` (12.303 porti, 121 alias, 16 nomi ambigui) | 78 ms, una volta per pagina (erano 47 ms prima delle chiavi con `nameKey`) | — |
+| `findPort` (codici e nomi dei primi 1.000 porti, con i controlli) | 8,9 µs a destinazione; 9,2 µs con le forme AIS («GENOVA, ITALIA», «HOUSTON TX», «LIVORNO-OLBIA», «ETA 12/15 GENOVA») | 2.000 in ≤ 500 ms nel test |
+| `portRoute` Venezia → New York a 11,2 kn (ortodromia, 74 punti, 13 segni) | 0,14 ms; Pacifico → Los Angeles (77 punti, 14 segni, copia a -360) 0,13 ms; in cache per nave, porto, posizione, velocità e giorno | — |
 
-Sulla mappa: una linea (o due all'antimeridiano), il cerchio del porto, al più 60 trattini e le date diradate a 64 px, nel
-pane `route` con un canvas suo; ridisegnata solo quando cambia la chiave (`route.stats.draws`/`skipped`), i segni anche al
-cambio di zoom. Nessun lavoro ai fotogrammi dell'animatore.
+Sulla mappa: una linea (e la sua copia a ±360° quando esce da ±180), il cerchio del porto, al più 60 trattini e le date
+diradate a 64 px, nel pane `route` con un canvas suo; ridisegnata solo quando cambia la chiave
+(`route.stats.draws`/`skipped`), i segni anche al cambio di zoom. Ai fotogrammi dell'animatore, solo per la nave scelta e
+solo quando si sposta di almeno 0,5 px (`draw`), un `setLatLngs` del primo pezzo (al più 401 punti, due con la copia) per
+far partire la linea dalla nave disegnata (`route.stats.heads`), come il tratto finale della scia.

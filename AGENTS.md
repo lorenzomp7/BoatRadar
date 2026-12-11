@@ -1049,38 +1049,64 @@ Lavora su `main_claude` salvo indicazione diversa.
   `test/pagina-segnali.test.js` (`L.tileLayer` finto di `test/pagina-helpers.js`: kind `'tile'`, l'URL in `latlngs`).
 - Porto di destinazione (Piano 37 e 69; funzioni pure nella sezione «Piano 37 e 69: porto di destinazione» prima di
   `balticFromBrowser` in `public/ais-logic.js`, sezione della pagina «Porto di destinazione» dopo i segnali nautici; test in
-  `test/porti-logica.test.js`, `test/porti.test.js`, `test/pagina-porto.test.js`). Logica: `ROUTE` (ortodromia oltre
-  `gcMinM` 1.500 NM, un punto ogni 50 NM fino a 400, al più 60 segni, niente segni sotto 0,5 kn, `nearM` 1 NM, oltre 60
-  giorni niente stima, `color` `#ff8ad8` ≥ 3:1 sul fondo e sulla mappa invertita, `dash` '10 6', `tickPx` 10, `labelPx`
-  64), `DEST_NOISE`, `portNameKeys` (varianti del nome: senza parentesi, fra parentesi, senza « PT»/« PORT»; la usa anche
-  il generatore), `decodePorts(json)` (→ `{ src, byCode, byName, alias, countries, size }` o null, mai eccezioni),
-  `destParts` (punti fra lettere singole tolti, «A.T.SEA» → rumore; percorso diviso su `>`, `=>`, `->`, `→`, `/`, « TO »;
-  trattino solo fra due codici), `findPort(dest, data, ship)` (solo l'ultima parte, mai l'origine: codice «IT SPE»/«IT-SPE»,
-  compatto «ITSPE» se nessun nome lo copre, paese + nome «IT GENOVA», nome e alias anche senza «PORT OF», «ANCH»…; più porti
-  con lo stesso nome → il più grande (`rank`), altrimenti il più vicino alla nave, senza posizione nessuno; → `{ port, how,
-  alts, rule, text }` o `{ port: null, why: 'empty'|'noise'|'nodata'|'unknown'|'ambiguous' }`), `rhumbBearing`,
-  `rhumbDistanceM`, `gcPoint`, `portRoute(from, to, { sogKn, now })` (→ `{ d, dPath, gc, pieces (divisi all'antimeridiano
-  con `splitAntimeridian`), marks: [{ k, d, lat, lon, b, t }] }`), `thinMarks` (indici delle date a ≥ 64 px fra loro e da
-  nave e porto), `dayLabel` («13 dic», UTC), `portEstimate(p, port, now)` (`why`: near, still con `isStill`, nospeed,
-  stale, far), `durationWords` («25 min», «8 h 25 min», «4 g 6 h», «13 giorni», «oltre 60 giorni»), `flagEmoji`,
-  `arrivalWords` (ai 10 minuti, UTC), `PORT_NOT_FOUND` e `portWords(found, est, { fmt, sog, etaMs, marks })` (→ `{ port,
-  alt, dist, time, note, mapNote }`, testo semplice). Pagina: `PORTI_V`, `portData` (`loadPorts` come `loadSeas`: chiesto
-  solo da `portInfo` per una nave con `destination`, 20 s, in errore di nuovo dopo `PORTS_RETRY_MS` 5 min, alla fine
-  `syncLive` e `routeSync`), `portInfo(mmsi)` (posizione `aroundPos`, «non recente» = `ageOf(p).dashed` o nave sparita;
-  geometria in cache in `route.geoKey` = nave, porto, posizione a 4 decimali, velocità a 1 decimale, giorno UTC),
-  `portParts` → segnaposto `port-name`, `port-dist`, `port-time` di `facts()` subito dopo «Prossimo porto» (in `LIVE_RE`,
-  dati da `liveParts`; riga vuota = `<tr>` senza celle): «Porto» con la bandiera `aria-hidden`, il porto, le alternative e
-  «Porti: UN/LOCODE (UNECE)» con il link `rel="noopener"` (`.portsrc`, colore della riga), barra grigia mentre arriva,
-  «Elenco dei porti non disponibile ora.» in errore; «Distanza» («Meno di 1 NM: in porto o quasi.»); «Arrivo stimato» con
-  la nota e, con la linea sulla mappa, «Sulla mappa: linea indicativa… (13 dic … 25 dic)». Sempre con `esc()`. Linea:
-  `route` (`{ on, geoKey, geo, drawnKey, markKey, lines, port, ticks, days, renderer, stats: { draws, skipped, marks } }`),
-  `routeSync` (da `renderAround`, quindi da `render`, dalla diretta e dal cambio di unità, e da `deselect`; ridisegna solo
-  quando cambia `info.key`; niente senza nave, con l'interruttore spento, senza porto o con `why` 'near'), pane `route`
-  (360: sopra le navi sparite 350, sotto `objects` 370, la scia 380 e le navi) con `L.canvas` suo: `L.polyline`
-  tratteggiata rosa 2 px opacità 0,9 non interattiva, `L.circleMarker` vuoto di raggio 5 sul porto; `routeMarks` (rifatti a
-  `zoomend`): trattini perpendicolari di 10 px (metri da `metersPerPixel`, estremi con `rhumbDestination`) e date `L.marker`
-  + `L.divIcon` (`route-day`, testo `#e6edf3` con l'alone `#0b1118`, `aria-hidden`: le date sono anche nella nota in
-  scheda) nel pane `routeDays` (385). Interruttore `#route-line` «Linea verso il porto della nave scelta (indicativa)» dopo
+  `test/porti-logica.test.js`, `test/porti.test.js`, `test/pagina-porto.test.js`; dati, limiti e testi della scheda in
+  `vendor/unlocode/README.md`). Principio: un porto sbagliato mostrato come certo è peggio di «non trovato». Logica:
+  `ROUTE` (ortodromia oltre `gcMinM` 1.500 NM o se la lossodromia sarebbe più lunga di `rhumbMax` 1,02 volte, un punto
+  ogni 50 NM fino a 400, al più 60 segni, niente segni sotto 0,5 kn, `nearM` 1 NM, oltre 60 giorni niente ora d'arrivo,
+  `color` `#ff8ad8` ≥ 3:1 sul fondo e sulla mappa invertita, `dash` '10 6', `tickPx` 10, `labelPx` 64), `PORT_CHECK`
+  (`farM` 2.000 NM, `etaMaxKn` 40, `etaMinKn` 3, `etaMinM` 200 NM, `ratio` 2, `sameM` 50 NM, `homonymRatio` 0,5; perché
+  nel commento), `DEST_NOISE` (anche ANCHORAGE, ANCH, ROADS, RADA, OPL, WAITING… da soli), `nameKey` (norm senza apostrofi
+  né virgole, SAINT → ST, PT → PORT, PTO → PUERTO), `portNameKeys` (varianti del nome: senza parentesi, fra parentesi,
+  prima della virgola, senza « PORT»; la usa anche il generatore), `decodePorts(json)` (`v` 2 → `{ src, byCode, byName,
+  alias, codeAlias, amb, subs, countries, size }` o null, mai eccezioni; voce `LOC|Nome|latMin|lonMin[|r[|stato]]`),
+  `destParts` (emoji e simboli, «ETA», date e ore tolte; punti fra lettere singole tolti, «A.T.SEA» → rumore; percorso
+  diviso su `>`, `=>`, `->`, `→`, `/`, « TO »; trattino diviso solo fra due codici), `choosePort(codes, data, ship, ctx)`
+  (prima solo i raggiungibili entro l'ETA dichiarata a ≤ 40 kn, rule 'eta' se ne resta uno, nessuno → doubt 'eta'; senza
+  posizione il più grande o `ambiguous`; con la posizione il più vicino, il più grande solo entro `ratio` × il più vicino +
+  `sameM`, doubt 'choice' se il più vicino è senza rango e ce n'è uno più grande lontano), `findPort(dest, data, ship, {
+  etaMs, now })` (solo l'ultima parte, mai l'origine; con il trattino fra due nomi, «LIVORNO-OLBIA», anche l'ultimo nome:
+  codice «IT SPE»/«IT-SPE»/«IT.SPE», compatto «ITSPE» se nessun nome lo copre, codici del campo `k` (CNNGB), paese + nome
+  «IT GENOVA», nome e alias anche senza «PORT OF», «PORTO», «ANCH»…, l'alias vince sui nomi, paese o stato USA in coda
+  «ROTTERDAM NL», «GENOVA, ITALIA», «HOUSTON TX» (paesi dai nomi di `Intl.DisplayNames` in italiano e inglese); controlli
+  per i porti trovati per nome, `checkFound`: omonimo noto più vicino di metà strada → doubt 'homonym' (gli omonimi di
+  Natural Earth del campo `x` e, con un alias, i porti dell'elenco con quel nome), senza rango oltre `farM` senza un'ETA che
+  lo confermi → doubt 'far'; → `{ port, how, alts, rule, doubt, d, needKn, text }` o `{ port: null, why: 'empty'|'noise'|
+  'nodata'|'unknown'|'ambiguous' }`), `rhumbBearing`, `rhumbDistanceM`, `gcPoint`, `portRoute(from, to, { sogKn, now })`
+  (→ `{ d, dPath, gc, pieces (longitudini srotolate rispetto alla nave, nuovo pezzo solo passando vicino a un polo), end
+  (porto srotolato), copies ([-360] o [360] se la linea esce da ±180), marks: [{ k, d, lat, lon, b, t }] }`, segni in
+  proporzione lungo la linea così l'ultimo giorno cade all'ora d'arrivo calcolata su `d`; punti antipodali → `antipodal`,
+  nessun pezzo), `unwrapLon`, `thinMarks` (indici delle date a ≥ 64 px fra loro e da nave e porto), `dayLabel` («13 dic»,
+  UTC), `portEstimate(p, port, now)` (`why`: near, still con `isStill`, nospeed, stale, far), `durationWords`,
+  `flagEmoji`, `arrivalWords` (ai 10 minuti, UTC), `PORT_NOT_FOUND`, `PORT_RULE` (la regola davvero usata) e
+  `portWords(found, est, { fmt, sog, etaMs, marks })` (→ `{ port, alt, dist, time, note, mapNote }`, testo semplice; con
+  `doubt` «Forse <porto>, <paese> (<codice>), a N NM: potrebbe essere un altro porto con lo stesso nome.» e nient'altro;
+  «Stima in linea d'aria, non la rotta reale.» solo con una stima, `why` null o 'far'; «Sulla mappa: linea indicativa con
+  un segno ogni 24 h (date UTC: …)»). Generatore `tools/porti-locode.js` (deterministico): `EXTRA_ALIASES` (esonimi,
+  sempre scritti e vincenti), `EXTRA_COORDS` (posizione del porto di Natural Earth scelto per `ne_id`, nome e distanza
+  dalla città UN/LOCODE controllati), `CODE_ALIASES` (campo `k`), rango anche da un porto di Natural Earth con lo stesso
+  nome entro 50 km, stato dei porti USA, nomi ambigui (campo `x`: porto di Natural Earth con un nome dell'elenco a oltre
+  50 km da tutti i suoi porti). Pagina: `PORTI_V`, `portData` (`loadPorts` come `loadSeas`: chiesto solo da `portInfo` per
+  una nave con una `destination` che `destParts` non dice vuota o rumore, anche con il risparmio dati come il meteo, 20 s, in
+  errore di nuovo dopo `PORTS_RETRY_MS` 5 min, alla fine `syncLive` e `routeSync`), `portInfo(mmsi)` (posizione
+  `aroundPos`, ETA da `etaTime`, «non recente» = `ageOf(p).dashed` o nave sparita; porto con `doubt` → niente stima né
+  linea; velocità per i segni solo con `est.why` null o 'far': niente segni per una nave ferma (`isStill`), senza velocità o
+  non recente; geometria in cache in `route.geoKey` = nave, porto, posizione a 4 decimali, velocità a 1 decimale, giorno
+  UTC), `portParts` → segnaposto `port-name`, `port-dist`, `port-time` di `facts()` subito dopo «Prossimo porto» (in
+  `LIVE_RE`, dati da `liveParts`; riga vuota = `<tr>` senza celle): «Porto» con la bandiera `aria-hidden` (non con
+  «Forse»), il porto, la regola fra omonimi e «Porti: UN/LOCODE (UNECE)» con il link `rel="noopener"` (`.portsrc`, colore
+  della riga), barra grigia mentre arriva, «Elenco dei porti non disponibile ora.» in errore; «Distanza» («Meno di 1 NM: in
+  porto o quasi.»); «Arrivo stimato» con la nota. Sempre con `esc()`. Linea: `route` (`{ on, geoKey, geo, drawnKey,
+  markKey, lines, heads, ports, ticks, days, renderer, stats: { draws, skipped, marks, heads } }`), `routeSync` (da
+  `renderAround`, quindi da `render`, dalla diretta e dal cambio di unità, e da `deselect`; ridisegna solo quando cambia
+  `info.key`; niente senza nave, con l'interruttore spento, senza porto, con un porto «Forse», con `why` 'near' o senza
+  pezzi), pane `route` (360: sopra le navi sparite 350, sotto `objects` 370, la scia 380 e le navi) con `L.canvas` suo:
+  `L.polyline` tratteggiata rosa 2 px opacità 0,9 non interattiva, `L.circleMarker` vuoto di raggio 5 sul porto, tutto
+  anche alla copia `copies` (con `worldCopyJump` la vista sta fra -180 e 180); primo punto sulla nave disegnata
+  (`syncRouteHead` da `draw` per la selezionata, come `syncTrailHead`: con «Movimento fluido» la nave è più avanti
+  dell'ultimo segnale), segni e date dall'ultimo segnale; `routeMarks` (rifatti a `zoomend`): trattini perpendicolari di 10
+  px (metri da `metersPerPixel`, estremi con `rhumbDestination` srotolati rispetto al segno) e date `L.marker` +
+  `L.divIcon` (`route-day`, testo `#e6edf3` con l'alone `#0b1118`, `aria-hidden`: le date sono anche nella nota in scheda)
+  nel pane `routeDays` (385). Interruttore `#route-line` «Linea verso il porto della nave scelta (indicativa)» dopo
   `#vectors` (acceso di default, `localStorage['boatradar:linea-porto']` '0' = spento, `setRouteLine`) e riga dei simboli
   in legenda. `test/pagina-helpers.js` ha `L.marker` (kind 'marker') e `L.divIcon` finti. Licenza, banda e come togliere il
   file in `deploy/README.md`, «Servizi esterni della scheda»; misure in `docs/prestazioni.md`, «Porto di destinazione».
