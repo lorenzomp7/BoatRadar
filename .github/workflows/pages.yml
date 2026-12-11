@@ -53,6 +53,9 @@ jobs:
           mkdir -p _site/vendor/naturalearth
           cp vendor/naturalearth/mari.json _site/vendor/naturalearth/
           cp vendor/naturalearth/LICENSE _site/vendor/naturalearth/
+          mkdir -p _site/vendor/unlocode
+          cp vendor/unlocode/porti.json _site/vendor/unlocode/
+          cp vendor/unlocode/ATTRIBUTION.txt _site/vendor/unlocode/
           sed -i "s|src=\"vendor/leaflet/leaflet.js\"|src=\"vendor/leaflet/leaflet.js?v=${GITHUB_SHA}\"|" _site/index.html
           grep -qF "src=\"vendor/leaflet/leaflet.js?v=${GITHUB_SHA}\"" _site/index.html || { echo "versione di leaflet.js non applicata a index.html"; exit 1; }
           sed -i "s|href=\"vendor/leaflet/leaflet.css\"|href=\"vendor/leaflet/leaflet.css?v=${GITHUB_SHA}\"|" _site/index.html
