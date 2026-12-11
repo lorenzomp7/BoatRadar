@@ -1290,28 +1290,55 @@ e dillo esplicitamente se non hai potuto farlo.
 - Su GitHub secret scanning e push protection sono attivi (verificato il 10/12/2026 con `gh api repos/lorenzomp7/BoatRadar`):
   un push con una chiave di un tipo noto a GitHub viene rifiutato. Lo script copre anche i tipi che GitHub non conosce.
 - `scripts/controlla_segreti.py` (solo libreria standard, `python3 -I`): senza argomenti controlla tutti i file tracciati
-  (`git ls-files`), con argomenti solo quelli; esclude sé stesso. Cerca chiavi private (PEM e JSON di service account),
-  token GitHub, chiavi Anthropic, OpenRouter, OpenAI, xAI, Google, AWS, JWT, le chiavi dei servizi dei progetti (per
-  BoatRadar token Open Waters `ak1.…`, client_id BarentsWatch `utente@dominio:client` esclusi i domini `example.*`,
-  `fingerprint=`/`user=`/`tenancy=`/`key_file=` della configurazione di Oracle Cloud e gli OCID di utente e tenancy) e le
-  assegnazioni di un segreto (nome che finisce con KEY, SECRET, TOKEN, PASSWORD o PASSWD, anche `APIKey`, o in
-  `NOMI_SEGRETI`, seguito da `=` o `:` e da un valore di almeno 20 caratteri con lettere e cifre che non sia una variabile
-  `${…}`, `secrets.`, `process.env` o un percorso). aisstream non ha un formato pubblicato: la sua chiave la prende la
-  regola delle assegnazioni (`AISSTREAM_KEY=…`, `"APIKey": "…"`). Nomi di file mai tracciati: `.env`, `*.pem`, `*.key`,
-  `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa` e simili, `*_deploy`, `credentials.json`, `*service*account*.json`,
-  `oci/config`, e per BoatRadar `aisstream-key.txt`, `*.proxelar.json`, `*.har` (ammessi `.pub` ed `.env.example`).
-  File binari (NUL nei primi 8 KB) e oltre 5 MB: contenuto saltato, nome controllato. I file non UTF-8 si controllano.
-- Uscite: 0 `OK: nessuna chiave in N file controllati (E eccezioni usate)`; 1 elenco `percorso:riga: tipo (inizia con
-  «ghp_…»)`, mai la chiave intera (per le chiavi private solo il tipo), e «Togli la chiave, revocala e mettila in un
-  secret»; 2 errore (git che non va, eccezione senza motivo, opzione sconosciuta). `--modelli` elenca modelli, nomi ed
-  eccezioni; `--versione` la versione.
+  (`git ls-files`), con argomenti solo quelli (un argomento che non esiste o una cartella: uscita 2); esclude sé stesso.
+  Cerca chiavi private (PEM e JSON di service account), token GitHub, chiavi Anthropic, OpenRouter, OpenAI, xAI, Google,
+  AWS, JWT, le chiavi dei servizi dei progetti (per BoatRadar token Open Waters `ak1.…`, client_id BarentsWatch
+  `utente@dominio:client` esclusi i domini `example.*`, con la parte client che comincia con una lettera, così
+  `host:8080` e `git@github.com:utente/repo.git` non contano; `fingerprint=`/`user=`/`tenancy=`/`key_file=` a inizio
+  riga, anche dopo il BOM, della configurazione di Oracle Cloud e gli OCID di utente e tenancy) e le assegnazioni di un
+  segreto: un nome con una parte (divisa su `_` e sul camelCase) che finisce con KEY, SECRET, TOKEN, PASSWORD, PASSWD,
+  CHIAVE o SEGRETO (`AISSTREAM_KEY`, `APIKey`, `apikey`, `CHIAVE_AISSTREAM`, `AISSTREAM_KEY_VM`), salvo se dopo viene
+  URL, PATH, FILE, NAME, ID e simili (`BARENTSWATCH_TOKEN_URL`), o in `NOMI_SEGRETI`; `key` da solo no, salvo dopo un
+  trattino (`X-Api-Key`); poi, sulla stessa riga, `=` o `:` (anche dopo una virgoletta, `\"` o `"]`: JSON annidato,
+  `os.environ["…"] =`) e un valore di almeno 20 caratteri con lettere e cifre che non sia una variabile `${…}`,
+  `secrets.`, `process.env`, un percorso o parole minuscole separate da `-`, `.`, `_` o `:` (segnaposti come
+  `cambia-questa-stringa-con-almeno-32-caratteri`). La regola consuma solo il nome (il resto è in lookahead): un nome non
+  segreto davanti (`env:AISSTREAM_KEY=…`, `--env=…`, `x=AISSTREAM_KEY=…`) non copre quello vero. aisstream non ha un
+  formato pubblicato: la sua chiave la prende questa regola (`AISSTREAM_KEY=…`, `"APIKey": "…"`). Nomi di file mai
+  tracciati (confronto in minuscolo): `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`,
+  `*.keystore`, `key.properties`, `*.ppk`, `id_rsa` e simili, `id_*_sk`, `*_deploy`, `credentials.json`,
+  `*service*account*.json`, `oci/config`, e per BoatRadar `aisstream-key.txt`, `*.proxelar.json`, `*.har` (ammessi i
+  nomi che finiscono con `.example`, `.sample`, `.template`, `.pub` e `debug.keystore`, la chiave di debug di Android,
+  uguale per tutti). I file UTF-16 (BOM o NUL alternati, come quelli scritti da PowerShell) si decodificano; gli altri
+  file con un NUL nei primi 8 KB sono binari: contenuto saltato e contato, nome controllato. I file non UTF-8 si
+  controllano. Un link simbolico tracciato si controlla come percorso (quello che git salva), non il file a cui punta.
+  Tempi lineari nel numero di segnalazioni (30.000 token in un file: meno di un secondo).
+- Limiti noti (nel docstring): si legge il disco, non l'indice di git (in CI coincidono); il contenuto dei file oltre
+  5 MB non si controlla (elencati, nome controllato); un segreto senza formato si vede solo come assegnazione sulla
+  stessa riga: non `setx NOME valore`, non un valore che comincia con `/` (scartato come percorso), non un valore di meno
+  di 20 caratteri o senza cifre.
+- Uscite: 0 `OK: nessuna chiave in N file controllati (E eccezioni usate, B binari saltati)`; 1 elenco `percorso:riga:
+  tipo (inizia con «ghp_…»)`, mai la chiave intera (per le chiavi private solo il tipo), e «Togli la chiave, revocala e
+  mettila in un secret»; 2 errore (git che non va, eccezione senza motivo o con meno di 5 campi, opzione sconosciuta,
+  argomento che non è un file, file illeggibile: l'avviso lo nomina, e vale più di 1). `--modelli` elenca modelli, nomi
+  ed eccezioni; `--versione` la versione.
 - Eccezioni in `ECCEZIONI` dello script, solo per valori che non sono segreti: percorso esatto, tipo (o `*`), primi
   caratteri del valore, motivo di almeno 10 caratteri (senza: uscita 2) e progetto. Un'eccezione non usata si segnala
-  solo se il suo file esiste. Oggi l'unica è quella di `prova/eccezione-dichiarata.txt`, file che crea solo la prova.
-- Prova: `bash scripts/test_controlla_segreti.sh` (chiavi costruite a pezzi a runtime in una cartella temporanea: si
-  fermano tutte, segnaposto, SHA, chiavi pubbliche e binari passano; in una repo git temporanea i nomi vietati, le
-  eccezioni e l'uscita 2). Girano tutti e due in `.github/workflows/segreti.yml` (ogni push e pull request,
-  `contents: read`); `test/segreti.test.js` lancia lo script sulla repo dentro `npm test` (saltato senza Python 3).
+  solo se il suo file esiste. Nella copia canonica oggi non ce n'è nessuna (lo controlla `test/segreti.test.js`): la
+  prova aggiunge la sua alla propria copia temporanea.
+- Copiandolo in un'altra repo: una chiave vera trovata va revocata prima di toglierla dal file (resta nella storia di
+  git); le chiavi finte dei test si costruiscono a pezzi a runtime o, se non si può, si ammettono con un'eccezione nella
+  copia canonica col nome del progetto; le chiavi pubbliche per natura (es. la chiave web di Firebase in
+  `firebase_options.dart`) si ammettono con un'eccezione e il motivo.
+- Prova: `bash scripts/test_controlla_segreti.sh` (Python 3 come `python3`, `python` o `py -3`; variabili `GIT_*`
+  dell'ambiente tolte e `GIT_CEILING_DIRECTORIES` sulla cartella temporanea; niente `sed -i`). Chiavi costruite a pezzi
+  a runtime: ogni caso che si ferma controlla anche il tipo nell'elenco (un modello rotto non si nasconde dietro un
+  altro); le assegnazioni su due righe di compose e workflow, PowerShell `$env:`, `os.environ[…]`, `--env=`,
+  `?apikey=`, JSON annidato, UTF-16; segnaposto, SHA, chiavi pubbliche, `git@github.com:…`, `[KEY]: '…'` e binari
+  passano; 30.000 token in un file entro 10 s; in repo git temporanee i nomi vietati e ammessi, i binari contati, i
+  link, le eccezioni e le uscite 2. Girano tutti e due in `.github/workflows/segreti.yml` (ogni push e pull request,
+  `contents: read`, checkout con `persist-credentials: false`; controlla i file dell'ultimo commit, non la storia);
+  `test/segreti.test.js` lancia lo script sulla repo dentro `npm test` (saltato senza Python 3 o fuori da una repo git).
 - Copia canonica: questa repo. Lo script vale per tutti i progetti (un blocco di modelli e nomi per progetto): si cambia
   qui e si ricopia identico nelle altre repo, con `scripts/test_controlla_segreti.sh` e `.github/workflows/segreti.yml`
   (`deploy/README.md`, «Per ogni repository»).

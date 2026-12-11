@@ -1,8 +1,10 @@
 name: Segreti
 
 # La repo è pubblica: nessuna chiave nei file tracciati (Piano 97). Gira su ogni ramo, così una chiave si vede prima
-# di arrivare su main. Copia canonica: lorenzomp7/BoatRadar, si ricopia identica nelle altre repo con
-# scripts/controlla_segreti.py e scripts/test_controlla_segreti.sh.
+# di arrivare su main. Controlla i file dell'ultimo commit, non la storia: una chiave committata e poi tolta resta nella
+# storia di git e va revocata (lì la vede il secret scanning di GitHub, solo per i tipi che conosce).
+# Copia canonica: lorenzomp7/BoatRadar, si ricopia identica nelle altre repo con scripts/controlla_segreti.py e
+# scripts/test_controlla_segreti.sh.
 on:
   push:
   pull_request:
@@ -17,7 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # il job legge soltanto: nessun token di GitHub lasciato nella configurazione di git della cartella
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Controllo delle chiavi
         run: python3 -I scripts/controlla_segreti.py
       - name: Prova dello script

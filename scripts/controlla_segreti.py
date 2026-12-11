@@ -7,34 +7,48 @@ i file che non devono mai essere tracciati (.env, *.pem, chiavi SSH di deploy…
 
 Uso, dalla radice della repo:
     python3 -I scripts/controlla_segreti.py              tutti i file tracciati (git ls-files)
-    python3 -I scripts/controlla_segreti.py file …       solo questi file
+    python3 -I scripts/controlla_segreti.py file …       solo questi file (una cartella o un file che non c'è: uscita 2)
     python3 -I scripts/controlla_segreti.py --modelli    elenco dei modelli e dei nomi di file vietati
     python3 -I scripts/controlla_segreti.py --versione   versione dello script
 
 Codici d'uscita: 0 nessuna chiave; 1 chiavi o file vietati trovati (elencati, mai con la chiave intera); 2 errore
-(git non va, eccezione scritta male, opzione sconosciuta).
+(git non va, eccezione scritta male, opzione sconosciuta, argomento che non è un file, file illeggibile).
 
 Come aggiungere un modello: una riga in MODELLI_COMUNI (servizi usati da tutti) o nel blocco del progetto in
 MODELLI_PROGETTI, con un tipo leggibile, l'espressione e il gruppo che contiene il valore; poi un caso «ferma» e, se
 serve, uno «passa» in scripts/test_controlla_segreti.sh, con i valori di prova costruiti a pezzi (mai scritti interi).
 I modelli si provano nell'ordine: se due coprono lo stesso punto vince il primo, e il punto si segnala una volta sola.
 
-Come aggiungere un'eccezione (solo per un valore che non è un segreto, per esempio una chiave pubblica di prova): una
-riga in ECCEZIONI con il percorso esatto, il tipo (o '*'), i primi caratteri del valore (o ''), il motivo (almeno 10
-caratteri: senza, lo script esce con 2) e il progetto. Un'eccezione non usata si segnala solo se il suo file esiste.
+Come aggiungere un'eccezione (solo per un valore che non è un segreto, per esempio una chiave pubblica per natura come
+la chiave web di Firebase, o una chiave finta di un test che non si può costruire a runtime): una riga in ECCEZIONI con
+il percorso esatto, il tipo (o '*'), i primi caratteri del valore (o ''), il motivo (almeno 10 caratteri: senza, lo
+script esce con 2) e il progetto. Un'eccezione non usata si segnala solo se il suo file esiste. Una chiave vera trovata
+copiando lo script in un'altra repo va revocata prima di toglierla dal file (resta nella storia di git).
+
+Limiti noti:
+- si legge il file sul disco, non quello nell'indice di git: una chiave aggiunta con git add e poi tolta solo dal disco
+  non si vede, né un file tracciato cancellato dal disco (in CI disco e commit coincidono);
+- il contenuto dei file oltre 5 MB non si controlla (sono elencati), il loro nome sì; i binari (un NUL nei primi 8 KB,
+  salvo i file UTF-16 come quelli scritti da PowerShell) si saltano e si contano;
+- un link simbolico tracciato si controlla come percorso (quello che git salva), non il file a cui punta;
+- un segreto senza formato (aisstream, secret di BarentsWatch) si vede solo come assegnazione «NOME=valore» o
+  «NOME: valore» sulla stessa riga: non si vedono `setx NOME valore` (senza = né :), un valore che comincia con «/»
+  (scartato come percorso), un valore di meno di 20 caratteri o senza cifre.
 
 Copia canonica: lorenzomp7/BoatRadar, scripts/controlla_segreti.py. Si cambia lì e si ricopia identica nelle altre repo,
 insieme a scripts/test_controlla_segreti.sh e .github/workflows/segreti.yml.
 """
 import argparse
+import bisect
 import fnmatch
+import os
 import re
 import subprocess
 import sys
 from collections import namedtuple
 from pathlib import Path
 
-VERSIONE = "1 (10/12/2026)"
+VERSIONE = "2 (11/12/2026)"
 RADICE = Path(__file__).resolve().parents[1]
 SE_STESSO = "scripts/controlla_segreti.py"
 MAX_BYTE = 5 * 1024 * 1024  # oltre, il contenuto si salta (il nome si controlla sempre)
@@ -42,13 +56,21 @@ MAX_BYTE = 5 * 1024 * 1024  # oltre, il contenuto si salta (il nome si controlla
 # tipo leggibile, espressione compilata, gruppo con il valore (0 = tutto), controllo in più sul match (o None)
 Modello = namedtuple("Modello", "tipo regex gruppo controlla", defaults=(0, None))
 
-# Nomi di variabili il cui valore è un segreto anche se il nome non finisce con KEY, SECRET, TOKEN, PASSWORD o PASSWD.
+# Nomi di variabili il cui valore è un segreto anche se nessuna parte del nome è in PAROLE_SEGRETE.
 NOMI_SEGRETI = {
     "AUTHORIZATION", "COOKIE", "CREDENTIALS", "JWT",
     # BoatRadar
     "BARENTSWATCH_CLIENT_ID", "OCI_CONFIG",
 }
-FINALI_SEGRETI = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD")
+# Una parte del nome (divisa su «_» e sul camelCase) che finisce così è da segreto: AISSTREAM_KEY, APIKey, apikey,
+# CHIAVE_AISSTREAM, AISSTREAM_KEY_VM…
+PAROLE_SEGRETE = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CHIAVE", "SEGRETO")
+# …salvo se dopo viene una di queste: TOKEN_URL, KEY_FILE, SECRET_NAME sono nomi di altre cose.
+PAROLE_NON_SEGRETE_DOPO = {
+    "URL", "URI", "PATH", "FILE", "FILES", "DIR", "NAME", "NAMES", "ID", "IDS", "TYPE", "LEN", "LENGTH", "SIZE",
+    "HEADER", "PARAM", "FIELD", "VAR", "ENV", "MODE", "TTL", "EXPIRY", "EXPIRES", "AT", "COUNT", "MS", "PREFIX",
+    "FORMAT", "HINT", "LABEL", "REF",
+}
 
 TIPO_PEM = "chiave privata"
 TIPO_PEM_SA = "chiave privata di service account"
@@ -65,22 +87,33 @@ def valore_plausibile(v):
         return False
     if re.match(r"[~./]", v) or "/." in v:
         return False
+    if re.fullmatch(r"[a-z]+(?:[._:-][a-z0-9]+)+", v):  # parole minuscole separate: segnaposto o nome di una chiave
+        return False
     return True
 
 
-def _nome_segreto(nome):
-    alto = nome.upper()
-    if alto in NOMI_SEGRETI:
+def parti_del_nome(nome):
+    """AISSTREAM_KEY_VM → [AISSTREAM, KEY, VM]; APIKey → [API, Key]; apiKey → [api, Key]."""
+    return re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", nome)
+
+
+def nome_segreto(nome, prima=""):
+    """Vero se il nome è di una variabile con un segreto; prima = il carattere davanti al nome."""
+    if nome.upper() in NOMI_SEGRETI:
         return True
-    # finisce con KEY, SECRET… scritto tutto maiuscolo, tutto minuscolo o in camelCase (APIKey, apiKey, api_key)
-    for f in FINALI_SEGRETI:
-        if nome.endswith(f) or nome.endswith(f.lower()) or nome.endswith(f.capitalize()):
-            return True
-    return False
+    parti = [p.upper() for p in parti_del_nome(nome)]
+    if parti == ["KEY"] and prima != "-":  # «key» da solo è quasi sempre un nome di campo; X-Api-Key sì
+        return False
+    ultima = max((i for i, p in enumerate(parti) if p.endswith(PAROLE_SEGRETE)), default=None)
+    if ultima is None:
+        return False
+    return not any(p in PAROLE_NON_SEGRETE_DOPO for p in parti[ultima + 1:])
 
 
 def _assegnazione(m):
-    return _nome_segreto(m.group("nome")) and valore_plausibile(m.group("valore"))
+    a = m.start()
+    prima = m.string[a - 1] if a else ""
+    return nome_segreto(m.group("nome"), prima) and valore_plausibile(m.group("valore"))
 
 
 def _non_esempio(m):
@@ -106,42 +139,51 @@ MODELLI_COMUNI = [
 # Chiavi dei servizi dei progetti: unione di tutti i progetti, un blocco per progetto. Si cerca in ogni repo.
 MODELLI_PROGETTI = [
     # BoatRadar: Open Waters (token «ak1.<base64url>.<base64url>»), BarentsWatch (client_id «utente@dominio:client»,
-    # il secret non ha un formato pubblicato: lo prende la regola delle assegnazioni), Oracle Cloud (file di
-    # configurazione della CLI: fingerprint, OCID di utente e tenancy, key_file). aisstream non ha un formato pubblicato
-    # (un modello «40 esadecimali» prenderebbe gli SHA dei commit): la prende la regola delle assegnazioni.
+    # la parte client comincia con una lettera, così le porte «host.it:8080» non contano; il secret non ha un formato
+    # pubblicato: lo prende la regola delle assegnazioni), Oracle Cloud (file di configurazione della CLI: fingerprint,
+    # OCID di utente e tenancy, key_file). aisstream non ha un formato pubblicato (un modello «40 esadecimali»
+    # prenderebbe gli SHA dei commit): la prende la regola delle assegnazioni.
     Modello("token Open Waters", re.compile(r"\bak1\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}", re.M)),
     Modello("client_id BarentsWatch",
-            re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:[A-Za-z][A-Za-z0-9._-]*(?![/\w])",
+            re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:[A-Za-z][A-Za-z0-9._-]*(?![\w./-])",
                        re.M), 0, _non_esempio),
-    Modello("fingerprint OCI", re.compile(r"^\s*fingerprint\s*=\s*((?:[0-9a-fA-F]{2}:){15}[0-9a-fA-F]{2})", re.M), 1),
-    Modello("utente o tenancy OCI", re.compile(r"^\s*(?:user|tenancy)\s*=\s*(ocid1\.\S*)", re.M), 1),
+    Modello("fingerprint OCI",
+            re.compile(r"^[\s\ufeff]*fingerprint\s*=\s*((?:[0-9a-fA-F]{2}:){15}[0-9a-fA-F]{2})", re.M), 1),
+    Modello("utente o tenancy OCI", re.compile(r"^[\s\ufeff]*(?:user|tenancy)\s*=\s*(ocid1\.\S*)", re.M), 1),
     Modello("OCID OCI", re.compile(r"\bocid1\.(?:user|tenancy)\.oc1\.\.[a-z0-9]{20,}", re.M)),
-    Modello("key_file OCI", re.compile(r"^\s*key_file\s*=\s*(\S+)", re.M), 1),
+    Modello("key_file OCI", re.compile(r"^[\s\ufeff]*key_file\s*=\s*(\S+)", re.M), 1),
 ]
 
-# Ultima, dopo tutti i modelli con un formato: un nome da segreto, poi = o :, poi un valore plausibile.
+# Ultima, dopo tutti i modelli con un formato: un nome da segreto, poi = o : sulla stessa riga, poi un valore
+# plausibile. Tutto in lookahead (larghezza zero): un'assegnazione scartata non copre quella che la segue
+# («env:AISSTREAM_KEY=…», «--env=AISSTREAM_KEY=…»). Fra nome e separatore una virgoletta, anche con la barra
+# davanti (JSON dentro una stringa) e con «]» dopo (os.environ["NOME"] = …); `[NOME]:` senza virgolette no.
 MODELLO_ASSEGNAZIONE = Modello(
     "segreto assegnato",
-    re.compile(r"(?<![A-Za-z0-9_])(?P<nome>[A-Za-z_][A-Za-z0-9_]*)[\"']?\s*[:=]\s*[\"']?"
-               r"(?:(?:Bearer|Basic|token)\s+)?(?P<valore>[^\s\"'`,;()\[\]{}<>]+)", re.M),
+    re.compile(r"(?<![A-Za-z0-9_])(?=(?P<nome>[A-Za-z_][A-Za-z0-9_]*)(?:\\?[\"']\]?)?[ \t]*[:=][ \t]*\\?[\"']?"
+               r"(?:(?:Bearer|Basic|token)[ \t]+)?(?P<valore>[^\s\\\"'`,;()\[\]{}<>]+))", re.M),
     "valore", _assegnazione)
 
 MODELLI = MODELLI_COMUNI + MODELLI_PROGETTI + [MODELLO_ASSEGNAZIONE]
 
-# (modello del nome, tipo): con «/» si confronta la fine del percorso, altrimenti il nome del file (minuscolo).
-# Ammessi: chiavi pubbliche (.pub) ed esempi (.env.example).
+# (modello del nome, tipo): con «/» si confronta la fine del percorso, altrimenti il nome del file; tutto in minuscolo.
 NOMI_FILE = [
     (".env", "file di variabili d'ambiente"),
+    (".env.*", "file di variabili d'ambiente"),
+    ("*.env", "file di variabili d'ambiente"),
     ("*.pem", "chiave o certificato PEM"),
     ("*.key", "file di chiave"),
     ("*.p12", "archivio di chiavi PKCS#12"),
     ("*.pfx", "archivio di chiavi PKCS#12"),
     ("*.jks", "archivio di chiavi Java"),
     ("*.keystore", "archivio di chiavi Java"),
+    ("key.properties", "password della chiave di firma Android"),
+    ("*.ppk", "chiave privata PuTTY"),
     ("id_rsa", "chiave privata SSH"),
     ("id_dsa", "chiave privata SSH"),
     ("id_ecdsa", "chiave privata SSH"),
     ("id_ed25519", "chiave privata SSH"),
+    ("id_*_sk", "chiave privata SSH"),
     ("*_deploy", "chiave di deploy"),
     ("credentials.json", "credenziali"),
     ("*service*account*.json", "chiave di service account"),
@@ -152,11 +194,12 @@ NOMI_FILE = [
     ("*.proxelar.json", "sessione di Proxelar (contiene la chiave aisstream)"),
     ("*.har", "registrazione HTTP (può contenere chiavi e cookie)"),
 ]
+# Nomi ammessi anche se un modello li prende: esempi e la chiave di debug di Android (pubblica, uguale per tutti).
+NOMI_AMMESSI = {"debug.keystore", "example.env", "sample.env", "template.env"}
+FINALI_AMMESSI = (".example", ".sample", ".template", ".pub")
 
-# (percorso esatto, tipo o '*', inizio del valore o '', motivo, progetto)
+# (percorso esatto, tipo o '*', inizio del valore o '', motivo, progetto). Vuota nella copia canonica di oggi.
 ECCEZIONI = [
-    ("prova/eccezione-dichiarata.txt", "chiave Google", "AIza",
-     "file creato solo da scripts/test_controlla_segreti.sh per provare le eccezioni", "tutti"),
 ]
 
 
@@ -166,23 +209,31 @@ class Errore(Exception):
 
 def trova_nel_testo(testo):
     """[(riga, tipo, valore)] in ordine di posizione; un punto coperto da un modello non si segnala di nuovo."""
-    presi = []  # (inizio, fine, tipo, valore)
+    inizi, fini, presi = [], [], []  # intervalli presi, ordinati e disgiunti
     for mod in MODELLI:
         for m in mod.regex.finditer(testo):
             if mod.controlla and not mod.controlla(m):
                 continue
             a, b = m.span(mod.gruppo)
-            if any(a < fine and inizio < b for inizio, fine, _, _ in presi):
+            b = max(b, a + 1)
+            i = bisect.bisect_right(inizi, a)
+            if (i and fini[i - 1] > a) or (i < len(inizi) and inizi[i] < b):
                 continue
-            presi.append((a, b, mod.tipo, m.group(mod.gruppo)))
-    presi.sort()
-    return [(testo.count("\n", 0, a) + 1, tipo, valore) for a, _, tipo, valore in presi]
+            inizi.insert(i, a)
+            fini.insert(i, b)
+            presi.insert(i, (a, mod.tipo, m.group(mod.gruppo)))
+    if not presi:
+        return []
+    a_capo = [m.start() for m in re.finditer("\n", testo)]  # una volta sola, poi bisect per ogni segnalazione
+    return [(bisect.bisect_left(a_capo, a) + 1, tipo, valore) for a, tipo, valore in presi]
 
 
 def trova_nel_nome(rel):
     """Il tipo se il percorso è di un file che non va mai tracciato, altrimenti None."""
-    rel = rel.replace("\\", "/")
-    nome = rel.rsplit("/", 1)[-1].lower()
+    rel = rel.replace("\\", "/").lower()
+    nome = rel.rsplit("/", 1)[-1]
+    if nome in NOMI_AMMESSI or nome.endswith(FINALI_AMMESSI):
+        return None
     for modello, tipo in NOMI_FILE:
         if "/" in modello:
             if rel == modello or rel.endswith("/" + modello):
@@ -202,8 +253,10 @@ def ammesso(rel, tipo, valore):
 
 
 def controlla_eccezioni():
-    for ecc in ECCEZIONI:
-        if len(ecc) != 5 or len(str(ecc[3]).strip()) < 10:
+    for n, ecc in enumerate(ECCEZIONI, 1):
+        if not isinstance(ecc, tuple) or len(ecc) != 5 or not all(isinstance(x, str) for x in ecc):
+            raise Errore(f"eccezione n. {n} scritta male: servono 5 testi (file, tipo, inizio, motivo, progetto)")
+        if len(ecc[3].strip()) < 10:
             raise Errore(f"eccezione senza motivo (almeno 10 caratteri): {ecc[0]!r}, {ecc[1]!r}")
 
 
@@ -212,7 +265,12 @@ def file_tracciati(radice):
         out = subprocess.run(["git", "ls-files", "-z"], cwd=radice, capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError) as e:
         raise Errore(f"git ls-files non funziona in {radice}: {e}")
-    return [f for f in out.decode("utf-8", errors="replace").split("\0") if f]
+    return [os.fsdecode(f) for f in out.split(b"\0") if f]
+
+
+def leggibile(nome):
+    """Il nome stampabile anche se il file system ha byte non UTF-8."""
+    return nome.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
 def mostra(valore):
@@ -220,17 +278,35 @@ def mostra(valore):
     return valore[:4] + "…"
 
 
+def decodifica(dati):
+    """Testo del file, o None se è binario. UTF-16 (BOM o NUL alternati, come i file scritti da PowerShell) prima del
+    controllo dei binari; il resto UTF-8 con i caratteri non validi sostituiti (anche i file latin-1 si controllano)."""
+    testa = dati[:8192]
+    if testa.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return dati.decode("utf-16", errors="replace")
+    pari, dispari = testa[0::2], testa[1::2]
+    if len(testa) >= 4 and b"\0" not in pari and dispari.count(0) == len(dispari):
+        return dati.decode("utf-16-le", errors="replace")
+    if len(testa) >= 4 and b"\0" not in dispari and pari.count(0) == len(pari):
+        return dati.decode("utf-16-be", errors="replace")
+    if b"\0" in testa:
+        return None
+    return dati.decode("utf-8-sig", errors="replace")
+
+
 def leggi_testo(percorso):
-    """(testo, motivo) con testo None se il contenuto non si controlla: binario, troppo grande o illeggibile."""
+    """(testo, motivo): testo None se il contenuto non si controlla («grande», «binario», «illeggibile»).
+    Un link simbolico si controlla come il percorso a cui punta, che è il contenuto tracciato da git."""
     try:
+        if percorso.is_symlink():
+            return os.fsdecode(os.readlink(percorso)), None
         if percorso.stat().st_size > MAX_BYTE:
             return None, "grande"
         dati = percorso.read_bytes()
     except OSError:
         return None, "illeggibile"
-    if b"\0" in dati[:8192]:
-        return None, "binario"
-    return dati.decode("utf-8", errors="replace"), None  # anche i file non UTF-8 si controllano
+    testo = decodifica(dati)
+    return (testo, None) if testo is not None else (None, "binario")
 
 
 def elenco_modelli():
@@ -239,6 +315,7 @@ def elenco_modelli():
         righe.append(f"  - {mod.tipo}: {mod.regex.pattern}")
     righe += ["", "Nomi di file vietati:"]
     righe += [f"  - {modello}: {tipo}" for modello, tipo in NOMI_FILE]
+    righe += [f"  (ammessi: {', '.join(sorted(NOMI_AMMESSI))} e i nomi che finiscono con {', '.join(FINALI_AMMESSI)})"]
     righe += ["", f"Eccezioni: {len(ECCEZIONI)}"]
     righe += [f"  - {e[0]} ({e[1]}, inizia con «{e[2]}»): {e[3]} [{e[4]}]" for e in ECCEZIONI]
     return "\n".join(righe)
@@ -247,9 +324,25 @@ def elenco_modelli():
 def relativo(arg):
     """Percorso rispetto alla radice se il file è dentro la repo, altrimenti com'è stato scritto."""
     try:
-        return Path(arg).resolve().relative_to(RADICE).as_posix()
+        return Path(os.path.abspath(arg)).relative_to(RADICE).as_posix()
     except ValueError:
         return arg
+
+
+def voci_da_argomenti(argomenti):
+    io = Path(__file__).resolve()
+    voci = []
+    for f in argomenti:
+        p = Path(f)
+        if p.is_symlink():
+            voci.append((p, relativo(f), f))
+        elif not p.exists():
+            raise Errore(f"{f}: il file non esiste")
+        elif p.is_dir():
+            raise Errore(f"{f}: è una cartella (passa i file, o niente per tutti i file tracciati)")
+        elif p.resolve() != io:
+            voci.append((p, relativo(f), f))
+    return voci
 
 
 def main(argv):
@@ -263,15 +356,13 @@ def main(argv):
     if a.versione:
         print(f"controlla_segreti.py {VERSIONE}")
         return 0
-    if a.modelli:
-        print(elenco_modelli())
-        return 0
     try:
         controlla_eccezioni()
+        if a.modelli:
+            print(elenco_modelli())
+            return 0
         if a.file:
-            io = Path(__file__).resolve()
-            voci = [(Path(f), relativo(f), f) for f in a.file if Path(f).resolve() != io and not Path(f).is_dir()]
-            tutti = False
+            voci, tutti = voci_da_argomenti(a.file), False
         else:
             voci = [(RADICE / f, f, f) for f in file_tracciati(RADICE) if f != SE_STESSO]
             tutti = True
@@ -279,8 +370,9 @@ def main(argv):
         print(f"Errore: {e}", file=sys.stderr)
         return 2
 
-    trovati, usate, saltati = [], set(), {"grande": 0, "binario": 0, "illeggibile": 0}
+    trovati, usate, grandi, illeggibili, binari = [], set(), [], [], 0
     for percorso, rel, nome in voci:
+        nome = leggibile(nome)
         tipo = trova_nel_nome(rel)
         if tipo:
             ecc = ammesso(rel, tipo, "")
@@ -288,11 +380,16 @@ def main(argv):
                 usate.add(ecc)
             else:
                 trovati.append(f"{nome}: file da non tracciare ({tipo})")
-        if not percorso.is_file():
-            continue
+        if not percorso.is_symlink() and not percorso.is_file():
+            continue  # cancellato dal disco o sottomodulo (un'altra repo)
         testo, motivo = leggi_testo(percorso)
+        if motivo == "grande":
+            grandi.append(nome)
+        elif motivo == "illeggibile":
+            illeggibili.append(nome)
+        elif motivo == "binario":
+            binari += 1
         if testo is None:
-            saltati[motivo] += 1
             continue
         for riga, tipo, valore in trova_nel_testo(testo):
             ecc = ammesso(rel, tipo, valore)
@@ -307,17 +404,22 @@ def main(argv):
         for ecc in ECCEZIONI:
             if ecc not in usate and (RADICE / ecc[0]).exists():
                 print(f"Avviso: eccezione non usata: {ecc[0]} ({ecc[1]}, inizia con «{ecc[2]}»)")
-    if saltati["grande"] or saltati["illeggibile"]:
-        print(f"Contenuto non controllato: {saltati['grande']} file oltre 5 MB, "
-              f"{saltati['illeggibile']} illeggibili (nomi controllati)")
+    if grandi:
+        print(f"Contenuto non controllato, oltre 5 MB (nome controllato): {', '.join(grandi)}")
+    for nome in illeggibili:
+        print(f"Avviso: {nome}: file illeggibile, contenuto non controllato")
     if trovati:
         print("Chiavi o file segreti nei file della repo (la repo è pubblica):")
         for t in trovati:
             print("  -", t)
         print("Togli la chiave, revocala e mettila in un secret (Settings → Secrets and variables → Actions). "
               "Se non è un segreto, aggiungi un'eccezione con il motivo in scripts/controlla_segreti.py.")
+    if illeggibili:
+        return 2
+    if trovati:
         return 1
-    print(f"OK: nessuna chiave in {len(voci)} file controllati ({len(usate)} eccezioni usate)")
+    print(f"OK: nessuna chiave in {len(voci)} file controllati ({len(usate)} eccezioni usate, "
+          f"{binari} binari saltati)")
     return 0
 
 

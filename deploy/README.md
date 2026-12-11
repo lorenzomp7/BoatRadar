@@ -51,8 +51,19 @@ conosce (token Open Waters, client_id BarentsWatch, configurazione di Oracle Clo
 BoatRadar, la copia canonica, i tre file del controllo delle chiavi: `scripts/controlla_segreti.py`,
 `scripts/test_controlla_segreti.sh` e `.github/workflows/segreti.yml` (AGENTS.md, «Chiavi nei file (Piano 97)»). I
 modelli di un progetto nuovo si aggiungono qui in BoatRadar, nel suo blocco dello script, e poi si ricopia lo script in
-tutte le repo. Prima di copiarlo in una repo lancia `python3 -I scripts/controlla_segreti.py`: se trova una chiave vera,
-revocala prima di toglierla dal file (resta nella storia di git).
+tutte le repo. Prima di copiarlo in una repo lancialo lì (`python3 -I scripts/controlla_segreti.py`) e per ogni
+segnalazione:
+
+- **chiave vera**: revocala prima di toglierla dal file (resta nella storia di git: il workflow controlla solo i file
+  dell'ultimo commit), poi mettila in un secret;
+- **chiave finta di un test** (es. i test di un sanificatore di chiavi): costruiscila a pezzi a runtime come
+  `scripts/test_controlla_segreti.sh`; se non si può, un'eccezione in `ECCEZIONI` della copia canonica, qui in
+  BoatRadar, con il percorso, il motivo e il nome del progetto, e poi si ricopia lo script ovunque;
+- **chiave pubblica per natura** (es. la chiave web di Firebase in `firebase_options.dart`, che finisce comunque
+  nell'app): un'eccezione con il motivo, come sopra.
+
+Lo script legge i file sul disco, non l'indice di git, e non controlla il contenuto dei file oltre 5 MB (li elenca):
+limiti e uscite in AGENTS.md, «Chiavi nei file (Piano 97)».
 
 Poi in **Settings → Pages → Build and deployment → Source** scegli **GitHub Actions**
 (se il progetto ha una parte su Pages) e lancia una volta da **Actions** i workflow
