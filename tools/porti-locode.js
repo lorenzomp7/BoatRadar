@@ -2,22 +2,26 @@
 // vendor/unlocode/porti.json (Piano 37 e 69): porti dell'elenco UN/LOCODE dell'UNECE con la loro posizione, ridotti per la
 // pagina, che riconosce il porto di destinazione dichiarato dalla nave («IT GOA», «ITGOA», «GENOVA») e dice distanza e
 // tempo d'arrivo nella scheda. Fonte: il pacchetto datasets/un-locode su GitHub a un commit fissato (licenza dei dati non
-// chiara: vendor/unlocode/README.md) più i porti di Natural Earth v5.1.2 (pubblico dominio) per le coordinate mancanti e
-// per segnare i porti grandi.
+// chiara: vendor/unlocode/README.md) più i porti di Natural Earth v5.1.2 (pubblico dominio) per le coordinate mancanti, per
+// segnare i porti grandi e per trovare i nomi ambigui.
 // Uso: node tools/porti-locode.js [--da CARTELLA] [--out vendor/unlocode/porti.json]
 //   --da: cartella con code-list.csv, alias.csv e ne_10m_ports.geojson già scaricati; senza, li scarica da
 //   raw.githubusercontent.com. In ogni caso controlla lo SHA-256 dei tre file contro quelli fissati qui sotto ed esce con 1
 //   se non tornano.
-// Uscita deterministica (stesso ingresso → stessi byte): { v: 1, src, c: { paese: 'LOC|Nome|latMin|lonMin[|r];…' }, a: {
-// nome normalizzato: codice } } con paesi, codici e alias in ordine alfabetico, coordinate in primi d'arco interi con segno
-// (precisione della fonte) e r = scalerank del porto di Natural Earth più importante entro 15 km (porto grande). Solo i
-// porti (Function con «1» al primo posto, righe non cancellate) con una posizione: della fonte o, se manca, del porto di
-// Natural Earth con lo stesso nome, unico, dentro il riquadro del paese allargato di 1°.
+// Uscita deterministica (stesso ingresso → stessi byte): { v: 2, src, c: { paese: 'LOC|Nome|latMin|lonMin[|r[|stato]]';… },
+// a: { nome: codice }, k: { codice: codice }, x: { nome: [[latMin, lonMin], …] } } con chiavi in ordine
+// alfabetico, coordinate in primi d'arco interi con segno (precisione della fonte), r = scalerank del porto di Natural
+// Earth più importante entro 15 km o con lo stesso nome entro 50 km (porto grande), stato = suddivisione per i porti degli
+// Stati Uniti («HOUSTON TX»). Solo i porti (Function con «1» al primo posto, righe non cancellate) con una posizione: della
+// fonte, del porto di Natural Earth con lo stesso nome, unico, dentro il riquadro del paese allargato di 1°, oppure di un
+// porto di Natural Earth scelto a mano per codice (EXTRA_COORDS). a = alias (EXTRA_ALIASES scritti a mano: sempre, anche
+// sopra un nome dell'elenco); k = codici usati in AIS che nell'elenco non sono porti (CODE_ALIASES); x = nomi ambigui: un
+// porto di Natural Earth con lo stesso nome a oltre 50 km da tutti i porti dell'elenco con quel nome (la sua posizione).
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { portNameKeys, norm, cleanText } = require('../public/ais-logic.js');
+const { portNameKeys, nameKey, norm, cleanText } = require('../public/ais-logic.js');
 const NE = require('./mari-ne.js');
 
 const COMMIT = '15762f4972d79fe933635061b4c58a99f424cff9';
@@ -28,12 +32,35 @@ const FILES = {
   ports: { name: NE.FILES.ports.name, url: `https://raw.githubusercontent.com/nvkelso/natural-earth-vector/${NE.TAG}/geojson/${NE.FILES.ports.name}`,
     sha256: NE.FILES.ports.sha256 },
 };
-const NEAR_KM = 15;
-// nomi comuni nelle destinazioni AIS che non sono il nome UN/LOCODE del porto (inglese e italiano): ognuno deve indicare un
-// codice dell'elenco, altrimenti build() lancia (test/porti.test.js)
+const NEAR_KM = 15, SAME_NAME_KM = 50, AMBIGUOUS_KM = 50;
+// nomi comuni nelle destinazioni AIS che non sono il nome UN/LOCODE del porto (esonimi inglesi e italiani, nomi vecchi): ognuno
+// deve indicare un codice dell'elenco, altrimenti build() lancia (test/porti.test.js). Scritti sempre e vincenti sui nomi
+// dell'elenco (NAPLES è anche un paese del Maine, VENICE uno della Louisiana): la pagina controlla poi la distanza
 const EXTRA_ALIASES = Object.freeze({
   GENOA: 'ITGOA', LEGHORN: 'ITLIV', VENICE: 'ITVCE', NAPLES: 'ITNAP', SPEZIA: 'ITSPE', MARSEILLES: 'FRMRS', MARSIGLIA: 'FRMRS',
-  ANVERSA: 'BEANR', AMBURGO: 'DEHAM', LISBONA: 'PTLIS', PIREO: 'GRPIR',
+  ANVERSA: 'BEANR', AMBURGO: 'DEHAM', LISBONA: 'PTLIS', LISBON: 'PTLIS', PIREO: 'GRPIR', BARCELLONA: 'ESBCN',
+  ODESSA: 'UAODS', ODESA: 'UAODS', GOTHENBURG: 'SEGOT', COPENHAGEN: 'DKCPH', COPENAGHEN: 'DKCPH', DUNKIRK: 'FRDKK',
+  FLUSHING: 'NLVLI', CORUNNA: 'ESLCG', BOMBAY: 'INBOM', MADRAS: 'INMAA', CALCUTTA: 'INCCU', SAIGON: 'VNSGN',
+  RANGOON: 'MMRGN', PUSAN: 'KRPUS', DAMMAM: 'SADMM', 'PORT KELANG': 'MYPKG', CHITTAGONG: 'BDCGP',
+});
+// porti senza coordinate nella fonte e senza un omonimo unico in Natural Earth: posizione del porto di Natural Earth scelto a
+// mano per ne_id (mai coordinate scritte a mano). name = nome del porto di Natural Earth, controllato da build() e dal test;
+// build() controlla anche che sia entro 30 km dalla città UN/LOCODE con lo stesso nome, quando ha le coordinate, e dalla
+// riga city (codice UN/LOCODE con coordinate di ogni funzione) quando il porto di Natural Earth ha un altro nome
+const EXTRA_COORDS = Object.freeze({
+  USPDX: { ne: 1730088357, name: 'Portland' },          // Portland, Oregon (sul Columbia)
+  USPWM: { ne: 1730088967, name: 'Portland' },          // Portland, Maine
+  CAVAN: { ne: 1730089551, name: 'Vancouver' },         // Vancouver, Columbia Britannica
+  USNPT: { ne: 1730089505, name: 'Newport' },           // Newport, Rhode Island
+  USJAX: { ne: 1730089497, name: 'Jacksonville' },      // Jacksonville, Florida
+  NGLOS: { ne: 1730088445, name: 'Tin Can Island', city: 'NGLAG' },   // porto di Lagos (Tin Can Island, accanto ad Apapa)
+  PAMIT: { ne: 1730089631, name: 'Colon', city: 'PAONX' },             // Manzanillo International Terminal, a Colón
+});
+// codici usati nelle destinazioni AIS che in questa versione di UN/LOCODE non sono porti (aeroporti): → il porto dell'elenco
+// con lo stesso nome, se il porto di Natural Earth ne (per ne_id) è entro 20 km da lui (controllato da build() e dal test)
+const CODE_ALIASES = Object.freeze({
+  CNNGB: { to: 'CNNBG', ne: 1730089085, name: 'Ningbo' },
+  CNTAO: { to: 'CNQDG', ne: 1730089387, name: 'Qingdao' },
 });
 
 // CSV RFC 4180 minimo: virgole, virgolette doppie (anche "" dentro), righe vuote saltate. → array di righe (array di campi)
@@ -70,24 +97,40 @@ const havKm = (a, b) => {
 };
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-// codeCsv, aliasCsv: testo dei due CSV; neJson: ne_10m_ports.geojson; extra: alias scritti a mano (i test ne passano altri)
-// → { json (oggetto di porti.json), stats }
-function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES) {
+// codeCsv, aliasCsv: testo dei due CSV; neJson: ne_10m_ports.geojson; extra, coords, codeAliases: le tabelle scritte a mano
+// qui sopra (i test ne passano altre) → { json (oggetto di porti.json), stats }
+function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES, coords = EXTRA_COORDS, codeAliases = CODE_ALIASES) {
   const rows = parseCsv(codeCsv), head = rows.shift();
   const col = Object.fromEntries(head.map((h, i) => [h, i]));
-  for (const h of ['Change', 'Country', 'Location', 'Name', 'Function', 'Date', 'Coordinates']) if (!(h in col)) throw new Error('colonna mancante: ' + h);
-  // riquadro di ogni paese dalle righe con coordinate (gradi), per il riempimento da Natural Earth
-  const box = new Map();
+  for (const h of ['Change', 'Country', 'Location', 'Name', 'Subdivision', 'Function', 'Date', 'Coordinates']) if (!(h in col)) throw new Error('colonna mancante: ' + h);
+  const ne = (neJson.features || []).filter(f => f.properties?.name && f.geometry?.type === 'Point')
+    .map(f => ({ name: String(f.properties.name).trim(), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
+      rank: Number.isInteger(f.properties.scalerank) ? f.properties.scalerank : null, id: f.properties.ne_id ?? null }));
+  const neById = new Map(ne.map(p => [p.id, p]));
+  const neAt = (spec, what) => {
+    const p = neById.get(spec.ne);
+    if (!p || p.name !== spec.name) throw new Error(`${what}: il porto di Natural Earth ${spec.ne} non è «${spec.name}» (${p?.name})`);
+    return p;
+  };
+  // riquadro di ogni paese dalle righe con coordinate (gradi), per il riempimento da Natural Earth; città (righe di ogni
+  // funzione con coordinate) per paese, suddivisione e nome, per controllare EXTRA_COORDS
+  const box = new Map(), cities = new Map(), coded = new Map();
   const ports = new Map();   // codice → righe candidate
   const names = new Map();   // codice → altri nomi (per gli alias)
   for (const r of rows) {
     if (r.length < head.length) continue;
     const cc = r[col.Country], loc = r[col.Location];
     if (!/^[A-Z]{2}$/.test(cc) || !/^[A-Z2-9]{3}$/.test(loc) || r[col.Change] === 'X') continue;
-    const xy = parseCoord(r[col.Coordinates]);
+    const xy = parseCoord(r[col.Coordinates]), sub = /^[A-Z0-9]{1,3}$/.test(r[col.Subdivision]) ? r[col.Subdivision] : '';
     if (xy) {
+      coded.set(cc + loc, xy);
       const b = box.get(cc) || [Infinity, Infinity, -Infinity, -Infinity], la = xy[0] / 60, lo = xy[1] / 60;
       box.set(cc, [Math.min(b[0], la), Math.min(b[1], lo), Math.max(b[2], la), Math.max(b[3], lo)]);
+      for (const k of portNameKeys(r[col.Name])) {
+        const key = `${cc}|${k}`;
+        if (!cities.has(key)) cities.set(key, []);
+        cities.get(key).push({ sub, xy });
+      }
     }
     if (r[col.Function][0] !== '1') continue;
     const name = cleanText(r[col.Name]).slice(0, 64);
@@ -95,21 +138,34 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES) {
     if (/[|;]/.test(name)) throw new Error('nome con | o ;: ' + name);
     const code = cc + loc;
     if (!ports.has(code)) ports.set(code, []);
-    ports.get(code).push({ cc, loc, name, xy, date: r[col.Date] || '' });
+    ports.get(code).push({ cc, loc, name, xy, date: r[col.Date] || '', sub });
   }
-  const ne = (neJson.features || []).filter(f => f.properties?.name && f.geometry?.type === 'Point')
-    .map(f => ({ name: String(f.properties.name).trim(), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
-      rank: Number.isInteger(f.properties.scalerank) ? f.properties.scalerank : null }));
+  for (const code of Object.keys(coords)) if (!ports.has(code)) throw new Error(`EXTRA_COORDS ${code}: non è un porto dell'elenco`);
   const neByKey = new Map();
   for (const p of ne) for (const k of portNameKeys(p.name)) { if (!neByKey.has(k)) neByKey.set(k, []); neByKey.get(k).push(p); }
-  const out = new Map();   // paese → [voci]
-  const stats = { ports: 0, filled: 0, major: 0, dropped: 0 };
+  const out = new Map();     // paese → [voci]
+  const pos = new Map();     // codice → [latMin, lonMin] dei porti tenuti
+  const stats = { ports: 0, filled: 0, extra: 0, major: 0, dropped: 0 };
   for (const code of [...ports.keys()].sort()) {
     // prima una riga con coordinate, poi la data (AAMM) più recente, poi il nome
     const list = ports.get(code).sort((a, b) => (!!b.xy - !!a.xy) || cmp(b.date, a.date) || cmp(a.name, b.name));
     const best = list[0];
     for (const x of list.slice(1)) if (x.name !== best.name) { if (!names.has(code)) names.set(code, new Set()); names.get(code).add(x.name); }
     let xy = best.xy;
+    if (!xy && coords[code]) {
+      const p = neAt(coords[code], 'EXTRA_COORDS ' + code);
+      // controllo: la città UN/LOCODE con lo stesso nome (stesso paese e, se c'è, stessa suddivisione) entro 30 km
+      const near = portNameKeys(best.name).flatMap(k => cities.get(`${best.cc}|${k}`) || []).filter(c => !best.sub || !c.sub || c.sub === best.sub);
+      if (near.length && !near.some(c => havKm([c.xy[0] / 60, c.xy[1] / 60], [p.lat, p.lon]) <= 30))
+        throw new Error(`EXTRA_COORDS ${code}: «${p.name}» di Natural Earth a oltre 30 km dalla città UN/LOCODE «${best.name}»`);
+      if (coords[code].city) {
+        const xyc = coded.get(coords[code].city);
+        if (!xyc || havKm([xyc[0] / 60, xyc[1] / 60], [p.lat, p.lon]) > 30)
+          throw new Error(`EXTRA_COORDS ${code}: «${p.name}» di Natural Earth a oltre 30 km da ${coords[code].city}`);
+      }
+      xy = [Math.round(p.lat * 60), Math.round(p.lon * 60)];
+      stats.extra++;
+    } else if (xy && coords[code]) throw new Error(`EXTRA_COORDS ${code}: ha già le coordinate`);
     if (!xy) {
       const b = box.get(best.cc), cands = new Set();
       if (b) for (const k of portNameKeys(best.name)) for (const p of neByKey.get(k) || [])
@@ -117,14 +173,23 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES) {
       if (cands.size === 1) { const p = [...cands][0]; xy = [Math.round(p.lat * 60), Math.round(p.lon * 60)]; stats.filled++; }
     }
     if (!xy) { stats.dropped++; continue; }
+    // porto grande: un porto di Natural Earth entro 15 km, o con lo stesso nome entro 50 km (Alessandria d'Egitto è a 25 km
+    // dal suo); il più importante (scalerank più basso)
+    const here = [xy[0] / 60, xy[1] / 60], keys = new Set(portNameKeys(best.name));
     let rank = null;
-    for (const p of ne) if ((rank == null || (p.rank != null && p.rank < rank)) && havKm([xy[0] / 60, xy[1] / 60], [p.lat, p.lon]) <= NEAR_KM) rank = p.rank ?? rank;
+    for (const p of ne) {
+      if (p.rank == null || (rank != null && p.rank >= rank)) continue;
+      const km = havKm(here, [p.lat, p.lon]);
+      if (km <= NEAR_KM || (km <= SAME_NAME_KM && portNameKeys(p.name).some(k => keys.has(k)))) rank = p.rank;
+    }
     if (rank != null) stats.major++;
     if (!out.has(best.cc)) out.set(best.cc, []);
-    out.get(best.cc).push(`${best.loc}|${best.name}|${xy[0]}|${xy[1]}` + (rank != null ? `|${rank}` : ''));
+    const sub = best.cc === 'US' ? best.sub : '';
+    out.get(best.cc).push(`${best.loc}|${best.name}|${xy[0]}|${xy[1]}` + (sub ? `|${rank ?? ''}|${sub}` : rank != null ? `|${rank}` : ''));
+    pos.set(code, xy);
     stats.ports++;
   }
-  const kept = new Set([...out].flatMap(([cc, list]) => list.map(x => cc + x.slice(0, 3))));
+  const kept = new Set(pos.keys());
   const primary = new Map();   // chiave di nome → codici (per non creare alias che coprono un nome vero)
   for (const [cc, list] of out) for (const x of list) for (const k of portNameKeys(x.split('|')[1])) {
     if (!primary.has(k)) primary.set(k, new Set()); primary.get(k).add(cc + x.slice(0, 3));
@@ -146,16 +211,45 @@ function build(codeCsv, aliasCsv, neJson, extra = EXTRA_ALIASES) {
     const target = [...new Set(portNameKeys(m[2]).flatMap(k => [...(primary.get(k) || [])]).filter(c => c.startsWith(r[0])))];
     if (target.length === 1) for (const k of portNameKeys(m[1])) addAlias(k, target[0]);
   }
-  for (const [k, code] of Object.entries(extra)) {
-    if (!kept.has(code)) throw new Error(`alias ${k}: ${code} non è nell'elenco`);
-    if (primary.has(k)) continue;
+  // scritti a mano: sempre, anche sopra un nome dell'elenco o un alias generato
+  for (const [k0, code] of Object.entries(extra)) {
+    const k = nameKey(k0);
+    if (!kept.has(code)) throw new Error(`alias ${k0}: ${code} non è nell'elenco`);
+    if (!k) throw new Error(`alias ${k0}: chiave vuota`);
     alias.set(k, code);
+    bad.delete(k);
+  }
+  const codeAlias = new Map();
+  for (const [from, spec] of Object.entries(codeAliases)) {
+    if (!/^[A-Z]{2}[A-Z2-9]{3}$/.test(from) || kept.has(from)) throw new Error(`CODE_ALIASES ${from}: è già un porto dell'elenco`);
+    if (!kept.has(spec.to)) throw new Error(`CODE_ALIASES ${from}: ${spec.to} non è nell'elenco`);
+    const p = neAt(spec, 'CODE_ALIASES ' + from), xy = pos.get(spec.to);
+    if (from.slice(0, 2) !== spec.to.slice(0, 2) || havKm([xy[0] / 60, xy[1] / 60], [p.lat, p.lon]) > 20)
+      throw new Error(`CODE_ALIASES ${from}: ${spec.to} a oltre 20 km da «${p.name}» di Natural Earth`);
+    codeAlias.set(from, spec.to);
+  }
+  // nomi ambigui: un porto di Natural Earth con un nome dell'elenco ma a oltre 50 km da tutti i porti dell'elenco con quel
+  // nome (PORT ELIZABETH del Sudafrica, oggi Gqeberha, e degli Stati Uniti): la sua posizione, così la pagina non mostra
+  // come certo un omonimo lontano quando la nave è vicina a questo
+  const amb = new Map();
+  for (const p of ne) for (const k of portNameKeys(p.name)) {
+    const codes = new Set([...(primary.get(k) || []), ...(alias.has(k) ? [alias.get(k)] : [])]);
+    if (!codes.size || [...codes].some(c => havKm([pos.get(c)[0] / 60, pos.get(c)[1] / 60], [p.lat, p.lon]) <= AMBIGUOUS_KM)) continue;
+    if (!amb.has(k)) amb.set(k, new Set());
+    amb.get(k).add(`${Math.round(p.lat * 60)},${Math.round(p.lon * 60)}`);
   }
   const c = {};
   for (const cc of [...out.keys()].sort()) c[cc] = out.get(cc).sort().join(';');
   const a = {};
   for (const k of [...alias.keys()].sort()) a[k] = alias.get(k);
-  return { json: { v: 1, src: `un-locode ${COMMIT.slice(0, 7)} + natural-earth ${NE.TAG}`, c, a }, stats: { ...stats, alias: alias.size } };
+  const k = {};
+  for (const from of [...codeAlias.keys()].sort()) k[from] = codeAlias.get(from);
+  const x = {};
+  for (const key of [...amb.keys()].sort()) {
+    x[key] = [...amb.get(key)].map(i => i.split(',').map(Number)).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  }
+  return { json: { v: 2, src: `un-locode ${COMMIT.slice(0, 7)} + natural-earth ${NE.TAG}`, c, a, k, x },
+    stats: { ...stats, alias: alias.size, codeAlias: codeAlias.size, ambiguous: amb.size } };
 }
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -173,9 +267,10 @@ async function main() {
   const text = JSON.stringify(json) + '\n';
   fs.writeFileSync(out, text);
   const gz = require('node:zlib').gzipSync(text, { level: 9 }).length;
-  console.log(`${out}: ${stats.ports} porti (${stats.filled} con la posizione da Natural Earth, ${stats.major} grandi, ${stats.dropped} senza `
-    + `posizione scartati), ${stats.alias} alias, ${Buffer.byteLength(text)} byte, ${gz} con gzip -9, SHA-256 ${sha256(text)}`);
+  console.log(`${out}: ${stats.ports} porti (${stats.filled} con la posizione da Natural Earth per nome, ${stats.extra} per codice, `
+    + `${stats.major} grandi, ${stats.dropped} senza posizione scartati), ${stats.alias} alias, ${stats.codeAlias} codici in più, `
+    + `${stats.ambiguous} nomi ambigui, ${Buffer.byteLength(text)} byte, ${gz} con gzip -9, SHA-256 ${sha256(text)}`);
 }
 
 if (require.main === module) main().catch(err => { console.error(err); process.exit(1); });
-module.exports = { parseCsv, parseCoord, build, EXTRA_ALIASES, FILES, COMMIT, sha256 };
+module.exports = { parseCsv, parseCoord, build, EXTRA_ALIASES, EXTRA_COORDS, CODE_ALIASES, FILES, COMMIT, sha256 };

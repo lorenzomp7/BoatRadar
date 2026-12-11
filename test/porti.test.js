@@ -13,7 +13,7 @@ const { startServer } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const FILE = 'vendor/unlocode/porti.json';
-const SHA = '1a10dab649d788ad6b0a6f948f7bf51e069f2c41a30d5cde4e288a27fed835a2';
+const SHA = '2afb70568fa494a07c20b8cf185e73e23c5df9b6d95b38f4d973874c2726c478';
 const read = f => fs.readFileSync(path.join(ROOT, f));
 
 test('porti.json: SHA-256 fissato, al più 340 KB e 185 KB con gzip, struttura e provenienza', () => {
@@ -22,11 +22,36 @@ test('porti.json: SHA-256 fissato, al più 340 KB e 185 KB con gzip, struttura e
   assert.ok(buf.length <= 340 * 1024, `${buf.length} byte`);
   assert.ok(zlib.gzipSync(buf, { level: 9 }).length <= 185 * 1024);
   const json = JSON.parse(buf);
-  assert.equal(json.v, 1);
+  assert.equal(json.v, 2);
   assert.equal(json.src, 'un-locode 15762f4 + natural-earth v5.1.2');
   const data = L.decodePorts(json);
   assert.ok(data && data.size > 12000, String(data?.size));
-  for (const [k, c] of Object.entries(G.EXTRA_ALIASES)) assert.ok(data.byCode.has(c) && (data.alias.get(k) === c || data.byName.has(k)), k);
+  // alias scritti a mano: sempre nel file e vincenti anche sopra un nome dell'elenco (NAPLES del Maine, VENICE della
+  // Louisiana, MARSEILLES dell'Illinois, ODESSA dell'Ontario)
+  for (const [k, c] of Object.entries(G.EXTRA_ALIASES)) {
+    assert.equal(data.alias.get(L.nameKey(k)), c, k);
+    assert.equal(L.findPort(k, data, data.byCode.get(c)).port.code, c, k);
+  }
+  for (const k of ['NAPLES', 'VENICE', 'MARSEILLES', 'ODESSA']) assert.ok(data.byName.has(k), `${k} è anche un nome dell'elenco`);
+  // porti con la posizione di Natural Earth scelta per codice: nell'elenco, con il loro nome UN/LOCODE e nello stato giusto
+  for (const [code, name, sub] of [['USPDX', 'Portland', 'OR'], ['USPWM', 'Portland', 'ME'], ['CAVAN', 'Vancouver', null],
+    ['USNPT', 'Newport', 'RI'], ['USJAX', 'Jacksonville', 'FL'], ['NGLOS', 'Lagos', null]]) {
+    const p = data.byCode.get(code);
+    assert.ok(p, code);
+    assert.equal(p.name, name, code);
+    assert.equal(p.sub, sub, code);
+    assert.ok(G.EXTRA_COORDS[code], code);
+  }
+  for (const code of Object.keys(G.EXTRA_COORDS)) assert.ok(data.byCode.has(code), code);
+  assert.equal(data.byCode.get('PAMIT').name, 'Manzanillo');
+  assert.ok(L.distanceM(data.byCode.get('PAMIT'), data.byCode.get('PAONX')) < 30000, 'Manzanillo (Panamá) a Colón');
+  assert.ok(L.distanceM(data.byCode.get('USPDX'), data.byCode.get('CAVAN')) < 500000, 'Portland (Oregon) vicino a Vancouver');
+  assert.ok(L.distanceM(data.byCode.get('USPWM'), data.byCode.get('USNPT')) < 500000, 'Portland (Maine) vicino a Newport (Rhode Island)');
+  // codici AIS che nell'elenco sono aeroporti: verso il porto con lo stesso nome
+  for (const [from, spec] of Object.entries(G.CODE_ALIASES)) {
+    assert.equal(data.codeAlias.get(from), spec.to, from);
+    assert.ok(data.byCode.get(spec.to).name.startsWith(spec.name), from);
+  }
 });
 
 test('README e ATTRIBUTION.txt: fonte, commit, SHA-256, licenza non chiara e scelta di Lorenzo', () => {
@@ -37,7 +62,10 @@ test('README e ATTRIBUTION.txt: fonte, commit, SHA-256, licenza non chiara e sce
   for (const s of ['datasets/un-locode', G.COMMIT, G.FILES.codes.sha256, G.FILES.alias.sha256, G.FILES.ports.sha256,
     'f7f2c790135c2feabfa7d4d0974d0eecc3c1858f846f5514b8d7e8763a48e828', SHA, 'tools/porti-locode.js',
     'Scelta di Lorenzo dell\'11/12/2026: UN/LOCODE con attribuzione', 'CC By 4.0', 'GPL-3.0', 'conferma scritta',
-    'non commerciale']) assert.ok(readme.includes(s), s);
+    'non commerciale', 'storia di git', ...Object.values(L.PORT_NOT_FOUND), 'potrebbe essere un altro porto con lo stesso nome.',
+    ...Object.keys(G.EXTRA_COORDS), ...Object.keys(G.CODE_ALIASES)]) assert.ok(readme.includes(s), s);
+  // niente testi che la pagina non mostra
+  assert.doesNotMatch(readme, /porto non riconosciuto/);
 });
 
 test('la pagina chiede porti.json con ?v= uguale ai primi 12 caratteri dello SHA-256 e cita UN/LOCODE', () => {
@@ -61,19 +89,39 @@ test('tools/porti-locode.js: solo porti con posizione, riempimento da Natural Ea
     ',IT,MIL,Milano,Milano,MI,AI,-2345---,0601,,4528N 00911E,', // non è un porto
     'X,IT,OLD,Vecchio,Vecchio,,AI,1-------,0601,,4400N 00900E,', // cancellato
     ',FR,MRS,Marseille,Marseille,13,AI,1-------,0601,,4318N 00522E,',
+    ',US,MR2,Marseilles,Marseilles,IL,RL,1-------,0601,,4120N 08843W,', // omonimo nell'entroterra: l'alias scritto a mano vince
+    ',US,PDX,Portland,Portland,OR,AI,1--4----,9601,,,',        // posizione dal porto di Natural Earth scelto per codice
+    ',US,PDQ,Portland,Portland,OR,RL,-2------,9601,,4531N 12241W,', // la città (non porto) con lo stesso nome: controllo
+    ',CN,NBG,Ningbo Pt,Ningbo Pt,ZJ,AS,1-------,1401,,2955N 12140E,',
+    ',CN,NGB,Ningbo Apt,Ningbo Apt,ZJ,AS,---4----,1601,,,',     // aeroporto: codice in più verso CNNBG
+    ',EG,ALY,Alexandria,Alexandria,ALX,AI,1-------,1601,,3111N 02955E,', // porto di NE con lo stesso nome a 25 km: grande
+    ',US,PEB,Port Elizabeth,Port Elizabeth,NJ,RL,1-------,0601,,3918N 07458W,',
   ].join('\n') + '\n';
   const alias = 'Country,Name,NameWoDiacritics\nFR,Massilia = Marseille,Massilia = Marseille\n';
-  const ne = { features: [
-    { properties: { name: 'Savona', scalerank: 6 }, geometry: { type: 'Point', coordinates: [8.48, 44.31] } },
-    { properties: { name: 'Marseille', scalerank: 3 }, geometry: { type: 'Point', coordinates: [5.36, 43.31] } },
-  ] };
-  const { json, stats } = G.build(csv, alias, ne, { MARSIGLIA: 'FRMRS' });
-  assert.deepEqual(json, { v: 1, src: 'un-locode 15762f4 + natural-earth v5.1.2',
-    c: { FR: 'MRS|Marseille|2598|322|3', IT: 'GOA|Genova|2665|537;SVN|Savona|2659|509|6' },
-    a: { GENOA: 'ITGOA', MARSIGLIA: 'FRMRS', MASSILIA: 'FRMRS' } });
-  assert.deepEqual(stats, { ports: 3, filled: 1, major: 2, dropped: 1, alias: 3 });
-  assert.throws(() => G.build(csv, alias, ne, { NAPLES: 'ITNAP' }), /ITNAP/);
-  assert.equal(L.findPort('MASSILIA', L.decodePorts(json)).port.code, 'FRMRS');
+  const pt = (id, name, rank, lon, lat) => ({ properties: { name, scalerank: rank, ne_id: id }, geometry: { type: 'Point', coordinates: [lon, lat] } });
+  const ne = { features: [pt(1, 'Savona', 6, 8.48, 44.31), pt(2, 'Marseille', 3, 5.36, 43.31), pt(3, 'Portland', 7, -122.784, 45.606),
+    pt(4, 'Ningbo', 5, 121.553, 29.867), pt(5, 'Alexandria', 7, 30.168, 31.335), pt(6, 'Port Elizabeth', 4, 25.635, -33.961)] };
+  const coords = { USPDX: { ne: 3, name: 'Portland' } }, codes = { CNNGB: { to: 'CNNBG', ne: 4, name: 'Ningbo' } };
+  const { json, stats } = G.build(csv, alias, ne, { MARSIGLIA: 'FRMRS', MARSEILLES: 'FRMRS' }, coords, codes);
+  assert.deepEqual(json, { v: 2, src: 'un-locode 15762f4 + natural-earth v5.1.2',
+    c: { CN: 'NBG|Ningbo Pt|1795|7300|5', EG: 'ALY|Alexandria|1871|1795|7', FR: 'MRS|Marseille|2598|322|3',
+      IT: 'GOA|Genova|2665|537;SVN|Savona|2659|509|6', US: 'MR2|Marseilles|2480|-5323||IL;PDX|Portland|2736|-7367|7|OR;PEB|Port Elizabeth|2358|-4498||NJ' },
+    a: { GENOA: 'ITGOA', MARSEILLES: 'FRMRS', MARSIGLIA: 'FRMRS', MASSILIA: 'FRMRS' }, k: { CNNGB: 'CNNBG' },
+    x: { 'PORT ELIZABETH': [[-2038, 1538]] } });
+  assert.deepEqual(stats, { ports: 8, filled: 1, extra: 1, major: 5, dropped: 1, alias: 4, codeAlias: 1, ambiguous: 1 });
+  const data = L.decodePorts(json);
+  assert.equal(L.findPort('MASSILIA', data).port.code, 'FRMRS');
+  assert.equal(L.findPort('MARSEILLES', data, { lat: 41, lon: -88 }).port.code, 'FRMRS');
+  // nave vicino a Port Elizabeth del Sudafrica: l'omonimo degli Stati Uniti è «Forse»
+  assert.equal(L.findPort('PORT ELIZABETH', data, { lat: -34, lon: 26 }).doubt, 'homonym');
+  assert.equal(L.findPort('PORT ELIZABETH', data, { lat: 39, lon: -74 }).doubt, null);
+  // tabelle scritte a mano sbagliate: build lancia
+  assert.throws(() => G.build(csv, alias, ne, { NAPLES: 'ITNAP' }, coords, codes), /ITNAP/);
+  assert.throws(() => G.build(csv, alias, ne, {}, { USPDX: { ne: 3, name: 'Seattle' } }, codes), /non è «Seattle»/);
+  assert.throws(() => G.build(csv, alias, ne, {}, { USPDX: { ne: 2, name: 'Marseille' } }, codes), /oltre 30 km/);
+  assert.throws(() => G.build(csv, alias, ne, {}, { ITGOA: { ne: 1, name: 'Savona' } }, codes), /ha già le coordinate/);
+  assert.throws(() => G.build(csv, alias, ne, {}, coords, { CNNGB: { to: 'CNNBG', ne: 1, name: 'Savona' } }), /oltre 20 km/);
+  assert.throws(() => G.build(csv, alias, ne, {}, coords, { ITGOA: { to: 'ITSVN', ne: 1, name: 'Savona' } }), /già un porto/);
 });
 
 test('server: porti.json da ASSETS con la cache di vendor/; nell\'immagine Docker e su Pages con ATTRIBUTION.txt', async t => {

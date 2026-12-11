@@ -41,21 +41,115 @@ test('findPort: rumore, vuoto, sconosciuto, senza dati e testo con HTML → ness
   assert.equal(L.findPort('GENOVA', {}).why, 'nodata');
 });
 
-test('findPort: nome di più porti → il più grande, altrimenti il più vicino alla nave, senza posizione non scelto', () => {
+test('findPort: nome di più porti → il più vicino alla nave, il più grande solo a distanza simile o senza posizione', () => {
   const r = L.findPort('ROTTERDAM', DATA, GENOVA);
   assert.equal(r.port.code, 'NLRTM');
-  assert.equal(r.rule, 'major');
+  assert.equal(r.rule, 'nearest');
   assert.ok(r.alts >= 1);
-  const tiny = L.decodePorts({ v: 1, c: { AA: 'AAA|Doppio|0|0', BB: 'BBB|Doppio|600|600' } });
+  assert.equal(L.findPort('ROTTERDAM', DATA).rule, 'major');   // senza posizione: segnato come porto principale
+  const tiny = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0', BB: 'BBB|Doppio|600|600' } });
   assert.equal(L.findPort('DOPPIO', tiny, { lat: 9, lon: 9 }).port.code, 'BBBBB');
   assert.equal(L.findPort('DOPPIO', tiny, { lat: 9, lon: 9 }).rule, 'nearest');
   assert.equal(L.findPort('DOPPIO', tiny, { lat: 0.1, lon: 0.1 }).port.code, 'AAAAA');
   assert.deepEqual(L.findPort('DOPPIO', tiny), { port: null, why: 'ambiguous', alts: 1 });
+  // grande (rango 3) a distanza simile → il grande; grande lontano → il più vicino; il più vicino senza rango con un grande
+  // lontano → «Forse» (choice)
+  const two = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0', BB: 'BBB|Doppio|0|60|3' } });
+  const rt = L.findPort('DOPPIO', two, { lat: 0, lon: 0.4 });
+  assert.equal(rt.port.code, 'BBBBB');
+  assert.equal(rt.rule, 'major');
+  const far = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0', BB: 'BBB|Doppio|0|3000|3' } });
+  const c = L.findPort('DOPPIO', far, { lat: 0, lon: -1 });
+  assert.equal(c.port.code, 'AAAAA');
+  assert.equal(c.doubt, 'choice');
+  const ranked = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0|7', BB: 'BBB|Doppio|0|3000|3' } });
+  assert.equal(L.findPort('DOPPIO', ranked, { lat: 0, lon: -1 }).doubt, null);
+});
+
+// Casi dei rapporti di revisione e QA del lotto g8: posizione della nave → porto (o «Forse», o niente). Mai un porto
+// sbagliato lontano mostrato come certo.
+const AT = { lig: { lat: 44, lon: 9 }, rio: { lat: -23.2, lon: -43 }, pe: { lat: -34.2, lon: 25.9 }, ods: { lat: 46.3, lon: 30.9 },
+  med: { lat: 34, lon: 25 }, jax: { lat: 30.4, lon: -81.2 }, me: { lat: 43.5, lon: -70 }, or: { lat: 45.5, lon: -124.5 },
+  ctg: { lat: 11.5, lon: -77 }, gog: { lat: 6, lon: 3 }, ri: { lat: 41.3, lon: -71.3 }, wmed: { lat: 39, lon: 1 },
+  car: { lat: 11, lon: -68 }, pr: { lat: 18.6, lon: -66.1 }, gom: { lat: 28.8, lon: -89 }, ny: { lat: 40.3, lon: -73.5 },
+  sg: { lat: 1.2, lon: 103.8 }, bc: { lat: 49.2, lon: -123.5 }, cn: { lat: 29.8, lon: 122.2 }, tx: { lat: 29, lon: -94.5 } };
+const show = r => (r.port ? r.port.code + (r.doubt ? '?' : '') : '-' + r.why);
+test('findPort: casi dei rapporti (omonimi lontani, rumore, alias) → il porto giusto, «Forse» o niente', () => {
+  const now = Date.UTC(2026, 11, 11, 12);
+  for (const [dest, at, want] of [
+    ['ANCHORAGE', 'lig', '-noise'], ['RIO', 'rio', 'USR88?'], ['PORT ELIZABETH', 'pe', 'VCBQU?'], ['PORT ELIZABETH', 'ny', 'USPEB'],
+    ['ODESSA', 'ods', 'UAODS'], ['ODESSA', 'med', 'UAODS'], ['ODESA', 'ods', 'UAODS'], ['JACKSONVILLE', 'jax', 'USJAX'],
+    ['PORTLAND', 'me', 'USPWM'], ['PORTLAND', 'or', 'USPDX'], ['CARTAGENA', 'ctg', 'COCTG'], ['CARTAGENA', 'wmed', 'ESCAR'],
+    ['ALEXANDRIA', 'med', 'EGALY'], ['LAGOS', 'gog', 'NGLOS'], ['NEWPORT', 'ri', 'USNPT'], ['VALENCIA', 'wmed', 'ESVLC'],
+    ['SAN JUAN', 'pr', 'PRSJU'], ['NAPLES', 'lig', 'ITNAP'], ['VENICE', 'lig', 'ITVCE'], ['VENICE', 'gom', 'ITVCE?'],
+    ['MARSEILLES', 'lig', 'FRMRS'], ['DELTA', 'lig', 'USAL5?'], ['ROTTERDAM', 'ny', 'USRAJ?'], ['ROTTERDAM', 'sg', 'NLRTM'],
+    ['VANCOUVER', 'bc', 'CAVAN'], ['DAMMAM', 'med', 'SADMM'], ['PUSAN', 'cn', 'KRPUS'], ['CNNGB', 'cn', 'CNNBG'], ['CN NGB', 'cn', 'CNNBG'],
+    ['CNTAO', 'cn', 'CNQDG'],
+  ]) assert.equal(show(L.findPort(dest, DATA, AT[at], { now })), want, `${dest} da ${at}`);
+  // senza posizione: Alessandria d'Egitto è segnata come porto principale (Natural Earth con lo stesso nome a 25 km)
+  assert.equal(show(L.findPort('ALEXANDRIA', DATA)), 'EGALY');
+  // la regola scritta in scheda è quella vera
+  assert.equal(L.portWords(L.findPort('PORTLAND', DATA, AT.me), null).alt, 'ci sono 5 porti con questo nome: scelto il più vicino alla nave');
+  // le parole «in rada» da sole sono rumore; con il porto davanti restano il porto
+  for (const d of ['ANCHORAGE', 'ANCH', 'ROADS', 'RADA', 'OPL', 'AT ANCHOR', 'WAITING FOR ORDERS']) assert.equal(L.findPort(d, DATA, AT.lig).why, 'noise', d);
+  for (const d of ['GENOVA ANCH', 'GENOVA ANCHORAGE', 'GENOVA ROADS', 'GENOVA RADA', 'GENOVA OPL']) assert.equal(show(L.findPort(d, DATA, AT.lig)), 'ITGOA', d);
+  assert.equal(show(L.findPort('US ANC', DATA, AT.lig)), 'USANC');
+});
+
+test('findPort: controllo con l\'ETA dichiarata e con la distanza (porti senza rango oltre 2.000 NM)', () => {
+  const now = Date.UTC(2026, 11, 11, 12), day = 86400000;
+  // Genova da Singapore (5.561 NM): senza ETA «Forse» (lontano), con un'ETA a 20 giorni sì (11,6 kn), a 1 giorno no (232 kn)
+  assert.equal(L.findPort('GENOVA', DATA, AT.sg, { now }).doubt, 'far');
+  assert.equal(L.findPort('GENOVA', DATA, AT.sg, { now, etaMs: now + 20 * day }).doubt, null);
+  const r = L.findPort('GENOVA', DATA, AT.sg, { now, etaMs: now + day });
+  assert.equal(r.doubt, 'eta');
+  assert.ok(r.needKn > 200 && r.needKn < 260, String(r.needKn));
+  // un'ETA passata non conta; vicino al porto (sotto 200 NM) l'ETA non conta
+  assert.equal(L.findPort('GENOVA', DATA, AT.sg, { now, etaMs: now - day }).doubt, 'far');
+  assert.equal(L.findPort('GENOVA', DATA, AT.lig, { now, etaMs: now + 60000 }).doubt, null);
+  // fra omonimi l'ETA sceglie il solo raggiungibile
+  // senza ETA il grande a distanza simile (360 NM contro 240), con l'ETA fra 8 h servirebbero 45 kn: il piccolo
+  const two = L.decodePorts({ v: 2, c: { AA: 'AAA|Doppio|0|0', BB: 'BBB|Doppio|0|600|3' } });
+  assert.equal(L.findPort('DOPPIO', two, { lat: 0, lon: 4 }, { now }).port.code, 'BBBBB');
+  const e = L.findPort('DOPPIO', two, { lat: 0, lon: 4 }, { now, etaMs: now + 8 * 3600000 });
+  assert.equal(e.port.code, 'AAAAA');
+  assert.equal(e.rule, 'eta');
+  assert.equal(L.portWords(e, null).alt, 'ci sono 2 porti con questo nome: scelto l\'unico raggiungibile entro l\'ETA dichiarata');
+  // codice esplicito: mai «Forse», anche lontanissimo
+  assert.equal(L.findPort('IT GOA', DATA, AT.sg, { now }).doubt, undefined);
+  // testo della scheda per «Forse»
+  assert.equal(L.portWords(L.findPort('RIO', DATA, AT.rio, { now }), null).port,
+    'Forse Rio, Stati Uniti (USR88), a 4744 NM: potrebbe essere un altro porto con lo stesso nome.');
+  assert.match(L.portWords(r, null).port, /^Forse Genova, Italia \(ITGOA\), a 5561 NM: per arrivare entro l'ETA dichiarata servirebbero \d+,\d kn; potrebbe essere un altro porto con lo stesso nome\.$/);
+  assert.deepEqual(Object.values(L.portWords(r, { d: 1, why: null })).filter(Boolean).length, 1, 'niente distanza né tempo');
+});
+
+test('findPort: forme AIS (trattino fra due nomi, paese o stato in coda, ST/PT, ETA e date, emoji)', () => {
+  for (const [d, at, want] of [
+    ['LIVORNO-OLBIA', 'lig', 'ITOLB'], ['OLBIA - LIVORNO', 'lig', 'ITLIV'], ['NAPOLI-PALERMO', 'lig', 'ITPMO'],
+    ['GENOVA - LA SPEZIA', 'lig', 'ITSPE'], ['DOVER-CALAIS', 'lig', 'FRCQF'], ['HELSINKI-TALLINN', 'lig', 'EETLL'],
+    ['PORTO-VECCHIO', 'lig', 'FRPVO'], ['IT-LIV', 'lig', 'ITLIV'],
+    ['ROTTERDAM NL', 'lig', 'NLRTM'], ['ROTTERDAM (NL)', 'lig', 'NLRTM'], ['ROTTERDAM, NETHERLANDS', 'lig', 'NLRTM'],
+    ['GENOVA, ITALIA', 'lig', 'ITGOA'], ['GENOVA ITALY', 'lig', 'ITGOA'], ['HOUSTON TX', 'tx', 'USHOU'], ['NEW YORK, NY', 'ny', 'USNYC'],
+    ['SAN JUAN PR', 'pr', 'PRSJU'], ['PORTLAND OR', 'me', 'USPDX'], ['PORTLAND ME', 'or', 'USPWM'],
+    ['ST MALO', 'lig', 'FRSML'], ['ST. MALO', 'lig', 'FRSML'], ['ST.MALO', 'lig', 'FRSML'], ['ST. PETERSBURG', 'lig', 'RULED'],
+    ['PT KLANG', 'sg', 'MYPKG'], ['PORT KELANG', 'sg', 'MYPKG'],
+    ['ETA 12/15 GENOVA', 'lig', 'ITGOA'], ['GENOVA ETA 15/12', 'lig', 'ITGOA'], ['GENOVA 15.12 0800', 'lig', 'ITGOA'],
+    ['GENOVA 15/12 08:00 LT', 'lig', 'ITGOA'], ['IT.GOA', 'lig', 'ITGOA'], ['🚢 GENOVA', 'lig', 'ITGOA'], ['GENOVA 🇮🇹', 'lig', 'ITGOA'],
+  ]) assert.equal(show(L.findPort(d, DATA, AT[at])), want, d);
+  assert.deepEqual(L.destParts('ETA 12/15 GENOVA').parts, ['GENOVA']);
+  assert.deepEqual(L.destParts('GENOVA ETA 15/12').parts, ['GENOVA']);
+  assert.deepEqual(L.destParts('🚢 GENOVA 🇮🇹').parts, ['GENOVA']);
+  assert.equal(L.findPort('00000', DATA).why, 'empty');
+  assert.equal(L.nameKey("St. John's"), 'ST JOHNS');
+  assert.equal(L.nameKey('Saint-Malo'), 'ST MALO');
+  assert.equal(L.nameKey('Pt Klang'), 'PORT KLANG');
 });
 
 test('destParts e portNameKeys', () => {
   assert.deepEqual(L.destParts('A.T.SEA'), { text: 'ATSEA', parts: ['ATSEA'], noise: true, dash: false });
   assert.deepEqual(L.destParts('ST.MALO').parts, ['ST.MALO']);
+  assert.ok(L.portNameKeys("Saint-John's").includes('ST JOHNS'));
   assert.deepEqual(L.destParts('ITPIO-ITPFE'), { text: 'ITPIO-ITPFE', parts: ['ITPIO', 'ITPFE'], noise: false, dash: true });
   assert.deepEqual(L.destParts('Génova → Livorno').parts, ['GENOVA', 'LIVORNO']);
   assert.deepEqual(L.portNameKeys('Helsingfors (Helsinki)'), ['HELSINGFORS (HELSINKI)', 'HELSINGFORS', 'HELSINKI']);
@@ -70,18 +164,27 @@ test('decodePorts: file reale e file non validi (null, mai eccezioni)', () => {
   assert.equal(g.name, 'Genova');
   assert.ok(Math.abs(g.lat - 44.4) < 0.1 && Math.abs(g.lon - 8.93) < 0.1, `${g.lat} ${g.lon}`);
   assert.equal(g.rank, null);   // Genova non è fra i porti di Natural Earth: non segnata come grande
+  assert.equal(g.sub, null);
   assert.ok(Number.isInteger(DATA.byCode.get('NLRTM').rank));
-  for (const bad of [null, 1, {}, { v: 2, c: {} }, { v: 1 }, { v: 1, c: { it: 'GOA|G|0|0' } }, { v: 1, c: { IT: 'GOA|G|0' } },
-    { v: 1, c: { IT: 'goa|G|0|0' } }, { v: 1, c: { IT: 'GOA||0|0' } }, { v: 1, c: { IT: 'GOA|G|5401|0' } },
-    { v: 1, c: { IT: 'GOA|G|0|10801' } }, { v: 1, c: { IT: 'GOA|G|0.5|0' } }, { v: 1, c: { IT: 'GOA|G|0|0|99' } },
-    { v: 1, c: { IT: 'GOA|G|0|0;GOA|H|1|1' } }, { v: 1, c: { IT: 'GOA|G|0|0' }, a: { GENOA: 'ITXXX' } },
-    { v: 1, c: { IT: 'GOA|G|0|0' }, a: { genoa: 'ITGOA' } }, { v: 1, c: { IT: 'GOA|G|0|0' }, a: 'x' }])
+  assert.equal(DATA.byCode.get('USHOU').sub, 'TX');
+  assert.equal(DATA.codeAlias.get('CNNGB'), 'CNNBG');
+  assert.ok(DATA.amb.get('PORT ELIZABETH').length >= 1);
+  const ok = { v: 2, c: { IT: 'GOA|G|0|0' } };
+  assert.ok(L.decodePorts(ok));
+  assert.ok(L.decodePorts({ v: 2, c: { US: 'HOU|Houston|0|0||TX;NYC|New York|1|1|3|NY' }, k: { USXXX: 'USHOU' }, x: { HOUSTON: [[2, 3]] } }));
+  for (const bad of [null, 1, {}, { v: 1, c: { IT: 'GOA|G|0|0' } }, { v: 2 }, { v: 2, c: { it: 'GOA|G|0|0' } }, { v: 2, c: { IT: 'GOA|G|0' } },
+    { v: 2, c: { IT: 'goa|G|0|0' } }, { v: 2, c: { IT: 'GOA||0|0' } }, { v: 2, c: { IT: 'GOA|G|5401|0' } },
+    { v: 2, c: { IT: 'GOA|G|0|10801' } }, { v: 2, c: { IT: 'GOA|G|0.5|0' } }, { v: 2, c: { IT: 'GOA|G|0|0|99' } },
+    { v: 2, c: { IT: 'GOA|G|0|0|' } }, { v: 2, c: { IT: 'GOA|G|0|0||tx' } }, { v: 2, c: { IT: 'GOA|G|0|0|1|TX|X' } },
+    { v: 2, c: { IT: 'GOA|G|0|0;GOA|H|1|1' } }, { ...ok, a: { GENOA: 'ITXXX' } }, { ...ok, a: { genoa: 'ITGOA' } }, { ...ok, a: 'x' },
+    { ...ok, k: { ITGOA: 'ITGOA' } }, { ...ok, k: { CNNGB: 'CNXXX' } }, { ...ok, k: [] }, { ...ok, x: { GENOVA: [] } },
+    { ...ok, x: { GENOVA: ['ITGOA'] } }, { ...ok, x: { genova: [[0, 0]] } }, { ...ok, x: { GENOVA: [[0.5, 0]] } }])
     assert.equal(L.decodePorts(bad), null, JSON.stringify(bad));
   // nomi ripuliti (cleanText): niente caratteri di controllo
-  assert.ok(!/\u0000/.test(L.decodePorts({ v: 1, c: { IT: 'GOA|Ge\u0000nova|0|0' } }).byCode.get('ITGOA').name));
+  assert.ok(!/\u0000/.test(L.decodePorts({ v: 2, c: { IT: 'GOA|Ge\u0000nova|0|0' } }).byCode.get('ITGOA').name));
 });
 
-test('portRoute: ortodromia oltre 1.500 NM con un segno ogni 24 h; lossodromia sotto; antimeridiano diviso', () => {
+test('portRoute: ortodromia oltre 1.500 NM con un segno ogni 24 h; lossodromia sotto; mai un pezzo degenere', () => {
   const now = Date.UTC(2026, 11, 12, 0, 0);
   const r = L.portRoute({ lat: 0, lon: 0 }, { lat: 0, lon: 40 }, { sogKn: 12, now });
   assert.equal(r.gc, true);
@@ -90,20 +193,71 @@ test('portRoute: ortodromia oltre 1.500 NM con un segno ogni 24 h; lossodromia s
   assert.ok(Math.abs(r.marks[0].d / 1852 - 288) < 0.01 && Math.abs(r.marks[7].d / 1852 - 2304) < 0.01);
   assert.equal(r.marks[0].t, now + 86400000);
   assert.deepEqual(r.pieces[0].at(-1), [0, 40]);
+  assert.deepEqual(r.end, { lat: 0, lon: 40 });
+  assert.deepEqual(r.copies, []);
   const near = L.portRoute({ lat: 44, lon: 9 }, { lat: 40, lon: 20 }, { sogKn: 10 });
   assert.equal(near.gc, false);
+  assert.ok(near.dPath <= near.d * L.ROUTE.rhumbMax);
   assert.ok(near.marks.every(m => Math.abs(m.b - near.marks[0].b) < 1e-9) && near.marks.every(m => m.t === null));
-  const am = L.portRoute({ lat: -40, lon: 170 }, { lat: -40, lon: -170 }, { sogKn: 10 });
-  assert.equal(am.pieces.length, 2);
-  assert.deepEqual(am.pieces[0].at(-1).map(x => Math.round(x)), [-40, 180]);
-  assert.deepEqual(am.pieces[1][0].map(x => Math.round(x)), [-40, -180]);
-  const pac = L.portRoute({ lat: 35.6, lon: 139.8 }, { lat: 21.3, lon: -157.9 }, { sogKn: 12 });
-  assert.equal(pac.gc, true);
-  assert.equal(pac.pieces.length, 2);
   assert.equal(L.portRoute({ lat: 0, lon: 0 }, { lat: 0, lon: 1 }, { sogKn: 0.3 }).marks.length, 0);
   assert.equal(L.portRoute({ lat: 0, lon: 0 }, { lat: 0, lon: 170 }, { sogKn: 0.6 }).marks.length, L.ROUTE.maxMarks);
   assert.equal(L.portRoute({ lat: NaN, lon: 0 }, { lat: 0, lon: 1 }), null);
   for (const p of r.pieces.flat()) assert.ok(Number.isFinite(p[0]) && Number.isFinite(p[1]));
+});
+
+test('portRoute: alle latitudini alte ortodromia anche sotto 1.500 NM; segni proporzionati alla distanza in scheda', () => {
+  // 70 N, 1.000 NM verso est: la lossodromia sarebbe più lunga di oltre il 2 %
+  const hi = L.portRoute({ lat: 70, lon: 0 }, { lat: 70, lon: 48 }, { sogKn: 12 });
+  assert.equal(hi.gc, true);
+  assert.equal(hi.dPath, hi.d);
+  // 88 N da -10 a 170 E (QA): 240 NM in ortodromia, mai i 377 della lossodromia
+  const pole = L.portRoute({ lat: 88, lon: -10 }, { lat: 88, lon: 170 }, { sogKn: 12 });
+  assert.equal(pole.gc, true);
+  assert.ok(Math.abs(pole.d / 1852 - 240) < 1, String(pole.d / 1852));
+  // sotto 1.500 NM con lossodromia più lunga (≤ 2 %): l'ultimo segno cade entro l'ora d'arrivo calcolata su d
+  const lo = L.portRoute({ lat: 50, lon: -5 }, { lat: 58, lon: 10 }, { sogKn: 3 });
+  assert.equal(lo.gc, false);
+  const arrival = lo.d / (3 * 0.514444) / 86400;
+  assert.ok(lo.marks.length === Math.floor(arrival) && lo.marks.at(-1).k < arrival);
+  assert.ok(lo.marks.at(-1).d < lo.dPath);
+});
+
+test('portRoute: antimeridiano con longitudini srotolate rispetto alla nave (QA: Tokyo → Long Beach a 10, 16, 20 kn)', () => {
+  const am = L.portRoute({ lat: -40, lon: 170 }, { lat: -40, lon: -170 }, { sogKn: 10 });
+  assert.equal(am.pieces.length, 1);
+  assert.deepEqual(am.pieces[0].at(-1).map(x => Math.round(x)), [-40, 190]);
+  assert.deepEqual(am.end, { lat: -40, lon: 190 });
+  assert.deepEqual(am.copies, [-360]);
+  const tokyo = { lat: 35.6, lon: 139.8 }, lb = { lat: 33.75, lon: -118.2 };
+  for (const kn of [10, 16, 20]) {
+    const r = L.portRoute(tokyo, lb, { sogKn: kn, now: 0 });
+    assert.equal(r.pieces.length, 1, `${kn} kn`);
+    const pts = r.pieces[0];
+    for (let i = 1; i < pts.length; i++) assert.ok(Math.abs(pts[i][1] - pts[i - 1][1]) < 5, `${kn} kn: salto a ${i}`);
+    assert.ok(Math.abs(r.end.lon - (360 - 118.2)) < 1e-6);
+    assert.ok(r.marks.length >= 9, String(r.marks.length));
+    // segni sulla linea srotolata: longitudine fra quella della nave e quella del porto, mai riportata in ±180
+    for (const m of r.marks) assert.ok(m.lon >= 139.8 && m.lon <= 241.8, `${kn} kn: ${m.lon}`);
+    assert.deepEqual(r.copies, [-360]);
+  }
+  // segno a 179,99°: i due estremi del trattino si srotolano rispetto al segno (la pagina fa così, routeMarks)
+  const m = { lat: 40, lon: 179.99, b: 0 };
+  const a = L.rhumbDestination(m.lat, m.lon, m.b - 90, 5000), b = L.rhumbDestination(m.lat, m.lon, m.b + 90, 5000);
+  assert.ok(Math.abs(a.lon - b.lon) > 359, 'senza srotolare: un trattino largo quanto il mondo');
+  const ends = [a, b].map(p => L.unwrapLon(p.lon, m.lon));
+  assert.ok(Math.abs(ends[0] - ends[1]) < 0.2, JSON.stringify(ends));
+  // da ovest verso est: copia a +360
+  assert.deepEqual(L.portRoute({ lat: 21.3, lon: -157.9 }, { lat: 35.6, lon: 139.8 }, { sogKn: 12 }).copies, [360]);
+});
+
+test('portRoute: punti antipodali → nessuna linea; quasi antipodali (passaggio vicino al polo) → pezzi senza salti', () => {
+  const anti = L.portRoute({ lat: 10, lon: 20 }, { lat: -10, lon: -160 }, { sogKn: 12, now: 0 });
+  assert.equal(anti.antipodal, true);
+  assert.deepEqual([anti.pieces, anti.marks], [[], []]);
+  assert.ok(anti.d > 10000 * 1852);
+  const pole = L.portRoute({ lat: 80, lon: 0 }, { lat: 80, lon: 179.9 }, { sogKn: 12, now: 0 });
+  for (const piece of pole.pieces) for (let i = 1; i < piece.length; i++) assert.ok(Math.abs(piece[i][1] - piece[i - 1][1]) <= 90);
+  for (const m of pole.marks) assert.ok(Number.isFinite(m.lat) && Number.isFinite(m.lon));
 });
 
 test('portEstimate, durationWords, arrivalWords, dayLabel e portWords con i testi della scheda', () => {
@@ -116,7 +270,7 @@ test('portEstimate, durationWords, arrivalWords, dayLabel e portWords con i test
   assert.match(w.port, /^La Spezia, Italia \(ITSPE\)$/);
   assert.match(w.dist, /^\d+ NM in linea d'aria$/);
   assert.match(w.time, /^Circa \d+ h( \d+ min)? alla velocità attuale \(5,1 kn\): arrivo verso 1[12] dic, \d\d:\d0 UTC$/);
-  assert.equal(w.note, 'Stima in linea d\'aria, non rotta reale.');
+  assert.equal(w.note, 'Stima in linea d\'aria, non la rotta reale.');
   assert.equal(L.portWords(L.findPort('IT SPE', DATA), est, { sog: 5.1, etaMs: est.at + 2 * 3600000 }).time.endsWith('· ETA dichiarata 2 h dopo'), true);
   assert.equal(L.portWords(L.findPort('IT SPE', DATA), est, { sog: 5.1, etaMs: est.at - 3 * 3600000 }).time.endsWith('· ETA dichiarata 3 h prima'), true);
   assert.equal(L.portWords(L.findPort('IT SPE', DATA), est, { sog: 5.1, etaMs: est.at + 600000 }).time.endsWith('· ETA dichiarata simile'), true);
@@ -127,6 +281,9 @@ test('portEstimate, durationWords, arrivalWords, dayLabel e portWords con i test
   at({ stale: true }, 'stale');
   assert.equal(L.portEstimate({ lat: 0, lon: 0, sog: 1 }, { lat: 0, lon: 179 }, now).why, 'far');
   const words = why => L.portWords({ port: spe, alts: 0 }, { d: 80000, why }, { sog: 5 }).time;
+  // la nota «Stima in linea d'aria» solo quando c'è una stima
+  for (const why of ['still', 'nospeed', 'stale']) assert.equal(L.portWords({ port: spe, alts: 0 }, { d: 80000, why }, { sog: 5 }).note, '', why);
+  assert.equal(L.portWords({ port: spe, alts: 0 }, { d: 80000, why: 'far' }, { sog: 5 }).note, 'Stima in linea d\'aria, non la rotta reale.');
   assert.equal(words('still'), 'Nave ferma: tempo non stimato.');
   assert.equal(words('nospeed'), 'Velocità non nota: tempo non stimato.');
   assert.equal(words('stale'), 'Posizione non recente: tempo non stimato.');
@@ -135,10 +292,11 @@ test('portEstimate, durationWords, arrivalWords, dayLabel e portWords con i test
   assert.equal(L.portWords({ port: null, why: 'unknown' }, null).port, 'Non trovato nell\'elenco dei porti UN/LOCODE con posizione.');
   assert.equal(L.portWords({ port: null, why: 'noise' }, null).port, '');
   assert.deepEqual(L.portWords(null, null), { port: '', alt: '', dist: '', time: '', note: '', mapNote: '' });
-  assert.match(L.portWords({ port: spe, alts: 2, rule: 'major' }, null).alt, /^ci sono 3 porti con questo nome: scelto il più grande$/);
+  assert.equal(L.portWords({ port: spe, alts: 2, rule: 'major' }, null).alt, 'ci sono 3 porti con questo nome: scelto quello segnato come porto principale (Natural Earth)');
+  assert.equal(L.portWords({ port: spe, alts: 2, rule: 'nearest' }, null).alt, 'ci sono 3 porti con questo nome: scelto il più vicino alla nave');
   const marks = [{ t: Date.UTC(2026, 11, 13, 1) }, { t: Date.UTC(2026, 11, 25, 1) }];
   assert.equal(L.portWords({ port: spe, alts: 0 }, est, { sog: 5.1, marks }).mapNote,
-    'Sulla mappa: linea indicativa, non la rotta reale, con un segno ogni 24 h (13 dic … 25 dic).');
+    'Sulla mappa: linea indicativa con un segno ogni 24 h (date UTC: 13 dic … 25 dic).');
   // unità scelte in legenda (fmt del lotto B)
   const fmt = { dist: m => `${Math.round(m / 1000)} km`, speed: v => `${v} kn` };
   assert.match(L.portWords({ port: spe, alts: 0 }, est, { fmt, sog: 5.1 }).dist, /^\d+ km in linea d'aria$/);
