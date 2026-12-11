@@ -499,6 +499,17 @@ Lavora su `main_claude` salvo indicazione diversa.
   di `mari.json` fissato in `test/mari.test.js`; la pagina lo chiede con `?v=` = primi 12 caratteri (`MARI_V`):
   rigenerandolo vanno cambiati tutti e due. `ASSETS` con `VENDOR_CACHE` (README e LICENSE 404), `COPY` del `Dockerfile`
   con `LICENSE`, copiati da `pages.yml` in `_site/vendor/naturalearth/`; `vendor/**` è già nei `paths` e nel `buildFilter`.
+- `vendor/unlocode/` (Piano 37 e 69): `porti.json` (12.288 porti UN/LOCODE con posizione e 103 alias, 315 KB, 171 KB gzip
+  da Pages; la VM lo serve senza gzip), generato da `tools/porti-locode.js` (scarica `code-list.csv` e `alias.csv` di
+  datasets/un-locode al commit `COMMIT` 15762f4 e `ne_10m_ports.geojson` di Natural Earth v5.1.2 o li legge con `--da`,
+  controlla i loro SHA-256; solo righe con la funzione porto non cancellate, una per codice, primi d'arco interi, coordinate
+  mancanti dal porto di Natural Earth con lo stesso nome se unico nel riquadro del paese, `r` = scalerank del porto di
+  Natural Earth entro 15 km (porto grande), alias da nomi alternativi, `alias.csv` e `EXTRA_ALIASES` (GENOA, LEGHORN, …;
+  `build(…, extra)`); deterministico), `ATTRIBUTION.txt` (copia identica del pacchetto: licenza non chiara) e `README.md`
+  (fonte, commit, SHA-256, situazione della licenza, scelta di Lorenzo dell'11/12/2026: UN/LOCODE con attribuzione, come
+  toglierlo, limiti). SHA-256 di `porti.json` fissato in `test/porti.test.js`; la pagina lo chiede con `?v=` = primi 12
+  caratteri (`PORTI_V`). `ASSETS` con `VENDOR_CACHE` (README e ATTRIBUTION 404), `COPY` del `Dockerfile` con
+  `ATTRIBUTION.txt`, copiati da `pages.yml` in `_site/vendor/unlocode/`; `vendor/**` è già nei `paths` e nel `buildFilter`.
 - Scheda nave (lotto B, punti 27, 44, 46, 23; funzioni pure dopo `filterCount` in `public/ais-logic.js`, test in
   `test/scheda-logica.test.js` e `test/pagina-scheda.test.js`). Punto 27: `mmsiKind` (ITU-R M.585: nave, stazione
   costiera `00`, gruppo `0`, SAR `111`, AtoN `99`, ausiliaria `98`, portatile `8`, SART/MOB/EPIRB `970`/`972`/`974`, MID
@@ -1036,6 +1047,44 @@ Lavora su `main_claude` salvo indicazione diversa.
   `#seamarks-note` «Si vedono da zoom 9…» (`aria-live`, sempre nel documento, `sr-only` quando è vuota, revisione 7;
   scritta solo quando cambia, da `zoomend`). Test in
   `test/pagina-segnali.test.js` (`L.tileLayer` finto di `test/pagina-helpers.js`: kind `'tile'`, l'URL in `latlngs`).
+- Porto di destinazione (Piano 37 e 69; funzioni pure nella sezione «Piano 37 e 69: porto di destinazione» prima di
+  `balticFromBrowser` in `public/ais-logic.js`, sezione della pagina «Porto di destinazione» dopo i segnali nautici; test in
+  `test/porti-logica.test.js`, `test/porti.test.js`, `test/pagina-porto.test.js`). Logica: `ROUTE` (ortodromia oltre
+  `gcMinM` 1.500 NM, un punto ogni 50 NM fino a 400, al più 60 segni, niente segni sotto 0,5 kn, `nearM` 1 NM, oltre 60
+  giorni niente stima, `color` `#ff8ad8` ≥ 3:1 sul fondo e sulla mappa invertita, `dash` '10 6', `tickPx` 10, `labelPx`
+  64), `DEST_NOISE`, `portNameKeys` (varianti del nome: senza parentesi, fra parentesi, senza « PT»/« PORT»; la usa anche
+  il generatore), `decodePorts(json)` (→ `{ src, byCode, byName, alias, countries, size }` o null, mai eccezioni),
+  `destParts` (punti fra lettere singole tolti, «A.T.SEA» → rumore; percorso diviso su `>`, `=>`, `->`, `→`, `/`, « TO »;
+  trattino solo fra due codici), `findPort(dest, data, ship)` (solo l'ultima parte, mai l'origine: codice «IT SPE»/«IT-SPE»,
+  compatto «ITSPE» se nessun nome lo copre, paese + nome «IT GENOVA», nome e alias anche senza «PORT OF», «ANCH»…; più porti
+  con lo stesso nome → il più grande (`rank`), altrimenti il più vicino alla nave, senza posizione nessuno; → `{ port, how,
+  alts, rule, text }` o `{ port: null, why: 'empty'|'noise'|'nodata'|'unknown'|'ambiguous' }`), `rhumbBearing`,
+  `rhumbDistanceM`, `gcPoint`, `portRoute(from, to, { sogKn, now })` (→ `{ d, dPath, gc, pieces (divisi all'antimeridiano
+  con `splitAntimeridian`), marks: [{ k, d, lat, lon, b, t }] }`), `thinMarks` (indici delle date a ≥ 64 px fra loro e da
+  nave e porto), `dayLabel` («13 dic», UTC), `portEstimate(p, port, now)` (`why`: near, still con `isStill`, nospeed,
+  stale, far), `durationWords` («25 min», «8 h 25 min», «4 g 6 h», «13 giorni», «oltre 60 giorni»), `flagEmoji`,
+  `arrivalWords` (ai 10 minuti, UTC), `PORT_NOT_FOUND` e `portWords(found, est, { fmt, sog, etaMs, marks })` (→ `{ port,
+  alt, dist, time, note, mapNote }`, testo semplice). Pagina: `PORTI_V`, `portData` (`loadPorts` come `loadSeas`: chiesto
+  solo da `portInfo` per una nave con `destination`, 20 s, in errore di nuovo dopo `PORTS_RETRY_MS` 5 min, alla fine
+  `syncLive` e `routeSync`), `portInfo(mmsi)` (posizione `aroundPos`, «non recente» = `ageOf(p).dashed` o nave sparita;
+  geometria in cache in `route.geoKey` = nave, porto, posizione a 4 decimali, velocità a 1 decimale, giorno UTC),
+  `portParts` → segnaposto `port-name`, `port-dist`, `port-time` di `facts()` subito dopo «Prossimo porto» (in `LIVE_RE`,
+  dati da `liveParts`; riga vuota = `<tr>` senza celle): «Porto» con la bandiera `aria-hidden`, il porto, le alternative e
+  «Porti: UN/LOCODE (UNECE)» con il link `rel="noopener"` (`.portsrc`, colore della riga), barra grigia mentre arriva,
+  «Elenco dei porti non disponibile ora.» in errore; «Distanza» («Meno di 1 NM: in porto o quasi.»); «Arrivo stimato» con
+  la nota e, con la linea sulla mappa, «Sulla mappa: linea indicativa… (13 dic … 25 dic)». Sempre con `esc()`. Linea:
+  `route` (`{ on, geoKey, geo, drawnKey, markKey, lines, port, ticks, days, renderer, stats: { draws, skipped, marks } }`),
+  `routeSync` (da `renderAround`, quindi da `render`, dalla diretta e dal cambio di unità, e da `deselect`; ridisegna solo
+  quando cambia `info.key`; niente senza nave, con l'interruttore spento, senza porto o con `why` 'near'), pane `route`
+  (360: sopra le navi sparite 350, sotto `objects` 370, la scia 380 e le navi) con `L.canvas` suo: `L.polyline`
+  tratteggiata rosa 2 px opacità 0,9 non interattiva, `L.circleMarker` vuoto di raggio 5 sul porto; `routeMarks` (rifatti a
+  `zoomend`): trattini perpendicolari di 10 px (metri da `metersPerPixel`, estremi con `rhumbDestination`) e date `L.marker`
+  + `L.divIcon` (`route-day`, testo `#e6edf3` con l'alone `#0b1118`, `aria-hidden`: le date sono anche nella nota in
+  scheda) nel pane `routeDays` (385). Interruttore `#route-line` «Linea verso il porto della nave scelta (indicativa)» dopo
+  `#vectors` (acceso di default, `localStorage['boatradar:linea-porto']` '0' = spento, `setRouteLine`) e riga dei simboli
+  in legenda. `test/pagina-helpers.js` ha `L.marker` (kind 'marker') e `L.divIcon` finti. Licenza, banda e come togliere il
+  file in `deploy/README.md`, «Servizi esterni della scheda»; misure in `docs/prestazioni.md`, «Porto di destinazione».
+  Smoke: `port_check` di `tools/smoke-browser.sh`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
@@ -1590,6 +1639,14 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   `<dim>-etichette-affollate.png`); clic vero sulla seconda GEMELLA nel popup → scheda e la sua etichetta (sempre
   visibile, screenshot `<dim>-etichette-scelta.png`); a zoom 12 nessuna facoltativa; clic vero sulla riga «Nomi delle
   navi» (≥ 44 px a 390) → nessuna etichetta e scelta salvata, un secondo clic le riaccende; `localStorage` pulito.
+- Porto di destinazione (Piano 37 e 69; `port_check`, solo server locale, a 1280 e 390, dopo `seamarks_check`): scheda di
+  GEMELLA (destinazione GENOVA, ferma) → «Porto» con «Genova, Italia (ITGOA)» e «Porti: UN/LOCODE (UNECE)» (`rel="noopener"`,
+  colore della riga e non il blu dei link), «… in linea d'aria», «Nave ferma: tempo non stimato.»; LAGUNA PRIMA con la
+  destinazione «US NYC» (`meta.set` avvolto durante il controllo: `include=` riscrive i dati di viaggio della selezionata a
+  ogni giro) e la vista sull'Atlantico a zoom 3 → linea nel canvas del pane `route`, almeno 10 segni, date `.route-day`
+  leggibili, nota «Sulla mappa…», × libera (screenshot `<dim>-porto.png`); clic veri sulla riga «Linea verso il porto…»
+  (≥ 44 px a 390) → spenta (`localStorage` '0', nessuna data) e riaccesa; nessuna richiesta nuova a `porti.json` nel
+  controllo (`window.fetch` avvolto); destinazione, `localStorage` e scheda rimessi com'erano.
 - Intorno della nave e segnali nautici (gruppo 5, lotto C, punti 57, 52, 50, 51, 53; `around_check` e `seamarks_check`,
   solo server locale, a 1280 e 390, dopo `trail_check`): in ogni sessione `block_external` (chiamata da `block_unpkg`)
   risponde a `api.open-meteo.com/**` e `marine-api.open-meteo.com/**` con dati finti (`network route … --body …

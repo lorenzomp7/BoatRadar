@@ -19,6 +19,10 @@
 #      vicine» con il lato; riaprendola nessuna richiesta nuova a Open-Meteo; × libera (screenshot $name-intorno.png); clic
 #      vero su una vicina → la sua scheda; clic vero su «Segnali nautici» (≥ 44 px a 390): a zoom 8 nessuna tile e la nota,
 #      a zoom 10 le tile di tiles.openseamap.org mai invertite e l'attribuzione (screenshot $name-segnali.png);
+#   2 quater. (solo con il server locale, Piano 37 e 69; vedi port_check) scheda di GEMELLA (destinazione GENOVA) → righe
+#      «Porto» (Genova, Italia (ITGOA), fonte UN/LOCODE), «Distanza» e «Nave ferma»; LAGUNA PRIMA con la destinazione «US
+#      NYC» → linea tratteggiata rosa, almeno 10 segni ogni 24 h e date leggibili, × libera (screenshot $name-porto.png);
+#      clic veri sulla riga «Linea verso il porto…» (≥ 44 px a 390) la spengono e la riaccendono; porti.json scaricato una volta;
 #   3. (punto 10) un clic vero sulle due navi sovrapposte della fixture (GEMELLA, 247555001 e 247555002, a 10 m a
 #      Genova) apra il popup «2 navi qui» con due righe e la × da almeno 44 px e il focus sulla prima, Esc lo chiuda, e un clic
 #      vero sulla seconda riga apra la scheda di 247555002; la nave isolata del punto 2 apre la scheda senza popup; poi,
@@ -1258,6 +1262,76 @@ seamarks_check() {
   js "(localStorage.removeItem('boatradar:segnali'), document.getElementById('legend').open = false, true)" >/dev/null
 }
 
+# Porto di destinazione (Piano 37 e 69): scheda di GEMELLA (destinazione «GENOVA», ferma) → riga «Porto» con Genova, Italia
+# (ITGOA), «Distanza … in linea d'aria», «Nave ferma: tempo non stimato.» e la fonte UN/LOCODE con rel=noopener;
+# porti.json chiesto al più una volta nella sessione (portData.state 'done' e nessuna richiesta nuova riaprendo). Poi
+# LAGUNA PRIMA con la destinazione cambiata a «US NYC» → linea tratteggiata rosa sulla mappa (canvas del pane route), almeno
+# 10 segni ogni 24 h, date in .route-day leggibili (testo chiaro, alone scuro), × libera (screenshot $name-porto.png con la
+# vista sull'Atlantico); clic vero sulla riga «Linea verso il porto…» (≥ 44 px a 390) → linea e date tolte e
+# localStorage '0'; secondo clic → di nuovo. Destinazione (meta.set avvolto durante il controllo: i giri la riscrivono),
+# localStorage e scheda rimessi com'erano.
+port_check() {
+  local name="$1" lag=247123450 gem=247555001
+  "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
+  js "(() => { if (!window.__portFetch) { const f = window.fetch; window.__portFetch = 0;
+    window.fetch = function (i) { if (String(i && i.url || i).includes('unlocode/porti.json')) window.__portFetch++; return f.apply(this, arguments); }; }
+    if (document.getElementById('panel').style.display === 'block') closePanel();
+    document.getElementById('legend').open = false; map.setView([44.4056, 8.9201], 12, { animate: false }); return true; })()" >/dev/null
+  "${AB[@]}" wait --fn "markers.has($gem)" >/dev/null || fail "$name: porto: GEMELLA non in mappa"
+  js "(select($gem), true)" >/dev/null
+  "${AB[@]}" wait --fn "/ITGOA/.test(document.getElementById('port-name')?.textContent || '') && !!document.getElementById('port-dist')?.textContent" >/dev/null \
+    || fail "$name: porto: riga «Porto» di GEMELLA assente: $(js "document.getElementById('facts')?.innerText || 'manca #facts'" | head -c 400)"
+  local pn pd pt
+  pn=$(js "document.getElementById('port-name').innerText.replace(/\n/g, ' / ')" | tr -d '"')
+  pd=$(js "document.getElementById('port-dist').innerText.replace(/\n/g, ' ')" | tr -d '"')
+  pt=$(js "document.getElementById('port-time').innerText.replace(/\n/g, ' ')" | tr -d '"')
+  case "$pn" in *"Genova, Italia (ITGOA)"*"UN/LOCODE (UNECE)"*) ;; *) fail "$name: porto: riga «Porto» inattesa: $pn" ;; esac
+  case "$pd" in *"in linea d'aria"*) ;; *) fail "$name: porto: riga «Distanza» inattesa: $pd" ;; esac
+  case "$pt" in *"Nave ferma: tempo non stimato."*) ;; *) fail "$name: porto: GEMELLA è ferma ma «Arrivo stimato» = $pt" ;; esac
+  [ "$(js "document.querySelector('#port-name a[href=\"https://unlocode.unece.org/\"]')?.rel")" = '"noopener"' ] || fail "$name: porto: link a UN/LOCODE senza rel=noopener"
+  # link leggibile: colore della riga della fonte (grigio chiaro), non il blu di default dei link
+  [ "$(js "(a => getComputedStyle(a).color === getComputedStyle(a.parentElement).color)(document.querySelector('#port-name .portsrc a'))")" = true ] \
+    || fail "$name: porto: link a UN/LOCODE con un colore suo ($(js "getComputedStyle(document.querySelector('#port-name .portsrc a')).color"))"
+  [ "$(js "portData.state")" = '"done"' ] || fail "$name: porto: elenco dei porti non caricato ($(js "portData.state"))"
+  local f1
+  f1=$(js "window.__portFetch")
+  # la linea verso il porto di LAGUNA PRIMA, destinazione cambiata a «US NYC» (quella della fixture, VENEZIA, è a meno di 1 NM)
+  js "(window.__portDest = (meta.get($lag) || {}).destination ?? null, closePanel(), map.setView([45.4312, 12.3355], 12, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait --fn "markers.has($lag)" >/dev/null || fail "$name: porto: LAGUNA PRIMA non in mappa"
+  js "(select($lag), true)" >/dev/null
+  "${AB[@]}" wait --fn "!!document.getElementById('facts') && document.getElementById('content').dataset.mmsi === '$lag'" >/dev/null || fail "$name: porto: scheda di LAGUNA PRIMA non aperta"
+  # i giri riscrivono i dati di viaggio della selezionata (include=): per il controllo meta.set tiene «US NYC», poi si toglie
+  js "(meta.set = function (k, v) { if (k === $lag && v) v = { ...v, destination: 'US NYC' }; return Map.prototype.set.call(this, k, v); },
+    meta.set($lag, { ...(meta.get($lag) || {}) }), render($lag), map.setView([43, -32], 3, { animate: false }), true)" >/dev/null
+  "${AB[@]}" wait --fn "/USNYC/.test(document.getElementById('port-name')?.textContent || '') && !!route.drawnKey && route.ticks.length >= 10
+    && document.querySelectorAll('.route-day span').length >= 2 && !!document.querySelector('.leaflet-route-pane canvas')" >/dev/null \
+    || fail "$name: porto: linea verso New York non disegnata ($(js "({ key: route.drawnKey, ticks: route.ticks.length, days: route.days.length })"))"
+  local day info
+  day=$(js "document.querySelector('.route-day span').textContent" | tr -d '"')
+  case "$day" in [0-9]\ *|[0-9][0-9]\ *) ;; *) fail "$name: porto: data del segno inattesa: «$day»" ;; esac
+  info=$(js "(() => { const d = document.querySelector('.route-day span'), s = getComputedStyle(d), b = d.getBoundingClientRect();
+    const close = document.getElementById('close'); document.getElementById('panel').scrollTop = 0;
+    const c = close.getBoundingClientRect(), hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+    return s.color + ' | ' + (s.textShadow.includes('rgb(11, 17, 24)')) + ' | ' + (b.width > 10 && b.height >= 9) + ' | ' + (hit === close || close.contains(hit)); })()" | tr -d '"')
+  case "$info" in "rgb(230, 237, 243) | true | true | true") ;; *) fail "$name: porto: date non leggibili o × coperta ($info)" ;; esac
+  case "$(js "document.getElementById('port-time').innerText" | tr -d '"')" in *"Sulla mappa: linea indicativa"*) ;; *) fail "$name: porto: manca la nota «Sulla mappa…»" ;; esac
+  "${AB[@]}" wait 400 >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-porto.png" >/dev/null
+  # interruttore in legenda: clic vero sulla riga (≥ 44 px a 390)
+  js "(document.getElementById('legend').open = true, true)" >/dev/null
+  click_el "$name" "label:has(#route-line)" 44 || fail "$name: porto: riga «Linea verso il porto»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "!route.on && !route.drawnKey && !document.querySelector('.route-day') && localStorage.getItem('boatradar:linea-porto') === '0'" >/dev/null \
+    || fail "$name: porto: spenta ma la linea resta"
+  click_el "$name" "label:has(#route-line)" 44 || fail "$name: porto: secondo clic: $CLICK_WHY"
+  "${AB[@]}" wait --fn "route.on && !!route.drawnKey && document.querySelectorAll('.route-day').length >= 1" >/dev/null || fail "$name: porto: riaccesa ma la linea non torna ($(js "({ on: route.on, key: route.drawnKey, sel: selected, days: route.days.length, dom: document.querySelectorAll('.route-day').length, state: portData.state, dest: (meta.get($lag) || {}).destination })"))"
+  local f2
+  f2=$(js "window.__portFetch")
+  [ "$f2" = "$f1" ] || fail "$name: porto: $((f2 - f1)) richieste nuove a porti.json (attesa la copia già scaricata)"
+  ok "$name: porto di GEMELLA «$pn» · «$pd» · «$pt»; LAGUNA PRIMA verso New York: linea, $(js "route.ticks.length") segni, date («$day») leggibili, × libera; interruttore con clic veri; porti.json $f1 richieste in questo controllo, 0 dopo"
+  js "(() => { delete meta.set; const v = meta.get($lag); if (v) { if (window.__portDest == null) delete v.destination; else v.destination = window.__portDest; }
+    localStorage.removeItem('boatradar:linea-porto'); document.getElementById('legend').open = false; closePanel(); return true; })()" >/dev/null
+}
+
 # --- filtri rapidi (lotto C media-3, punti 73 e 74) ---------------------------------------------------------------
 # Solo con il server locale (navi e tipi della fixture noti). Il nastro sta nell'header e non lo allarga; a 390 le pillole
 # sono da 44 px e il nastro scorre con la rotella vera: orizzontale (come lo scorrimento col dito o col trackpad, che il
@@ -2133,6 +2207,8 @@ check() {
   # intorno della nave e segnali nautici (gruppo 5, lotto C): servizi esterni simulati o bloccati da block_external
   [ -n "${SMOKE_URL:-}" ] || around_check "$name"
   [ -n "${SMOKE_URL:-}" ] || seamarks_check "$name"
+  # porto di destinazione (Piano 37 e 69): righe in scheda, linea verso il porto e interruttore
+  [ -n "${SMOKE_URL:-}" ] || port_check "$name"
 
   # ricerca (punto 12): «GEMELLA» scritta con tasti veri → dopo l'attesa 2 righe role="option", entrambe con «2 navi
   # con questo nome» (le due omonime della fixture), righe da almeno 44 px su telefono; freccia giù rende attiva la

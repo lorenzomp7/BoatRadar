@@ -975,3 +975,19 @@ con gli anelli a differenze (il primo punto assoluto, gli altri come differenza)
 (19.261). Meteo: due richieste a Open-Meteo per cella di 0,25° ogni 30 min al più, solo a scheda aperta e visibile
 (dati sul traffico e sui limiti in `deploy/README.md`, «Servizi esterni della scheda»). Nessun lavoro in più ai fotogrammi
 dell'animatore: «Intorno» si riscrive solo da `render()` e solo nelle parti cambiate.
+
+### Porto di destinazione (Piano 37 e 69)
+
+Misure in Node 22.23 su questa macchina (`node -e` con le funzioni di `public/ais-logic.js`, mediane di 5-20 giri). Tutto
+gira solo con la scheda aperta di una nave con una destinazione, per quella nave.
+
+| Cosa | Misura | Soglia |
+|---|---|---|
+| `vendor/unlocode/porti.json` | 314.594 byte, 170.988 con gzip -9 da Pages, 315 KB dalla VM senza gzip (scaricato una volta, alla prima scheda con una destinazione) | ≤ 340 KB, ≤ 185 KB gzip |
+| `JSON.parse` + `decodePorts` (12.288 porti, 103 alias) | 47 ms, una volta per pagina | — |
+| `findPort` (codici e nomi dei primi 1.000 porti) | 7,7 µs a destinazione | 2.000 in ≤ 500 ms nel test |
+| `portRoute` Venezia → New York a 11,2 kn (ortodromia, 73 punti, 13 segni) | 0,11 ms; in cache per nave, porto, posizione, velocità e giorno | — |
+
+Sulla mappa: una linea (o due all'antimeridiano), il cerchio del porto, al più 60 trattini e le date diradate a 64 px, nel
+pane `route` con un canvas suo; ridisegnata solo quando cambia la chiave (`route.stats.draws`/`skipped`), i segni anche al
+cambio di zoom. Nessun lavoro ai fotogrammi dell'animatore.
