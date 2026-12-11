@@ -499,17 +499,20 @@ Lavora su `main_claude` salvo indicazione diversa.
   di `mari.json` fissato in `test/mari.test.js`; la pagina lo chiede con `?v=` = primi 12 caratteri (`MARI_V`):
   rigenerandolo vanno cambiati tutti e due. `ASSETS` con `VENDOR_CACHE` (README e LICENSE 404), `COPY` del `Dockerfile`
   con `LICENSE`, copiati da `pages.yml` in `_site/vendor/naturalearth/`; `vendor/**` è già nei `paths` e nel `buildFilter`.
-- `vendor/unlocode/` (Piano 37 e 69): `porti.json` (12.288 porti UN/LOCODE con posizione e 103 alias, 315 KB, 171 KB gzip
-  da Pages; la VM lo serve senza gzip), generato da `tools/porti-locode.js` (scarica `code-list.csv` e `alias.csv` di
-  datasets/un-locode al commit `COMMIT` 15762f4 e `ne_10m_ports.geojson` di Natural Earth v5.1.2 o li legge con `--da`,
-  controlla i loro SHA-256; solo righe con la funzione porto non cancellate, una per codice, primi d'arco interi, coordinate
-  mancanti dal porto di Natural Earth con lo stesso nome se unico nel riquadro del paese, `r` = scalerank del porto di
-  Natural Earth entro 15 km (porto grande), alias da nomi alternativi, `alias.csv` e `EXTRA_ALIASES` (GENOA, LEGHORN, …;
-  `build(…, extra)`); deterministico), `ATTRIBUTION.txt` (copia identica del pacchetto: licenza non chiara) e `README.md`
-  (fonte, commit, SHA-256, situazione della licenza, scelta di Lorenzo dell'11/12/2026: UN/LOCODE con attribuzione, come
-  toglierlo, limiti). SHA-256 di `porti.json` fissato in `test/porti.test.js`; la pagina lo chiede con `?v=` = primi 12
-  caratteri (`PORTI_V`). `ASSETS` con `VENDOR_CACHE` (README e ATTRIBUTION 404), `COPY` del `Dockerfile` con
-  `ATTRIBUTION.txt`, copiati da `pages.yml` in `_site/vendor/unlocode/`; `vendor/**` è già nei `paths` e nel `buildFilter`.
+- `vendor/unlocode/` (Piano 37 e 69): `porti.json` (formato `v` 2: 12.303 porti UN/LOCODE con posizione, 121 alias, 2
+  codici in più, 16 nomi ambigui; 322 KB, 174 KB gzip da Pages; la VM lo serve senza gzip), generato da
+  `tools/porti-locode.js` (scarica `code-list.csv` e `alias.csv` di datasets/un-locode al commit `COMMIT` 15762f4 e
+  `ne_10m_ports.geojson` di Natural Earth v5.1.2 o li legge con `--da`, controlla i loro SHA-256; solo righe con la funzione
+  porto non cancellate, una per codice, primi d'arco interi, coordinate mancanti dal porto di Natural Earth con lo stesso
+  nome se unico nel riquadro del paese o da quello scelto per `ne_id` in `EXTRA_COORDS`, `r` = scalerank del porto di
+  Natural Earth entro 15 km o con lo stesso nome entro 50 km (porto grande), stato dei porti USA, alias da nomi
+  alternativi, `alias.csv` e `EXTRA_ALIASES` (sempre scritti e vincenti), `CODE_ALIASES` (campo `k`), nomi ambigui (campo
+  `x`); `build(…, extra, coords, codeAliases)`; deterministico), `ATTRIBUTION.txt` (copia identica del pacchetto: licenza
+  non chiara) e `README.md` (fonte, commit, SHA-256, situazione della licenza, scelta di Lorenzo dell'11/12/2026: UN/LOCODE
+  con attribuzione, come toglierlo, testi della scheda, limiti). SHA-256 di `porti.json` fissato in `test/porti.test.js`;
+  la pagina lo chiede con `?v=` = primi 12 caratteri (`PORTI_V`). `ASSETS` con `VENDOR_CACHE` (README e ATTRIBUTION 404),
+  `COPY` del `Dockerfile` con `ATTRIBUTION.txt`, copiati da `pages.yml` in `_site/vendor/unlocode/`; `vendor/**` è già nei
+  `paths` e nel `buildFilter`.
 - Scheda nave (lotto B, punti 27, 44, 46, 23; funzioni pure dopo `filterCount` in `public/ais-logic.js`, test in
   `test/scheda-logica.test.js` e `test/pagina-scheda.test.js`). Punto 27: `mmsiKind` (ITU-R M.585: nave, stazione
   costiera `00`, gruppo `0`, SAR `111`, AtoN `99`, ausiliaria `98`, portatile `8`, SART/MOB/EPIRB `970`/`972`/`974`, MID
