@@ -89,6 +89,10 @@ ferma "$(scrivi doppia-env.txt "x=AISSTREAM_KEY=$X40")" "x=AISSTREAM_KEY=<40>" "
 ferma "$(scrivi header.js "headers['X-Api-Key'] = '$X40';")" "headers['X-Api-Key'] = '<40>'" "$T_ASS"
 ferma "$(scrivi suffisso-env.txt "AISSTREAM_KEY_VM=$X40")" "AISSTREAM_KEY_VM=<40> (suffisso dopo KEY)" "$T_ASS"
 ferma "$(scrivi chiave-env.txt "CHIAVE_AISSTREAM=$X40")" "CHIAVE_AISSTREAM=<40>" "$T_ASS"
+ferma "$(scrivi lunga-env.txt "AISSTREAM_KEY=$X40$X40$X40$X40$X40$X40$X40$X40")" \
+  "AISSTREAM_KEY=<320 caratteri> (del valore si guardano i primi 256)" "$T_ASS"
+ferma "$(scrivi strings.xml "    <string name=\"barentswatch_secret\" translatable=\"false\">$X40</string>")" \
+  "<string name=\"…secret\">…</string> di Android" "segreto in <string> Android"
 printf 'caff\xe8 %s\n' "$GHP" > "$W/latin1.txt"; ferma "$W/latin1.txt" "file non UTF-8 con una chiave" "token GitHub"
 "${PY[@]}" -I -c 'import sys; sys.stdout.buffer.write(("AISSTREAM_KEY=" + sys.argv[1] + "\r\n").encode("utf-16"))' \
   "$X40" > "$W/utf16-bom-env.txt"
@@ -117,6 +121,9 @@ passa "$(scrivi env.example 'JWT_SECRET=cambia-questa-stringa-con-almeno-32-cara
   "JWT_SECRET=<parole minuscole separate da trattini>"
 passa "$(scrivi url-env.txt "BARENTSWATCH_TOKEN_URL=https://id.barentswatch.example/connect/token$L24")" \
   "BARENTSWATCH_TOKEN_URL=… (dopo TOKEN viene URL)"
+passa "$(scrivi strings-ok.xml "<string name=\"app_name\">BoatRadar $X40</string>")" "<string name=\"app_name\"> (nome non segreto)"
+passa "$(scrivi strings-rif.xml "<string name=\"api_key\">@string/chiave_di_produzione_$L24</string>")" \
+  "<string name=\"api_key\">@string/…</string> (riferimento, non un valore)"
 printf 'PNG\0 %s\n' "$GHP" > "$W/binario.png"; passa "$W/binario.png" "binario con una chiave nel contenuto"
 passa "$SCRIPT" "lo script stesso passato come argomento"
 
@@ -145,6 +152,19 @@ inizio=$SECONDS; [ "$(esito "$SCRIPT" "$W/tante.txt")" = 1 ] || ko "30.000 token
 [ "$(grep -c 'token GitHub' "$W/out.txt")" = 30000 ] || ko "30.000 token: 30.000 righe nell'elenco"
 [ $((SECONDS - inizio)) -le 10 ] || ko "30.000 token: $((SECONDS - inizio)) s (al più 10)"
 ok "30.000 token in un file → 30.000 righe in $((SECONDS - inizio)) s"
+# righe lunghissime senza spazi e tante righe vuote: niente tempi quadratici (prima 120 s per 80.000 «a=1&» su una riga)
+lineare() {  # lineare <file> <descrizione>: uscita 0 entro 10 s
+  local inizio=$SECONDS
+  [ "$(esito "$SCRIPT" "$1")" = 0 ] || { cat "$W/out.txt"; ko "$2: uscita 0"; }
+  [ $((SECONDS - inizio)) -le 10 ] || ko "$2: $((SECONDS - inizio)) s (al più 10)"
+  ok "$2 → 0 in $((SECONDS - inizio)) s"
+}
+awk 'BEGIN { for (i = 0; i < 100000; i++) printf "a%d=1&", i; print "" }' > "$W/coppie.txt"
+lineare "$W/coppie.txt" "100.000 coppie aN=1& su una riga"
+awk 'BEGIN { for (i = 0; i < 2000000; i++) printf "a:"; print "" }' > "$W/duepunti.txt"
+lineare "$W/duepunti.txt" "«a:» × 2.000.000 su una riga (4 MB)"
+awk 'BEGIN { for (i = 0; i < 1000000; i++) print "" }' > "$W/vuote.txt"
+lineare "$W/vuote.txt" "1.000.000 di righe vuote"
 
 # Modalità git: una repo temporanea con una copia identica dello script in scripts/.
 repo() {  # repo <nome> [file contenuto]…: crea la repo, scrive i file, git add, stampa la cartella
@@ -182,15 +202,23 @@ if ln -s "$W/fuori.txt" "$R/link.txt" 2>/dev/null && [ -L "$R/link.txt" ]; then 
   git -C "$R" add -A; [ "$(git_esito "$R")" = 0 ] || { cat "$W/out.txt"; ko "link tracciato"; }
   ok "link tracciato verso un file con una chiave → si controlla il percorso, non il file"
 fi
+# l'inizio dell'eccezione è un prefisso lungo della chiave precisa, non solo quello del tipo («AIza»)
+ECC_GOOGLE="(\"prova/eccezione-dichiarata.txt\", \"chiave Google\", \"${GOOGLE:0:16}\", \"file creato solo da questa prova\", \"tutti\"),"
 R="$(repo eccezione prova/eccezione-dichiarata.txt "chiave di prova: $GOOGLE")"
-eccezione "$R" '("prova/eccezione-dichiarata.txt", "chiave Google", "AIza", "file creato solo da questa prova", "tutti"),'
+eccezione "$R" "$ECC_GOOGLE"
 [ "$(git_esito "$R")" = 0 ] || { cat "$W/out.txt"; ko "eccezione dichiarata"; }
 grep -q '(1 eccezioni usate, ' "$W/out.txt" || { cat "$W/out.txt"; ko "eccezione contata"; }
 ok "chiave Google in prova/eccezione-dichiarata.txt → passa per l'eccezione"
 R="$(repo altro prova/altro.txt "chiave di prova: $GOOGLE")"
-eccezione "$R" '("prova/eccezione-dichiarata.txt", "chiave Google", "AIza", "file creato solo da questa prova", "tutti"),'
+eccezione "$R" "$ECC_GOOGLE"
 [ "$(git_esito "$R")" = 1 ] || { cat "$W/out.txt"; ko "eccezione su un altro file"; }
 ok "la stessa chiave in prova/altro.txt → si ferma"
+Z36="$(printf 'Zz9%.0s' {1..12})"
+R="$(repo seconda prova/eccezione-dichiarata.txt "$(printf 'chiave di prova: %s\naltra: %s' "$GOOGLE" "${AZ}a${Z36:1}")")"
+eccezione "$R" "$ECC_GOOGLE"
+[ "$(git_esito "$R")" = 1 ] || { cat "$W/out.txt"; ko "un'altra chiave Google nello stesso file"; }
+grep -qF 'prova/eccezione-dichiarata.txt:2: chiave Google' "$W/out.txt" || { cat "$W/out.txt"; ko "riga 2 segnalata"; }
+ok "un'altra chiave Google nel file dell'eccezione → si ferma (l'inizio è della chiave precisa)"
 R="$(repo senza-motivo)"; eccezione "$R" '("prova/x.txt", "chiave Google", "AIza", "breve", "tutti"),'
 [ "$(git_esito "$R")" = 2 ] || { cat "$W/out.txt"; ko "eccezione senza motivo"; }; ok "eccezione senza motivo → 2"
 R="$(repo corta)"; eccezione "$R" '("prova/x.txt", "chiave Google"),'

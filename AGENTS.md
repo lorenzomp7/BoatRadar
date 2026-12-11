@@ -1304,7 +1304,11 @@ e dillo esplicitamente se non hai potuto farlo.
   `secrets.`, `process.env`, un percorso o parole minuscole separate da `-`, `.`, `_` o `:` (segnaposti come
   `cambia-questa-stringa-con-almeno-32-caratteri`). La regola consuma solo il nome (il resto è in lookahead): un nome non
   segreto davanti (`env:AISSTREAM_KEY=…`, `--env=…`, `x=AISSTREAM_KEY=…`) non copre quello vero. aisstream non ha un
-  formato pubblicato: la sua chiave la prende questa regola (`AISSTREAM_KEY=…`, `"APIKey": "…"`). Nomi di file mai
+  formato pubblicato: la sua chiave la prende questa regola (`AISSTREAM_KEY=…`, `"APIKey": "…"`). Con lo stesso
+  controllo di nome e valore le risorse Android `<string name="…key…">valore</string>` (tipo «segreto in <string>
+  Android»; un riferimento `@string/…` o `?attr/…` no). Del valore si guardano al più i primi 256 caratteri (un segreto
+  più lungo si prende lo stesso dal suo inizio), e un filtro sul nome (contiene una parola da segreto, dalle stesse
+  costanti) evita di scorrere il valore per ogni nome qualunque. Nomi di file mai
   tracciati (confronto in minuscolo): `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`,
   `*.keystore`, `key.properties`, `*.ppk`, `id_rsa` e simili, `id_*_sk`, `*_deploy`, `credentials.json`,
   `*service*account*.json`, `oci/config`, e per BoatRadar `aisstream-key.txt`, `*.proxelar.json`, `*.har` (ammessi i
@@ -1312,18 +1316,27 @@ e dillo esplicitamente se non hai potuto farlo.
   uguale per tutti). I file UTF-16 (BOM o NUL alternati, come quelli scritti da PowerShell) si decodificano; gli altri
   file con un NUL nei primi 8 KB sono binari: contenuto saltato e contato, nome controllato. I file non UTF-8 si
   controllano. Un link simbolico tracciato si controlla come percorso (quello che git salva), non il file a cui punta.
-  Tempi lineari nel numero di segnalazioni (30.000 token in un file: meno di un secondo).
+  Tempi lineari nel numero di segnalazioni (30.000 token in un file: meno di un secondo) e nella lunghezza delle righe:
+  nessun modello scorre senza tetto una riga per ogni punto di partenza (prima 120 s per 80.000 `a=1&` su una riga,
+  senza il tetto di 256 caratteri al valore, e 2,6 s per 20.000 righe vuote, con `\s` invece di spazi e tabulazioni a
+  inizio riga nei modelli di Oracle Cloud). Ora 4 MB in pochi secondi: `a:` × 2.000.000 0,8 s, `KEY:` × 1.000.000
+  (caso peggiore, 256 caratteri per nome) 4,5 s, 1.000.000 di righe vuote 1 s.
 - Limiti noti (nel docstring): si legge il disco, non l'indice di git (in CI coincidono); il contenuto dei file oltre
-  5 MB non si controlla (elencati, nome controllato); un segreto senza formato si vede solo come assegnazione sulla
-  stessa riga: non `setx NOME valore`, non un valore che comincia con `/` (scartato come percorso), non un valore di meno
-  di 20 caratteri o senza cifre.
+  5 MB non si controlla (elencati, nome controllato); un file UTF-16 senza BOM con anche un solo carattere fuori da
+  Latin-1 nei primi 8 KB (`€`, greco, cirillico) è trattato come binario (contato fra i binari saltati); un segreto senza
+  formato si vede solo come assegnazione sulla stessa riga o come `<string>` Android: non `setx NOME valore`, non
+  `NOME := valore` di Go o Python, non il nome `key` da solo (`key = …` di un file INI), non un valore che comincia con
+  `/` (scartato come percorso), non un valore di meno di 20 caratteri o senza cifre.
 - Uscite: 0 `OK: nessuna chiave in N file controllati (E eccezioni usate, B binari saltati)`; 1 elenco `percorso:riga:
   tipo (inizia con «ghp_…»)`, mai la chiave intera (per le chiavi private solo il tipo), e «Togli la chiave, revocala e
   mettila in un secret»; 2 errore (git che non va, eccezione senza motivo o con meno di 5 campi, opzione sconosciuta,
   argomento che non è un file, file illeggibile: l'avviso lo nomina, e vale più di 1). `--modelli` elenca modelli, nomi
   ed eccezioni; `--versione` la versione.
 - Eccezioni in `ECCEZIONI` dello script, solo per valori che non sono segreti: percorso esatto, tipo (o `*`), primi
-  caratteri del valore, motivo di almeno 10 caratteri (senza: uscita 2) e progetto. Un'eccezione non usata si segnala
+  caratteri del valore, motivo di almeno 10 caratteri (senza: uscita 2) e progetto. Come inizio un prefisso lungo della
+  chiave precisa (16 caratteri o più), non solo quello del tipo (non solo `AIza`): l'eccezione vale per quel percorso in
+  ogni repo in cui lo script è copiato, e con il solo prefisso del tipo ammetterebbe anche un'altra chiave vera nello
+  stesso file. Un'eccezione non usata si segnala
   solo se il suo file esiste. Nella copia canonica oggi non ce n'è nessuna (lo controlla `test/segreti.test.js`): la
   prova aggiunge la sua alla propria copia temporanea.
 - Copiandolo in un'altra repo: una chiave vera trovata va revocata prima di toglierla dal file (resta nella storia di
@@ -1335,8 +1348,10 @@ e dillo esplicitamente se non hai potuto farlo.
   a runtime: ogni caso che si ferma controlla anche il tipo nell'elenco (un modello rotto non si nasconde dietro un
   altro); le assegnazioni su due righe di compose e workflow, PowerShell `$env:`, `os.environ[…]`, `--env=`,
   `?apikey=`, JSON annidato, UTF-16; segnaposto, SHA, chiavi pubbliche, `git@github.com:…`, `[KEY]: '…'` e binari
-  passano; 30.000 token in un file entro 10 s; in repo git temporanee i nomi vietati e ammessi, i binari contati, i
-  link, le eccezioni e le uscite 2. Girano tutti e due in `.github/workflows/segreti.yml` (ogni push e pull request,
+  passano; `<string>` Android (segreto sì, `app_name` e `@string/…` no), un valore di 320 caratteri; 30.000 token in un
+  file, 100.000 coppie `aN=1&` su una riga, `a:` × 2.000.000 (4 MB) e 1.000.000 di righe vuote, ognuno entro 10 s; in
+  repo git temporanee i nomi vietati e ammessi, i binari contati, i link, le eccezioni (con l'inizio della chiave
+  precisa: un'altra chiave Google nello stesso file si ferma) e le uscite 2. Girano tutti e due in `.github/workflows/segreti.yml` (ogni push e pull request,
   `contents: read`, checkout con `persist-credentials: false`; controlla i file dell'ultimo commit, non la storia);
   `test/segreti.test.js` lancia lo script sulla repo dentro `npm test` (saltato senza Python 3 o fuori da una repo git).
 - Copia canonica: questa repo. Lo script vale per tutti i progetti (un blocco di modelli e nomi per progetto): si cambia

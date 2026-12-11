@@ -62,6 +62,10 @@ segnalazione:
 - **chiave pubblica per natura** (es. la chiave web di Firebase in `firebase_options.dart`, che finisce comunque
   nell'app): un'eccezione con il motivo, come sopra.
 
+In un'eccezione l'«inizio» del valore sia un prefisso lungo della chiave precisa (16 caratteri o più), non solo quello del
+tipo (non solo `AIza`): l'eccezione vale per quel percorso in ogni repo in cui lo script è copiato, e con il solo
+prefisso del tipo lascerebbe passare anche un'altra chiave vera finita nello stesso file.
+
 Lo script legge i file sul disco, non l'indice di git, e non controlla il contenuto dei file oltre 5 MB (li elenca):
 limiti e uscite in AGENTS.md, «Chiavi nei file (Piano 97)».
 

@@ -22,8 +22,11 @@ I modelli si provano nell'ordine: se due coprono lo stesso punto vince il primo,
 Come aggiungere un'eccezione (solo per un valore che non è un segreto, per esempio una chiave pubblica per natura come
 la chiave web di Firebase, o una chiave finta di un test che non si può costruire a runtime): una riga in ECCEZIONI con
 il percorso esatto, il tipo (o '*'), i primi caratteri del valore (o ''), il motivo (almeno 10 caratteri: senza, lo
-script esce con 2) e il progetto. Un'eccezione non usata si segnala solo se il suo file esiste. Una chiave vera trovata
-copiando lo script in un'altra repo va revocata prima di toglierla dal file (resta nella storia di git).
+script esce con 2) e il progetto. Come inizio va un prefisso lungo della chiave precisa (16 caratteri o più), non solo
+quello del tipo («AIza»): l'eccezione vale per quel percorso in ogni repo in cui lo script è copiato, e con il solo
+prefisso del tipo ammetterebbe anche un'altra chiave vera finita nello stesso file. Un'eccezione non usata si segnala
+solo se il suo file esiste. Una chiave vera trovata copiando lo script in un'altra repo va revocata prima di toglierla
+dal file (resta nella storia di git).
 
 Limiti noti:
 - si legge il file sul disco, non quello nell'indice di git: una chiave aggiunta con git add e poi tolta solo dal disco
@@ -31,9 +34,16 @@ Limiti noti:
 - il contenuto dei file oltre 5 MB non si controlla (sono elencati), il loro nome sì; i binari (un NUL nei primi 8 KB,
   salvo i file UTF-16 come quelli scritti da PowerShell) si saltano e si contano;
 - un link simbolico tracciato si controlla come percorso (quello che git salva), non il file a cui punta;
+- un file UTF-16 senza BOM con anche un solo carattere fuori da Latin-1 nei primi 8 KB (es. «€», greco, cirillico) è
+  trattato come binario: contenuto saltato e contato fra i binari saltati (con il BOM si decodifica sempre);
 - un segreto senza formato (aisstream, secret di BarentsWatch) si vede solo come assegnazione «NOME=valore» o
-  «NOME: valore» sulla stessa riga: non si vedono `setx NOME valore` (senza = né :), un valore che comincia con «/»
-  (scartato come percorso), un valore di meno di 20 caratteri o senza cifre.
+  «NOME: valore» sulla stessa riga, o come `<string name="…key…">valore</string>` delle risorse Android: non si
+  vedono `setx NOME valore` (senza = né :), `NOME := valore` di Go o Python (il valore preso è «=», scartato), il
+  nome `key` da solo (`key = valore` di un file INI: `key` è quasi sempre un nome di campo, si prende solo dopo un
+  trattino, `X-Api-Key`), un valore che comincia con «/» (scartato come percorso), un valore di meno di 20 caratteri o
+  senza cifre;
+- di un valore si guardano al più i primi 256 caratteri (tempi lineari anche su una riga lunghissima senza spazi): un
+  segreto più lungo si prende lo stesso se il suo inizio è plausibile.
 
 Copia canonica: lorenzomp7/BoatRadar, scripts/controlla_segreti.py. Si cambia lì e si ricopia identica nelle altre repo,
 insieme a scripts/test_controlla_segreti.sh e .github/workflows/segreti.yml.
@@ -48,7 +58,7 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-VERSIONE = "2 (11/12/2026)"
+VERSIONE = "3 (11/12/2026)"
 RADICE = Path(__file__).resolve().parents[1]
 SE_STESSO = "scripts/controlla_segreti.py"
 MAX_BYTE = 5 * 1024 * 1024  # oltre, il contenuto si salta (il nome si controlla sempre)
@@ -141,30 +151,45 @@ MODELLI_PROGETTI = [
     # BoatRadar: Open Waters (token «ak1.<base64url>.<base64url>»), BarentsWatch (client_id «utente@dominio:client»,
     # la parte client comincia con una lettera, così le porte «host.it:8080» non contano; il secret non ha un formato
     # pubblicato: lo prende la regola delle assegnazioni), Oracle Cloud (file di configurazione della CLI: fingerprint,
-    # OCID di utente e tenancy, key_file). aisstream non ha un formato pubblicato (un modello «40 esadecimali»
-    # prenderebbe gli SHA dei commit): la prende la regola delle assegnazioni.
+    # OCID di utente e tenancy, key_file; a inizio riga dopo spazi o BOM, mai dopo righe vuote: con «\s» ogni inizio di
+    # riga scorreva tutte le righe vuote che seguono, 20.000 righe vuote 2,6 s, quadratico). aisstream non ha un formato
+    # pubblicato (un modello «40 esadecimali» prenderebbe gli SHA dei commit): la prende la regola delle assegnazioni.
     Modello("token Open Waters", re.compile(r"\bak1\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}", re.M)),
     Modello("client_id BarentsWatch",
             re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:[A-Za-z][A-Za-z0-9._-]*(?![\w./-])",
                        re.M), 0, _non_esempio),
     Modello("fingerprint OCI",
-            re.compile(r"^[\s\ufeff]*fingerprint\s*=\s*((?:[0-9a-fA-F]{2}:){15}[0-9a-fA-F]{2})", re.M), 1),
-    Modello("utente o tenancy OCI", re.compile(r"^[\s\ufeff]*(?:user|tenancy)\s*=\s*(ocid1\.\S*)", re.M), 1),
+            re.compile(r"^(?:[^\S\n]|\ufeff)*fingerprint\s*=\s*((?:[0-9a-fA-F]{2}:){15}[0-9a-fA-F]{2})", re.M), 1),
+    Modello("utente o tenancy OCI", re.compile(r"^(?:[^\S\n]|\ufeff)*(?:user|tenancy)\s*=\s*(ocid1\.\S*)", re.M), 1),
     Modello("OCID OCI", re.compile(r"\bocid1\.(?:user|tenancy)\.oc1\.\.[a-z0-9]{20,}", re.M)),
-    Modello("key_file OCI", re.compile(r"^[\s\ufeff]*key_file\s*=\s*(\S+)", re.M), 1),
+    Modello("key_file OCI", re.compile(r"^(?:[^\S\n]|\ufeff)*key_file\s*=\s*(\S+)", re.M), 1),
 ]
 
-# Ultima, dopo tutti i modelli con un formato: un nome da segreto, poi = o : sulla stessa riga, poi un valore
-# plausibile. Tutto in lookahead (larghezza zero): un'assegnazione scartata non copre quella che la segue
-# («env:AISSTREAM_KEY=…», «--env=AISSTREAM_KEY=…»). Fra nome e separatore una virgoletta, anche con la barra
-# davanti (JSON dentro una stringa) e con «]» dopo (os.environ["NOME"] = …); `[NOME]:` senza virgolette no.
-MODELLO_ASSEGNAZIONE = Modello(
-    "segreto assegnato",
-    re.compile(r"(?<![A-Za-z0-9_])(?=(?P<nome>[A-Za-z_][A-Za-z0-9_]*)(?:\\?[\"']\]?)?[ \t]*[:=][ \t]*\\?[\"']?"
-               r"(?:(?:Bearer|Basic|token)[ \t]+)?(?P<valore>[^\s\\\"'`,;()\[\]{}<>]+))", re.M),
+# Risorse Android (res/values/strings.xml): <string name="api_key">valore</string>, con lo stesso controllo del nome e del
+# valore delle assegnazioni; un riferimento (@string/…, ?attr/…) non è un valore. Una chiave Google (AIza…) la prende
+# prima il suo modello.
+MODELLO_STRINGA_ANDROID = Modello(
+    "segreto in <string> Android",
+    re.compile(r"<string[ \t]+name[ \t]*=[ \t]*[\"'](?P<nome>[A-Za-z_][A-Za-z0-9_.]{0,127})[\"'][^<>\n]{0,200}>[ \t]*"
+               r"(?P<valore>[^\s<@?][^\s<]{0,255})", re.M),
     "valore", _assegnazione)
 
-MODELLI = MODELLI_COMUNI + MODELLI_PROGETTI + [MODELLO_ASSEGNAZIONE]
+# Ultima, dopo tutti i modelli con un formato: un nome da segreto, poi = o : sulla stessa riga, poi un valore
+# plausibile, di cui si guardano al più 256 caratteri (senza tetto, su una riga lunga senza spazi come «a=1&» ripetuto
+# ogni nome faceva scorrere il valore fino a fine riga: tempi quadratici). Tutto in lookahead (larghezza zero):
+# un'assegnazione scartata non copre quella che la segue («env:AISSTREAM_KEY=…», «--env=AISSTREAM_KEY=…»). Fra nome e separatore una virgoletta, anche con la barra
+# davanti (JSON dentro una stringa) e con «]» dopo (os.environ["NOME"] = …); `[NOME]:` senza virgolette no.
+# Prima di tutto il resto un filtro veloce: il nome contiene una delle parole da segreto (nome_segreto poi decide). È
+# preso dalle stesse costanti, quindi non toglie niente; evita di scorrere il valore per ogni nome qualunque.
+_PAROLE_NEL_NOME = "|".join(sorted({re.escape(p) for p in PAROLE_SEGRETE} | {re.escape(n) for n in NOMI_SEGRETI},
+                                   key=lambda w: (-len(w), w)))
+MODELLO_ASSEGNAZIONE = Modello(
+    "segreto assegnato",
+    re.compile(r"(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]*?(?i:" + _PAROLE_NEL_NOME + r"))(?=(?P<nome>[A-Za-z_][A-Za-z0-9_]*)(?:\\?[\"']\]?)?[ \t]*[:=][ \t]*\\?[\"']?"
+               r"(?:(?:Bearer|Basic|token)[ \t]+)?(?P<valore>[^\s\\\"'`,;()\[\]{}<>]{1,256}))", re.M),
+    "valore", _assegnazione)
+
+MODELLI = MODELLI_COMUNI + MODELLI_PROGETTI + [MODELLO_STRINGA_ANDROID, MODELLO_ASSEGNAZIONE]
 
 # (modello del nome, tipo): con «/» si confronta la fine del percorso, altrimenti il nome del file; tutto in minuscolo.
 NOMI_FILE = [
