@@ -1263,6 +1263,7 @@ Lavora su `main_claude` salvo indicazione diversa.
 | **Verifica standard** | `npm test` (circa 50 s, soprattutto i test di rete e della pagina; gira anche in CI) |
 | Avvio | `node server.js` → http://localhost:8765 (con il default di `AIS_SOURCES` interroga anche Open Waters vero, e Digitraffic quando c'è; `AIS_SOURCES=aisstream` per la sola aisstream) |
 | Dati mondiali | `AISSTREAM_KEY=...` oppure file `aisstream-key.txt` (ignorato da git) |
+| Chiavi nei file | `python3 -I scripts/controlla_segreti.py` (uscita 0 = nessuna chiave) e la sua prova `bash scripts/test_controlla_segreti.sh` (anche in CI, `segreti.yml`) |
 
 Esegui la verifica standard prima di dichiarare finito un cambio a `server.js`.
 Per modifiche a `boatradar.html` verifica la pagina nel browser, anche su
@@ -1277,8 +1278,94 @@ e dillo esplicitamente se non hai potuto farlo.
 - Rispetta i limiti di aisstream.io: una sola connessione per chiave, niente
   riconnessioni aggressive (dopo un 429 si aspetta almeno un minuto).
 - Non salvare né committare mai la chiave aisstream.
+- Nessuna chiave nei file tracciati (la repo è pubblica): né vere né finte di un tipo che GitHub riconosce. Nei test le
+  chiavi finte sono brevi (meno di 20 caratteri, es. `chiave-di-test`) o costruite a pezzi a runtime; nei documenti
+  l'intestazione di una chiave privata si scrive «BEGIN … PRIVATE KEY», mai intera. Lo controlla
+  `scripts/controlla_segreti.py` (sotto).
 - Le fonti sui proprietari sono link a registri pubblici consultati dall'utente:
   non aggiungere scraping automatico di dati personali.
+
+### Chiavi nei file (Piano 97)
+
+- Su GitHub secret scanning e push protection sono attivi (verificato il 10/12/2026 con `gh api repos/lorenzomp7/BoatRadar`):
+  un push con una chiave di un tipo noto a GitHub viene rifiutato. Lo script copre anche i tipi che GitHub non conosce.
+- `scripts/controlla_segreti.py` (solo libreria standard, `python3 -I`): senza argomenti controlla tutti i file tracciati
+  (`git ls-files`), con argomenti solo quelli (un argomento che non esiste o una cartella: uscita 2); esclude sé stesso.
+  Cerca chiavi private (PEM e JSON di service account), token GitHub, chiavi Anthropic, OpenRouter, OpenAI, xAI, Google,
+  AWS, JWT, le chiavi dei servizi dei progetti (per BoatRadar token Open Waters `ak1.…`, client_id BarentsWatch
+  `utente@dominio:client` esclusi i domini `example.*`, con la parte client che comincia con una lettera, così
+  `host:8080` e `git@github.com:utente/repo.git` non contano; `fingerprint=`/`user=`/`tenancy=`/`key_file=` a inizio
+  riga, anche dopo il BOM, della configurazione di Oracle Cloud e gli OCID di utente e tenancy) e le assegnazioni di un
+  segreto: un nome con una parte (divisa su `_` e sul camelCase) che finisce con KEY, SECRET, TOKEN, PASSWORD, PASSWD,
+  CHIAVE o SEGRETO (`AISSTREAM_KEY`, `APIKey`, `apikey`, `CHIAVE_AISSTREAM`, `AISSTREAM_KEY_VM`), salvo se dopo viene
+  URL, PATH, FILE, NAME, ID e simili (`BARENTSWATCH_TOKEN_URL`), o in `NOMI_SEGRETI`; `key` da solo no, salvo dopo un
+  trattino (`X-Api-Key`); poi, sulla stessa riga, `=` o `:` (anche dopo una virgoletta, `\"` o `"]`: JSON annidato,
+  `os.environ["…"] =`) e un valore di almeno 20 caratteri con lettere e cifre che non sia una variabile `${…}`,
+  `secrets.`, `process.env`, un percorso o parole minuscole separate da `-`, `.`, `_` o `:` (segnaposti come
+  `cambia-questa-stringa-con-almeno-32-caratteri`). La regola consuma solo il nome (il resto è in lookahead): un nome non
+  segreto davanti (`env:AISSTREAM_KEY=…`, `--env=…`, `x=AISSTREAM_KEY=…`) non copre quello vero. aisstream non ha un
+  formato pubblicato: la sua chiave la prende questa regola (`AISSTREAM_KEY=…`, `"APIKey": "…"`). Con lo stesso
+  controllo di nome e valore le risorse Android `<string name="…key…">valore</string>` (tipo «segreto in <string>
+  Android»; un riferimento `@string/…` o `?attr/…` no). Del valore si guardano al più i primi 256 caratteri (un segreto
+  più lungo si prende lo stesso dal suo inizio), e un filtro sul nome (contiene una parola da segreto, dalle stesse
+  costanti) evita di scorrere il valore per ogni nome qualunque. Nomi di file mai
+  tracciati (confronto in minuscolo): `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`,
+  `*.keystore`, `key.properties`, `*.ppk`, `id_rsa` e simili, `id_*_sk`, `*_deploy`, `credentials.json`,
+  `*service*account*.json`, `oci/config`, e per BoatRadar `aisstream-key.txt`, `*.proxelar.json`, `*.har` (ammessi i
+  nomi che finiscono con `.example`, `.sample`, `.template`, `.pub` e `debug.keystore`, la chiave di debug di Android,
+  uguale per tutti). I file UTF-16 (BOM o NUL alternati, come quelli scritti da PowerShell) si decodificano; gli altri
+  file con un NUL nei primi 8 KB sono binari: contenuto saltato e contato, nome controllato. I file non UTF-8 si
+  controllano. Un link simbolico tracciato si controlla come percorso (quello che git salva), non il file a cui punta.
+  Tempi lineari nel numero di segnalazioni (30.000 token in un file: meno di un secondo) e nella lunghezza delle righe:
+  nessun modello scorre senza tetto una riga per ogni punto di partenza (prima 120 s per 80.000 `a=1&` su una riga,
+  senza il tetto di 256 caratteri al valore; 2,6 s per 20.000 righe vuote, con `\s` invece di spazi e tabulazioni a
+  inizio riga nei modelli di Oracle Cloud; 9,4 s per `eyJ-` × 50.000, con `\b` davanti al JWT, che vale anche dopo un
+  `-`: ogni `eyJ-` era una partenza e il corpo scorreva la riga fino in fondo cercando il `.`). I token con un `-` nel
+  corpo (JWT, `sk-…`, `AIza…`, `ak1.…`) cominciano solo dove davanti non c'è né una lettera, una cifra, `_` né `-`
+  (`INIZIO`, `(?<![A-Za-z0-9_-])`): dopo spazi, `=`, `:`, virgolette o `Bearer ` si prendono, attaccati a un `-`
+  davanti (`x-eyJ…`) no. Ora 4 MB in pochi secondi: `a:` × 2.000.000 0,8 s, `eyJ-` × 1.000.000 0,9 s, `KEY:` ×
+  1.000.000 (caso peggiore, 256 caratteri per nome) 4,7 s (6 s su una macchina più lenta), 1.000.000 di righe vuote 1 s.
+- Limiti noti (nel docstring): si legge il disco, non l'indice di git (in CI coincidono); il contenuto dei file oltre
+  5 MB non si controlla (elencati, nome controllato); un file UTF-16 senza BOM con anche un solo carattere fuori da
+  Latin-1 nei primi 8 KB (`€`, greco, cirillico) è trattato come binario (contato fra i binari saltati); un segreto senza
+  formato si vede solo come assegnazione sulla stessa riga o come `<string>` Android: non `setx NOME valore`, non
+  `NOME := valore` di Go o Python, non il nome `key` da solo (`key = …` di un file INI), non un valore che comincia con
+  `/` (scartato come percorso), non un valore di meno di 20 caratteri o senza cifre; il `<string>` Android solo con il
+  valore sulla stessa riga del tag di apertura; un token con un `-` nel corpo non attaccato a un `-` davanti.
+- Uscite: 0 `OK: nessuna chiave in N file controllati (E eccezioni usate, B binari saltati)`; 1 elenco `percorso:riga:
+  tipo (inizia con «ghp_…»)`, mai la chiave intera (per le chiavi private solo il tipo), e «Togli la chiave, revocala e
+  mettila in un secret»; 2 errore (git che non va, eccezione senza motivo o con meno di 5 campi, opzione sconosciuta,
+  argomento che non è un file, file illeggibile: l'avviso lo nomina, e vale più di 1). `--modelli` elenca modelli, nomi
+  ed eccezioni; `--versione` la versione.
+- Eccezioni in `ECCEZIONI` dello script, solo per valori che non sono segreti: percorso esatto, tipo (o `*`), primi
+  caratteri del valore, motivo di almeno 10 caratteri (senza: uscita 2) e progetto. Come inizio un prefisso lungo della
+  chiave precisa (16 caratteri o più; con meno, salvo per i nomi di file, un avviso su stderr), non solo quello del tipo
+  (non solo `AIza`): l'eccezione vale per quel percorso in
+  ogni repo in cui lo script è copiato, e con il solo prefisso del tipo ammetterebbe anche un'altra chiave vera nello
+  stesso file. Un'eccezione non usata si segnala
+  solo se il suo file esiste. Nella copia canonica oggi non ce n'è nessuna (lo controlla `test/segreti.test.js`): la
+  prova aggiunge la sua alla propria copia temporanea.
+- Copiandolo in un'altra repo: una chiave vera trovata va revocata prima di toglierla dal file (resta nella storia di
+  git); le chiavi finte dei test si costruiscono a pezzi a runtime o, se non si può, si ammettono con un'eccezione nella
+  copia canonica col nome del progetto; le chiavi pubbliche per natura (es. la chiave web di Firebase in
+  `firebase_options.dart` o `facebook_client_token` nelle risorse Android) si ammettono con un'eccezione e il motivo.
+- Prova: `bash scripts/test_controlla_segreti.sh` (Python 3 come `python3`, `python` o `py -3`; variabili `GIT_*`
+  dell'ambiente tolte e `GIT_CEILING_DIRECTORIES` sulla cartella temporanea; niente `sed -i`). Chiavi costruite a pezzi
+  a runtime: ogni caso che si ferma controlla anche il tipo nell'elenco (un modello rotto non si nasconde dietro un
+  altro); le assegnazioni su due righe di compose e workflow, PowerShell `$env:`, `os.environ[…]`, `--env=`,
+  `?apikey=`, JSON annidato, UTF-16; segnaposto, SHA, chiavi pubbliche, `git@github.com:…`, `[KEY]: '…'` e binari
+  passano; `<string>` Android (segreto sì, `app_name` e `@string/…` no), un valore di 320 caratteri; 30.000 token in un
+  file, 100.000 coppie `aN=1&` su una riga, `a:` × 2.000.000 (4 MB), `eyJ-` × 1.000.000 (4 MB) e 1.000.000 di righe
+  vuote, ognuno entro 10 s; un JWT dopo `Bearer `, `token=` e fra virgolette, `sk-ant-…` fra virgolette, `?key=AIza…`;
+  `PASSWORD_RESET_LINK=https://…` passa (dopo la parola da segreto viene `LINK`); un'eccezione con l'inizio sotto i 16
+  caratteri dà un avviso su stderr (non su un nome di file, dove l'inizio è vuoto); in
+  repo git temporanee i nomi vietati e ammessi, i binari contati, i link, le eccezioni (con l'inizio della chiave
+  precisa: un'altra chiave Google nello stesso file si ferma) e le uscite 2. Girano tutti e due in `.github/workflows/segreti.yml` (ogni push e pull request,
+  `contents: read`, checkout con `persist-credentials: false`; controlla i file dell'ultimo commit, non la storia);
+  `test/segreti.test.js` lancia lo script sulla repo dentro `npm test` (saltato senza Python 3 o fuori da una repo git).
+- Copia canonica: questa repo. Lo script vale per tutti i progetti (un blocco di modelli e nomi per progetto): si cambia
+  qui e si ricopia identico nelle altre repo, con `scripts/test_controlla_segreti.sh` e `.github/workflows/segreti.yml`
+  (`deploy/README.md`, «Per ogni repository»).
 
 ## Diagnosi del flusso aisstream (Proxelar)
 
