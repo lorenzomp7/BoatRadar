@@ -10,10 +10,10 @@ const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
   dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects, REPEAT_MS,
-  repeatOk, LONG_RANGE_MAX_MS, longRangeOk } = require('./public/ais-logic');
+  repeatOk, LONG_RANGE_MAX_MS, longRangeOk, isStill } = require('./public/ais-logic');
 const snapshot = require('./snapshot');
 const { deltaSelect, RemovedLog, anchorMove, outerFor, logBoxFor } = require('./delta');
-const { TrackStore, ghostSelect } = require('./track');
+const { TrackStore, ghostSelect, isShortTrack, joinTrack } = require('./track');
 const { ObjectStore, CoverageGrid, alignBox, UptimeLog } = require('./objects');
 const { FlowHealth } = require('./health');
 const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
@@ -77,8 +77,9 @@ const infoChanged = new Map();
 // TRACK_MAX_FIXES (60, al massimo 60) = fix per nave: su Render 32, così 600.000 slot bastano per ~17.000 navi in moto con
 // la scia piena e l'uscita delle navi aggiornate meno di recente scatta molto meno (revisione del lotto A, 6).
 // Render Free (512 MB): tetti più bassi in render.yaml. Non va nello snapshot (punto 22): dopo un riavvio riparte vuota.
+const TRACK_MAX_AGE_MS = envPositive('TRACK_MAX_AGE_MS', 12 * 3600e3);
 const tracks = new TrackStore({ maxSlots: envPositive('TRACK_MAX_SLOTS', 2_000_000), maxShips: envPositive('TRACK_MAX_SHIPS', 60_000),
-  maxAgeMs: envPositive('TRACK_MAX_AGE_MS', 12 * 3600e3), maxFixes: Math.min(60, envPositive('TRACK_MAX_FIXES', 60)),
+  maxAgeMs: TRACK_MAX_AGE_MS, maxFixes: Math.min(60, envPositive('TRACK_MAX_FIXES', 60)),
   sampler: { ...SAMPLER, minGapMs: envNumber('TRACK_MIN_GAP_MS', SAMPLER.minGapMs), movingMs: envNumber('TRACK_MOVING_MS', SAMPLER.movingMs) } });
 
 // Oltre le navi (lotto A, media-4, punto 17; objects.js): boe e fari (AtoN), stazioni base, aerei SAR e radiofari di
@@ -984,15 +985,43 @@ function search(text) {
 // mergeTrack), altrimenti tutte (full: true, since null). MMSI non valido (non 1-9 cifre o 0) → 400. Fuori dalla cache (una
 // nave per richiesta), gzip asincrono di json() solo da 1 KB (una scia di qualche riga o un aggiornamento vuoto costa
 // meno non compresso), X-Server-Time.
+// Piano 88.4: scia di Open Waters nelle sole risposte complete (mai con since), se tutte vere: fonte openwaters accesa
+// (AIS_SOURCES o OPENWATERS_REST=1), nave nota (posizione o nave sparita) e scia locale corta (isShortTrack di track.js:
+// meno di 2 righe o prima riga di meno di TRACK_MAX_AGE_MS / 2; mai per una nave ferma con almeno una riga). Allora
+// GET /v1/vessels/<9 cifre>/track?from=<adesso − TRACK_MAX_AGE_MS>&interval=300&limit=200 (sources/openwaters.js, cache,
+// budget e pausa condivisa con le celle), atteso al più TRACK_EXT_WAIT_MS (2,5 s; variabile solo per i test), e le sue righe
+// prima della scia locale (joinTrack: mai dentro l'intervallo locale), più ext = { src: 'openwaters', state: 'ok' |
+// 'pending' | 'none' | 'error' | 'limited' | 'off', rows (righe di Open Waters nella risposta), until (t dell'ultima o
+// null), local (righe locali), credits (testi di attribuzione, al più 3) }. Con pending la richiesta continua e riempie la
+// cache: la pagina rifà una sola richiesta completa dopo 5 s. Le righe di Open Waters non entrano mai nel TrackStore, nelle
+// posizioni, nella copertura, nella salute o nei delta. Limite accettato: senza scia locale la pagina chiede poi since =
+// l'ultima riga di Open Waters (le righe locali più vecchie di quella, se arrivassero, non ci sono: non ne arrivano).
 const TRACK_COLS = Object.freeze(['t', 'lon', 'lat', 'sog', 'cog']);
+const TRACK_EXT_WAIT_MS = envPositive('TRACK_EXT_WAIT_MS', 2500);
 const r5 = x => Math.round(x * 1e5) / 1e5 + 0;
-function sendTrack(req, res, query) {
+async function sendTrack(req, res, query) {
   const text = query.get('mmsi') || '';
   if (!/^\d{1,9}$/.test(text) || Number(text) === 0) return json(req, res, { error: 'mmsi non valido' }, timeHeaders(), 400);
   const mmsi = Number(text), now = Date.now(), sinceText = query.get('since') || '';
   const since = query.get('boot') === BOOT && /^\d{1,16}$/.test(sinceText) ? Number(sinceText) : null;
   const rows = tracks.rows(mmsi, since ?? -Infinity, now);   // già arrotondate (track.js)
-  return json(req, res, { mmsi, boot: BOOT, time: now, full: since == null, since, cols: TRACK_COLS, rows }, timeHeaders(), 200, 1024);
+  const body = { mmsi, boot: BOOT, time: now, full: since == null, since, cols: TRACK_COLS, rows };
+  const ow = since == null ? sources.get('openwaters') : null, p = positions.get(mmsi) || ghosts.get(mmsi);
+  if (!ow?.trackFor || !p || !isShortTrack(rows, now, { shortMs: TRACK_MAX_AGE_MS / 2, still: isStill(p) }))
+    return json(req, res, body, timeHeaders(), 200, 1024);
+  let r;
+  try {
+    r = await ow.trackFor(mmsi, now, { from: now - TRACK_MAX_AGE_MS, waitMs: TRACK_EXT_WAIT_MS });
+  } catch { r = { state: 'error', rows: [], credits: [] }; }   // trackFor non rifiuta mai: per sicurezza
+  try {
+    const t = Date.now(), local = tracks.rows(mmsi, -Infinity, t);
+    const j = joinTrack(local, r.rows, { from: t - TRACK_MAX_AGE_MS });
+    Object.assign(body, { time: t, rows: j.rows, ext: { src: 'openwaters', state: r.state, rows: j.remote, until: j.until,
+      local: local.length, credits: j.remote ? (r.credits || []).slice(0, 3) : [] } });
+  } catch {
+    body.ext = { src: 'openwaters', state: 'error', rows: 0, until: null, local: rows.length, credits: [] };
+  }
+  return json(req, res, body, timeHeaders(), 200, 1024);
 }
 
 // Navi sparite (punto 45): /api/ghosts?bbox=…&limit=… (limit 1-2000, default 1500; bbox arrotondato con roundBox come
@@ -1203,7 +1232,12 @@ http.createServer((req, res) => {
   if (url === '/api/locations') return sendLocations(req, res, query);
   if (url === '/api/vessel') return json(req, res, vesselJson(vessels.get(Number(query.get('mmsi')))));
   if (url === '/api/search') return json(req, res, search(query.get('q') || ''));
-  if (url === '/api/track') return sendTrack(req, res, query);   // lotto A, punto 20
+  // lotto A, punto 20; Piano 88.4: asincrona (scia di Open Waters), un errore non esce mai dal server
+  if (url === '/api/track') return void sendTrack(req, res, query).catch(err => {
+    console.error('track:', err?.message || err);
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
   if (url === '/api/ghosts') return sendGhosts(req, res, query); // lotto A, punto 45
   if (url === '/api/objects') return sendObjects(req, res, query); // lotto A media-4, punto 17
   if (url === '/api/coverage') return sendCoverage(req, res, query); // lotto A media-4, punto 19

@@ -140,4 +140,32 @@ function ghostSelect(ghosts, { box = null, limit = 1500, now = Date.now(), maxAg
   return { total: hits.length, rows: hits.length > limit ? hits.slice(0, limit) : hits };
 }
 
-module.exports = { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC, SHIP_BYTES, ghostSelect };
+// Piano 88.4: scia locale «corta», cioè da completare con quella di Open Waters (server.js, /api/track): meno di 2 righe o
+// prima riga più recente di now − shortMs (TRACK_MAX_AGE_MS / 2, 6 h). Una nave ferma (still = isStill della posizione
+// attuale) con almeno una riga non è mai corta: da ferma un fix ogni 6 h è la scia completa.
+function isShortTrack(rows, now, { shortMs, still = false } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (still && list.length >= 1) return false;
+  if (list.length < 2) return true;
+  return !(list[0][0] <= now - shortMs);
+}
+
+// Piano 88.4: unione della scia locale (righe di TrackStore.rows, t crescente) con quella di Open Waters (remote, stesse
+// colonne): delle remote solo quelle con t ≥ from e, se c'è una scia locale, t < local[0].t − minGapMs (mai dentro
+// l'intervallo locale: lì vale la scia di questo server), in ordine di t senza doppioni (stesso t → l'ultima, come
+// mergeTrack), poi tutte le locali. → { rows, remote (righe remote tenute), until (t dell'ultima remota tenuta o null) }.
+// Le righe di Open Waters non entrano mai nel TrackStore: questa unione vale solo per la risposta.
+function joinTrack(local, remote, { from = -Infinity, minGapMs = 30_000 } = {}) {
+  const loc = Array.isArray(local) ? local : [];
+  const limit = loc.length ? loc[0][0] - minGapMs : Infinity;
+  const byT = new Map();
+  for (const r of Array.isArray(remote) ? remote : []) {
+    if (!Array.isArray(r) || !Number.isFinite(r[0]) || r[0] < from || r[0] >= limit) continue;
+    byT.delete(r[0]);
+    byT.set(r[0], r);
+  }
+  const ext = [...byT.values()].sort((a, b) => a[0] - b[0]);
+  return { rows: ext.length ? [...ext, ...loc] : loc, remote: ext.length, until: ext.length ? ext[ext.length - 1][0] : null };
+}
+
+module.exports = { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC, SHIP_BYTES, ghostSelect, isShortTrack, joinTrack };

@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC } = require('../track');
+const { TrackStore, packFix, unpackFix, CAPACITIES, T0_SEC, isShortTrack, joinTrack } = require('../track');
 
 const ROOT = path.join(__dirname, '..');
 const T = 1_764_000_000_000;   // 24 nov 2025, in ms
@@ -146,4 +146,46 @@ test('revisione del lotto A, 1: il candidato all\'accostata resta nel buffer fra
   const turn = at(v * 300, 0);
   const rows = s.rows(1, -Infinity, T + 700e3);
   assert.ok(rows.some(r => Math.abs(r[2] - turn.lat) < 0.0005 && Math.abs(r[1] - turn.lon) < 0.001), JSON.stringify(rows));
+});
+
+// --- Piano 88.4: scia locale corta e unione con quella di Open Waters --------------------------------------------------
+const H = 3600e3, row = (t, lon = 9) => [t, lon, 44, 10, 90];
+test('Piano 88.4: isShortTrack, vuota, una riga, soglia di 6 h, nave ferma', () => {
+  const now = T + 24 * H, o = { shortMs: 6 * H };
+  assert.equal(isShortTrack([], now, o), true, 'vuota');
+  assert.equal(isShortTrack(null, now, o), true);
+  assert.equal(isShortTrack([row(now - 10 * H)], now, o), true, 'una sola riga');
+  assert.equal(isShortTrack([row(now - 2 * H), row(now - H)], now, o), true, 'prima riga di 2 h fa');
+  assert.equal(isShortTrack([row(now - 6 * H), row(now - H)], now, o), false, 'proprio 6 h: non corta');
+  assert.equal(isShortTrack([row(now - 6 * H + 1), row(now - H)], now, o), true, 'appena dentro le 6 h: corta');
+  assert.equal(isShortTrack([row(now - 7 * H), row(now - H)], now, o), false);
+  assert.equal(isShortTrack([row(now - H)], now, { ...o, still: true }), false, 'ferma con una riga: mai corta');
+  assert.equal(isShortTrack([], now, { ...o, still: true }), true, 'ferma senza righe: corta');
+});
+
+test('Piano 88.4: joinTrack, remote prima delle locali, taglio a local[0].t − 30 s, da from, ordine e doppioni', () => {
+  const now = T + 24 * H, from = now - 12 * H;
+  const local = [row(now - 2 * H, 9.5), row(now - H, 9.6)];
+  // solo remoto (nessuna scia locale): tutte quelle da from, in ordine, doppioni per t → l'ultima
+  const remote = [row(now - 3 * H, 9.3), row(now - 13 * H, 9.0), row(now - 5 * H, 9.1), row(now - 3 * H, 9.35), row(now - 4 * H, 9.2)];
+  let j = joinTrack([], remote, { from });
+  assert.deepEqual(j.rows.map(r => r[0]), [now - 5 * H, now - 4 * H, now - 3 * H], 'prima di from fuori, t crescente');
+  assert.equal(j.rows[2][1], 9.35, 'stesso t: l\'ultima riga');
+  assert.equal(j.remote, 3);
+  assert.equal(j.until, now - 3 * H);
+  // con la scia locale: remote solo fino a local[0].t − minGap, mai dentro l'intervallo locale
+  const r2 = [...remote, row(now - 2 * H - 30_000, 9.4), row(now - 2 * H - 30_001, 9.45), row(now - 1.5 * H, 9.55), row(now - 2 * H, 9.5)];
+  j = joinTrack(local, r2, { from });
+  assert.deepEqual(j.rows.map(r => r[0]), [now - 5 * H, now - 4 * H, now - 3 * H, now - 2 * H - 30_001, now - 2 * H, now - H]);
+  assert.equal(j.remote, 4);
+  assert.equal(j.until, now - 2 * H - 30_001);
+  assert.equal(new Set(j.rows.map(r => r[0])).size, j.rows.length, 'nessun t doppio');
+  // niente remoto utile: le locali così come sono, until null
+  j = joinTrack(local, [row(now - 30 * 60e3)], { from });
+  assert.deepEqual(j, { rows: local, remote: 0, until: null });
+  assert.deepEqual(joinTrack(local, null, { from }), { rows: local, remote: 0, until: null });
+  assert.deepEqual(joinTrack([], [], { from }), { rows: [], remote: 0, until: null });
+  // minGapMs diverso
+  j = joinTrack(local, [row(now - 2 * H - 1000)], { from, minGapMs: 0 });
+  assert.equal(j.remote, 1);
 });

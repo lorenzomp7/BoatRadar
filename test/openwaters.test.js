@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller, CELL_DEG } = require('../sources/openwaters');
+const { cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller, CELL_DEG, TRACK_DEFAULTS, trackPath, isoSeconds, trackQuery,
+  toTrackRows, create } = require('../sources/openwaters');
 const AL = require('../public/ais-logic');
 const { startServer, waitFor } = require('./helpers');
 
@@ -146,6 +147,196 @@ test('poller senza token: nessuna intestazione Authorization; errori di rete con
   assert.equal(seen[0].Authorization, undefined);
   assert.equal(p.stats(0).errors, 1);
   assert.equal(p.stats(0).lastError, 'fetch failed');
+});
+
+// --- Piano 88.4: scia da /v1/vessels/{mmsi}/track ---------------------------------------------------------------------
+const OWC = 'Open Waters AIS (https://openwaters.io/ais/)';
+const trackFeature = (coords, times, extra = {}) => ({ type: 'Feature', id: 247123450,
+  geometry: coords.length === 1 ? { type: 'Point', coordinates: coords[0] } : { type: 'LineString', coordinates: coords },
+  properties: { mmsi: 247123450, from: '', to: '', interval: 300, points: coords.length, simplified: false, truncated: false,
+    times, sog: coords.map(() => 10), cog: coords.map(() => 90), heading: coords.map(() => null), nav_status: coords.map(() => 0),
+    ...extra }, attribution: { aishub: `${OWC}. AISHub (https://www.aishub.net)` } });
+
+test('Piano 88.4: trackPath con 9 cifre, isoSeconds senza millesimi, trackQuery', () => {
+  assert.equal(trackPath(247123450), '/v1/vessels/247123450/track');
+  assert.equal(trackPath(1234567), '/v1/vessels/001234567/track', '7 cifre = IMO per Open Waters: zeri davanti');
+  assert.equal(trackPath(5), '/v1/vessels/000000005/track');
+  assert.equal(isoSeconds(Date.parse('2026-12-10T08:00:00.987Z')), '2026-12-10T08:00:00Z');
+  assert.equal(trackQuery({ from: Date.parse('2026-12-09T20:00:00.5Z') }), 'from=2026-12-09T20:00:00Z&interval=300&limit=200');
+  assert.equal(trackQuery({ from: 0, intervalS: 60, limit: 10 }), 'from=1970-01-01T00:00:00Z&interval=60&limit=10');
+  assert.deepEqual({ intervalS: TRACK_DEFAULTS.intervalS, limit: TRACK_DEFAULTS.limit, perMin: TRACK_DEFAULTS.perMin },
+    { intervalS: 300, limit: 200, perMin: 20 });
+});
+
+test('Piano 88.4: toTrackRows, LineString, Point, null, lunghezze diverse, n.d., ore future, arrotondamenti', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const f = trackFeature([[9.123456, 44.1], [9.2, 44.2], [9.3, 44.3]], ['2026-12-10T08:00:00Z', '2026-12-10T08:05:00Z', '2026-12-10T08:10:00Z'],
+    { sog: [10.06, null, 102.3], cog: [359.6, 360, 12.4] });
+  const r = toTrackRows(f, now);
+  assert.deepEqual(r.rows, [[Date.parse('2026-12-10T08:00:00Z'), 9.12346, 44.1, 10.1, 0], [Date.parse('2026-12-10T08:05:00Z'), 9.2, 44.2, null, null],
+    [Date.parse('2026-12-10T08:10:00Z'), 9.3, 44.3, null, 12]]);
+  assert.deepEqual(r.credits, [`${OWC}. AISHub (https://www.aishub.net)`]);
+  assert.equal(r.truncated, false);
+  // Point: una riga
+  assert.equal(toTrackRows(trackFeature([[9, 44]], ['2026-12-10T08:00:00Z']), now).rows.length, 1);
+  // geometria null: nessuna riga (nessuna posizione), non un errore
+  assert.deepEqual(toTrackRows({ ...trackFeature([[9, 44]], []), geometry: null }, now).rows, []);
+  // array di lunghezze diverse: solo gli indici che ci sono in tutti
+  assert.equal(toTrackRows(trackFeature([[9, 44], [9.1, 44.1], [9.2, 44.2]], ['2026-12-10T08:00:00Z', '2026-12-10T08:05:00Z']), now).rows.length, 2);
+  assert.equal(toTrackRows(trackFeature([[9, 44], [9.1, 44.1]], ['2026-12-10T08:00:00Z', '2026-12-10T08:05:00Z'], { sog: [1] }), now).rows.length, 1);
+  // ore: oltre 60 s nel futuro scartate, entro 60 s riportate ad adesso; non valide scartate; fuori ordine e doppioni
+  const g = toTrackRows(trackFeature([[9, 44], [9.1, 44.1], [9.2, 44.2], [9.3, 44.3], [9.4, 44.4]],
+    ['2026-12-10T12:00:30Z', '2026-12-10T12:05:00Z', 'ieri', '2026-12-10T07:00:00Z', '2026-12-10T07:00:00Z']), now);
+  assert.deepEqual(g.rows.map(x => [x[0], x[1]]), [[Date.parse('2026-12-10T07:00:00Z'), 9.4], [now, 9]]);
+  // coordinate non valide scartate
+  assert.equal(toTrackRows(trackFeature([[200, 44], [9, 95], [null, 44], [9, 44]], Array(4).fill('2026-12-10T08:00:00Z')), now).rows.length, 1);
+  // non una Feature (FeatureCollection, testo, null) o geometria di altro tipo → null
+  assert.equal(toTrackRows({ type: 'FeatureCollection', features: [] }, now), null);
+  assert.equal(toTrackRows(null, now), null);
+  assert.equal(toTrackRows('x', now), null);
+  assert.equal(toTrackRows({ ...trackFeature([[9, 44]], []), geometry: { type: 'Polygon', coordinates: [] } }, now), null);
+  assert.equal(toTrackRows(trackFeature([[9, 44]], ['2026-12-10T08:00:00Z'], { truncated: true }), now).truncated, true);
+});
+
+const trackRes = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+function trackPoller(reply, opts = {}) {
+  const calls = [];
+  const p = new OpenWatersPoller({ base: 'https://x.test', userAgent: 'BoatRadar/1.0 (u)', ...opts,
+    fetchFn: async (url, o) => { calls.push({ url, h: o.headers }); return reply(url); } });
+  return { p, calls };
+}
+const okTrack = () => trackRes(200, trackFeature([[9, 44], [9.1, 44.1]], [new Date(Date.now() - 2 * 3600e3).toISOString(),
+  new Date(Date.now() - 3600e3).toISOString()]));
+
+test('Piano 88.4: poller, URL, User-Agent e Bearer; cache ok 15 min; 404 → none in cache; una sola richiesta per due insieme', async () => {
+  const { p, calls } = trackPoller(okTrack, { token: 'tk' });
+  const now = Date.now(), from = now - 12 * 3600e3;
+  const [a, b] = await Promise.all([p.trackFor(247123450, now, { from }), p.trackFor(247123450, now, { from })]);
+  assert.equal(calls.length, 1, 'due richieste insieme per la stessa nave = una fetch');
+  assert.equal(a.state, 'ok'); assert.equal(b.state, 'ok');
+  assert.equal(a.rows.length, 2);
+  assert.match(a.credits[0], /^Open Waters AIS/);
+  assert.equal(calls[0].url, `https://x.test/v1/vessels/247123450/track?from=${isoSeconds(from)}&interval=300&limit=200`);
+  assert.equal(calls[0].h['User-Agent'], 'BoatRadar/1.0 (u)');
+  assert.equal(calls[0].h.Authorization, 'Bearer tk');
+  // in cache per 15 min, poi di nuovo
+  assert.equal((await p.trackFor(247123450, now + 14 * 60_000, { from })).state, 'ok');
+  assert.equal(calls.length, 1);
+  assert.equal(p.stats(now).tracks.cached, 1);
+  await p.trackFor(247123450, now + 15 * 60_000, { from });
+  assert.equal(calls.length, 2);
+  // 404 → none, in cache 30 min
+  const nf = trackPoller(() => trackRes(404, { error: 'unknown vessel' }));
+  assert.equal((await nf.p.trackFor(1, now)).state, 'none');
+  assert.equal((await nf.p.trackFor(1, now + 29 * 60_000)).state, 'none');
+  assert.equal(nf.calls.length, 1);
+  assert.equal(nf.p.stats(now).tracks.none, 1);
+  // senza token nessuna intestazione Authorization
+  const anon = trackPoller(okTrack);
+  await anon.p.trackFor(2, now);
+  assert.equal(anon.calls[0].h.Authorization, undefined);
+});
+
+test('Piano 88.4: poller, 20 scie al minuto poi limited senza richiesta; al più 2 in volo', async () => {
+  const { p, calls } = trackPoller(okTrack);
+  const now = Date.now();
+  for (let i = 1; i <= 20; i++) assert.equal((await p.trackFor(i, now)).state, 'ok');
+  assert.equal((await p.trackFor(21, now + 1000)).state, 'limited');
+  assert.equal(calls.length, 20, 'nessuna richiesta oltre il budget');
+  assert.equal(p.stats(now + 1000).tracks.lastMin, 20);
+  assert.equal(p.stats(now + 1000).tracks.limited, 1);
+  assert.equal((await p.trackFor(21, now + 60_001)).state, 'ok', 'il minuto dopo di nuovo');
+  // in volo: la terza nave aspetta
+  let release;
+  const slow = trackPoller(() => new Promise(r => { release = () => r(okTrack()); }));
+  const w1 = slow.p.trackFor(1, now, { waitMs: 20 }), w2 = slow.p.trackFor(2, now, { waitMs: 20 });
+  assert.equal((await slow.p.trackFor(3, now, { waitMs: 20 })).state, 'limited');
+  assert.equal((await w1).state, 'pending');
+  assert.equal((await w2).state, 'pending');
+  assert.equal(slow.p.stats(now).tracks.pending, 2);
+  release();
+});
+
+test('Piano 88.4: poller, pending che poi riempie la cache', async () => {
+  let release;
+  const { p, calls } = trackPoller(() => new Promise(r => { release = () => r(okTrack()); }));
+  const now = Date.now();
+  assert.equal((await p.trackFor(7, now, { waitMs: 30 })).state, 'pending');
+  release();
+  await sleepMs(10);
+  const r = await p.trackFor(7, now + 1000, { waitMs: 30 });
+  assert.equal(r.state, 'ok');
+  assert.equal(r.rows.length, 2);
+  assert.equal(calls.length, 1);
+});
+
+test('Piano 88.4: poller, 429 → pausa condivisa (celle ferme un minuto), stato della fonte e lastError invariati', async () => {
+  const { p, calls } = trackPoller(url => (url.includes('/track') ? trackRes(429, {}) : trackRes(200, { type: 'FeatureCollection', features: [] })));
+  const now = Date.now();
+  // le celle hanno risposto: fonte attiva
+  p.want([8.5, 43.9, 9.5, 44.5], now); p.tick(now); await flush(); await flush();
+  assert.equal(p.ok(Date.now()), true);
+  const r = await p.trackFor(9, Date.now());
+  assert.equal(r.state, 'limited');
+  assert.equal(p.st.lastError, null, 'gli errori della scia non toccano st.lastError');
+  assert.equal(p.ok(Date.now()), true);
+  const st = p.stats(Date.now());
+  assert.ok(st.pausedS > 0 && st.pausedS <= 60, `pausa ${st.pausedS} s`);
+  assert.equal(st.pausedBy, 'track');
+  assert.match(st.tracks.lastError, /429/);
+  // celle ferme per il minuto (cella dovuta di nuovo dopo cellMs, ma la pausa la blocca)
+  const n = calls.length;
+  p.want([8.5, 43.9, 9.5, 44.5], Date.now() + 61_000);
+  assert.equal(p.tick(Date.now() + 59_000), 0, 'celle ferme durante la pausa');
+  assert.equal(calls.length, n);
+  // scie: anche loro in pausa, senza richiesta
+  assert.equal((await p.trackFor(10, Date.now())).state, 'limited');
+  assert.equal(calls.length, n);
+  // l'adattatore: stato della fonte non 'paused' per una pausa delle scie
+  const ctx = { env: { OPENWATERS_URL: 'https://x.test' }, now: () => Date.now(), userAgent: 'u', changed() {}, emit() {} };
+  const src = create(ctx);
+  src.poller.pause(Date.now(), 60_000, 'track');
+  assert.notEqual(src.stats(Date.now()).state, 'paused');
+  src.poller.pause(Date.now(), 120_000, 'cells');
+  assert.equal(src.stats(Date.now()).state, 'paused');
+  assert.equal(typeof src.trackFor, 'function');
+});
+
+test('Piano 88.4: poller, 503 → off 10 min per tutte; 5xx, JSON non valido, FeatureCollection → error 2 min; 401 con token → 10 min', async () => {
+  const now = Date.now();
+  const off = trackPoller(() => trackRes(503, null));
+  assert.equal((await off.p.trackFor(1, now)).state, 'off');
+  assert.equal((await off.p.trackFor(2, now + 1000)).state, 'off', 'off anche per le altre navi');
+  assert.equal(off.calls.length, 1);
+  assert.equal(off.p.stats(now).tracks.offS, 600);
+  assert.equal((await off.p.trackFor(2, now + 10 * 60_000)).state, 'off', 'dopo 10 min di nuovo una richiesta');
+  assert.equal(off.calls.length, 2);
+  for (const reply of [() => trackRes(500, null), () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('x'); } }),
+    () => trackRes(200, { type: 'FeatureCollection', features: [] }), () => { throw new TypeError('fetch failed'); }]) {
+    const e = trackPoller(reply);
+    assert.equal((await e.p.trackFor(1, now)).state, 'error');
+    assert.equal((await e.p.trackFor(1, now + 119_000)).state, 'error', 'in cache 2 min');
+    assert.equal(e.calls.length, 1);
+    await e.p.trackFor(1, now + 120_000);
+    assert.equal(e.calls.length, 2);
+    assert.equal(e.p.st.lastError, null);
+    assert.ok(e.p.stats(now).tracks.errors >= 1);
+  }
+  const auth = trackPoller(() => trackRes(401, null), { token: 'tk' });
+  assert.equal((await auth.p.trackFor(1, now)).state, 'error');
+  const st = auth.p.stats(Date.now());
+  assert.ok(st.pausedS > 60 && st.pausedS <= 600, `pausa ${st.pausedS} s`);
+  assert.match(st.tracks.lastError, /token rifiutato \(401\)/);
+});
+
+test('Piano 88.4: poller, cache di al più maxEntries scie (la meno usata esce)', async () => {
+  const { p } = trackPoller(okTrack, { track: { maxEntries: 3, perMin: 100 } });
+  const now = Date.now();
+  for (const m of [1, 2, 3]) await p.trackFor(m, now);
+  await p.trackFor(1, now);   // la 1 torna la più usata
+  await p.trackFor(4, now);
+  assert.deepEqual([...p.tracks.keys()], [3, 1, 4]);
 });
 
 // finto Open Waters: risponde a /v1/vessels con le navi date, registra le richieste

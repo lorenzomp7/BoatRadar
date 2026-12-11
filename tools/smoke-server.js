@@ -3,7 +3,7 @@
 // senza chiave e senza rete: serve alla verifica nel browser (tools/smoke-browser.sh) e alla misura della pagina
 // (tools/misura-pagina.sh).
 //
-//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--digitraffic] [--stream-ms N]
+//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--digitraffic] [--openwaters] [--stream-ms N]
 //   (default 8799, test/fixtures/aisstream-esempio.json)
 //
 // I messaggi si ripetono ogni 20 s; le navi con velocità e rotta valide (punti 13, 42) si spostano coerenti con SOG e
@@ -22,6 +22,10 @@
 // --digitraffic (gruppo 6, lotto B): in più un broker MQTT finto (test/finto-mqtt.js) nello stesso processo e server.js con
 // AIS_SOURCES=aisstream,digitraffic (senza semina REST): la nave BALTICA (MMSI 230000777, vicino a Helsinki) pubblicata come
 // Digitraffic ogni 5 s, così /api/status dichiara la fonte digitraffic attiva e la pagina non legge il Baltico da sola.
+// --openwaters (Piano 88.4): in più un finto Open Waters nello stesso processo e server.js con AIS_SOURCES=aisstream,openwaters
+// (OPENWATERS_URL): /v1/vessels → FeatureCollection vuota con l'attribuzione; /v1/vessels/<9 cifre di VELA BLU, 247987650>/track
+// → LineString di 6 punti fra −6 h e −1 h a nord-est di Genova (scia precedente di VELA BLU, che va a SO); il resto 404
+// (anche la scia di LAGUNA PRIMA: il suo controllo nella verifica non cambia). Vedi openWatersReply.
 // Scrive «pronto http://127.0.0.1:<porta>» quando la pagina ha dati; si ferma con Ctrl+C o SIGTERM.
 'use strict';
 const { spawn } = require('node:child_process');
@@ -67,6 +71,26 @@ function oltreMessages(ms, list = JSON.parse(fs.readFileSync(OLTRE, 'utf8')).mes
     return { ...m, Message: { StandardSearchAndRescueAircraftReport: { ...a, Latitude: to.lat, Longitude: to.lon } } };
   });
 }
+// Piano 88.4: risposta del finto Open Waters di --openwaters a un GET (percorso con la query) all'ora now → { status, type,
+// body } (body già in testo)
+const OW_TRACK_MMSI = 247987650;   // VELA BLU della fixture, a Genova
+const OW_CREDIT = 'Open Waters AIS (https://openwaters.io/ais/). AISHub (https://www.aishub.net)';
+function openWatersReply(url, now = Date.now()) {
+  const u = new URL(url, 'http://x');
+  if (u.pathname === '/v1/vessels') return { status: 200, type: 'application/geo+json',
+    body: JSON.stringify({ type: 'FeatureCollection', features: [], attribution: { aishub: OW_CREDIT } }) };
+  if (u.pathname !== `/v1/vessels/${String(OW_TRACK_MMSI).padStart(9, '0')}/track`)
+    return { status: 404, type: 'application/json', body: JSON.stringify({ error: 'unknown vessel' }) };
+  const hours = [6, 5, 4, 3, 2, 1];
+  const iso = ms => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return { status: 200, type: 'application/geo+json', body: JSON.stringify({ type: 'Feature', id: OW_TRACK_MMSI,
+    attribution: { aishub: OW_CREDIT },
+    geometry: { type: 'LineString', coordinates: hours.map(h => [8.9201 + h * 0.012, 44.4056 + h * 0.018]) },
+    properties: { mmsi: OW_TRACK_MMSI, name: 'VELA BLU', interval: 300, points: hours.length, simplified: false, truncated: false,
+      times: hours.map(h => iso(now - h * 3600e3)), sog: hours.map(h => 4 + h), cog: hours.map(() => 210),
+      heading: hours.map(() => null), nav_status: hours.map(() => null) } }) };
+}
+
 function main() {
   const argv = process.argv.slice(2), st = argv.indexOf('--storico'), storico = st >= 0;
   if (storico) argv.splice(st, 1);
@@ -74,6 +98,8 @@ function main() {
   if (oltre) argv.splice(ol, 1);
   const dg = argv.indexOf('--digitraffic'), digitraffic = dg >= 0;
   if (digitraffic) argv.splice(dg, 1);
+  const owi = argv.indexOf('--openwaters'), openwaters = owi >= 0;
+  if (openwaters) argv.splice(owi, 1);
   const oltreList = oltre ? JSON.parse(fs.readFileSync(OLTRE, 'utf8')).messaggi : [];
   const sm = argv.indexOf('--stream-ms');
   const streamMs = sm >= 0 ? Number(argv.splice(sm, 2)[1]) : 2000;
@@ -120,17 +146,29 @@ function main() {
     const t0 = setInterval(() => { if (b.ready().length) { clearInterval(t0); pub(); } }, 100);
     return b;
   }) : Promise.resolve(null);
-  const stop = code => { server?.kill(); fakeAis.close(); clearInterval(brokerTimer); broker?.close(); process.exit(code); };
+  // Piano 88.4: finto Open Waters (--openwaters)
+  let owServer = null;
+  const owReady = openwaters ? new Promise(resolve => {
+    owServer = http.createServer((req, res) => {
+      const r = openWatersReply(req.url);
+      res.writeHead(r.status, { 'Content-Type': r.type });
+      res.end(r.body);
+    }).listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${owServer.address().port}`));
+  }) : Promise.resolve(null);
+  const stop = code => { server?.kill(); fakeAis.close(); clearInterval(brokerTimer); broker?.close(); owServer?.close(); process.exit(code); };
   process.on('SIGINT', () => stop(0));
   process.on('SIGTERM', () => stop(0));
 
   fakeAis.on('listening', async () => {
     await brokerReady;
+    const owUrl = await owReady;
     const env = { ...process.env, PORT: String(port), AISSTREAM_KEY: 'chiave-di-prova',
       AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...(storico && STORICO_ENV) };
     if (sm >= 0 || !env.STREAM_PUSH_MS) env.STREAM_PUSH_MS = String(streamMs);
     delete env.NODE_USE_ENV_PROXY;
     if (broker) Object.assign(env, { AIS_SOURCES: 'aisstream,digitraffic', DIGITRAFFIC_MQTT_URL: broker.url, DIGITRAFFIC_SEED: '0' });
+    if (owUrl) Object.assign(env, { AIS_SOURCES: broker ? 'aisstream,digitraffic,openwaters' : 'aisstream,openwaters', OPENWATERS_URL: owUrl,
+      OPENWATERS_TOKEN: '' });
     env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
     for (const k of Object.keys(env)) if (/^SNAPSHOT_/i.test(k)) delete env[k];
@@ -164,4 +202,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV, oltreMessages, BALTICA };
+module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV, oltreMessages, BALTICA, openWatersReply, OW_TRACK_MMSI };

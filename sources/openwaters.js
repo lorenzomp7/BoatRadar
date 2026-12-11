@@ -90,10 +90,59 @@ function creditsOf(body) {
   return out.filter(Boolean);
 }
 
+// Piano 88.4: scia di una nave da GET /v1/vessels/{mmsi}/track (server/track_api.go di aiscast), chiesta solo da server.js per
+// /api/track quando la scia locale è corta. intervalS 300 e limit 200: in 12 h al più 145 punti, uno ogni 5 min (senza
+// interval Open Waters semplifica per forma, con tratti lunghi che la pagina disegnerebbe tratteggiati); perMin 20 richieste
+// al minuto in una finestra loro (le celle restano a perMin 60: in tutto ≤ 80 delle 120 al minuto per indirizzo), al più
+// maxInFlight in volo, risposta entro timeoutMs. Cache per MMSI (al più maxEntries, la meno usata esce): ok okTtlMs, none
+// (404 o nessuna posizione) noneTtlMs, error (tempo scaduto, rete, 5xx, 400, JSON non valido) errorTtlMs; 503 (server senza
+// ClickHouse) = scie spente per offMs per tutte le navi.
+const TRACK_DEFAULTS = Object.freeze({ intervalS: 300, limit: 200, perMin: 20, maxInFlight: 2, timeoutMs: 10_000,
+  okTtlMs: 15 * 60_000, noneTtlMs: 30 * 60_000, errorTtlMs: 2 * 60_000, offMs: 10 * 60_000, maxEntries: 200 });
+// Percorso della scia: MMSI sempre a 9 cifre (un segmento di 7 cifre Open Waters lo legge come IMO, 403 per gli anonimi)
+const trackPath = mmsi => `/v1/vessels/${String(mmsi).padStart(9, '0')}/track`;
+// Ora RFC 3339 ai secondi interi, senza millesimi: 2026-12-10T08:00:00Z
+const isoSeconds = ms => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+// Parametri della scia: from (RFC 3339; to omesso = adesso), interval in secondi, limit. Nessun carattere da codificare.
+const trackQuery = ({ from, intervalS = TRACK_DEFAULTS.intervalS, limit = TRACK_DEFAULTS.limit }) =>
+  `from=${isoSeconds(from)}&interval=${Math.round(intervalS)}&limit=${Math.round(limit)}`;
+const r5 = x => Math.round(x * 1e5) / 1e5 + 0;
+// Risposta di /track (una Feature GeoJSON: LineString dal più vecchio, Point per una posizione, geometria null per nessuna;
+// in properties times, sog, cog allineati alle coordinate) → { rows, credits, truncated } con le righe di /api/track
+// [t, lon, lat, sog, cog] arrotondate come TrackStore.rows (5 decimali, sog 1 decimale o null fuori da 0-102,2, cog intero
+// o null fuori da 0-359), t crescente senza doppioni; ore oltre now + 60 s scartate, entro 60 s riportate ad adesso;
+// coordinate non valide scartate; con array di lunghezze diverse solo gli indici che ci sono in tutti. null se il corpo non
+// è una Feature o la geometria non è di quei tre tipi. Pura, mai eccezioni.
+function toTrackRows(body, now = Date.now()) {
+  if (!body || typeof body !== 'object' || body.type !== 'Feature') return null;
+  const g = body.geometry, p = body.properties && typeof body.properties === 'object' ? body.properties : {};
+  let coords;
+  if (g == null) coords = [];
+  else if (g.type === 'LineString' && Array.isArray(g.coordinates)) coords = g.coordinates;
+  else if (g.type === 'Point' && Array.isArray(g.coordinates)) coords = [g.coordinates];
+  else return null;
+  const times = Array.isArray(p.times) ? p.times : [], sog = Array.isArray(p.sog) ? p.sog : null, cog = Array.isArray(p.cog) ? p.cog : null;
+  const n = Math.min(coords.length, times.length, sog ? sog.length : Infinity, cog ? cog.length : Infinity);
+  const byT = new Map();
+  for (let i = 0; i < n; i++) {
+    const c = coords[i], lon = Array.isArray(c) ? c[0] : NaN, lat = Array.isArray(c) ? c[1] : NaN;
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const parsed = typeof times[i] === 'string' ? Date.parse(times[i]) : NaN;
+    if (!Number.isFinite(parsed) || parsed > now + 60_000) continue;
+    const t = Math.min(parsed, now), s = sog?.[i], k = cog?.[i];
+    const sv = typeof s === 'number' && s >= 0 && s < 102.3 ? Math.round(s * 10) / 10 : null;
+    const kv = typeof k === 'number' && k >= 0 && k < 360 ? Math.round(k) % 360 : null;
+    byT.delete(t);
+    byT.set(t, [t, r5(lon), r5(lat), sv, kv]);
+  }
+  return { rows: [...byT.values()].sort((a, b) => a[0] - b[0]), credits: creditsOf(body).slice(0, 3), truncated: !!p.truncated };
+}
+
 class OpenWatersPoller {
   // base: indirizzo dell'API (https://ais.openwaters.io); token facoltativo (Authorization: Bearer); userAgent obbligatorio;
-  // onFeature(feature) per ogni nave ricevuta; maxAgeS / maxAgeMovingS = max_age e max_age_moving delle richieste.
-  constructor({ base, token = '', userAgent, fetchFn = globalThis.fetch, onFeature, maxAgeS, maxAgeMovingS, ...opts } = {}) {
+  // onFeature(feature) per ogni nave ricevuta; maxAgeS / maxAgeMovingS = max_age e max_age_moving delle richieste;
+  // track: opzioni delle scie (TRACK_DEFAULTS, Piano 88.4).
+  constructor({ base, token = '', userAgent, fetchFn = globalThis.fetch, onFeature, maxAgeS, maxAgeMovingS, track = {}, ...opts } = {}) {
     this.base = String(base || 'https://ais.openwaters.io').replace(/\/+$/, '');
     this.token = token; this.userAgent = userAgent; this.fetchFn = fetchFn; this.onFeature = onFeature;
     this.maxAgeS = maxAgeS; this.maxAgeMovingS = maxAgeMovingS;
@@ -102,10 +151,26 @@ class OpenWatersPoller {
     this.fetched = new Map();   // cella → ora dell'ultima richiesta partita
     this.inFlight = new Set();
     this.sent = [];             // ore delle richieste dell'ultimo minuto
+    // pausa CONDIVISA da celle e scie (429, 403, 401): pausedBy dice chi l'ha cominciata; lo stato della fonte diventa
+    // 'paused' solo per una pausa delle celle (gli errori della scia non cambiano lo stato della fonte)
     this.pausedUntil = 0;
+    this.pausedBy = null;
     this.credits = new Set();
     this.st = { requests: 0, ok: 0, errors: 0, rateLimited: 0, features: 0, truncated: 0, tooLarge: 0, lastOkAt: null,
       lastError: null };
+    // Piano 88.4: scie (contatori loro: mai st.lastError, ok() o active)
+    this.to = { ...TRACK_DEFAULTS, ...track };
+    this.trackSent = [];          // ore delle richieste di scie dell'ultimo minuto
+    this.tracks = new Map();      // mmsi → { state, rows, credits, exp }, ordine = ultimo uso
+    this.trackInFlight = new Map();   // mmsi → Promise della richiesta in corso
+    this.tracksOffUntil = 0;
+    this.tst = { requests: 0, ok: 0, none: 0, errors: 0, limited: 0, off: 0, cached: 0, pending: 0, lastError: null };
+  }
+  // pausa condivisa: mai accorciata
+  pause(now, ms, by) {
+    if (now + ms <= this.pausedUntil) return;
+    if (now >= this.pausedUntil || this.pausedBy !== 'cells') this.pausedBy = by;
+    this.pausedUntil = now + ms;
   }
   // Una vista: le sue celle diventano da aggiornare. → numero di celle, o null se la vista è troppo grande.
   want(box, now) {
@@ -141,16 +206,16 @@ class OpenWatersPoller {
     try {
       const res = await this.fetchFn(`${this.base}/v1/vessels?${q}`, { headers, signal: AbortSignal.timeout(this.o.timeoutMs) });
       if (res.status === 429) {
-        this.st.rateLimited++; this.pausedUntil = Date.now() + this.o.pauseMs;
+        this.st.rateLimited++; this.pause(Date.now(), this.o.pauseMs, 'cells');
         throw new Error('troppe richieste (429), pausa di 1 min');
       }
       // revisione 1: «token rifiutato» solo con un token (401, o 403 con il token); un 403 anonimo è un limite: 1 min
       if (res.status === 401 || (res.status === 403 && this.token)) {
-        this.pausedUntil = Date.now() + this.o.authPauseMs;
+        this.pause(Date.now(), this.o.authPauseMs, 'cells');
         throw new Error(`token rifiutato (${res.status}): controlla OPENWATERS_TOKEN`);
       }
       if (res.status === 403) {
-        this.pausedUntil = Date.now() + this.o.pauseMs;
+        this.pause(Date.now(), this.o.pauseMs, 'cells');
         throw new Error('richiesta rifiutata (403), pausa di 1 min');
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -167,10 +232,101 @@ class OpenWatersPoller {
   }
   // Fonte attiva: una risposta riuscita negli ultimi 3 minuti
   ok(now) { return this.st.lastOkAt != null && now - this.st.lastOkAt < 3 * 60_000; }
+
+  // --- Piano 88.4: scie ---------------------------------------------------------------------------------------------
+  // Voce in cache ancora valida (la rende la più recente), altrimenti null (una scaduta si toglie)
+  trackCached(mmsi, now) {
+    const e = this.tracks.get(mmsi);
+    if (!e) return null;
+    this.tracks.delete(mmsi);
+    if (now >= e.exp) return null;
+    this.tracks.set(mmsi, e);
+    return e;
+  }
+  trackStore(mmsi, state, rows, credits, now) {
+    const ttl = state === 'ok' ? this.to.okTtlMs : state === 'none' ? this.to.noneTtlMs : this.to.errorTtlMs;
+    const e = { state, rows, credits, exp: now + ttl };
+    this.tracks.delete(mmsi);
+    this.tracks.set(mmsi, e);
+    while (this.tracks.size > this.to.maxEntries) this.tracks.delete(this.tracks.keys().next().value);
+    return e;
+  }
+  // Si può chiedere una scia adesso? null = sì, altrimenti lo stato da rispondere ('off' o 'limited'): scie spente dopo un
+  // 503, pausa condivisa con le celle, budget del minuto finito o già maxInFlight richieste in volo
+  canFetchTrack(now) {
+    while (this.trackSent.length && now - this.trackSent[0] >= 60_000) this.trackSent.shift();
+    if (now < this.tracksOffUntil) return 'off';
+    if (now < this.pausedUntil || this.trackSent.length >= this.to.perMin || this.trackInFlight.size >= this.to.maxInFlight) return 'limited';
+    return null;
+  }
+  // Una richiesta /track: → { state, rows, credits }, mai un rifiuto. Scrive la cache (tranne per pausa e 503) e i contatori
+  // tst; non tocca st, ok() né lo stato della fonte.
+  async fetchTrack(mmsi, from, now) {
+    this.trackSent.push(now);
+    this.tst.requests++;
+    const headers = { 'User-Agent': this.userAgent, Accept: 'application/geo+json, application/json' };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const fail = (state, text, cache = true) => {
+      this.tst[state === 'limited' ? 'limited' : state === 'off' ? 'off' : 'errors']++;
+      this.tst.lastError = text;
+      return cache ? this.trackStore(mmsi, state, [], [], now) : { state, rows: [], credits: [] };
+    };
+    try {
+      const res = await this.fetchFn(`${this.base}${trackPath(mmsi)}?${trackQuery({ from, intervalS: this.to.intervalS, limit: this.to.limit })}`,
+        { headers, signal: AbortSignal.timeout(this.to.timeoutMs) });
+      const t = Date.now();
+      if (res.status === 429 || (res.status === 403 && !this.token)) {
+        this.pause(t, this.o.pauseMs, 'track');
+        return fail('limited', `scia: ${res.status === 429 ? 'troppe richieste (429)' : 'richiesta rifiutata (403)'}, pausa di 1 min`, false);
+      }
+      if (res.status === 401 || res.status === 403) {
+        this.pause(t, this.o.authPauseMs, 'track');
+        return fail('error', `scia: token rifiutato (${res.status}): controlla OPENWATERS_TOKEN`, false);
+      }
+      if (res.status === 503) {
+        this.tracksOffUntil = now + this.to.offMs;
+        return fail('off', 'scia: non disponibile sul server di Open Waters (503), riprovo fra 10 min', false);
+      }
+      if (res.status === 404) { this.tst.none++; return this.trackStore(mmsi, 'none', [], [], now); }
+      if (!res.ok) return fail('error', `scia: HTTP ${res.status}`);
+      const r = toTrackRows(await res.json(), t);
+      if (!r) return fail('error', 'scia: risposta non valida');
+      if (!r.rows.length) { this.tst.none++; return this.trackStore(mmsi, 'none', [], r.credits, now); }
+      this.tst.ok++;
+      return this.trackStore(mmsi, 'ok', r.rows, r.credits, now);
+    } catch (err) {
+      return fail('error', err?.name === 'TimeoutError' ? `scia: nessuna risposta in ${Math.round(this.to.timeoutMs / 1000)} s`
+        : `scia: ${String(err?.message || err).slice(0, 200)}`);
+    }
+  }
+  // Scia di una nave per /api/track: dalla cache se c'è, altrimenti una richiesta (al più una per nave alla volta: chi arriva
+  // durante quella in corso aspetta la stessa) attesa al più waitMs; oltre → 'pending' (la richiesta continua e riempie la
+  // cache). → Promise<{ state: 'ok'|'none'|'error'|'limited'|'off'|'pending', rows, credits }>, mai un rifiuto.
+  async trackFor(mmsi, now, { from = now - 12 * 3600e3, waitMs = 2500 } = {}) {
+    const hit = this.trackCached(mmsi, now);
+    if (hit) { this.tst.cached++; return { state: hit.state, rows: hit.rows, credits: hit.credits }; }
+    let p = this.trackInFlight.get(mmsi);
+    if (!p) {
+      const no = this.canFetchTrack(now);
+      if (no) { this.tst[no === 'off' ? 'off' : 'limited']++; return { state: no, rows: [], credits: [] }; }
+      p = this.fetchTrack(mmsi, from, now).finally(() => this.trackInFlight.delete(mmsi));
+      this.trackInFlight.set(mmsi, p);
+    }
+    let timer;
+    const late = new Promise(r => { timer = setTimeout(() => r(null), Math.max(0, waitMs)); });
+    const r = await Promise.race([p, late]);
+    clearTimeout(timer);
+    if (!r) { this.tst.pending++; return { state: 'pending', rows: [], credits: [] }; }
+    return { state: r.state, rows: r.rows, credits: r.credits };
+  }
+
   stats(now) {
+    while (this.trackSent.length && now - this.trackSent[0] >= 60_000) this.trackSent.shift();
     return { ...this.st, ok: this.st.ok, active: this.ok(now), cells: this.wanted.size, lastMin: this.sent.length,
-      pausedS: now < this.pausedUntil ? Math.ceil((this.pausedUntil - now) / 1000) : 0, token: !!this.token,
-      credits: [...this.credits] };
+      pausedS: now < this.pausedUntil ? Math.ceil((this.pausedUntil - now) / 1000) : 0,
+      pausedBy: now < this.pausedUntil ? this.pausedBy : null, token: !!this.token, credits: [...this.credits],
+      tracks: { ...this.tst, entries: this.tracks.size, lastMin: this.trackSent.length, inFlight: this.trackInFlight.size,
+        offS: now < this.tracksOffUntil ? Math.ceil((this.tracksOffUntil - now) / 1000) : 0 } };
   }
 }
 
@@ -210,16 +366,19 @@ function create(ctx) {
     },
     stop() { clearInterval(timer); timer = null; },
     want: (box, now) => poller.want(box, now),
+    trackFor: (mmsi, now, opts) => poller.trackFor(mmsi, now, opts),   // Piano 88.4, /api/track
     active: now => poller.ok(now),
     connected: () => false,
     error: () => poller.st.lastError,
     stats(now) {
       const st = poller.stats(now), c = ctx.counter ? ctx.counter.stats(now) : {};
-      const state = st.pausedS > 0 ? 'paused' : st.active ? 'connected' : st.lastError ? 'error' : 'connecting';
+      // Piano 88.4: una pausa cominciata da una scia non cambia lo stato della fonte
+      const state = st.pausedS > 0 && st.pausedBy !== 'track' ? 'paused' : st.active ? 'connected' : st.lastError ? 'error' : 'connecting';
       return { ...c, state, connected: st.active, active: st.active, error: st.lastError,
         lastDataAt: c.lastDataAt ?? st.lastOkAt, requests: st.requests, cells: st.cells, token: st.token };
     },
   };
 }
 
-module.exports = { CELL_DEG, OPENWATERS_DEFAULTS: DEFAULTS, cellsFor, cellBbox, toMessage, creditsOf, OpenWatersPoller, create };
+module.exports = { CELL_DEG, OPENWATERS_DEFAULTS: DEFAULTS, TRACK_DEFAULTS, cellsFor, cellBbox, toMessage, creditsOf, trackPath,
+  isoSeconds, trackQuery, toTrackRows, OpenWatersPoller, create };
