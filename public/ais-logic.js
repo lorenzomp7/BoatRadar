@@ -3321,6 +3321,272 @@
     return out;
   }
 
+  // --- Piano 37 e 69: porto di destinazione ---------------------------------------------------------------------------
+  // Porto dichiarato (testo libero AIS) riconosciuto nell'elenco UN/LOCODE di vendor/unlocode/porti.json (generato da
+  // tools/porti-locode.js), distanza in linea d'aria e tempo alla velocità attuale (Piano 37), linea indicativa sulla mappa
+  // con un segno ogni 24 h (Piano 69, come predicted.model di VesselFinder, logica riscritta). Test in
+  // test/porti-logica.test.js, test/porti.test.js e test/pagina-porto.test.js.
+  // gcMinM: oltre 1.500 NM la linea è un arco di cerchio massimo (sotto una lossodromia, retta sulla mappa); stepM: un punto
+  // ogni 50 NM, al più maxPts; al più maxMarks segni; minKn: niente segni né tempo da fermi; nearM: «in porto o quasi»;
+  // maxMs: oltre 60 giorni niente ora d'arrivo
+  const ROUTE = Object.freeze({ gcMinM: 1500 * NM, stepM: 50 * NM, maxPts: 400, dayMs: DAY_MS, maxMarks: 60, minKn: 0.5,
+    nearM: NM, maxMs: 60 * DAY_MS, color: '#ff8ad8', dash: '10 6', tickPx: 10, labelPx: 64 });
+  // destinazioni che non sono un porto, nella forma compatta (solo lettere e cifre)
+  const DEST_NOISE = new Set(['FORORDERS', 'ORDERS', 'AWAITINGORDERS', 'ATSEA', 'ATSEAFORORDERS', 'TBA', 'TBN', 'UNKNOWN', 'NONE',
+    'NA', 'NIL', 'NULL', 'TEST', 'NODEST', 'DRIFTING', 'FISHING', 'FISHINGGROUND', 'TRAINING', 'PATROL', 'SAR', 'OPL']);
+  // Varianti di un nome di porto confrontabili con la destinazione (norm, almeno 3 lettere o cifre): il nome, senza le
+  // parentesi, quello che c'è fra parentesi e senza « PT»/« PORT» in fondo. La usa anche tools/porti-locode.js.
+  function portNameKeys(name) {
+    const s = cleanText(name);
+    if (!s) return [];
+    const out = new Set();
+    const add = t => { const k = norm(t); if (k.replace(/[^A-Z0-9]/g, '').length >= 3) out.add(k); };
+    add(s);
+    add(s.replace(/\([^)]*\)/g, ' '));
+    for (const m of s.matchAll(/\(([^)]*)\)/g)) add(m[1]);
+    for (const k of [...out]) { const t = k.replace(/ (PT|PORT)$/, ''); if (t !== k) add(t); }
+    return [...out];
+  }
+  // vendor/unlocode/porti.json → { src, byCode, byName, alias, countries, size } (Map), o null se il file non è valido.
+  // c: paese → «LOC|Nome|latMin|lonMin[|r]» separati da ';' (primi d'arco interi, r = scalerank del porto di Natural
+  // Earth vicino: porto grande); a: nome normalizzato → codice. Mai eccezioni.
+  function decodePorts(json) {
+    try {
+      if (!json || typeof json !== 'object' || json.v !== 1 || !json.c || typeof json.c !== 'object') return null;
+      const byCode = new Map(), byName = new Map(), alias = new Map(), countries = new Set();
+      for (const [cc, list] of Object.entries(json.c)) {
+        if (!/^[A-Z]{2}$/.test(cc) || typeof list !== 'string') return null;
+        countries.add(cc);
+        for (const item of list.split(';')) {
+          const f = item.split('|');
+          if (f.length < 4 || f.length > 5 || !/^[A-Z2-9]{3}$/.test(f[0])) return null;
+          const name = cleanText(f[1]).slice(0, 64), la = Number(f[2]), lo = Number(f[3]), r = f.length === 5 ? Number(f[4]) : null;
+          if (!name || !Number.isInteger(la) || !Number.isInteger(lo) || Math.abs(la) > 5400 || Math.abs(lo) > 10800) return null;
+          if (r != null && (!Number.isInteger(r) || r < 0 || r > 20)) return null;
+          const code = cc + f[0];
+          if (byCode.has(code)) return null;
+          byCode.set(code, { code, cc, name, lat: la / 60, lon: lo / 60, rank: r });
+          for (const k of portNameKeys(name)) { const l = byName.get(k); if (l) { if (!l.includes(code)) l.push(code); } else byName.set(k, [code]); }
+        }
+      }
+      if (json.a != null) {
+        if (typeof json.a !== 'object') return null;
+        for (const [k, code] of Object.entries(json.a)) {
+          if (typeof code !== 'string' || !byCode.has(code) || norm(k) !== k || !k) return null;
+          alias.set(k, code);
+        }
+      }
+      return { src: typeof json.src === 'string' ? cleanText(json.src) : '', byCode, byName, alias, countries, size: byCode.size };
+    } catch { return null; }
+  }
+  // Destinazione AIS → { text, parts, noise, dash }: maiuscole senza accenti, punti fra lettere singole tolti («A.T.SEA» →
+  // «ATSEA»), rumore («FOR ORDERS», non placeLike), percorso diviso su > => -> → / e « TO » (l'ultima parte è la
+  // destinazione), il trattino solo fra due codici («ITPIO-ITPFE»; «IT-LIV» e «PORTO-VECCHIO» restano interi).
+  const LOC_FULL = '[A-Z]{2} ?[A-Z2-9]{3}';
+  function destParts(dest) {
+    const text = cleanText(dest).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()
+      .replace(/(?<=(?:^|[^A-Z])[A-Z])\.(?=[A-Z])/g, '').trim();
+    if (!text) return { text, parts: [], noise: false, dash: false };
+    const compact = text.replace(/[^A-Z0-9]/g, '');
+    const noise = DEST_NOISE.has(compact) || !placeLike(text);
+    let dash = false;
+    const parts = [];
+    for (const raw of text.split(/\s*(?:=>|->|>|→|\/|\bTO\b)\s*/)) {
+      const t = raw.replace(/^[\s,.;:!?*#-]+|[\s,.;:!?*#-]+$/g, '');
+      if (!t) continue;
+      const m = new RegExp(`^(${LOC_FULL})\\s*-\\s*(${LOC_FULL})$`).exec(t);
+      if (m) { parts.push(m[1], m[2]); dash = true; } else parts.push(t);
+    }
+    return { text, parts, noise, dash };
+  }
+  // fra più porti con lo stesso nome: prima il più grande (rank più basso), poi il più vicino alla nave, poi il codice
+  function choosePort(codes, data, ship) {
+    const list = [...new Set(codes)].map(c => data.byCode.get(c)).filter(Boolean);
+    if (!list.length) return null;
+    if (list.length === 1) return { port: list[0], alts: 0, rule: null };
+    const rk = p => (p.rank == null ? 99 : p.rank), dist = p => (okLatLon(ship) ? distanceM(ship, p) : 0);
+    list.sort((a, b) => rk(a) - rk(b) || dist(a) - dist(b) || (a.code < b.code ? -1 : 1));
+    if (rk(list[0]) < rk(list[1])) return { port: list[0], alts: list.length - 1, rule: 'major' };
+    if (okLatLon(ship)) return { port: list[0], alts: list.length - 1, rule: 'nearest' };
+    return { port: null, why: 'ambiguous', alts: list.length - 1 };
+  }
+  const PORT_HEAD = /^(PORT OF|PORTO DI|PORT) /, PORT_TAIL = / (ANCH|ANCHORAGE|ROADS|RADA|OPL|PORT|PT)$/;
+  function matchPart(t, data, ship) {
+    let m = /^([A-Z]{2})[ -]([A-Z2-9]{3})$/.exec(t);
+    if (m && data.byCode.has(m[1] + m[2])) return { port: data.byCode.get(m[1] + m[2]), how: 'code', alts: 0, rule: null };
+    const names = k => [...(data.byName.get(k) || []), ...(data.alias.has(k) ? [data.alias.get(k)] : [])];
+    const keys = new Set([norm(t)]);
+    for (const k of [...keys]) { keys.add(k.replace(PORT_HEAD, '')); keys.add(k.replace(PORT_TAIL, '')); keys.add(k.replace(PORT_HEAD, '').replace(PORT_TAIL, '')); }
+    const byKey = k => (k.replace(/[^A-Z0-9]/g, '').length >= 3 ? names(k) : []);
+    if (/^[A-Z]{2}[A-Z2-9]{3}$/.test(t) && ![...keys].some(k => byKey(k).length) && data.byCode.has(t))
+      return { port: data.byCode.get(t), how: 'compact', alts: 0, rule: null };
+    m = /^([A-Z]{2}) (.{3,})$/.exec(t);
+    if (m && data.countries.has(m[1])) {
+      const codes = portNameKeys(m[2]).flatMap(byKey).filter(c => c.startsWith(m[1]));
+      if (codes.length) { const r = choosePort(codes, data, ship); if (r) return { ...r, how: 'name' }; }
+    }
+    for (const k of keys) {
+      const direct = data.byName.get(k) || [], al = data.alias.get(k);
+      if (!k || (!direct.length && !al) || k.replace(/[^A-Z0-9]/g, '').length < 3) continue;
+      const r = choosePort(direct.length ? direct.concat(al && !direct.includes(al) ? [al] : []) : [al], data, ship);
+      if (r) return { ...r, how: direct.length ? 'name' : 'alias' };
+    }
+    return null;
+  }
+  // Porto della destinazione dest (testo AIS) in data (decodePorts), ship = posizione della nave per scegliere fra omonimi
+  // → { port, how ('code'|'compact'|'name'|'alias'), alts (altri porti con quel nome), rule ('major'|'nearest'|null), text }
+  // o { port: null, why: 'empty'|'noise'|'nodata'|'unknown'|'ambiguous' }. Si usa solo l'ultima parte del percorso (e,
+  // con un trattino fra due codici non riconosciuti, il testo intero), mai l'origine. Mai eccezioni.
+  function findPort(dest, data, ship = null) {
+    try {
+      const d = destParts(dest);
+      if (!d.parts.length) return { port: null, why: 'empty' };
+      if (d.noise) return { port: null, why: 'noise' };
+      if (!data || !data.byCode) return { port: null, why: 'nodata' };
+      let ambiguous = null;
+      for (const t of d.dash ? [d.parts[d.parts.length - 1], d.text] : [d.parts[d.parts.length - 1]]) {
+        const r = matchPart(t, data, ship);
+        if (r?.port) return { ...r, text: t };
+        if (r?.why === 'ambiguous') ambiguous = r;
+      }
+      return ambiguous ? { port: null, why: 'ambiguous', alts: ambiguous.alts } : { port: null, why: 'unknown' };
+    } catch { return { port: null, why: 'unknown' }; }
+  }
+  // Lossodromia da a a b (via corta anche attraverso ±180): rotta costante (0-360) e lunghezza (m)
+  const POLE_C = x => Math.max(-POLE_LAT, Math.min(POLE_LAT, x));
+  function rhumbOf(a, b) {
+    const p1 = a.lat * RAD, p2 = b.lat * RAD;
+    let dl = (b.lon - a.lon) * RAD;
+    if (Math.abs(dl) > Math.PI) dl = dl > 0 ? dl - 2 * Math.PI : dl + 2 * Math.PI;
+    const dPsi = Math.log(Math.tan(Math.PI / 4 + POLE_C(p2) / 2) / Math.tan(Math.PI / 4 + POLE_C(p1) / 2));
+    const dp = p2 - p1, q = Math.abs(dPsi) > 1e-12 ? dp / dPsi : Math.cos(p1);
+    return { d: Math.sqrt(dp * dp + q * q * dl * dl) * R_EARTH, brg: ((Math.atan2(dl, dPsi) / RAD) % 360 + 360) % 360 };
+  }
+  const rhumbBearing = (a, b) => (okLatLon(a) && okLatLon(b) ? rhumbOf(a, b).brg : null);
+  const rhumbDistanceM = (a, b) => (okLatLon(a) && okLatLon(b) ? rhumbOf(a, b).d : null);
+  // punto alla frazione f dell'arco di cerchio massimo da a a b (slerp sulla sfera)
+  function gcPoint(a, b, f) {
+    const p1 = a.lat * RAD, l1 = a.lon * RAD, p2 = b.lat * RAD, l2 = b.lon * RAD;
+    const x1 = Math.cos(p1) * Math.cos(l1), y1 = Math.cos(p1) * Math.sin(l1), z1 = Math.sin(p1);
+    const x2 = Math.cos(p2) * Math.cos(l2), y2 = Math.cos(p2) * Math.sin(l2), z2 = Math.sin(p2);
+    const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2)), w = Math.acos(dot), s = Math.sin(w);
+    if (s < 1e-9) return { lat: a.lat, lon: normLon(a.lon) };
+    const A = Math.sin((1 - f) * w) / s, B = Math.sin(f * w) / s;
+    const x = A * x1 + B * x2, y = A * y1 + B * y2, z = A * z1 + B * z2;
+    return { lat: Math.atan2(z, Math.hypot(x, y)) / RAD, lon: normLon(Math.atan2(y, x) / RAD) };
+  }
+  // Linea indicativa dalla nave from al porto to (Piano 69): d = distanza in linea d'aria (m); oltre ROUTE.gcMinM arco di
+  // cerchio massimo (gc), sotto lossodromia (retta sulla mappa, dPath fino al 2,5 % più lunga); pieces = pezzi [[lat, lon],
+  // …] divisi all'antimeridiano; marks = un segno ogni 24 h alla velocità sogKn (nodi) lungo la linea: { k, d, lat, lon, b
+  // (rotta lì), t (now + k giorni, null senza now) }, al più ROUTE.maxMarks, nessuno sotto ROUTE.minKn. null con coordinate
+  // non valide.
+  function portRoute(from, to, { sogKn = null, now = null } = {}) {
+    if (!okLatLon(from) || !okLatLon(to)) return null;
+    const d = distanceM(from, to), gc = d > ROUTE.gcMinM, rh = gc ? null : rhumbOf(from, to);
+    const dPath = gc ? d : rh.d;
+    const n = Math.max(1, Math.min(ROUTE.maxPts, Math.ceil(dPath / ROUTE.stepM)));
+    const at = s => (gc ? gcPoint(from, to, d > 0 ? s / d : 0) : rhumbDestination(from.lat, from.lon, rh.brg, s));
+    const rows = [];
+    for (let i = 0; i <= n; i++) {
+      const s = dPath * i / n, p = i === n ? { lat: to.lat, lon: normLon(to.lon) } : at(s);
+      rows.push([s, p.lon, p.lat]);
+    }
+    const pieces = splitAntimeridian(rows).map(seg => seg.map(r => [r[2], r[1]]));
+    const marks = [];
+    if (validSog(sogKn) && sogKn > ROUTE.minKn) {
+      const step = sogKn * KN * 86400;
+      for (let k = 1; k * step < dPath && marks.length < ROUTE.maxMarks; k++) {
+        const s = k * step, p = at(s), b = gc ? bearingDeg(p, to) : rh.brg;
+        marks.push({ k, d: s, lat: p.lat, lon: p.lon, b, t: finite(now) ? now + k * ROUTE.dayMs : null });
+      }
+    }
+    return { d, dPath, gc, pieces, marks };
+  }
+  // indici dei segni la cui data si scrive: dal primo, ognuno almeno minPx dall'ultimo scritto e da ogni punto di avoid
+  // (nave e porto); px = [[x, y], …] in pixel
+  function thinMarks(px, minPx = 64, avoid = []) {
+    const out = [];
+    let last = null;
+    (Array.isArray(px) ? px : []).forEach((p, i) => {
+      if (!p || !finite(p[0]) || !finite(p[1])) return;
+      if (avoid.some(a => a && Math.hypot(a[0] - p[0], a[1] - p[1]) < minPx)) return;
+      if (last && Math.hypot(last[0] - p[0], last[1] - p[1]) < minPx) return;
+      out.push(i);
+      last = p;
+    });
+    return out;
+  }
+  const dayLabel = t => (finite(t) ? `${new Date(t).getUTCDate()} ${MONTHS[new Date(t).getUTCMonth()]}` : '');
+  // stima dell'arrivo: p = { lat, lon, sog, navStat, stale } → { d, ms, at, why } con why null o 'near' (meno di 1 NM),
+  // 'still' (ferma), 'nospeed' (velocità non nota o fino a 0,5 kn), 'stale' (posizione non recente), 'far' (oltre 60 giorni)
+  function portEstimate(p, port, now) {
+    const d = distanceM(p, port);
+    if (d == null) return null;
+    const out = { d, ms: null, at: null, why: null };
+    if (d < ROUTE.nearM) out.why = 'near';
+    else if (isStill(p)) out.why = 'still';
+    else if (!validSog(p.sog) || p.sog <= ROUTE.minKn) out.why = 'nospeed';
+    else if (p.stale) out.why = 'stale';
+    else {
+      out.ms = d / (p.sog * KN) * 1000;
+      if (out.ms > ROUTE.maxMs) out.why = 'far';
+      else if (finite(now)) out.at = now + out.ms;
+    }
+    return out;
+  }
+  // durata a parole: «25 min» (a 5 min, almeno 5), «8 h 25 min» sotto le 48 h, «4 g 6 h» sotto i 10 giorni, poi «13 giorni»;
+  // oltre ROUTE.maxMs «oltre 60 giorni»
+  function durationWords(ms) {
+    if (!finite(ms) || ms < 0) return null;
+    if (ms > ROUTE.maxMs) return 'oltre 60 giorni';
+    const min = Math.max(5, Math.round(ms / MIN_MS / 5) * 5);
+    if (min < 60) return `${min} min`;
+    if (min < 48 * 60) return `${Math.floor(min / 60)} h` + (min % 60 ? ` ${min % 60} min` : '');
+    const h = Math.round(ms / HOUR_MS);
+    if (h < 240) return `${Math.floor(h / 24)} g` + (h % 24 ? ` ${h % 24} h` : '');
+    return `${Math.round(ms / DAY_MS)} giorni`;
+  }
+  const flagEmoji = cc => (typeof cc === 'string' && /^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)) : '');
+  // ora d'arrivo arrotondata ai 10 minuti: «12 dic, 06:20 UTC»
+  function arrivalWords(t) {
+    const r = Math.round(t / (10 * MIN_MS)) * 10 * MIN_MS, d = new Date(r);
+    return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
+  }
+  const PORT_NOT_FOUND = Object.freeze({
+    nodata: 'Elenco dei porti non disponibile ora.',
+    unknown: 'Non trovato nell\'elenco dei porti UN/LOCODE con posizione.',
+    ambiguous: 'Nome di più porti: non scelto.',
+  });
+  // Testi della scheda (testo semplice, la pagina li passa da esc()): found = findPort, est = portEstimate, sog = velocità
+  // della nave; { fmt (unitFmt), etaMs (ETA dichiarata, etaTime), marks (segni sulla mappa, [] o null) } → { port, alt,
+  // dist, time, note, mapNote } (stringhe vuote = riga non mostrata)
+  function portWords(found, est, { fmt = C_FMT, sog = null, etaMs = null, marks = null } = {}) {
+    const out = { port: '', alt: '', dist: '', time: '', note: '', mapNote: '' };
+    if (!found) return out;
+    if (!found.port) { out.port = PORT_NOT_FOUND[found.why] || ''; return out; }
+    const p = found.port;
+    out.port = `${p.name}, ${countryName(p.cc)} (${p.code})`;
+    if (found.alts > 0) out.alt = `ci sono ${found.alts + 1} porti con questo nome: scelto ${found.rule === 'major' ? 'il più grande' : 'il più vicino alla nave'}`;
+    if (!est) return out;
+    if (est.why === 'near') { out.dist = `Meno di ${String(fmt.dist(ROUTE.nearM)).replace(/,0(?= )/, '')}: in porto o quasi.`; return out; }
+    out.dist = `${fmt.dist(est.d)} in linea d'aria`;
+    out.time = est.why === 'still' ? 'Nave ferma: tempo non stimato.'
+      : est.why === 'nospeed' ? 'Velocità non nota: tempo non stimato.'
+      : est.why === 'stale' ? 'Posizione non recente: tempo non stimato.'
+      : est.why === 'far' ? 'Oltre 60 giorni alla velocità attuale.'
+      : `Circa ${durationWords(est.ms)} alla velocità attuale (${fmt.speed(sog)})`
+        + (finite(est.at) ? `: arrivo verso ${arrivalWords(est.at)}` : '');
+    if (!est.why && finite(est.at) && finite(etaMs) && etaMs > est.at - est.ms) {
+      const diff = etaMs - est.at;
+      out.time += Math.abs(diff) < 30 * MIN_MS ? ' · ETA dichiarata simile' : ` · ETA dichiarata ${durationWords(Math.abs(diff))} ${diff > 0 ? 'dopo' : 'prima'}`;
+    }
+    out.note = 'Stima in linea d\'aria, non rotta reale.';
+    if (Array.isArray(marks) && marks.length && finite(marks[0].t))
+      out.mapNote = `Sulla mappa: linea indicativa, non la rotta reale, con un segno ogni 24 h (${dayLabel(marks[0].t)}`
+        + (marks.length > 1 ? ` … ${dayLabel(marks[marks.length - 1].t)}` : '') + ').';
+    return out;
+  }
+
   // --- Gruppo 6, lotto B (Piano 89): Baltico dal server ------------------------------------------------------------------
   // La pagina legge da sé il Baltico (meri.digitraffic.fi) salvo quando il server dichiara la fonte digitraffic attiva
   // (st.sources di statusBody: nomi delle fonti con dati negli ultimi 3 min). st = stato del server (vista fmt=2 o /status);
@@ -3363,5 +3629,7 @@
     C_FMT, distanceM, bearingDeg, relativeSide, sideWords, compassWords, bearingText, nearWords, nearShips, circleInBox,
     nauticalZone, offsetText, shipTimeWords, COUNTRY_TZ, NOT_LOCODE, locodeZone, portTimeWords,
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
+    ROUTE, DEST_NOISE, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint, portRoute, thinMarks,
+    dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, portWords,
     balticFromBrowser };
 });
