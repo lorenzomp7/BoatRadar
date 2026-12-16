@@ -170,6 +170,9 @@
   #sources-line a { color:inherit; }
   #privacy-line a { color:inherit; }
   @media (max-width: 640px) {
+    #privacy-line a { display:inline-flex; align-items:center; min-height:44px; }   /* area cliccabile da telefono */
+  }
+  @media (max-width: 640px) {
     #health-chart { height:56px; }
   }
   /* scheda aperta (desktop): l'header (z-index 1100) non si allarga sopra la scheda (destra 12 px + 340 px) e va

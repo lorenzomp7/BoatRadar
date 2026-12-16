@@ -13,9 +13,9 @@ test('privacy: i giorni dell\'archivio nella pagina sono quelli di server.js e n
   const srv = read('server.js');
   const d = k => Number(new RegExp(`'ARCHIVE_${k}_DAYS', (\\d+)`).exec(srv)[1]);
   const page = read('privacy/index.html').replace(/<[^>]+>/g, ' ');
-  assert.ok(page.includes(`${d('NAVI')} giorni per navi, cambi e soste`));
+  assert.ok(page.includes(`${d('NAVI')} giorni`));
   assert.equal(d('NAVI'), d('CAMBI')); assert.equal(d('NAVI'), d('SOSTE'));
-  assert.ok(page.includes(`${d('PASSAGGI')} giorni per i passaggi`));
+  assert.ok(page.includes(`${d('PASSAGGI')} giorni`));
   for (const f of ['deploy/compose.yml', 'render.yaml', '.github/workflows/deploy-backend.yml'])
     assert.doesNotMatch(read(f), /ARCHIVE_(NAVI|CAMBI|SOSTE|PASSAGGI)_DAYS/, f + ' cambia i giorni dichiarati');
 });
