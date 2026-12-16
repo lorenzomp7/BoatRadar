@@ -38,7 +38,7 @@ In **Settings → Secrets and variables → Actions**:
 
 | Tipo | Nome | Valore |
 |---|---|---|
-| Secret | `VM_HOST` | IP pubblico della VM, es. `130.61.10.20` (con un nome al posto dell'IP serve anche `API_HOST`: sslip.io funziona solo con un IP). **Secret e non variabile, e mai scritto nei file della repo** (pubblica): GitHub lo nasconde nei log, e i workflow nascondono anche la forma con i trattini del nome sslip.io (`::add-mask::`). Lo usano *Deploy backend*, *GitHub Pages*, *Sentinella VM* e *Staffetta aisstream su Render*, che senza si fermano con un errore. Impostalo solo quando la VM esiste e risponde (vedi «Due backend») |
+| Secret | `VM_HOST` | IP pubblico della VM, es. `130.61.10.20` (con un nome al posto dell'IP serve anche `API_HOST`: sslip.io funziona solo con un IP). **Secret e non variabile, e mai scritto nei file della repo** (pubblica): GitHub lo nasconde nei log, e i workflow nascondono anche la forma con i trattini del nome sslip.io (`::add-mask::`). Lo usano *Deploy backend*, *GitHub Pages*, *Sentinella VM* e *Staffetta aisstream su Render*, che senza si fermano con un errore (la staffetta, avviata dal push, in quel caso avvisa soltanto). Impostalo solo quando la VM esiste e risponde (vedi «Due backend») |
 | Variable | `VM_USER` | facoltativa, di base `ubuntu` |
 | Secret | `VM_SSH_KEY` | chiave privata di deploy **solo di questo progetto**, autorizzata sulla VM con `deploy-gate-add-key` (sezione qui sopra) |
 | Variable | `API_HOST` | facoltativa: tuo dominio per il server, es. `api.miosito.it` |
@@ -596,10 +596,12 @@ senza passare dalle Actions e i secret non li vede: così la chiave si scrive un
 aver cambiato la chiave) e da solo quando cambia il file su `main`; serve il secret `RENDER_API_KEY` (Render → Account
 Settings → API Keys), da tenere: lo usa anche *Staffetta aisstream su Render*. Prima di scrivere controlla che il servizio
 `srv-dc7fa4mk1f9s73dk3320` si chiami «BoatRadar» (la chiave API di Render vale per tutto l'account: un id sbagliato
-porterebbe la chiave nel servizio di un altro progetto); l'id è lo stesso di *Staffetta aisstream su Render*. Chiave API e
-valori passano solo da file temporanei del runner, mai negli argomenti dei comandi o nei log. `OPENWATERS_TOKEN` non si
-copia: su Render Open Waters va via REST con i limiti anonimi (si aggiunge a `CHIAVI` se un giorno serve anche lì);
-`BARENTSWATCH_*` si aggiungono quando il codice li usa. VM e Render usano la stessa chiave aisstream **a staffetta**
+porterebbe la chiave nel servizio di un altro progetto); l'id è lo stesso di *Staffetta aisstream su Render*. Dal 16/12/2026 i passi sono nel workflow comune `chiavi-render.yml` della repo
+[lorenzomp7/GateVM](https://github.com/lorenzomp7/GateVM) (README di GateVM, «Workflow comuni»): il file di questa repo dà
+solo il servizio e le chiavi (`chiavi:` con `AISSTREAM_KEY`, `BARENTSWATCH_CLIENT_ID` e `BARENTSWATCH_CLIENT_SECRET`, le ultime
+due facoltative; i valori nei posti `VALORE_1..3` dei secret). Chiave API e valori passano solo da file temporanei del runner,
+mai negli argomenti dei comandi o nei log. `OPENWATERS_TOKEN` non si copia: su Render Open Waters va via REST con i limiti
+anonimi (si aggiunge a `chiavi:` se un giorno serve anche lì). VM e Render usano la stessa chiave aisstream **a staffetta**
 (sezione qui sotto).
 
 **Staffetta di aisstream e sentinella** (dal 01/12/2026). Tutte le fonti girano su tutti e due i server: Open Waters
@@ -610,7 +612,8 @@ una sola connessione. `standby.js`: Render ha `AISSTREAM_STANDBY_URL` (l'`/api/s
 di nuovo da `STANDBY_UP_MS` (2 min) chiude la connessione e non si ricollega (la VM riprende la chiave con il suo
 backoff, al più 5 min). Stato in `standby` di `/api/status` (`active`, `takes`, `releases`…); in attesa nessun avviso di
 salute. Se il Blueprint non sincronizza da solo la variabile, la imposta il workflow *Staffetta aisstream su Render*
-(`staffetta-render.yml`, secret `RENDER_API_KEY`). Il workflow *Sentinella VM* (`sentinella.yml`, gratis
+(`staffetta-render.yml`, secret `RENDER_API_KEY`; dal 16/12/2026 è una chiamata al workflow comune di GateVM: controlla che il
+servizio si chiami «BoatRadar», non scrive né rideploya se il valore è già uguale, e al push senza secret avvisa soltanto). Il workflow *Sentinella VM* (`sentinella.yml`, gratis
 perché la repo è pubblica) controlla la VM ogni 3 minuti: ogni esecuzione dura 5 h 40 min e **già all'inizio** mette in
 coda la successiva, che il gruppo di concurrency tiene in attesa finché questa non finisce; così la catena non si rompe se
 un'esecuzione muore a metà (runner perso, timeout). La coda si ricontrolla ogni 30 min e alla fine, senza mai metterne due;
@@ -630,8 +633,8 @@ Actions che blocca anche la guardia. Per controllare che giri: in *Actions → S
 «In progress» e una in attesa. Per spegnerla: «Disable workflow» su *Sentinella VM* e su *Guardia sentinella* (quella
 già in attesa può partire ancora una volta). La sentinella e, se non risponde, sveglia i servizi Render di tutti i progetti e li tiene
 svegli finché non torna, con una issue aperta e poi chiusa: le 750 ore al mese di Render Free sono **una sola quota per
-tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Gli altri progetti si aggiungono con una
-riga in `VM_APPS` e `RENDER_URLS` (la sentinella nomina i progetti, mai gli indirizzi della VM).
+tutti i servizi dell'account**, quindi nessun servizio resta sveglio sempre. Dal 16/12/2026 sentinella e guardia sono chiamate ai workflow comuni di GateVM (i passi e i test stanno lì): gli altri progetti
+si aggiungono con una riga in `vm_apps` e il loro `render_host` (la sentinella nomina i progetti, mai gli indirizzi della VM).
 
 **Fonte del mondo su Render: Open Waters AIS** (Piano, punti 88 e 90; `sources/openwaters.js`, dal gruppo 6 una delle fonti
 di `sources/`, sezione «Fonti AIS (dal 12/2026)»). aisstream non crea più chiavi e

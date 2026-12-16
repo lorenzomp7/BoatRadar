@@ -360,20 +360,19 @@ test('deploy/compose.yml: BARENTSWATCH_* facoltativi con default vuoto (il serve
   assert.doesNotMatch(c, /BARENTSWATCH_[A-Z_]+: \$\{BARENTSWATCH_[A-Z_]+:\?/, 'non obbligatori');
 });
 
-test('deploy-backend.yml: .env con i valori fra apici singoli, umask 077, fallisce senza stampare con un apice o un a capo', () => {
+test('deploy-backend.yml: AISSTREAM_KEY obbligatoria e i due BARENTSWATCH_* facoltativi passano a GateVM', () => {
+  // il .env (valori fra apici, permessi 0600, un apice o un a capo ferma senza stampare) lo scrive GateVM:
+  // la prova con bash sta nei test di GateVM (test/cancello.test.js, deploy-progetto)
   const wf = readRepo('.github/workflows/deploy-backend.yml');
-  const step = wf.slice(wf.indexOf("- name: Configurazione dell'app"), wf.indexOf('- name: Copia sulla VM e avvia'));
-  const run = step.slice(step.indexOf('run: |'));
-  for (const k of KEYS) assert.match(step, new RegExp(`\\n {10}${k}: \\$\\{\\{ secrets\\.${k} \\}\\}\\n`), `${k} dai secret`);
-  assert.match(run, /umask 077\n/);
-  assert.ok(run.indexOf('umask 077') < run.indexOf('for k in BARENTSWATCH_CLIENT_ID BARENTSWATCH_CLIENT_SECRET'));
-  assert.match(run, /v="\$\{!k:-\}"/);
-  assert.match(run, /case "\$v" in\n\s+\*"'"\*\|\*\$'\\n'\*\|\*\$'\\r'\*\)\n\s+echo "::error::Il secret \$k contiene un apice o un a capo[^"$]*"\n\s+exit 1 ;;/);
-  assert.match(run, /printf "%s='%s'\\n" "\$k" "\$v" >> deploy\/\.env/);
-  assert.doesNotMatch(run, /\$\{?BARENTSWATCH_/, 'mai $BARENTSWATCH_* in un comando');
-  assert.doesNotMatch(run, /echo[^\n]*\$v\b|echo[^\n]*\$\{!k/, 'mai il valore in un echo');
-  assert.doesNotMatch(run, /set -x/);
-  assert.doesNotMatch(run, /secrets\./, 'un secret non si interpola nello script');
+  const nomi = ['AISSTREAM_KEY', ...KEYS];
+  assert.ok(wf.includes(`      chiavi: ${nomi.join(' ')}\n`), 'chiavi: nell\'ordine dei posti');
+  assert.match(wf, /^ {6}obbligatorie: AISSTREAM_KEY$/m);
+  nomi.forEach((k, i) => assert.ok(wf.includes(`      VALORE_${i + 1}: \${{ secrets.${k} }}\n`), `VALORE_${i + 1} = ${k}`));
+  assert.doesNotMatch(wf, /VALORE_4/);
+  assert.ok(wf.includes("      valori: CORS_ORIGIN=${{ vars.CORS_ORIGIN || '*' }}\n"));
+  assert.doesNotMatch(wf, /^\s*run:/m, 'nessun passo qui');
+  assert.doesNotMatch(wf, /deploy\/\.env/, 'il .env non lo scrive questo workflow');
+  assert.doesNotMatch(wf, /BARENTSWATCH_[A-Z_]+: /, 'i valori non stanno in un env');
 });
 
 // Revisione del lotto C (punti 1, 5, 6, 10, 11; QA Q1, Q3, Q6, Q7)
@@ -531,34 +530,6 @@ test('server: UTF-8 spezzato a metà carattere, classe B e radiofaro dal flusso,
     await waitFor(async () => (await status(s)).sources.barentswatch.bad >= 1, 'bad dal vivo, col flusso aperto');
     assert.equal((await status(s)).sources.barentswatch.connected, true);
   } finally { await s.stop(); await bw.close(); }
-});
-
-test('deploy-backend.yml: il blocco della .env eseguito con bash su valori con $, \\, apice e a capo', () => {
-  const { spawnSync } = require('node:child_process');
-  const os = require('node:os');
-  const wf = readRepo('.github/workflows/deploy-backend.yml');
-  const step = wf.slice(wf.indexOf("- name: Configurazione dell'app"), wf.indexOf('- name: Copia sulla VM e avvia'));
-  const body = step.slice(step.indexOf('run: |') + 'run: |'.length).split('\n').filter(l => l.trim()).map(l => l.slice(10)).join('\n');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-env-'));
-  fs.mkdirSync(path.join(dir, 'deploy'));
-  const runIt = e => spawnSync('bash', ['-e', '-c', body], { cwd: dir, encoding: 'utf8',
-    env: { PATH: process.env.PATH, AISSTREAM_KEY: 'k', CORS_ORIGIN: '', ...e } });
-  try {
-    let r = runIt({ BARENTSWATCH_CLIENT_ID: 'id-1', BARENTSWATCH_CLIENT_SECRET: 'a$b\\c"d`e` $(x)' });
-    assert.equal(r.status, 0, r.stderr);
-    const envFile = fs.readFileSync(path.join(dir, 'deploy', '.env'), 'utf8');
-    assert.equal(envFile, "AISSTREAM_KEY=k\nCORS_ORIGIN=*\nBARENTSWATCH_CLIENT_ID='id-1'\nBARENTSWATCH_CLIENT_SECRET='a$b\\c\"d`e` $(x)'\n");
-    assert.equal(fs.statSync(path.join(dir, 'deploy', '.env')).mode & 0o077, 0, 'umask 077');
-    r = runIt({});
-    assert.equal(r.status, 0);
-    assert.match(fs.readFileSync(path.join(dir, 'deploy', '.env'), 'utf8'), /BARENTSWATCH_CLIENT_ID=''\nBARENTSWATCH_CLIENT_SECRET=''\n$/);
-    for (const bad of ["con'apice", 'due\nrighe', 'ritorno\rcarrello']) {
-      r = runIt({ BARENTSWATCH_CLIENT_SECRET: bad });
-      assert.equal(r.status, 1, JSON.stringify(bad));
-      assert.match(r.stdout, /::error::Il secret BARENTSWATCH_CLIENT_SECRET contiene un apice o un a capo/);
-      assert.ok(!(r.stdout + r.stderr).includes(bad.slice(0, 4)), 'il valore non si stampa');
-    }
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // Punto 2 della revisione (dopo l'unione del lotto A): l'attribuzione segue credits (fonti con dati entro STALE_STILL_MS),

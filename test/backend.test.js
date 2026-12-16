@@ -201,13 +201,23 @@ test('l\'IP della VM non è scritto nella repo: solo il secret VM_HOST', () => {
       assert.ok(examples.has(m[0]), `${f}: indirizzo IPv4 scritto nel file: usa il secret VM_HOST`);
     }
   }
-  // AISSTREAM_STANDBY_URL contiene l'IP: su Render la scrive staffetta-render.yml dal secret
+  // AISSTREAM_STANDBY_URL contiene l'IP: su Render la scrive la staffetta comune di GateVM (staffetta-render.yml) dal secret
   assert.match(read('render.yaml'), /- key: AISSTREAM_STANDBY_URL\s*\n\s*sync: false/);
   const staffetta = read('.github/workflows/staffetta-render.yml');
-  assert.match(staffetta, /STANDBY_URL="https:\/\/\$\{API_HOST:-boatradar\.\$\{VM_HOST\/\/\.\/-\}\.sslip\.io\}\/api\/status"/);
-  // i workflow nascondono nei log anche la forma con i trattini
+  assert.match(staffetta, /^ {6}variabile: AISSTREAM_STANDBY_URL$/m);
+  assert.match(staffetta, /^ {6}host: boatradar$/m);
+  assert.match(staffetta, /^ {6}percorso: \/api\/status$/m);
+  assert.match(staffetta, /^ {6}api_host: \$\{\{ vars\.API_HOST \}\}$/m);
+  // i workflow nascondono nei log anche la forma con i trattini; quelli che chiamano GateVM no: lo fa il workflow comune
+  // (test di GateVM) e qui VM_HOST compare solo come «VM_HOST: ${{ secrets.VM_HOST }}» sotto secrets:
   for (const f of ['deploy-backend.yml', 'pages.yml', 'sentinella.yml', 'staffetta-render.yml']) {
-    assert.match(read(`.github/workflows/${f}`), /::add-mask::\$\{?(?:VM_HOST\/\/\.\/-\}|ip\b)/, `${f}: ::add-mask:: della forma con i trattini`);
+    const t = read(`.github/workflows/${f}`);
+    if (t.includes('uses: lorenzomp7/GateVM/')) {
+      assert.match(t, /^ {4}secrets:\n(?: {6}.*\n)*? {6}VM_HOST: \$\{\{ secrets\.VM_HOST \}\}$/m, `${f}: VM_HOST sotto secrets:`);
+      assert.doesNotMatch(t, /sslip/, `${f}: nessun dominio sslip.io`);
+    } else {
+      assert.match(t, /::add-mask::\$\{?(?:VM_HOST\/\/\.\/-\}|ip\b)/, `${f}: ::add-mask:: della forma con i trattini`);
+    }
   }
 });
 
@@ -225,67 +235,32 @@ test('sentinella e staffetta ripartono quando cambia il loro file su main', () =
 // 01/12/2026): ogni esecuzione mette in coda la successiva all'inizio, prima dei controlli, così un runner perso, un
 // timeout o un passo finale saltato non la rompono. Il gruppo di concurrency tiene in attesa la successiva finché
 // questa non finisce.
-test('sentinella: la successiva va in coda all\'inizio, poi a controllo durante e alla fine', () => {
+test('sentinella: chiama il comune di GateVM (che mette in coda la successiva: test G2 di GateVM) con durata e intervallo', () => {
   const sent = read('.github/workflows/sentinella.yml');
-  const steps = sent.split(/\n\s{6}- name: /).slice(1).map(s => ({ name: s.split('\n')[0], body: s }));
-  const names = steps.map(s => s.name);
-  const at = n => names.findIndex(x => x.startsWith(n));
-  const segreto = at('Controlla il secret VM_HOST');
-  const coda = at('Metti in coda la prossima esecuzione');
-  const controlli = at('Controlli fino alla prossima esecuzione');
-  const pausa = at('Pausa dopo un errore');
-  const fine = at('Controlla la coda alla fine');
-  assert.ok(segreto >= 0 && coda > segreto && controlli > coda && pausa > controlli && fine > pausa, names.join(' | '));
-  // senza il secret la catena si ferma (niente successiva in coda)
-  assert.doesNotMatch(steps[coda].body, /if:.*(always|failure)\(\)/, 'dopo un secret mancante non parte');
-  assert.doesNotMatch(steps[coda].body, /continue-on-error: true/, 'se la coda fallisce si vede');
-  // la funzione che mette in coda: solo se non c'è già un'esecuzione in attesa, con nuovi tentativi
-  assert.match(sent, /in_coda\(\)\s*\{[\s\S]*?gh run list --workflow sentinella\.yml[\s\S]*?queued[\s\S]*?pending[\s\S]*?\}/);
-  assert.match(sent, /accoda\(\)\s*\{[\s\S]*?in_coda[\s\S]*?gh workflow run sentinella\.yml --ref "\$GITHUB_REF_NAME"[\s\S]*?\}/);
-  assert.match(steps[controlli].body, /accoda/, 'durante i controlli la coda si ricontrolla');
-  // un errore subito non crea un giro di esecuzioni a raffica
-  assert.match(steps[pausa].body, /if: failure\(\) && steps\.segreto\.outcome == 'success'/);
-  // alla fine anche se annullata o scaduta: coda e guardia (GitHub non crea workflow_run per le esecuzioni della catena)
-  assert.match(steps[fine].body, /if: always\(\) && steps\.segreto\.outcome == 'success'/);
-  assert.match(steps[fine].body, /accoda/);
-  assert.match(steps[fine].body, /gh workflow run guardia-sentinella\.yml --ref "\$GITHUB_REF_NAME" -f dopo="\$GITHUB_RUN_ID"/);
-  // il vecchio passo che avviava la successiva solo alla fine non c'è più
-  assert.equal(at('Avvia la prossima esecuzione'), -1);
-  // timeout: oltre la durata dei controlli, entro il massimo di GitHub (360 min)
-  const timeout = Number(/timeout-minutes: (\d+)/.exec(sent)[1]);
-  const durata = Number(/DURATA: \$\{\{ inputs\.durata \|\| vars\.SENTINELLA_DURATA \|\| '(\d+)' \}\}/.exec(sent)[1]);
-  assert.ok(timeout <= 360 && timeout * 60 - durata >= 15 * 60, `timeout ${timeout} min, durata ${durata} s`);
+  assert.match(sent, /^\s+uses: lorenzomp7\/GateVM\/\.github\/workflows\/sentinella\.yml@[0-9a-f]{40} # claude\/gatevm-5$/m);
+  assert.match(sent, /^ {6}durata: \$\{\{ inputs\.durata \|\| vars\.SENTINELLA_DURATA \|\| '' \}\}$/m);
+  assert.match(sent, /^ {6}intervallo: \$\{\{ vars\.SENTINELLA_INTERVALLO \|\| '' \}\}$/m);
+  // l'ordine dei passi, la coda, la pausa e la guardia finale non stanno più qui
+  assert.doesNotMatch(sent, /^\s*run:|in_coda|accoda|timeout-minutes/m);
 });
 
 // Guardia della sentinella: se un'esecuzione della sentinella muore prima di mettere in coda la successiva (es. fallisce
 // già in «Set up job»), la catena si fermerebbe. La guardia parte quando un'esecuzione della sentinella finisce, in
 // qualunque modo (workflow_run completed), e per un'ora controlla che ce ne sia una in corso; se no la riavvia, e se non
 // riparte apre una issue.
-test('guardia della sentinella: riparte da workflow_run e riavvia la catena ferma', () => {
+test('guardia della sentinella: riparte da workflow_run; il lavoro (G5 e G1) sta nel comune di GateVM', () => {
   const g = read('.github/workflows/guardia-sentinella.yml');
   assert.match(g, /workflow_run:\s*\n\s*workflows: \[Sentinella VM\]\s*\n\s*types: \[completed\]/);
   assert.match(g, /workflow_dispatch:\s*\n\s*inputs:\s*\n\s*dopo:/);
   // l'esecuzione che ha avviato la guardia (ancora nel suo ultimo passo) non conta come «in corso»
-  assert.match(g, /DOPO: \$\{\{ inputs\.dopo \|\| github\.event\.workflow_run\.id \|\| '' \}\}/);
-  assert.match(g, /select\(\(\.databaseId \| tostring\) != env\.DOPO\)/);
+  assert.ok(g.includes("dopo: ${{ format('{0}', inputs.dopo || github.event.workflow_run.id || '') }}"));
   // nome uguale a quello della sentinella, altrimenti workflow_run non parte
   assert.match(read('.github/workflows/sentinella.yml'), /^name: Sentinella VM$/m);
   assert.match(g, /concurrency:\s*\n\s*group: guardia-sentinella\s*\n(?:\s*#.*\n)*\s*cancel-in-progress: true/);
   assert.match(g, /actions: write/);
   assert.match(g, /issues: write/);
-  // esce appena vede un'esecuzione in corso; riavvia solo senza esecuzioni in corso né in attesa (o in attesa da troppo)
-  assert.match(g, /gh run list --workflow sentinella\.yml/);
-  assert.match(g, /in_progress/);
-  assert.match(g, /gh workflow run sentinella\.yml --ref "\$RAMO"/);
-  assert.match(g, /RAMO: \$\{\{ github\.event\.repository\.default_branch \}\}/);
-  // un errore dell'API di GitHub non fa riavviare (niente doppioni durante un guasto)
-  assert.match(g, /\|\| \{[^}]*continue; \}/);
-  // se dopo un'ora non è ripartita: issue e passo fallito (si vede in Actions)
-  assert.match(g, /gh issue create/);
-  assert.match(g, /exit 1/);
-  const timeout = Number(/timeout-minutes: (\d+)/.exec(g)[1]);
-  assert.ok(timeout >= 65 && timeout <= 90, `timeout ${timeout}`);
   assert.doesNotMatch(g, /VM_HOST/, 'la guardia non tocca la VM');
+  assert.doesNotMatch(g, /gh run list|gh issue create|timeout-minutes/, 'i passi sono in GateVM');
 });
 
 test('render.yaml: servizio Docker Free, chiave aisstream segreta, CORS verso Pages', () => {

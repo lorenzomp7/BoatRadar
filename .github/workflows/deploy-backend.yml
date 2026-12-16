@@ -1,9 +1,6 @@
-# Aggiorna il server sulla VM Oracle Always Free a ogni push su main.
-# Serve: secret VM_SSH_KEY (chiave privata SSH di deploy), secret AISSTREAM_KEY e secret VM_HOST (IP della VM: secret e
-# non variabile, così GitHub lo nasconde nei log pubblici; mai scritto nella repo). Vedi deploy/README.md. Facoltativi: secret
-# BARENTSWATCH_CLIENT_ID e BARENTSWATCH_CLIENT_SECRET (fonte BarentsWatch, Piano 91; senza resta spenta).
-# La chiave pubblica di VM_SSH_KEY è autorizzata sulla VM solo per BoatRadar (cancello delle chiavi, repo
-# lorenzomp7/GateVM): il passo «Chiave SSH» la stampa; si autorizza con deploy-gate-add-key.
+# Aggiorna il server sulla VM Oracle a ogni push su main (o a mano). I passi sono in GateVM (deploy-progetto.yml).
+# Secret: VM_HOST (IP della VM, mai nella repo), VM_SSH_KEY, AISSTREAM_KEY (obbligatoria); facoltativi BARENTSWATCH_CLIENT_ID
+# e BARENTSWATCH_CLIENT_SECRET (Piano 91; senza, la fonte resta spenta). Chiave di deploy autorizzata solo per BoatRadar (cancello di GateVM).
 name: Deploy backend
 
 on:
@@ -21,67 +18,19 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      APP: boatradar
-      PORT: 8765
+    uses: lorenzomp7/GateVM/.github/workflows/deploy-progetto.yml@12b61d63ea7d922113d96df5171cf6ce67597eea # claude/gatevm-5
+    with:
+      app: boatradar
+      api_host: ${{ vars.API_HOST }}
+      vm_user: ${{ vars.VM_USER || 'ubuntu' }}
+      chiavi: AISSTREAM_KEY BARENTSWATCH_CLIENT_ID BARENTSWATCH_CLIENT_SECRET
+      obbligatorie: AISSTREAM_KEY
+      valori: CORS_ORIGIN=${{ vars.CORS_ORIGIN || '*' }}
+      pacchetto: .
+      controlli: /api/status
+    secrets:
       VM_HOST: ${{ secrets.VM_HOST }}
-      VM_USER: ${{ vars.VM_USER || 'ubuntu' }}
-      API_HOST: ${{ vars.API_HOST }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Chiave SSH
-        env:
-          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
-        run: |
-          [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM) in Settings → Secrets and variables → Actions"; exit 1; }
-          # anche la forma con i trattini del nome sslip.io resta nascosta nei log
-          echo "::add-mask::${VM_HOST//./-}"
-          install -m 700 -d ~/.ssh
-          [ -n "$VM_SSH_KEY" ] || { echo "::error::Manca il secret VM_SSH_KEY (Settings → Secrets and variables → Actions)"; exit 1; }
-          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_vm && chmod 600 ~/.ssh/id_vm
-          # la chiave pubblica non è segreta: serve per autorizzare GitHub sulla VM
-          pub="$(ssh-keygen -y -f ~/.ssh/id_vm)" || { echo "::error::VM_SSH_KEY non è una chiave privata SSH valida"; exit 1; }
-          echo "Chiave pubblica di deploy: $pub"
-          printf 'Chiave pubblica di deploy:\n\n```\n%s\n```\n' "$pub" >> "$GITHUB_STEP_SUMMARY"
-          ssh-keyscan -T 15 -H "$VM_HOST" >> ~/.ssh/known_hosts
-          # la chiave passa dal cancello della VM (repo GateVM): risponde solo «check» e «deploy» di questo progetto
-          out="$(ssh -i ~/.ssh/id_vm -o BatchMode=yes -o ConnectTimeout=20 "$VM_USER@$VM_HOST" check 2>&1)" || true
-          if [ "$out" != "cancello: $APP" ]; then
-            echo "::error::La chiave di deploy non è autorizzata per $APP sulla VM (risposta: $out). Dal PC: Get-Content \"\$HOME\.ssh\boatradar_deploy.pub\" | ssh -i \"\$HOME\.ssh\oracle-vm.key\" ubuntu@<IP della VM> \"sudo deploy-gate-add-key $APP\""
-            exit 1
-          fi
-      - name: Configurazione dell'app
-        env:
-          AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
-          CORS_ORIGIN: ${{ vars.CORS_ORIGIN }}
-          BARENTSWATCH_CLIENT_ID: ${{ secrets.BARENTSWATCH_CLIENT_ID }}
-          BARENTSWATCH_CLIENT_SECRET: ${{ secrets.BARENTSWATCH_CLIENT_SECRET }}
-        run: |
-          umask 077
-          printf 'AISSTREAM_KEY=%s\nCORS_ORIGIN=%s\n' "$AISSTREAM_KEY" "${CORS_ORIGIN:-*}" > deploy/.env
-          # BarentsWatch (Piano 91): facoltativi (vuoti = fonte spenta), fra apici singoli, che docker compose legge alla
-          # lettera. Un apice o un a capo nel valore romperebbe la riga: il workflow si ferma senza stamparlo
-          for k in BARENTSWATCH_CLIENT_ID BARENTSWATCH_CLIENT_SECRET; do
-            v="${!k:-}"
-            case "$v" in
-              *"'"*|*$'\n'*|*$'\r'*)
-                echo "::error::Il secret $k contiene un apice o un a capo: correggilo su GitHub (il valore non viene stampato)."
-                exit 1 ;;
-            esac
-            printf "%s='%s'\n" "$k" "$v" >> deploy/.env
-          done
-          # l'indirizzo HTTPS e il resto di Caddy (anche stream_close_delay per la diretta, punto 54) li scrive il
-          # cancello dalla VM (progetti/boatradar.conf di GateVM), non questo workflow
-      - name: Copia sulla VM e avvia
-        run: |
-          # pacchetto su stdin al cancello: estrae, controlla deploy/compose.yml, avvia, aggiorna Caddy
-          tar -czf "$RUNNER_TEMP/pacchetto.tgz" --exclude=./.git --exclude=node_modules .
-          ssh -i "$HOME/.ssh/id_vm" -o BatchMode=yes -o ServerAliveInterval=30 "$VM_USER@$VM_HOST" deploy < "$RUNNER_TEMP/pacchetto.tgz"
-      - name: Controllo
-        run: |
-          echo "::add-mask::${VM_HOST//./-}"
-          [ -n "$API_HOST" ] || API_HOST="$APP.${VM_HOST//./-}.sslip.io"
-          for i in $(seq 1 20); do curl -fsS "https://$API_HOST/api/status" && exit 0; sleep 6; done
-          echo "Il server non risponde su https://$API_HOST/api/status" && exit 1
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VALORE_1: ${{ secrets.AISSTREAM_KEY }}
+      VALORE_2: ${{ secrets.BARENTSWATCH_CLIENT_ID }}
+      VALORE_3: ${{ secrets.BARENTSWATCH_CLIENT_SECRET }}

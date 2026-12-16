@@ -1,51 +1,46 @@
 // Workflow «Chiavi su Render» (.github/workflows/chiavi-render.yml): copia AISSTREAM_KEY e le credenziali di BarentsWatch
-// (gruppo 6, lotto C) su Render. I valori non
-// devono mai finire nei log né negli argomenti dei comandi, e solo le chiavi elencate passano a Render.
+// (gruppo 6, lotto C) su Render. Dalla voce 5 di GateVM i passi stanno nel workflow comune
+// lorenzomp7/GateVM/.github/workflows/chiavi-render.yml (che controlla il nome del servizio, tiene i valori e la chiave API
+// fuori da log e argomenti, e deploya solo se qualcosa cambia: test in GateVM, test/cancello.test.js). Qui si controlla il
+// chiamante: quali chiavi e quale servizio.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'chiavi-render.yml'), 'utf8');
-const run = wf.slice(wf.indexOf('run: |'));
+const leggi = f => fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', f), 'utf8');
+const wf = leggi('chiavi-render.yml');
+const staffetta = leggi('staffetta-render.yml');
 
-test('chiavi-render.yml: AISSTREAM_KEY e i due BARENTSWATCH_*, mai OPENWATERS_TOKEN (su Render Open Waters va senza token)', () => {
-  assert.match(wf, /CHIAVI: "AISSTREAM_KEY BARENTSWATCH_CLIENT_ID BARENTSWATCH_CLIENT_SECRET"\n/);
-  assert.match(wf, /OBBLIGATORIE: ""/, 'BarentsWatch facoltativo: un secret mancante non ferma il workflow');
-  assert.match(wf, /AISSTREAM_KEY: \$\{\{ secrets\.AISSTREAM_KEY \}\}/);
-  for (const k of ['BARENTSWATCH_CLIENT_ID', 'BARENTSWATCH_CLIENT_SECRET'])
-    assert.match(wf, new RegExp(`\\n {10}${k}: \\$\\{\\{ secrets\\.${k} \\}\\}\\n`), `${k} nell'env del passo`);
-  assert.doesNotMatch(wf, /si aggiungono quando/, 'commento di prima tolto');
-  assert.match(wf, /RENDER_API_KEY: \$\{\{ secrets\.RENDER_API_KEY \}\}/);
-  assert.doesNotMatch(wf, /secrets\.OPENWATERS_TOKEN/);
+test('chiavi-render.yml: AISSTREAM_KEY e i due BARENTSWATCH_* nei posti VALORE_n, mai OPENWATERS_TOKEN', () => {
+  const m = wf.match(/^ {6}chiavi: (.*)$/m);
+  assert.ok(m, 'chiavi:');
+  const nomi = m[1].split(' ');
+  assert.deepEqual(nomi, ['AISSTREAM_KEY', 'BARENTSWATCH_CLIENT_ID', 'BARENTSWATCH_CLIENT_SECRET']);
+  assert.match(wf, /^ {6}obbligatorie: ""$/m, 'BarentsWatch facoltativo: un secret mancante non ferma il workflow');
+  nomi.forEach((k, i) => assert.ok(wf.includes(`      VALORE_${i + 1}: \${{ secrets.${k} }}\n`), `VALORE_${i + 1} = ${k}`));
+  assert.doesNotMatch(wf, /VALORE_4/);
+  assert.match(wf, /^ {6}RENDER_API_KEY: \$\{\{ secrets\.RENDER_API_KEY \}\}$/m);
+  assert.doesNotMatch(wf, /secrets\.OPENWATERS_TOKEN/, 'su Render Open Waters va senza token');
 });
 
-test('chiavi-render.yml: i valori passano dall\'ambiente, mai negli argomenti o nei log', () => {
-  assert.match(run, /jq -n --arg k "\$k" '\{value: env\[\$k\]\}'/);
-  assert.match(run, /--data-binary @-/);
-  assert.match(run, /printf 'Authorization: Bearer %s\\n' "\$RENDER_API_KEY" > "\$hdr"/, 'la chiave API va in un file, non negli argomenti');
-  assert.match(run, /-H @"\$hdr"/);
-  assert.doesNotMatch(run, /-H "Authorization/);
-  assert.doesNotMatch(run, /\$AISSTREAM_KEY|\$\{!k[^}]*\}"? *\||echo[^\n]*\$\{!k/, 'mai il valore in un comando o in un echo');
-  assert.doesNotMatch(run, /\$\{?BARENTSWATCH_/, 'mai i valori di BarentsWatch nello script');
-  assert.doesNotMatch(run, /set -x/);
-  assert.doesNotMatch(run, /secrets\./, 'un secret non si interpola nello script');
-  assert.match(run, /trap 'rm -f "\$cur" "\$hdr"' EXIT/);
+test('chiavi-render.yml: nessun passo e nessun «secrets: inherit» (i valori non passano da qui)', () => {
+  const t = wf.split('\n').filter(l => !/^\s*#/.test(l)).join('\n');
+  assert.doesNotMatch(t, /^\s*run:/m);
+  assert.doesNotMatch(t, /secrets:\s*inherit/);
+  assert.doesNotMatch(t, /set -x|curl/);
 });
 
-test('chiavi-render.yml: servizio «BoatRadar», API di Render, deploy solo se cambia, permessi minimi', () => {
-  assert.match(wf, /RENDER_SERVICE_ID: "srv-dc7fa4mk1f9s73dk3320"/);
-  assert.match(wf, /RENDER_SERVICE_NAME: "BoatRadar"/, 'nome controllato prima di scrivere');
-  const staffetta = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'staffetta-render.yml'), 'utf8');
-  assert.equal(staffetta.match(/RENDER_SERVICE_ID: (srv-[a-z0-9]+)/)[1], 'srv-dc7fa4mk1f9s73dk3320', 'stesso servizio di staffetta-render.yml');
-  assert.doesNotMatch(staffetta, /-H "Authorization/, 'anche lì la chiave API non va negli argomenti');
-  assert.match(run, /\[ "\$nome" != "\$RENDER_SERVICE_NAME" \]/);
-  assert.match(wf, /RENDER_API: https:\/\/api\.render\.com\/v1/);
-  assert.match(run, /-X PUT "\$url"/);
-  assert.match(run, /svc="\$RENDER_API\/services\/\$RENDER_SERVICE_ID"/);
-  assert.match(run, /-X POST "\$svc\/deploys"/);
-  assert.match(run, /if \[ "\$cambiate" -eq 0 \]/);
-  assert.match(wf, /permissions:\n\s+contents: read/);
-  assert.match(wf, /workflow_dispatch/);
-  assert.match(wf, /group: chiave-render/, 'in fila con «Staffetta aisstream su Render»');
+test('chiavi-render.yml e staffetta-render.yml: stesso servizio «BoatRadar», stesso gruppo, permessi minimi', () => {
+  const id = f => f.match(/^ {6}servizio_render_id: "(srv-[a-z0-9]+)"$/m)?.[1];
+  const nome = f => f.match(/^ {6}servizio_render_nome: "([^"]+)"$/m)?.[1];
+  assert.equal(id(wf), 'srv-dc7fa4mk1f9s73dk3320');
+  assert.equal(nome(wf), 'BoatRadar', 'nome controllato da GateVM prima di scrivere');
+  assert.equal(id(staffetta), id(wf), 'stesso servizio di staffetta-render.yml');
+  assert.equal(nome(staffetta), nome(wf));
+  for (const t of [wf, staffetta]) {
+    assert.match(t, /^permissions:\n  contents: read\n/m);
+    assert.match(t, /^on:\n  workflow_dispatch:/m);
+    assert.match(t, /^concurrency:\n  group: chiave-render\n  cancel-in-progress: false\n/m, 'in fila fra loro');
+  }
 });
