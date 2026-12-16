@@ -41,3 +41,19 @@ test('il reviewer rimanda alla skill e chiede la sezione «Sicurezza e privacy»
 test('.dockerignore esclude .claude: la skill non finisce nell\'immagine', () => {
   assert.ok(read('.dockerignore').split(/\r?\n/).map(l => l.trim()).includes('.claude'));
 });
+
+test('la skill: R4 vale per la sorgente e non per la destinazione, segnaposto e confidenza definiti', () => {
+  const s = read(SKILL).replace(/\s+/g, ' ');
+  assert.ok(s.includes('console.log(process.env.AISSTREAM_KEY)') && s.includes('non per la destinazione'));
+  assert.ok(s.includes('CWE-532'));
+  for (const t of ['YOUR_KEY', 'changeme', '<chiave>', 'anche se è un esempio di prova', 'confidenza 0,8']) assert.ok(s.includes(t), 'manca: ' + t);
+});
+
+test('la skill: l\'inventario dice quello che il codice fa con preferite, filtri, proprietari e VM_HOST', () => {
+  const s = read(SKILL).replace(/\s+/g, ' ');
+  for (const t of ['`include=`', 'query di `/api/locations`', 'solo nel browser', 'config.js', 'sslip.io']) assert.ok(s.includes(t), 'manca: ' + t);
+  assert.doesNotMatch(s, /non va al server/);
+  assert.match(read('.github/workflows/pages.yml'), /VM_HOST/);
+  assert.ok(read('boatradar.html').includes('favMmsis()'));
+  assert.ok(read('tools/config-pages.js').includes('sslip.io'));
+});

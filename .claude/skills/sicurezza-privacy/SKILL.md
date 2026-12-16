@@ -16,15 +16,17 @@ Si applica al diff in 5 fasi, nell'ordine. Il risultato va nella sezione «Sicur
    risposte API (`/api/status` dà solo `hasKey`) o pagina.
 2. **Chiavi di fonti AIS**: `OPENWATERS_TOKEN`, `BARENTSWATCH_CLIENT_ID` e `BARENTSWATCH_CLIENT_SECRET`, come la chiave aisstream.
 3. **Chiavi di deploy della VM**: `VM_SSH_KEY` (privata, solo secret; il cancello GateVM la limita a BoatRadar). Con lei
-   l'indirizzo della VM `VM_HOST` (solo secret, già controllato da `test/backend.test.js`) e le credenziali Oracle
+   l'indirizzo della VM `VM_HOST`: secret nei workflow (già controllato da `test/backend.test.js`), ma `pages.yml` lo scrive
+   nel `config.js` pubblico come indirizzo sslip.io, quindi lì non è un'esposizione da segnalare. Poi le credenziali Oracle
    `OCI_CONFIG` e `OCI_API_KEY` di `crea-vm-oracle.yml`.
 4. **Chiavi di deploy di Render**: `RENDER_API_KEY` (secret, usato da `chiavi-render.yml`, `render-info.yml`,
    `staffetta-render.yml`); `AISSTREAM_STANDBY_URL` contiene l'IP della VM, quindi `sync: false`.
 5. **Posizioni delle navi**: dati AIS pubblici, ma una nave da diporto può ricondurre a una persona (GDPR). Stanno in
    memoria (30 min in moto, 6 h ferme), nelle scie (12 h) e nell'archivio SQLite sulla VM (navi, cambi e soste 365 giorni,
    passaggi 30 giorni, `archive.js`); escono da `/api/locations`, `/api/vessel`, `/api/nave/<mmsi>/storia` e `/viaggi`.
-   Sul telefono dell'utente `localStorage` (preferite, recenti, nomi dei proprietari scritti dall'utente, `owner:<mmsi>`):
-   non va al server.
+   Dal browser al server vanno: l'area della mappa, i filtri (nella query di `/api/locations`), gli MMSI delle navi
+   preferite e della nave aperta (in `include=`) e il testo cercato. Restano solo nel browser (`localStorage`) i nomi dei
+   proprietari scritti dall'utente (`owner:<mmsi>`), le unità e le viste.
 
 Le chiavi si controllano anche con `scripts/controlla_segreti.py`; questa skill non lo sostituisce.
 
@@ -65,15 +67,19 @@ segreti, token e credenziali.
 
 - R1: nessun percorso concreto fino al problema: si scarta.
 - R2: una protezione già presente lo neutralizza: si scarta.
-- R3: in `test/` e nelle fixture si scartano segreti e dati personali finti (non gli errori di logica).
+- R3: in `test/` e nelle fixture si scartano segreti e dati personali finti (non gli errori di logica). Una chiave «finta»
+  è solo un segnaposto ovvio (`YOUR_KEY`, `xxx…`, `<chiave>`, `changeme`); un valore con l'aspetto di una chiave vera
+  (lunghezza e caratteri da chiave) scritto nel codice si segnala anche se è un esempio di prova.
 - R4: valore letto da una variabile d'ambiente fidata (`process.env.AISSTREAM_KEY`, `${{ secrets.AISSTREAM_KEY }}`) o
-  costante non segreta: si scarta.
+  costante non segreta: si scarta come SORGENTE (non è un segreto scritto nel codice), ma non per la destinazione:
+  `console.log(process.env.AISSTREAM_KEY)`, o un segreto messo in una risposta o in un log, si segnala comunque
+  (CWE-532, o art. 5(1)(f) se è un dato personale).
 - R5: il dato arriva con una trasformazione adeguata (Fase 2): si scarta.
 - R6: stesso scopo per cui il dato è raccolto: si scarta.
 - R7: mai scartati: chiave privata, token o password scritti per intero nel codice (in `test/` i campioni si costruiscono a
   pezzi, vedi AGENTS.md).
 
-Soglia: sotto 0,8 di confidenza si scarta, senza citarla.
+Soglia: sotto 0,8 di confidenza si scarta, senza citarla. La confidenza 0,8 è quanto sei sicuro che sia un problema reale (0,8 = quattro volte su cinque).
 
 ## Fase 5 – Segnalazioni
 
