@@ -1062,11 +1062,12 @@
   const roundTo = (n, scale) => Math.round(n * scale) / scale + 0;
 
   // Filtro normalizzato dai parametri q = { types, status, minSog, maxSog, seen, moving, hazard } (stringhe, come da URL):
-  // { types, status, minSog, maxSog, seen, moving, hazard } con null = nessun vincolo, oppure null se nessun vincolo resta.
+  // { types, status, minSog, maxSog, seen, moving, hazard, flagged } con null = nessun vincolo, oppure null se nessun vincolo resta.
   // types e status: chiavi di TYPES e NAV_GROUPS separate da virgola (sconosciute scartate, tutte = nessun vincolo);
   // minSog e maxSog in nodi fra 0 e 102,2 arrotondati a 0,1 (minimo 0 = nessuno; minimo oltre il massimo = entrambi
   // ignorati); seen in minuti, > 0 e ≤ 1440, arrotondato a 0,01; moving '1' = in moto, '0' = ferme; hazard '1' = solo
-  // carichi pericolosi o inquinanti (punto 46, hazardCategory), qualunque altro valore nessun vincolo. Mai eccezioni.
+  // carichi pericolosi o inquinanti (punto 46, hazardCategory); flagged '1' = solo navi segnalate (punto 104: sanzionate o
+  // fermate, dal file di OpenSanctions del server), qualunque altro valore nessun vincolo. Mai eccezioni.
   function parseFilter(q) {
     if (!q || typeof q !== 'object') return null;
     const sog = x => { const n = decimal(x); if (n === null) return null; const r = roundTo(n, 10); return r >= 0 && r <= 102.2 ? r : null; };
@@ -1077,7 +1078,7 @@
     const mv = paramText(q.moving);
     const f = { types: keysOf(legacyTypes(q.types), TYPES, TYPE_ALIASES), status: keysOf(q.status, NAV_GROUPS), minSog, maxSog,
       seen: seenR > 0 && seenR <= 1440 ? seenR : null, moving: mv === '1' ? true : mv === '0' ? false : null,
-      hazard: paramText(q.hazard) === '1' ? true : null };
+      hazard: paramText(q.hazard) === '1' ? true : null, flagged: paramText(q.flagged) === '1' ? true : null };
     return Object.values(f).some(v => v !== null) ? f : null;
   }
 
@@ -1093,6 +1094,7 @@
     for (const k of ['minSog', 'maxSog', 'seen']) if (f[k] != null) parts.push(`${k}=${f[k]}`);
     if (f.moving != null) parts.push('moving=' + (f.moving ? 1 : 0));
     if (f.hazard) parts.push('hazard=1');
+    if (f.flagged) parts.push('flagged=1');   // in coda dopo hazard: le chiavi di prima non cambiano
     return parts.join('&');
   }
 
@@ -1100,7 +1102,8 @@
   // Velocità non nota (mancante o 102,3) non passa né minimo né massimo; seen: età ≤ seen minuti, ora non valida no;
   // moving: in moto = non ferma (isStill del punto 8), così in moto e ferme dividono tutte le navi; hazard: tipo con
   // categoria di carico pericoloso (punto 46). f null = passa.
-  function passesFilter(p, v, f, now) {
+  // flagged (punto 104): la nave è nel file di OpenSanctions; il server lo passa dal suo indice, la pagina da v.flg (colonna flg)
+  function passesFilter(p, v, f, now, flagged = !!v?.flg) {
     if (!f) return true;
     if (f.types && !f.types.includes(typeOf(v?.shipType).key)) return false;
     if (f.status && !f.status.includes(navGroup(p.navStat))) return false;
@@ -1109,6 +1112,7 @@
     if (f.seen != null && !(now - toMs(p.ts) <= f.seen * MIN_MS)) return false;
     if (f.moving != null && isStill(p) === f.moving) return false;
     if (f.hazard && !hazardCategory(v?.shipType)) return false;
+    if (f.flagged && !flagged) return false;
     return true;
   }
 
@@ -1126,7 +1130,7 @@
 
   // Quanti criteri sono attivi (per «· 2 attivi»): tipi, stato, velocità (da e a contano una volta), ricezione, movimento,
   // carico pericoloso
-  const filterCount = f => !f ? 0 : [f.types, f.status, f.minSog ?? f.maxSog, f.seen, f.moving, f.hazard].filter(x => x != null).length;
+  const filterCount = f => !f ? 0 : [f.types, f.status, f.minSog ?? f.maxSog, f.seen, f.moving, f.hazard, f.flagged].filter(x => x != null).length;
 
   // Lotto B (punti 27, 44, 46, 23): dati della scheda nave. Test in test/scheda-logica.test.js e test/pagina-scheda.test.js.
   // Punto 27: tipo di MMSI (ITU-R M.585). Prime 3 cifre dell'identità (MID) = paese. Tabella parziale.
@@ -1485,8 +1489,8 @@
   // ago = millisecondi fra time (ora del server della risposta) e timestampExternal, così la riga non dipende dall'orologio
   // del telefono; null per i campi mancanti, quelli in coda tolti. Il GeoJSON resta il formato di base (pagine vecchie).
   const LOC_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'heading', 'rot', 'navStat', 'ago', 'name', 'shipType',
-    'length', 'cls', 'dim', 'rep', 'approx', 'src']);   // gruppo 5, lotto A: rep (punto 33) e approx (punto 32) in coda, mai in mezzo;
-  // src ('ow' = Open Waters AIS, Piano 88 e 90; assente = aisstream) in coda dopo approx
+    'length', 'cls', 'dim', 'rep', 'approx', 'src', 'flg']);   // gruppo 5, lotto A: rep (punto 33) e approx (punto 32) in coda, mai in mezzo;
+  // src ('ow' = Open Waters AIS, Piano 88 e 90; assente = aisstream) in coda dopo approx; flg (1 = nave segnalata, punto 104) dopo src
   const DIM_ZOOM = 13;   // da questo zoom la pagina chiede anche le dimensioni A-D (dim=1, lotto A: sagome)
   const round5 = x => Math.round(x * 1e5) / 1e5 + 0;
   const validMmsi = n => Number.isInteger(n) && n > 0 && n <= 999999999;
@@ -2747,7 +2751,8 @@
   function linkTypes(text) { return text == null ? null : keysOf(legacyTypes(text), TYPES, TYPE_ALIASES); }
   // Filtro → parametri di parseFilter (stringhe), da modificare e rileggere (come queryOf della pagina)
   const filterQuery = f => ({ types: f?.types?.join(',') ?? '', status: f?.status?.join(',') ?? '', minSog: f?.minSog ?? '',
-    maxSog: f?.maxSog ?? '', seen: f?.seen ?? '', moving: f?.moving == null ? '' : f.moving ? '1' : '0', hazard: f?.hazard ? '1' : '' });
+    maxSog: f?.maxSog ?? '', seen: f?.seen ?? '', moving: f?.moving == null ? '' : f.moving ? '1' : '0', hazard: f?.hazard ? '1' : '',
+    flagged: f?.flagged ? '1' : '' });
   // Punto 73: pillole del nastro nell'header. «Tutte» = tipi liberi, una pillola per tipo (chiavi di TYPES), «Ferme» =
   // moving=0. Nomi corti per il nastro (la legenda tiene quelli lunghi di TYPES); icone solo decorative (aria-hidden).
   const RIBBON = Object.freeze([
@@ -2756,7 +2761,7 @@
     { key: 'fishing', label: 'Pesca', icon: '🎣' }, { key: 'pleasure', label: 'Diporto', icon: '⛵' },
     { key: 'tug', label: 'Rimorchiatori', icon: '⚓' }, { key: 'highspeed', label: 'Veloci', icon: '🚤' },
     { key: 'authority', label: 'Soccorso e autorità', icon: '🛟' }, { key: 'other', label: 'Altro', icon: '' },
-    { key: 'still', label: 'Ferme', icon: '⏸' },
+    { key: 'still', label: 'Ferme', icon: '⏸' }, { key: 'flagged', label: 'Segnalate', icon: '⚠' },
   ].map(Object.freeze));
   // Pillole premute per il filtro f: «Tutte» senza vincolo sui tipi, la pillola del tipo se ce n'è uno solo, nessuna con
   // più tipi o nessun tipo acceso (noTypes); «Ferme» con moving=0, insieme al tipo
@@ -2764,6 +2769,7 @@
     const out = [];
     if (!noTypes) { if (!f?.types) out.push('all'); else if (f.types.length === 1) out.push(f.types[0]); }
     if (f?.moving === false) out.push('still');
+    if (f?.flagged) out.push('flagged');
     return out;
   }
   // Pillola key premuta → { q, none } per la pagina: setFilter(parseFilter(q), none). Un tipo: types con solo quella
@@ -2772,6 +2778,7 @@
   function ribbonApply(key, f, { noTypes = false, noStatus = false } = {}) {
     const q = filterQuery(f), none = { types: !!noTypes, status: !!noStatus };
     if (key === 'still') q.moving = f?.moving === false ? '' : '0';
+    else if (key === 'flagged') q.flagged = f?.flagged ? '' : '1';
     else if (key === 'all' || (TYPES.some(t => t.key === key) && ribbonState(f, { noTypes }).includes(key))) { q.types = ''; none.types = false; }
     else if (TYPES.some(t => t.key === key)) { q.types = key; none.types = false; }
     return { q, none };
@@ -2788,7 +2795,7 @@
       && (b.minSog == null || (a.minSog != null && a.minSog >= b.minSog))
       && (b.maxSog == null || (a.maxSog != null && a.maxSog <= b.maxSog))
       && (b.seen == null || (a.seen != null && a.seen <= b.seen))
-      && (b.moving == null || a.moving === b.moving) && (!b.hazard || !!a.hazard);
+      && (b.moving == null || a.moving === b.moving) && (!b.hazard || !!a.hazard) && (!b.flagged || !!a.flagged);
   }
   // Navi che la bozza mostrerebbe fra quelle in mappa: items = [{ p: { sog, navStat, ts }, v: { shipType }, selected }]
   // (la selezionata conta sempre). Le navi in mappa sono già filtrate col filtro applicato (anche dal server): il numero è
@@ -2830,6 +2837,7 @@
       : `Ultime ${kn1(roundTo(f.seen / 60, 100))} h` });
     if (f?.moving != null) out.push({ key: 'moving', label: f.moving ? 'In moto' : 'Ferme' });
     if (f?.hazard) out.push({ key: 'hazard', label: 'Carichi pericolosi' });
+    if (f?.flagged) out.push({ key: 'flagged', label: 'Navi segnalate' });
     return out;
   }
   // Il filtro senza il criterio key di activeChips → { q, none } per setFilter(parseFilter(q), none)
@@ -2838,7 +2846,7 @@
     if (key === 'types') { q.types = ''; n.types = false; }
     else if (key === 'status') { q.status = ''; n.status = false; }
     else if (key === 'sog') q.minSog = q.maxSog = '';
-    else if (key === 'seen' || key === 'moving' || key === 'hazard') q[key] = '';
+    else if (key === 'seen' || key === 'moving' || key === 'hazard' || key === 'flagged') q[key] = '';
     // «Solo le mie navi» (lotto B): none.fav solo se c'era (setFilter senza none.fav la lascia com'è)
     if (none && 'fav' in none) n.fav = key === 'fav' ? false : !!none.fav;
     return { q, none: n };
@@ -3886,6 +3894,61 @@
     return out;
   }
 
+  // --- Piani 107, 104 e 105: identità da Wikidata, avvisi da OpenSanctions, proprietario a mano come ultima risorsa --------
+  // Test in test/scheda-logica.test.js e test/sanzioni-logica.test.js. I dati arrivano da /api/vessel (`wikidata`, `sanctions`):
+  // qui solo testo semplice e indirizzi; chi li scrive nella pagina li passa da esc().
+  const WD_ITEM = 'https://www.wikidata.org/wiki/';
+  const COMMONS = 'https://commons.wikimedia.org/wiki/';
+  // wd = { q, year?, builder?, owners?: [{ q, name }], port?, photo?: { file, author, license } } → { rows: [{ key, label, text }],
+  // photo: { src, page, credit } | null, itemUrl | null }; solo i campi presenti (nessuna riga vuota)
+  function identityRows(wd) {
+    const out = { rows: [], photo: null, itemUrl: null };
+    if (!wd || typeof wd !== 'object') return out;
+    const txt = s => typeof s === 'string' ? s.trim() : '';
+    if (typeof wd.q === 'string' && /^Q\d+$/.test(wd.q)) out.itemUrl = WD_ITEM + wd.q;
+    if (Number.isInteger(wd.year) && wd.year > 0) out.rows.push({ key: 'year', label: 'Anno (entrata in servizio)', text: String(wd.year) });
+    if (txt(wd.builder)) out.rows.push({ key: 'builder', label: 'Cantiere', text: txt(wd.builder) });
+    const owners = Array.isArray(wd.owners) ? wd.owners.map(o => txt(o?.name)).filter(Boolean) : [];
+    if (owners.length) out.rows.push({ key: 'owners', label: owners.length > 1 ? 'Proprietari' : 'Proprietario', text: owners.join(', ') });
+    if (txt(wd.port)) out.rows.push({ key: 'port', label: 'Porto di registro', text: txt(wd.port) });
+    const ph = wd.photo;
+    if (ph && txt(ph.file) && !String(ph.file).includes('/')) {
+      const f = encodeURIComponent(ph.file);
+      out.photo = { src: `${COMMONS}Special:FilePath/${f}?width=480`, page: `${COMMONS}File:${f}`,
+        credit: `Foto: ${txt(ph.author) || 'autore sconosciuto'}, ${txt(ph.license)}, Wikimedia Commons` };
+    }
+    return out;
+  }
+  // list = `sanctions` di /api/vessel → [{ title, companies, url }]: «Nave sanzionata», «Fermata in porto il 3 dic 2026» (senza
+  // data «Fermata in porto»); l'indirizzo solo se è una scheda di OpenSanctions
+  function sanctionWords(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(x => x && (x.why === 'sanction' || x.why === 'detained')).map(x => {
+      let title = 'Nave sanzionata';
+      if (x.why === 'detained') {
+        const t = typeof x.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? Date.parse(x.date) : NaN;
+        title = Number.isFinite(t) ? `Fermata in porto il ${new Date(t).getUTCDate()} ${MONTHS[new Date(t).getUTCMonth()]} ${new Date(t).getUTCFullYear()}` : 'Fermata in porto';
+      }
+      const url = typeof x.url === 'string' && x.url.startsWith('https://www.opensanctions.org/entities/') ? x.url : null;
+      return { title, companies: Array.isArray(x.companies) ? x.companies.filter(c => typeof c === 'string' && c.trim()) : [], url };
+    });
+  }
+  // Piano 105: fonti automatiche del proprietario, in ordine; per una nuova fonte (es. gfw, voce 106) basta una voce qui
+  const OWNER_SOURCES = Object.freeze([
+    { key: 'wikidata', label: 'Wikidata', owners: v => (v?.wikidata?.owners || []).map(o => o?.name) },
+    { key: 'opensanctions', label: 'OpenSanctions', owners: v => (v?.sanctions || []).flatMap(s => s?.companies || []) },
+  ].map(Object.freeze));
+  // → [{ source: key, label, names }] solo per le fonti con almeno un nome non vuoto (doppioni fra le fonti tenuti: la fonte conta)
+  function autoOwners(v, sources = OWNER_SOURCES) {
+    const out = [];
+    for (const s of sources) {
+      let names = [];
+      try { names = [...new Set((s.owners(v) || []).filter(n => typeof n === 'string' && n.trim()).map(n => n.trim()))]; } catch { names = []; }
+      if (names.length) out.push({ source: s.key, label: s.label, names });
+    }
+    return out;
+  }
+
   // --- Gruppo 6, lotto B (Piano 89): Baltico dal server ------------------------------------------------------------------
   // La pagina legge da sé il Baltico (meri.digitraffic.fi) salvo quando il server dichiara la fonte digitraffic attiva
   // (st.sources di statusBody: nomi delle fonti con dati negli ultimi 3 min). st = stato del server (vista fmt=2 o /status);
@@ -3930,5 +3993,5 @@
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
     ROUTE, PORT_CHECK, DEST_NOISE, nameKey, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint,
     portRoute, thinMarks, unwrapLon, dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, PORT_RULE, portWords,
-    historyWords, inPortWords, voyageWords, balticFromBrowser };
+    historyWords, inPortWords, voyageWords, identityRows, sanctionWords, OWNER_SOURCES, autoOwners, balticFromBrowser };
 });

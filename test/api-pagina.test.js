@@ -38,7 +38,7 @@ test('file statico illeggibile: risposta 500 e il server resta in piedi', async 
   const ROOT = path.join(__dirname, '..');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boatradar-statici-'));
   const sourcesFiles = fs.readdirSync(path.join(ROOT, 'sources')).filter(f => f.endsWith('.js')).map(f => 'sources/' + f);   // gruppo 6
-  for (const f of ['server.js', 'position-check.js', 'sample.js', 'snapshot.js', 'delta.js', 'track.js', 'objects.js', 'health.js', 'stream.js', 'standby.js', 'archive.js', 'public/ais-logic.js', ...sourcesFiles]) {
+  for (const f of ['server.js', 'position-check.js', 'sample.js', 'snapshot.js', 'delta.js', 'track.js', 'objects.js', 'health.js', 'stream.js', 'standby.js', 'archive.js', 'vesselinfo.js', 'public/ais-logic.js', ...sourcesFiles]) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
   }

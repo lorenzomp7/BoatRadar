@@ -163,7 +163,7 @@ function main() {
     await brokerReady;
     const owUrl = await owReady;
     const env = { ...process.env, PORT: String(port), AISSTREAM_KEY: 'chiave-di-prova',
-      AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...(storico && STORICO_ENV) };
+      AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', WIKIDATA_FILE: '', OPENSANCTIONS_FILE: '', ...(storico && STORICO_ENV) };
     if (sm >= 0 || !env.STREAM_PUSH_MS) env.STREAM_PUSH_MS = String(streamMs);
     delete env.NODE_USE_ENV_PROXY;
     if (broker) Object.assign(env, { AIS_SOURCES: 'aisstream,digitraffic', DIGITRAFFIC_MQTT_URL: broker.url, DIGITRAFFIC_SEED: '0' });

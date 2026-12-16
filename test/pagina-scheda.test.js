@@ -34,12 +34,13 @@ async function ready(opts = {}) {
   return page;
 }
 // scheda della nave mmsi con i dati statici v (meta), aperta come da un clic
-function card(page, mmsi, v = {}) {
+function card0(page, mmsi, v = {}) {
   page.get(`meta.set(${mmsi}, ${JSON.stringify(v)}); select(${mmsi})`);
   return shown(page);
 }
 // titolo e sottotitolo stanno in #panel-head (punto 25, prima dei pulsanti «Segui» e «Condividi»), i dati in #content:
 // la scheda come la vede chi guarda è l'unione dei due
+const card = card0;
 const shown = page => page.el('panel-head').innerHTML + page.el('content').innerHTML;
 // testo di una cella come lo legge chi guarda (senza tag; «n.d.» senza il testo per i lettori di schermo)
 const visible = h => h.replace(/<span class="sr-only">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, '');
@@ -142,6 +143,8 @@ test('pagina: filtro hazard=1 salvato → casella spuntata e pannello «Filtri»
 // --- Punto 23 --------------------------------------------------------------------------------------------------------
 test('pagina: «n.d.» per i valori mancanti (abbreviazione letta «non disponibile»), mai «—», anche nel sottotitolo', async () => {
   const page = await ready();
+  // il testo del blocco «proprietario a mano» (piano 105) ha il trattino lungo per scelta: non è un valore mancante
+  const card = (...a) => card0(...a).replace(/<summary>Proprietario non trovato[^<]*<\/summary>/, '');
   // nave appena vista senza dati statici né posizione completa: nessuna velocità, rotta, prua, stato, dimensioni
   page.get(`markers.get(${COAST}).props = { mmsi: ${COAST}, timestampExternal: ${T0 - 1000} }`);
   const html = card(page, COAST, { name: 'MARIA ANNA' });

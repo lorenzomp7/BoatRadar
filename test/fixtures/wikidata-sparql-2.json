@@ -1,0 +1,137 @@
+{
+ "head": {
+  "vars": []
+ },
+ "results": {
+  "bindings": [
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1004"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "247555002"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "owner": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q2222"
+    },
+    "ownerLabel": {
+     "type": "literal",
+     "value": "Acme Shipping"
+    },
+    "ownerRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#PreferredRank"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "2010-06-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "image": {
+     "type": "uri",
+     "value": "http://commons.wikimedia.org/wiki/Special:FilePath/Senza%20licenza.jpg"
+    }
+   },
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1004"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "247555002"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "owner": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q3333"
+    },
+    "ownerLabel": {
+     "type": "literal",
+     "value": "Beta Marine"
+    },
+    "ownerRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "2010-06-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "image": {
+     "type": "uri",
+     "value": "http://commons.wikimedia.org/wiki/Special:FilePath/Senza%20licenza.jpg"
+    }
+   },
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1004"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "247555002"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "owner": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q4444"
+    },
+    "ownerLabel": {
+     "type": "literal",
+     "value": "Vecchia Srl"
+    },
+    "ownerRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#DeprecatedRank"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "2010-06-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    }
+   },
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1005"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "319225400"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "imo": {
+     "type": "literal",
+     "value": "8814275"
+    },
+    "imoRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "1990-01-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    }
+   }
+  ]
+ }
+}

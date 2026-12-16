@@ -1,0 +1,12 @@
+id,schema,name,imoNumber,mmsi,topics,owner,startDate
+ofac-48411,Vessel,ACME TANKER,9074729,,sanction,own-1,
+tokyo-mou-7,Vessel,DETENUTA,,247123450,maritime.detained,,2026-12-03
+paris-mou-9,Vessel,"NOTE ""Q""
+su due righe",,247555002,sanction;poi,own-2,
+own-1,Company,Acme Shipping Ltd,,,,,
+own-2,Person,Mario Persona,,,,,
+org-3,Organization,Una Organizzazione,,,,,
+plain-1,Vessel,ALTRO TEMA,9321483,,poi,,
+linked-1,Vessel,SOLO COLLEGATA,8814275,,sanction.linked,,
+"id con spazio",Vessel,ID NON VALIDO,9074729,,sanction,,
+noid-1,Vessel,SENZA NUMERI,,,sanction,,

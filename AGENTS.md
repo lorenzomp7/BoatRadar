@@ -1158,6 +1158,34 @@ Lavora su `main_claude` salvo indicazione diversa.
   in legenda. `test/pagina-helpers.js` ha `L.marker` (kind 'marker') e `L.divIcon` finti. Licenza, banda e come togliere il
   file in `deploy/README.md`, «Servizi esterni della scheda»; misure in `docs/prestazioni.md`, «Porto di destinazione».
   Smoke: `port_check` di `tools/smoke-browser.sh`.
+- `vesselinfo.js` (piani 107, 104 e 105; `deploy/README.md`, «Wikidata, Commons e OpenSanctions»): dati sulle navi da due file statici
+  letti una volta prima di `listen`, funzioni pure senza timer né rete, mai eccezioni né percorsi. `loadWikidata(file)` /
+  `loadSanctions(file)` → `{ state: 'ok'|'assente'|'non valido'|'spento', generated, ships, mmsi, imo, error }` (`stat` prima: oltre
+  `WIKIDATA_MAX_BYTES` 10 MB e `SANCTIONS_MAX_BYTES` 4 MB non si legge; MMSI o IMO su due voci diverse = ambiguo, tolto dall'indice),
+  `identityOf(idx, mmsi, imo)` (prima l'IMO AIS, poi l'MMSI; una voce con un IMO diverso da quello AIS noto = null) → `{ q, year?,
+  builder?, owners?: [{ q, name }], port?, photo?: { file, author, license } }`, `sanctionsOf` → `[{ why: 'sanction'|'detained', date,
+  companies, url }]` o null (unione per IMO e MMSI), `isFlagged` (solo Map), `dataStatus` → `navi` di `/api/status` (`wikidata.stale` se
+  senza data o oltre `STALE_DAYS` 14 giorni). `server.js`: `WIKIDATA_FILE` e `OPENSANCTIONS_FILE` (default `vendor/…/navi.json`, vuoto =
+  spento), `vesselBody(mmsi)` = `vesselJson` più `wikidata` e `sanctions` (nave non vista dall'AIS ma nei file: `{ mmsi, … }`),
+  `flg: 1` in `shipFeature` (colonna `flg` in coda a `LOC_COLS`), filtro `flagged=1` di `/api/locations` e dei delta (`flaggedOf` →
+  quinto argomento di `passesFilter`; in coda a `filterKey` dopo `hazard`). `tools/wikidata-navi.js` (SPARQL a lotti, Commons) e
+  `tools/opensanctions-navi.js` (CSV letto per nome di colonna: `COLONNE`, nomi presunti da confermare alla prima esecuzione; società
+  solo da righe Company/Organization, mai persone) scrivono i file in modo deterministico e non li riscrivono se i dati sono uguali;
+  workflow `wikidata-navi.yml` (settimanale) e `opensanctions-navi.yml` (giornaliero): commit su `main` e `gh workflow run
+  deploy-backend.yml` solo se il file è cambiato. `vendor/wikidata/` (CC0) e `vendor/opensanctions/` (CC BY-NC 4.0, uso non
+  commerciale, `ATTRIBUTION.txt`): niente `ASSETS`, niente `pages.yml`, niente SHA-256 fissato (il test controlla struttura e tetto).
+  Pagina: `identityRows`, `sanctionWords`, `OWNER_SOURCES`, `autoOwners` di `public/ais-logic.js`; `facts()` con l'avviso `tr.sanz`
+  (OpenSanctions, sempre con l'attribuzione) e il gruppo «Identità» (`identityGroup`: ogni riga con «fonte: Wikidata» e il link alla
+  voce, foto di Commons con autore e licenza, non caricata col risparmio dati), `knownKey` con `wikidata` e `sanctions`, pillola
+  «Segnalate» del nastro e chip «Navi segnalate» (`flagged` mai nel link né al pannello `#fpanel`, che lo conserva nella bozza),
+  blocco del proprietario a mano (`ownerBlock`) solo senza proprietario automatico, in `<details id="owner-manual">` chiuso, riga
+  «Proprietario (inserito da te)». Sentinella: issue «dati Wikidata non aggiornati» (`controlla_dati`, ogni ora). Va nella `COPY` del
+  `Dockerfile` (con i due `navi.json` e `ATTRIBUTION.txt`), nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter`
+  di `render.yaml`, in `node --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js` (lo controlla
+  `test/vesselinfo-liste.test.js`); `test/helpers.js` e `tools/smoke-server.js` li spengono. Test in `test/vesselinfo.test.js`,
+  `test/wikidata-navi.test.js`, `test/opensanctions-navi.test.js`, `test/identita-server.test.js`, `test/sanzioni-server.test.js`,
+  `test/sanzioni-logica.test.js`, `test/pagina-identita.test.js`, `test/pagina-sanzioni.test.js`, `test/pagina-proprietario.test.js`,
+  `test/sentinella-dati.test.js`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
@@ -1446,8 +1474,9 @@ e dillo esplicitamente se non hai potuto farlo.
   chiavi finte sono brevi (meno di 20 caratteri, es. `chiave-di-test`) o costruite a pezzi a runtime; nei documenti
   l'intestazione di una chiave privata si scrive «BEGIN … PRIVATE KEY», mai intera. Lo controlla
   `scripts/controlla_segreti.py` (sotto).
-- Le fonti sui proprietari sono link a registri pubblici consultati dall'utente:
-  non aggiungere scraping automatico di dati personali.
+- Proprietari e dati personali: i registri pubblici ufficiali (Equasis, ITU, …) si leggono dai link, consultati
+  dall'utente; Wikidata (CC0) si legge solo tramite lo script settimanale `tools/wikidata-navi.js` e la scheda mostra
+  ciò che c'è già lì, con fonte e link; niente altro scraping di dati personali.
 
 ### Chiavi nei file (Piano 97)
 

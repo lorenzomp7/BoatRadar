@@ -1,0 +1,187 @@
+{
+ "head": {
+  "vars": []
+ },
+ "results": {
+  "bindings": [
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1001"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "319225400"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "imo": {
+     "type": "literal",
+     "value": "9074729"
+    },
+    "imoRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "owner": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q14684"
+    },
+    "ownerLabel": {
+     "type": "literal",
+     "value": "Jeff Bezos"
+    },
+    "ownerRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "2023-04-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "builderLabel": {
+     "type": "literal",
+     "value": "Cantiere Navale Prova"
+    },
+    "portLabel": {
+     "type": "literal",
+     "value": "Porto di Prova"
+    },
+    "image": {
+     "type": "uri",
+     "value": "http://commons.wikimedia.org/wiki/Special:FilePath/Koru%202023.jpg"
+    }
+   },
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1001"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "319225400"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "imo": {
+     "type": "literal",
+     "value": "9074729"
+    },
+    "imoRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "owner": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q14684"
+    },
+    "ownerLabel": {
+     "type": "literal",
+     "value": "Jeff Bezos"
+    },
+    "ownerRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "2023-04-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "builderLabel": {
+     "type": "literal",
+     "value": "Cantiere Navale Prova"
+    },
+    "portLabel": {
+     "type": "literal",
+     "value": "Porto di Prova"
+    },
+    "image": {
+     "type": "uri",
+     "value": "http://commons.wikimedia.org/wiki/Special:FilePath/Koru%202023.jpg"
+    }
+   },
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1002"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "247123450"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#DeprecatedRank"
+    },
+    "imo": {
+     "type": "literal",
+     "value": "9321483"
+    },
+    "imoRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "owner": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q2222"
+    },
+    "ownerLabel": {
+     "type": "literal",
+     "value": "Acme Shipping"
+    },
+    "ownerRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "ownerEnd": {
+     "type": "literal",
+     "value": "2019-01-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "2005-01-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    }
+   },
+   {
+    "item": {
+     "type": "uri",
+     "value": "http://www.wikidata.org/entity/Q1003"
+    },
+    "mmsi": {
+     "type": "literal",
+     "value": "247000003"
+    },
+    "mmsiRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "mmsiEnd": {
+     "type": "literal",
+     "value": "2020-01-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "imo": {
+     "type": "literal",
+     "value": "1234568"
+    },
+    "imoRank": {
+     "type": "uri",
+     "value": "http://wikiba.se/ontology#NormalRank"
+    },
+    "inception": {
+     "type": "literal",
+     "value": "2001-01-01T00:00:00Z",
+     "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+    }
+   }
+  ]
+ }
+}
