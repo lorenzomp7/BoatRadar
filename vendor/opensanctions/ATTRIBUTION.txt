@@ -1,0 +1,10 @@
+Dati sulle sanzioni e sui fermi delle navi: OpenSanctions, dataset «Maritime-related sanctions»
+https://www.opensanctions.org/datasets/maritime/
+
+Licenza dei dati: Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0), uso non commerciale.
+https://www.opensanctions.org/licensing/
+
+BoatRadar è un progetto personale senza scopo di lucro e usa questi dati solo in modo non commerciale. Il file navi.json
+contiene solo gli identificativi delle navi (MMSI, IMO), il motivo (sanzione o fermo in porto), la data del fermo quando c'è,
+il nome delle società collegate e l'identificativo della scheda su OpenSanctions; ogni avviso nella scheda nave rimanda alla
+scheda originale di OpenSanctions.
