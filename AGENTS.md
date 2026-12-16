@@ -1446,8 +1446,9 @@ e dillo esplicitamente se non hai potuto farlo.
   chiavi finte sono brevi (meno di 20 caratteri, es. `chiave-di-test`) o costruite a pezzi a runtime; nei documenti
   l'intestazione di una chiave privata si scrive «BEGIN … PRIVATE KEY», mai intera. Lo controlla
   `scripts/controlla_segreti.py` (sotto).
-- Le fonti sui proprietari sono link a registri pubblici consultati dall'utente:
-  non aggiungere scraping automatico di dati personali.
+- Proprietari e dati personali: i registri pubblici ufficiali (Equasis, ITU, …) si leggono dai link, consultati
+  dall'utente; Wikidata (CC0) si legge solo tramite lo script settimanale `tools/wikidata-navi.js` e la scheda mostra
+  ciò che c'è già lì, con fonte e link; niente altro scraping di dati personali.
 
 ### Chiavi nei file (Piano 97)
 
