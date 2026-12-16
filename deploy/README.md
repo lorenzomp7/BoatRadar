@@ -78,6 +78,10 @@ aggiornano da soli.
 
 ## Variabili del server (facoltative)
 
+- `WIKIDATA_FILE` (default `vendor/wikidata/navi.json`) e `OPENSANCTIONS_FILE` (default `vendor/opensanctions/navi.json`): i due file
+  dei dati sulle navi (piani 107 e 104, «Servizi esterni della scheda»), letti una volta all'avvio; stringa vuota = spento; un file
+  assente o non valido non ferma il server (stato in `navi` di `/api/status`, mai percorsi). Nei test sono spenti da `test/helpers.js`.
+
 Oltre a `AISSTREAM_KEY` e `CORS_ORIGIN` (già in `deploy/compose.yml`), `server.js` legge queste
 variabili per la conservazione delle posizioni e per la cache di `/api/locations`. I default vanno bene per la VM; per cambiarne una
 aggiungila sotto `environment:` in `deploy/compose.yml`. Un valore non valido (non numerico o
@@ -953,6 +957,36 @@ chiave: costi 0 €.
   linea; un'ETA dichiarata lo conferma solo se la velocità necessaria è fra 6 e 25 kn e vicina (±35 %) a quella della
   nave e nessun porto del paese o dello stato di un omonimo è più vicino alla nave (terza revisione): regole e limiti in
   `vendor/unlocode/README.md`, «Cosa mostra la scheda» e «Limiti noti».
+
+### Wikidata, Commons e OpenSanctions (piani 107, 104 e 105)
+
+Due file statici nella repo, rigenerati da GitHub Actions e letti dal server all'avvio: nessuna chiamata a Wikidata o a OpenSanctions
+dal server né dal browser (la foto sì, da Commons). Costi 0 €.
+
+- **Wikidata** (CC0): `vendor/wikidata/navi.json`, ogni lunedì alle 03:17 UTC con `.github/workflows/wikidata-navi.yml`
+  (`tools/wikidata-navi.js`): anno di entrata in servizio, cantiere, proprietari attuali, porto di registro, foto. Riquadro
+  «Identità» della scheda, ogni riga con «fonte: Wikidata» e il link alla voce. Circa 6,5 MB per 100.000 voci (tetto 10 MB; 1,5 MB con
+  gzip, 22 MB di heap, 58 ms di avvio). Policy di Wikimedia: `User-Agent` con la repo come contatto, 429 → `Retry-After`.
+- **Foto di Wikimedia Commons**: il browser carica `commons.wikimedia.org/wiki/Special:FilePath/<file>?width=480` solo con la scheda
+  aperta di una nave che ha una foto e **mai col risparmio dati**; `referrerpolicy="no-referrer"`, ma l'IP di chi guarda arriva a
+  Wikimedia. Autore e licenza li legge lo script (circa 500 richieste a settimana) e la scheda li scrive sotto la foto; senza licenza la
+  foto non c'è. Per toglierle: `photo` nel file o `WIKIDATA_FILE` vuoto.
+- **OpenSanctions** (CC BY-NC 4.0, **solo uso non commerciale**, download libero senza chiave): `vendor/opensanctions/navi.json`, ogni
+  giorno alle 04:41 UTC con `.github/workflows/opensanctions-navi.yml` (`tools/opensanctions-navi.js`), dataset «Maritime-related
+  sanctions». Avviso «Nave sanzionata» o «Fermata in porto» nella scheda con il link alla scheda originale e l'attribuzione, filtro
+  rapido «Segnalate» (`flagged=1`, colonna `flg`). Se BoatRadar diventasse commerciale va tolto o va chiesta la licenza. Le colonne di
+  `maritime.csv` e i temi non erano verificabili dal sandbox: alla prima esecuzione vera vanno controllati
+  (`vendor/opensanctions/README.md`).
+- **Workflow**: scrivono su `main` (`contents: write`) e lanciano `gh workflow run deploy-backend.yml` (`actions: write`) **solo se
+  il file è cambiato** (lo script non riscrive un file con dati uguali): al massimo un deploy al giorno. Ogni deploy riavvia il
+  contenitore sulla VM: si perdono scia, navi sparite e diretta, i dati statici tornano da archivio e snapshot. Render si
+  ridistribuisce da solo (`vendor/**` nel `buildFilter`). Gruppo `dati-navi` in comune: un commit alla volta.
+  `main_claude` va riallineato da `main` dopo i commit dei dati. Il file di Wikidata nella repo parte vuoto: finché non si lancia il
+  workflow a mano la sentinella apre la issue «dati Wikidata non aggiornati» (si chiude da sola).
+- **Sentinella**: ogni ora, con la VM che risponde, legge `navi.wikidata.stale` di `/api/status` (file con più di 14 giorni o senza
+  data) e apre o chiude la issue «Sentinella: dati Wikidata non aggiornati». Il server usa comunque il file vecchio.
+- **Proprietario a mano** (105): il blocco «Chi è il proprietario?» (registro, campo, catene di società) compare, chiuso, solo se né
+  Wikidata né OpenSanctions hanno un proprietario (`OWNER_SOURCES`, una voce per fonte). Il nome scritto resta in `localStorage`.
 
 ## Comandi utili sulla VM
 

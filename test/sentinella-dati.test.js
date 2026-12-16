@@ -43,7 +43,7 @@ function run(status, { open = '', curlFail = false } = {}) {
     for (const [n, b] of Object.entries(FAKE)) fs.writeFileSync(path.join(bin, n), b, { mode: 0o755 });
     fs.writeFileSync(path.join(dir, 'status.json'), typeof status === 'string' ? status : JSON.stringify(status));
     fs.writeFileSync(path.join(dir, 'calls.log'), '');
-    const script = `url_vm() { echo "https://${'$'}{1%%/*}.1-2-3-4.sslip.io/${'$'}{1#*/}"; }\n${fn('issue')}\n${fn('dati_vecchi')}\n${fn('controlla_dati')}\ncontrolla_dati\n`;
+    const script = `url_vm() { echo "http://prova.invalid/$1"; }\n${fn('issue')}\n${fn('dati_vecchi')}\n${fn('controlla_dati')}\ncontrolla_dati\n`;
     fs.writeFileSync(path.join(dir, 's.sh'), script);
     const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, STATE: dir, GH_REPO: 'lorenzomp7/BoatRadar', OWNER: 'lorenzomp7',
       TITLE: 'Sentinella: VM Oracle non raggiungibile', TITLE_DATI: 'Sentinella: dati Wikidata non aggiornati', VM_APPS: 'boatradar/api/status\n', OPEN: open };
