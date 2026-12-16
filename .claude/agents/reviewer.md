@@ -22,6 +22,9 @@ Controlla in particolare:
 6. **Pagina**: niente HTML costruito con dati AIS non sanitizzati (nomi e destinazioni
    arrivano da terzi), layout utilizzabile su telefono.
 7. **Test**: ogni cambio di comportamento ha un test che fallirebbe senza la modifica.
+8. **Sicurezza e privacy**: leggi `.claude/skills/sicurezza-privacy/SKILL.md` e applicala al diff (5 fasi, soglia 0,8).
 
 Per ogni problema: file e riga, cosa succede, scenario concreto, correzione proposta.
 Se non trovi problemi dillo chiaramente, senza inventarne.
+Dopo i problemi, una sezione **Sicurezza e privacy**: un problema per riga con file:riga, CWE o articolo GDPR e
+correzione (oppure «Nessun problema di sicurezza o privacy»).
