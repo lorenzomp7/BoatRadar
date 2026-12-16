@@ -107,3 +107,32 @@ test('chiavi-render.yml e staffetta-render.yml: stesso servizio Render, stesso g
   assert.match(c, /^name: Chiavi su Render$/m);
   assert.match(s, /^ {6}variabile: AISSTREAM_STANDBY_URL$/m);
 });
+
+// QA voce 5: lacune trovate con le mutazioni (ingressi non previsti, permessi in più, chiave SSH tolta).
+test('QA: permessi esatti, nessun ingresso fuori dall\'elenco, VM_SSH_KEY e valori dei secret presenti', () => {
+  const PERMESSI = { 'deploy-backend.yml': 'contents: read', 'chiavi-render.yml': 'contents: read',
+    'staffetta-render.yml': 'contents: read', 'sentinella.yml': 'contents: read\n  issues: write\n  actions: write',
+    'guardia-sentinella.yml': 'actions: write\n  contents: read\n  issues: write' };
+  for (const f of FILES) {
+    const t = wf(f);
+    const m = /^permissions:\n((?: {2}\S.*\n)+)/m.exec(t);
+    assert.ok(m, `${f}: permissions`);
+    assert.equal(m[1].replace(/\n$/, ''), '  ' + PERMESSI[f], `${f}: permessi esatti`);
+  }
+  const INGRESSI = {
+    'deploy-backend.yml': ['app', 'api_host', 'vm_user', 'chiavi', 'obbligatorie', 'valori', 'pacchetto', 'controlli'],
+    'sentinella.yml': ['vm_apps', 'render_host', 'render_percorso', 'riepilogo_jq', 'testo_issue', 'intervallo', 'durata'],
+    'guardia-sentinella.yml': ['dopo', 'giri', 'pausa'],
+    'chiavi-render.yml': ['servizio_render_id', 'servizio_render_nome', 'chiavi', 'obbligatorie'],
+    'staffetta-render.yml': ['servizio_render_id', 'servizio_render_nome', 'variabile', 'host', 'percorso', 'api_host'] };
+  for (const f of FILES) {
+    const m = /^ {4}with:\n((?:(?: {6}\S| {6}#).*\n)+)/m.exec(wf(f));
+    assert.ok(m, `${f}: with`);
+    const nomi = m[1].split('\n').filter(l => /^ {6}[a-z_]+:/.test(l)).map(l => l.trim().split(':')[0]);
+    assert.deepEqual(nomi, INGRESSI[f], `${f}: ingressi`);
+  }
+  assert.match(wf('deploy-backend.yml'), /^ {6}VM_SSH_KEY: \$\{\{ secrets\.VM_SSH_KEY \}\}$/m);
+  assert.match(wf('deploy-backend.yml'), /^ {6}VM_HOST: \$\{\{ secrets\.VM_HOST \}\}$/m);
+  assert.match(wf('sentinella.yml'), /^ {6}VM_HOST: \$\{\{ secrets\.VM_HOST \}\}$/m);
+  assert.match(wf('staffetta-render.yml'), /^ {6}VM_HOST: \$\{\{ secrets\.VM_HOST \}\}$/m);
+});
