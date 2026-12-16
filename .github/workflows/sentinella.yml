@@ -57,6 +57,9 @@ jobs:
       RENDER_URLS: |
         https://boatradar-685o.onrender.com/api/status
       TITLE: "Sentinella: VM Oracle non raggiungibile"
+      # piano 107: il file dei dati di Wikidata sulla VM ha più di 14 giorni (navi.wikidata.stale di /api/status); il server
+      # continua a usare il file vecchio, qui si avvisa soltanto
+      TITLE_DATI: "Sentinella: dati Wikidata non aggiornati"
       INTERVALLO: ${{ vars.SENTINELLA_INTERVALLO || '180' }}
       DURATA: ${{ inputs.durata || vars.SENTINELLA_DURATA || '20400' }}
       GH_TOKEN: ${{ github.token }}
@@ -123,20 +126,39 @@ jobs:
                 || echo "{\"server\":\"$nome\",\"stato\":\"non risponde\"}"
             done
           }
+          # issue "<motivo>" ["<titolo>" ["<testo>"]]: apre la issue col titolo (default $TITLE) se il motivo non è vuoto e non
+          # c'è già, la chiude se il motivo è vuoto e c'è
           issue() {
             [ "$(gh repo view "$GH_REPO" --json hasIssuesEnabled --jq .hasIssuesEnabled 2>/dev/null)" = "true" ] || return 0
-            local open
-            open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty') || return 0
-            if [ -n "$1" ] && [ -z "$open" ]; then
-              gh issue create --title "$TITLE" --assignee "$OWNER" --body "@$OWNER la VM Oracle non risponde: $1
+            local open titolo="${2:-$TITLE}" testo="${3:-}"
+            [ -n "$testo" ] || testo="la VM Oracle non risponde: $1
 
-          Le pagine passano da sole a Render, che la sentinella tiene sveglio. Si chiude da sola quando la VM torna." || true
+          Le pagine passano da sole a Render, che la sentinella tiene sveglio. Si chiude da sola quando la VM torna."
+            open=$(gh issue list --state open --search "in:title \"$titolo\"" --json number --jq '.[0].number // empty') || return 0
+            if [ -n "$1" ] && [ -z "$open" ]; then
+              gh issue create --title "$titolo" --assignee "$OWNER" --body "@$OWNER $testo" || true
             elif [ -z "$1" ] && [ -n "$open" ]; then
-              gh issue close "$open" --comment "La VM risponde di nuovo." || true
+              gh issue close "$open" --comment "Risolto: la VM risponde di nuovo o i dati sono aggiornati." || true
+            fi
+          }
+          # piano 107: true se il file di Wikidata sulla VM è vecchio, false se è recente, niente se il server non lo dice
+          dati_vecchi() {
+            local a="${VM_APPS%%$'\n'*}"
+            curl -fsS --max-time 20 "$(url_vm "$a")" 2>/dev/null \
+              | jq -r '.navi.wikidata.stale | if . == null then empty else tostring end' 2>/dev/null || true
+          }
+          controlla_dati() {
+            local s
+            s="$(dati_vecchi)"
+            if [ "$s" = "true" ]; then
+              issue "wikidata" "$TITLE_DATI" "i dati di Wikidata sulla VM hanno più di 14 giorni: lancia il workflow «Dati Wikidata navi». Il server usa il file vecchio. Si chiude da sola quando il file è aggiornato."
+            elif [ "$s" = "false" ]; then
+              issue "" "$TITLE_DATI"
             fi
           }
           prima=x
           coda_alle=$(( $(date +%s) + 1800 ))
+          dati_alle=$(date +%s)
           while :; do
             # ogni 30 min: la successiva è ancora in coda? (se l'inizio non c'è riuscito, o se è sparita)
             if [ "$(date +%s)" -ge "$coda_alle" ]; then accoda; coda_alle=$(( $(date +%s) + 1800 )); fi
@@ -153,6 +175,8 @@ jobs:
               issue "$down"
               prima="$down"
             fi
+            # ogni ora, con la VM che risponde: i dati di Wikidata sono vecchi? (issue sua, titolo $TITLE_DATI)
+            if [ -z "$down" ] && [ "$(date +%s)" -ge "$dati_alle" ]; then controlla_dati; dati_alle=$(( $(date +%s) + 3600 )); fi
             [ "$(date +%s)" -lt "$fine" ] || break
             sleep "$INTERVALLO"
           done

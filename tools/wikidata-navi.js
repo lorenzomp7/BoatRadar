@@ -178,6 +178,14 @@ async function fetchPhotos(files, o) {
   return out;
 }
 
+// true se il file `file` esiste e ha gli stessi dati di `text` (JSON), ignorando `generated`
+function sameData(file, text) {
+  try {
+    const strip = t => { const j = JSON.parse(t); delete j.generated; return JSON.stringify(j); };
+    return strip(fs.readFileSync(file, 'utf8')) === strip(text);
+  } catch { return false; }
+}
+
 function parseArgs(argv, env = process.env) {
   const o = { out: DEFAULT_OUT, endpoint: env.WIKIDATA_SPARQL_URL || 'https://query.wikidata.org/sparql', commons: 'https://commons.wikimedia.org/w/api.php',
     lotto: 5000, lottoMin: 500, pausa: 1000, minMmsi: 30000, ora: null, timeout: 70000, maxBytes: WIKIDATA_MAX_BYTES };
@@ -206,11 +214,13 @@ async function main(argv) {
   const bytes = Buffer.byteLength(text);
   if (bytes > o.maxBytes) throw new Error(`file di ${bytes} byte, oltre il tetto di ${o.maxBytes}: non scritto`);
   validateWikidata(JSON.parse(text));
+  // dati uguali a quelli già scritti (salvo `generated`): il file non si tocca, così il workflow non fa né commit né deploy
+  if (sameData(o.out, text)) { console.log('dati invariati: file non riscritto'); return; }
   const tmp = o.out + '.tmp';
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, o.out);
   console.log(`scritte ${items.length} navi (${mmsi} con MMSI, ${photos.size} foto), ${bytes} byte`);
 }
 
-module.exports = { buildQuery, aggregate, encode, USER_AGENT };
+module.exports = { buildQuery, aggregate, encode, sameData, USER_AGENT };
 if (require.main === module) main(process.argv.slice(2)).catch(err => { console.error('errore:', err.message); process.exit(1); });

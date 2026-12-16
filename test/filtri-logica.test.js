@@ -7,7 +7,7 @@ const AL = require('../public/ais-logic');
 
 const MIN = 60000;
 // filtro con tutti i campi, null = nessun vincolo
-const F = extra => ({ types: null, status: null, minSog: null, maxSog: null, seen: null, moving: null, hazard: null, ...extra });
+const F = extra => ({ types: null, status: null, minSog: null, maxSog: null, seen: null, moving: null, hazard: null, flagged: null, ...extra });
 // query come da URLSearchParams di una chiave
 const fromKey = key => Object.fromEntries(new URLSearchParams(key));
 

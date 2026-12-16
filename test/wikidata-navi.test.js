@@ -125,6 +125,19 @@ test('esecuzione: due lotti con OFFSET, User-Agent della repo, POST con Accept, 
   } finally { srv.close(); }
 });
 
+test('dati uguali (salvo generated): il file non viene riscritto, così il workflow non fa commit', async () => {
+  const srv = await fake(), out = path.join(tmp(), 'navi.json');
+  try {
+    assert.equal((await run(args(srv, out))).code, 0);
+    const first = fs.readFileSync(out, 'utf8');
+    const again = args(srv, out).map(a => a === '2026-12-14T03:00:00.000Z' ? '2026-12-21T03:00:00.000Z' : a);
+    const r = await run(again);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /invariati/);
+    assert.equal(fs.readFileSync(out, 'utf8'), first);
+  } finally { srv.close(); }
+});
+
 test('un 429 con Retry-After: si aspetta e si riprova', async () => {
   const srv = await fake({ rate429: 1 }), out = path.join(tmp(), 'navi.json');
   try {

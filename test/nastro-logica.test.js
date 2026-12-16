@@ -10,14 +10,14 @@ const f = q => AL.parseFilter(q);
 // filtro che ribbonApply chiede di applicare (come fa la pagina: parseFilter della query)
 const applied = r => AL.parseFilter(r.q);
 
-test('RIBBON: «Tutte», le nove categorie di TYPES nell\'ordine del nastro, poi «Ferme»; chiavi di TYPES', () => {
+test('RIBBON: «Tutte», le nove categorie di TYPES nell\'ordine del nastro, poi «Ferme» e «Segnalate»; chiavi di TYPES', () => {
   assert.deepEqual(AL.RIBBON.map(r => r.key),
-    ['all', 'cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'tug', 'highspeed', 'authority', 'other', 'still']);
+    ['all', 'cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'tug', 'highspeed', 'authority', 'other', 'still', 'flagged']);
   assert.deepEqual(AL.RIBBON.map(r => r.label), ['Tutte', 'Cargo', 'Cisterne', 'Passeggeri', 'Pesca', 'Diporto',
-    'Rimorchiatori', 'Veloci', 'Soccorso e autorità', 'Altro', 'Ferme']);
+    'Rimorchiatori', 'Veloci', 'Soccorso e autorità', 'Altro', 'Ferme', 'Segnalate']);
   const types = new Set(AL.TYPES.map(t => t.key));
-  for (const r of AL.RIBBON.slice(1, -1)) assert.ok(types.has(r.key), r.key);
-  assert.equal(AL.RIBBON.length - 2, AL.TYPES.length, 'ogni tipo ha la sua pillola');
+  for (const r of AL.RIBBON.slice(1, -2)) assert.ok(types.has(r.key), r.key);
+  assert.equal(AL.RIBBON.length - 3, AL.TYPES.length, 'ogni tipo ha la sua pillola');
 });
 
 test('ribbonState: nessun filtro → solo «Tutte»', () => {
@@ -92,5 +92,5 @@ test('filterQuery: parametri di parseFilter dal filtro, andata e ritorno', () =>
     const x = f(q);
     assert.deepEqual(f(AL.filterQuery(x)), x, JSON.stringify(q));
   }
-  assert.deepEqual(AL.filterQuery(null), { types: '', status: '', minSog: '', maxSog: '', seen: '', moving: '', hazard: '' });
+  assert.deepEqual(AL.filterQuery(null), { types: '', status: '', minSog: '', maxSog: '', seen: '', moving: '', hazard: '', flagged: '' });
 });
