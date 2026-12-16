@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy · BoatRadar</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1720'/%3E%3Cpath d='M32 32L32 10A22 22 0 0 1 51.1 21z' fill='%23ffc83d' opacity='.35'/%3E%3Cg fill='none' stroke='%238b9bb0' stroke-width='2.5'%3E%3Ccircle cx='32' cy='32' r='22'/%3E%3Ccircle cx='32' cy='32' r='11'/%3E%3C/g%3E%3Cpath d='M32 32L51.1 21' stroke='%23ffc83d' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%23ffc83d'/%3E%3Cpath d='M20 39l5-9 5 9z' fill='%23e6edf3'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0f1720; --panel:#17212d; --line:#263444; --text:#e6edf3; --muted:#8b9bb0; --accent:#ffc83d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+  main { max-width:680px; margin:0 auto; padding:16px; }
+  header b { color:var(--accent); letter-spacing:.5px; font-size:18px; }
+  h1 { font-size:22px; margin:16px 0 8px; }
+  h2 { font-size:16px; margin:20px 0 4px; color:var(--accent); }
+  p { margin:4px 0; }
+  a { color:var(--accent); }
+  .back { display:inline-block; margin:12px 0 0; }
+  .muted { color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<header><b>⚓ BoatRadar</b></header>
+<a class="back" href="../">← Torna alla mappa</a>
+<h1>Privacy</h1>
+
+<h2>Niente cookie, niente profilazione</h2>
+<p>BoatRadar non usa cookie né strumenti di statistica, pubblicità o profilazione. Le tue scelte (filtri, navi preferite e recenti, viste, unità, nomi che scrivi) restano solo nel tuo browser e non arrivano al server; si cancellano svuotando i dati del sito.</p>
+
+<h2>Log tecnici</h2>
+<!-- DA CONFERMARE prima del merge: durata dei log di Caddy sulla VM (docker inspect caddy, /etc/docker/daemon.json): finché non è verificata, nessun numero. -->
+<!-- DA CONFERMARE: piano del servizio Render (Hobby?): se cambia il piano cambia la durata dei log e, dal piano Pro, ci sono anche i log delle richieste. -->
+<p>La pagina è ospitata da GitHub Pages: GitHub registra l'indirizzo IP dei visitatori per sicurezza. I dati delle navi arrivano dal nostro server (una macchina Oracle Cloud con Caddy e, di riserva, Render). Il programma di BoatRadar non registra indirizzi IP e Caddy non tiene un registro degli accessi: solo quando una richiesta finisce in un errore del server, Caddy annota indirizzo IP, browser e indirizzo richiesto nel log di errore del server web; la durata di conservazione non è fissata. Su Render i log del programma, che non contengono indirizzi IP, sono conservati per un tempo limitato che dipende dal piano del servizio.</p>
+
+<h2>Dati AIS pubblici</h2>
+<p>Posizioni e dati delle navi sono messaggi AIS trasmessi via radio dalle navi stesse e raccolti da fonti aperte (aisstream.io, Open Waters AIS, Fintraffic/Digitraffic, BarentsWatch). L'archivio sul server principale conserva le posizioni delle navi per un periodo limitato: al massimo 365 giorni per navi, cambi e soste, 30 giorni per i passaggi.</p>
+
+<h2>Siti esterni</h2>
+<p>Il tuo browser contatta direttamente OpenStreetMap (mappa), OpenSeaMap (segnali, se accesi), Open-Meteo (meteo nella scheda) e Digitraffic (Baltico), che vedono il tuo indirizzo IP. La mappa VesselFinder e i link ai registri (VesselFinder, MarineTraffic, Equasis, OpenCorporates…) portano a siti esterni con le loro informative.</p>
+
+<h2>Contatti</h2>
+<p><a href="mailto:lorenzomainettipm@gmail.com">lorenzomainettipm@gmail.com</a></p>
+</main>
+</body>
+</html>
