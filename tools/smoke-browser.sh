@@ -1798,7 +1798,9 @@ check() {
       s.same = !busy && top === s.top ? s.same + 1 : 0; s.top = top; return s.same >= 2; })()" >/dev/null \
       || fail "$name: la scheda non smette di muoversi (cima $(js "window.__panelStill.top"))"
     local card
-    card=$(js "(() => { const c = document.getElementById('content'), t = c.textContent;
+    card=$(js "(() => { const c = document.getElementById('content');
+      // il titolo del blocco «proprietario a mano» (piano 105) ha un trattino lungo per scelta: non è un valore mancante
+      const t = c.textContent.replace(c.querySelector('#owner-manual > summary')?.textContent ?? '', '');
       const rows = [...c.querySelectorAll('#facts tr')], rowOf = k => rows.find(r => r.cells[0]?.textContent === k);
       const flag = rowOf('Bandiera')?.cells[1]?.textContent;
       const heads = [...c.querySelectorAll('#facts tbody > tr.group > th')];
