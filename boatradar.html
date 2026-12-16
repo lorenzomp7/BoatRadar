@@ -214,6 +214,13 @@
   #panel tr.group th { text-align:left; font-weight:600; font-size:12.5px; padding:14px 0 5px; border-bottom:1px solid var(--line); }
   #panel .vfmore { border-color:#2c4a63; }
   #panel tr.owned td { color:var(--accent); font-weight:600; }
+  #panel tr.sanz td { color:#ffb4a8; font-weight:600; padding:8px 0; }   /* piano 104: avviso di sanzione o fermo, anche in testo (⚠), non solo col colore */
+  #panel tr.sanz a { color:inherit; }
+  #facts figure.idphoto { margin:6px 0; }
+  #facts figure.idphoto img { display:block; max-width:100%; max-height:220px; object-fit:cover; border-radius:8px; background:#0f1720; }
+  #facts figure.idphoto figcaption { color:var(--muted); font-size:12px; margin-top:4px; }
+  #facts figure.idphoto figcaption a { color:inherit; text-decoration:underline; }
+  #owner-manual > summary { cursor:pointer; padding:10px 0; min-height:44px; box-sizing:border-box; display:flex; align-items:center; }
   /* punto 10: popup di scelta fra navi sovrapposte, scuro come la scheda; righe e × da almeno 44 px */
   .pick .leaflet-popup-content-wrapper, .pick .leaflet-popup-tip { background:var(--panel); color:var(--text);
     border:1px solid var(--line); box-shadow:0 6px 24px rgba(0,0,0,.4); }
@@ -1024,7 +1031,7 @@ const clock = createClock();
 // una nave con l'MMSI in forma di stazione costiera, gruppo, SAR o AtoN ha un MMSI anomalo e la bandiera dal MID), stato dichiarato contro velocità (punto 44), carico pericoloso (punto 46) e gruppo
 // «Viaggio» con l'ETA completa dell'anno (punto 23), da public/ais-logic.js (test in test/scheda-logica.test.js e test/pagina-scheda.test.js).
 const { mmsiKind, mmsiWords, anomalousMmsi, flagWords, italianRegistries, oneDecimal, knots, statusWords, hazardCategory,
-  etaWords, voyageTitle } = AisLogic;
+  etaWords, voyageTitle, identityRows, sanctionWords, autoOwners } = AisLogic;
 // valore non disponibile in scheda (punto 23: mai «—»): abbreviazione, letta «non disponibile» dai lettori di schermo
 const ND_HTML = '<abbr title="non disponibile"><span aria-hidden="true">n.d.</span><span class="sr-only">non disponibile</span></abbr>';
 const orNdHtml = val => val == null || val === '' ? ND_HTML : esc(val);
@@ -1454,7 +1461,8 @@ let filter = null, noTypes = false, noStatus = false, favOnly = false;
 const nearest = (list, v, up) => list.reduce((b, x) => (Math.abs(x - v) < Math.abs(b - v) || (up && Math.abs(x - v) === Math.abs(b - v)) ? x : b));
 // filtro → parametri di parseFilter (stringhe), da modificare e rileggere
 const queryOf = f => ({ types: f?.types?.join(',') ?? '', status: f?.status?.join(',') ?? '', minSog: f?.minSog ?? '',
-  maxSog: f?.maxSog ?? '', seen: f?.seen ?? '', moving: f?.moving == null ? '' : f.moving ? '1' : '0', hazard: f?.hazard ? '1' : '' });
+  maxSog: f?.maxSog ?? '', seen: f?.seen ?? '', moving: f?.moving == null ? '' : f.moving ? '1' : '0', hazard: f?.hazard ? '1' : '',
+  flagged: f?.flagged ? '1' : '' });
 // testo salvato → { filter, types, status } (types/status: nessuno acceso); non valido o assente = nessun filtro
 // (parseFilter non lancia mai). Velocità e «ricevute negli ultimi» fuori dalle liste delle tendine (salvate a mano o da
 // una versione con altri valori) vanno al valore più vicino: il minimo verso il basso, il massimo verso l'alto a parità
@@ -1462,7 +1470,7 @@ function readFilter(raw) {
   const q = new URLSearchParams(migrateSavedFilter(raw)), types = q.getAll('types'), status = q.getAll('status');
   const none = list => list.length > 0 && list.every(t => !t.trim());
   let f = parseFilter({ types: types.join(','), status: status.join(','), minSog: q.get('minSog'),
-    maxSog: q.get('maxSog'), seen: q.get('seen'), moving: q.get('moving'), hazard: q.get('hazard') });
+    maxSog: q.get('maxSog'), seen: q.get('seen'), moving: q.get('moving'), hazard: q.get('hazard'), flagged: q.get('flagged') });
   if (f) f = parseFilter({ ...queryOf(f), minSog: f.minSog == null ? '' : nearest(SOG_FROM, f.minSog),
     maxSog: f.maxSog == null ? '' : nearest(SOG_TO, f.maxSog, true), seen: f.seen == null ? '' : nearest(SEEN_MIN, f.seen) });
   return { filter: f, types: none(types), status: none(status) };
@@ -2168,9 +2176,10 @@ function placeShip(mmsi, f, now, T, hidden) {
     if (ageOf(f.properties, now).gone) return;
     ghostAlive(mmsi);   // lotto A (punto 45): di nuovo viva, anche se un filtro la nasconde
     const [lon, lat] = f.geometry.coordinates;
-    const { name, shipType, length, dim } = f.properties;
-    if (name || shipType != null || length != null || dim) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
-      ...(shipType != null && { shipType }), ...(length != null && { length }), ...(dim && { dim }) });   // lotto A: length, dim
+    const { name, shipType, length, dim, flg } = f.properties;
+    if (name || shipType != null || length != null || dim || flg === 1) meta.set(mmsi, { ...meta.get(mmsi), ...(name && { name }),
+      ...(shipType != null && { shipType }), ...(length != null && { length }), ...(dim && { dim }),
+      ...(flg === 1 && { flg: 1 }) });   // lotto A: length, dim; punto 104: flg (nave segnalata) solo se 1, mai tolto prima di un ricaricamento
     if (name && recentMmsi.has(mmsi)) refreshRecentName(mmsi);   // punto 72: nome delle navi aperte di recente
     const color = typeOf(meta.get(mmsi)?.shipType).color;
     let m = markers.get(mmsi);
@@ -2564,6 +2573,31 @@ function saveOwner(mmsi, name) {
   try { name ? localStorage.setItem('owner:' + mmsi, name) : localStorage.removeItem('owner:' + mmsi); } catch {}
 }
 
+// Piano 104: un avviso per ogni voce di OpenSanctions (nave sanzionata, fermata in porto), con le società collegate, il link alla
+// scheda originale e l'attribuzione della licenza (CC BY-NC 4.0, uso non commerciale). Dati di terzi sempre da esc().
+const OS_SRC = '<small class="portsrc">Dati: OpenSanctions (CC BY-NC 4.0), uso non commerciale</small>';
+function sanctionRows(v) {
+  return sanctionWords(v.sanctions).map(w => `<tr class="sanz"><td colspan="2">⚠ ${esc(w.title)}${w.companies.length ? ' · ' + esc(w.companies.join(', ')) : ''}`
+    + `${w.url ? ` · <a href="${esc(w.url)}" target="_blank" rel="noopener">scheda OpenSanctions</a>` : ''}${OS_SRC}</td></tr>`).join('');
+}
+// Piano 107: gruppo «Identità» con ciò che Wikidata (CC0) ha già della nave, ognuna con la sua fonte e il link alla voce, e la
+// società di OpenSanctions; foto di Commons con autore e licenza, non caricata col risparmio dati. Senza dati nessun gruppo.
+function identityGroup(mmsi, v, group) {
+  const wd = identityRows(v.wikidata), companies = [...new Set(sanctionWords(v.sanctions).flatMap(w => w.companies))];
+  const wdSrc = wd.itemUrl ? `<small class="portsrc">fonte: <a href="${esc(wd.itemUrl)}" target="_blank" rel="noopener">Wikidata</a></small>`
+    : '<small class="portsrc">fonte: Wikidata</small>';
+  let rows = wd.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${esc(r.text)}${wdSrc}</td></tr>`).join('');
+  if (companies.length) rows += `<tr><td>Società (OpenSanctions)</td><td>${esc(companies.join(', '))}${OS_SRC}</td></tr>`;
+  if (wd.photo) {
+    const ph = wd.photo;
+    rows += saver.on
+      ? `<tr><td>Foto</td><td><a href="${esc(ph.page)}" target="_blank" rel="noopener">Vedi su Wikimedia Commons</a><small class="portsrc">Risparmio dati: foto non caricata</small></td></tr>`
+      : `<tr><td colspan="2"><figure class="idphoto"><img src="${esc(ph.src)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="${esc('Foto della nave ' + (v.name || mmsi))}">`
+        + `<figcaption>${esc(ph.credit)} · <a href="${esc(ph.page)}" target="_blank" rel="noopener">file</a></figcaption></figure></td></tr>`;
+  }
+  return rows ? group('Identità', rows) : '';
+}
+
 function facts(mmsi) {
   const v = meta.get(mmsi) || {};
   const p = propsOf(mmsi);
@@ -2597,7 +2631,8 @@ function facts(mmsi) {
     : '>' + esc(title)}</th></tr>${rows}</tbody>`;
   const anomalous = anomalousMmsi(mmsi);
   return `<tbody>
-      ${savedOwner(mmsi) ? `<tr class="owned"><td>Proprietario</td><td>${esc(savedOwner(mmsi))}</td></tr>` : ''}
+      ${sanctionRows(v)}
+      ${savedOwner(mmsi) ? `<tr class="owned"><td>Proprietario (inserito da te)</td><td>${esc(savedOwner(mmsi))}</td></tr>` : ''}
       ${waiting ? '<tr><td colspan="2" class="wait">Tipo, IMO, dimensioni e porto di arrivo non sono ancora arrivati: le navi li trasmettono ogni 6 minuti, la scheda si completa da sola.</td></tr>' : ''}
       ${loading && v.shipType == null ? html('Tipo', SK_HTML) : row('Tipo', typeName(v.shipType) || typeOf(v.shipType).label)}
       ${html('Dimensioni', !v.length ? (loading ? SK_HTML : ND_HTML) : v.width ? esc(`${v.length} × ${v.width} m`) : `${esc(v.length)} m (larghezza ${ND_HTML})`)}
@@ -2606,6 +2641,7 @@ function facts(mmsi) {
       ${lrow('IMO', imo)}
       ${row('MMSI', mmsi)}
       ${lrow('Nominativo', v.callSign)}</tbody>
+      ${identityGroup(mmsi, v, group)}
       ${voyage ? group(loading ? 'Viaggio' : null, voyage) : ''}
       ${group('Movimento', `
       ${html('Velocità / Rotta', sog || cog ? `${orNdHtml(sog)} / ${orNdHtml(cog)}` : ND_HTML)}
@@ -2620,7 +2656,7 @@ function facts(mmsi) {
 }
 
 // dati che decidono sottotitolo, carico pericoloso e registri della scheda: se cambiano, render() la rifà tutta
-const knownKey = v => `${v?.imo > 0 ? v.imo : ''}|${Number.isInteger(v?.shipType) ? v.shipType : ''}`;
+const knownKey = v => `${v?.imo > 0 ? v.imo : ''}|${Number.isInteger(v?.shipType) ? v.shipType : ''}|${v?.wikidata ? 1 : 0}|${v?.sanctions?.length ? 1 : 0}`;
 // Titolo e sottotitolo della scheda (#panel-head). Punto 76: mentre arrivano i dati statici, barra grigia al posto del nome
 // mancante («Nome in caricamento») e del tipo; riscritto solo se cambia (headHtml), anche negli aggiornamenti periodici
 let headHtml = '';
@@ -2682,6 +2718,22 @@ function writeFacts(mmsi) {
   else syncLive(mmsi);
   $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
 }
+// Piano 105: il blocco «Chi è il proprietario?» (registro, campo a mano, catene di società) c'è solo se le fonti automatiche
+// (Wikidata, OpenSanctions: `autoOwners`) non hanno trovato nessun proprietario; allora sta in un <details> chiuso, come ultima risorsa.
+function ownerBlock(mmsi, imo, ids) {
+  if (autoOwners(meta.get(mmsi)).length) return '';
+  return `<details id="owner-manual"><summary>Proprietario non trovato nelle fonti automatiche — cercalo su Equasis</summary>
+    <div class="step"><span>1</span> Apri il registro: il numero viene copiato, tu lo incolli nella ricerca.</div>
+    <button class="owner" data-registry="${imo ? 'equasis' : 'itu'}" data-id="${imo || mmsi}">🔎 Trova il proprietario
+      <small>${imo ? 'Equasis con l\'IMO ' + imo + ' già copiato' : 'ITU MARS con l\'MMSI ' + mmsi + ' già copiato'}</small></button>
+    ${imo ? registryButton('itu', ids) : ''}
+
+    <div class="step"><span>2</span> Incolla qui il nome del proprietario: resta salvato su questa nave, solo in questo browser.</div>
+    <input id="company" placeholder="Es. HUNDORP SHIPPING INC" value="${esc(savedOwner(mmsi))}" autocomplete="off">
+
+    <div class="step"><span>3</span> Scopri chi c'è dietro la società, con un clic:</div>
+    <div class="chips">${Object.keys(COMPANY_SEARCH).map(k => `<button class="chip" data-company="${k}">${esc(COMPANY_SEARCH[k].name)}</button>`).join('')}</div></details>`;
+}
 function render(mmsi) {
   const v = meta.get(mmsi) || {};
   // Aggiornamento periodico della stessa nave: rinnovo solo i dati, senza toccare campo e sezioni aperte
@@ -2708,17 +2760,7 @@ function render(mmsi) {
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
       <small>Dati che il segnale AIS non trasmette: scheda completa su VesselFinder</small></a>
 
-    <h3>Chi è il proprietario?</h3>
-    <div class="step"><span>1</span> Apri il registro: il numero viene copiato, tu lo incolli nella ricerca.</div>
-    <button class="owner" data-registry="${imo ? 'equasis' : 'itu'}" data-id="${imo || mmsi}">🔎 Trova il proprietario
-      <small>${imo ? 'Equasis con l\'IMO ' + imo + ' già copiato' : 'ITU MARS con l\'MMSI ' + mmsi + ' già copiato'}</small></button>
-    ${imo ? registryButton('itu', ids) : ''}
-
-    <div class="step"><span>2</span> Incolla qui il nome del proprietario: resta salvato su questa nave.</div>
-    <input id="company" placeholder="Es. HUNDORP SHIPPING INC" value="${esc(savedOwner(mmsi))}" autocomplete="off">
-
-    <div class="step"><span>3</span> Scopri chi c'è dietro la società, con un clic:</div>
-    <div class="chips">${Object.keys(COMPANY_SEARCH).map(k => `<button class="chip" data-company="${k}">${esc(COMPANY_SEARCH[k].name)}</button>`).join('')}</div>
+    ${ownerBlock(mmsi, imo, ids)}
 
     <h3>Altre fonti</h3>
     ${yacht ? group('Yacht e barche da diporto', ['superyachtfan', 'superyachttimes', 'googleyacht'], true) : ''}
@@ -2921,9 +2963,9 @@ $('content').addEventListener('click', e => {
   }
   const chip = e.target.closest('[data-company]');
   if (chip) {
-    const name = $('company').value.trim();
+    const name = $('company')?.value.trim() ?? '';
     if (!name) {
-      $('company').focus();
+      $('company')?.focus();
       return toast('Prima incolla nel campo <b>2</b> il nome del proprietario trovato nel registro.');
     }
     const c = COMPANY_SEARCH[chip.dataset.company];
