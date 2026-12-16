@@ -43,7 +43,9 @@ async function startServer(env = {}, aisOptions = {}, { cwd = ROOT, subscribe = 
     cwd,
     // AIS_SOURCES: solo aisstream (il finto) salvo diversa richiesta in env: le altre fonti userebbero la rete vera
     env: { ...base, PORT: String(port), AISSTREAM_KEY: 'chiave-di-test', AIS_SOURCES: 'aisstream',
-      AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '', ...env },
+      AISSTREAM_URL: `ws://127.0.0.1:${fakeAis.address().port}`, RENDER_EXTERNAL_URL: '',
+      // piani 107 e 104: i file di Wikidata e OpenSanctions sono spenti, salvo diversa richiesta (le fixture dei test dedicati)
+      WIKIDATA_FILE: '', OPENSANCTIONS_FILE: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';

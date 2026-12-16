@@ -21,6 +21,7 @@ const { parseSources, createSources } = require('./sources');
 const { admit, SourceCounter, staticFields, staticPresent, SOURCE_MARGIN_MS } = require('./sources/merge');
 const { Standby } = require('./standby');
 const { openArchive } = require('./archive');
+const VI = require('./vesselinfo');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const MAX_FEATURES = 6000; // oltre questo numero la pagina riceve un campione delle navi visibili
@@ -81,6 +82,17 @@ const ARCHIVE_OPTS = {
   cleanHour: cleanHourOf(process.env.ARCHIVE_CLEAN_HOUR),
   flushMaxNavi: envPositive('ARCHIVE_FLUSH_MAX_NAVI', 2000),
 };
+// Dati sulle navi da due file statici (piani 107 e 104, vesselinfo.js), letti una volta prima di `listen` (circa 60 ms):
+// WIKIDATA_FILE (default vendor/wikidata/navi.json, ogni settimana da GitHub Actions) → riquadro «Identità» di /api/vessel;
+// OPENSANCTIONS_FILE (default vendor/opensanctions/navi.json, ogni giorno) → `sanctions`, `flg` e il filtro `flagged`.
+// Stringa vuota = spento. Un file assente o non valido non ferma il server (stato in /api/status, navi): mai percorsi nei log.
+const WIKIDATA_FILE = process.env.WIKIDATA_FILE ?? path.join(__dirname, 'vendor/wikidata/navi.json');
+const OPENSANCTIONS_FILE = process.env.OPENSANCTIONS_FILE ?? path.join(__dirname, 'vendor/opensanctions/navi.json');
+const wikidata = VI.loadWikidata(WIKIDATA_FILE);
+const sanctionsIdx = VI.loadSanctions(OPENSANCTIONS_FILE);
+for (const [name, d] of [['wikidata', wikidata], ['opensanctions', sanctionsIdx]]) {
+  console.log(`dati navi: ${name} ${d.state} (${d.ships} navi, ${d.generated || 'senza data'})${d.error ? ': ' + d.error : ''}`);
+}
 let archive = null;          // Archive di archive.js, aperto all'avvio (null senza ARCHIVE_FILE)
 let archiveRestored = 0;     // navi riprese dall'archivio all'avvio
 let SNAPSHOT_STORE = ARCHIVE_FILE ? null : snapshot.storeFromEnv(process.env);   // con un archivio che non si apre torna lo snapshot (startArchive)
@@ -237,6 +249,17 @@ function vesselJson(v) {
   if (v.dimBits == null) return v;
   const { dimBits, ...rest } = v;
   return { ...rest, dim: unpackDim(dimBits) };
+}
+// /api/vessel: i dati statici più `wikidata` (identità) e `sanctions` (avvisi) se la nave c'è nei due file (per IMO, poi MMSI);
+// senza dati AIS ma con una voce nei file { mmsi, wikidata, sanctions }; nave sconosciuta null. Non muta `v`.
+function vesselBody(mmsi) {
+  const v = vessels.get(mmsi);
+  const imo = v?.imo ?? null;
+  const wd = VI.identityOf(wikidata, mmsi, imo), san = VI.sanctionsOf(sanctionsIdx, mmsi, imo);
+  if (!wd && !san) return vesselJson(v);
+  const base = vesselJson(v) || (Number.isInteger(mmsi) && mmsi > 0 ? { mmsi } : null);
+  if (!base) return null;
+  return { ...base, ...(wd && { wikidata: wd }), ...(san && { sanctions: san }) };
 }
 
 // ETA AIS: mese, giorno, ora e minuto in UTC, senza anno (0 / 24 / 60 = non disponibile).
@@ -660,7 +683,8 @@ function locationsParams(query) {
   // valgono solo se compaiono una volta. Non validi = nessun vincolo; nessun vincolo = filter null.
   const one = name => { const all = query.getAll(name); return all.length === 1 ? all[0] : null; };
   const filter = parseFilter({ types: query.getAll('types').join(','), status: query.getAll('status').join(','),
-    minSog: one('minSog'), maxSog: one('maxSog'), seen: one('seen'), moving: one('moving'), hazard: one('hazard') });
+    minSog: one('minSog'), maxSog: one('maxSog'), seen: one('seen'), moving: one('moving'), hazard: one('hazard'),
+    flagged: one('flagged') });
   // lotto C: fmt=2 = corpo compatto (encodeLocations, punto 21), altrimenti GeoJSON; dim=1 = anche le dimensioni A-D
   // (lotto A, da zoom 13). Nella chiave in coda e solo se presenti: le chiavi di prima non cambiano.
   const fmt = one('fmt') === '2' ? 2 : 1, dim = one('dim') === '1';
@@ -689,6 +713,9 @@ function roundBox(box) {
   return [w, s, e, n];
 }
 
+// filtro `flagged` (104): solo se il filtro lo chiede si cerca la nave nel file (due Map, nessun costo altrimenti)
+const flaggedOf = (filter, mmsi) => filter.flagged ? VI.isFlagged(sanctionsIdx, mmsi, vessels.get(mmsi)?.imo) : undefined;
+
 // Feature GeoJSON di una nave; heading e rot mancanti (null) non vanno nella risposta: undefined = chiave omessa.
 // Punto 16: length (m, se nota) e cls: 'B' (solo per la classe B, dall'ultima posizione) per il simbolo; dim [A, B, C, D]
 // (punto 15, sagoma) solo con opts.dim: la nave selezionata (include=) e, dal lotto C, la vista con dim=1
@@ -700,7 +727,7 @@ function shipFeature(mmsi, p, { dim = false, voyage = false } = {}) {
     properties: { mmsi, name: v.name, shipType: v.shipType, sog: p.sog, cog: p.cog, heading: p.heading ?? undefined,
       rot: p.rot ?? undefined, navStat: p.navStat, timestampExternal: p.ts, length: v.length ?? undefined,
       cls: p.classA ? undefined : 'B', dim: dim ? unpackDim(v.dimBits) : undefined, rep: p.rep ? 1 : undefined,
-      approx: p.approx ? 1 : undefined, src: p.src ?? undefined,
+      approx: p.approx ? 1 : undefined, src: p.src ?? undefined, flg: VI.isFlagged(sanctionsIdx, mmsi, v.imo) ? 1 : undefined,
       ...(voyage && { destination: v.destination || undefined, draught: v.draught ?? undefined, eta: v.eta ?? undefined,
         aisClass: v.aisClass ?? undefined }) } };
 }
@@ -718,7 +745,7 @@ function locations({ box, limit, filter, dim = false }, now = Date.now()) {
     if (!inBox(box, p)) continue;
     const end = Math.min(expiresAt(p), p.ts + seenMs);
     if (now > end) continue;
-    if (filter && !passesFilter(p, vessels.get(mmsi), filter, now)) continue;
+    if (filter && !passesFilter(p, vessels.get(mmsi), filter, now, flaggedOf(filter, mmsi))) continue;
     hits.push([mmsi, p]);
     if (end < expires) expires = end;
   }
@@ -829,7 +856,7 @@ function deltaLocations({ box, limit, filter, dim, since }, now) {
   const seenMs = filter?.seen != null ? filter.seen * 60000 : Infinity;
   const sel = deltaSelect(positions, { box, outer: outerFor(box), since, now, limit,
     endOf: p => Math.min(expiresAt(p), p.ts + seenMs),
-    passes: filter ? (mmsi, p) => passesFilter(p, vessels.get(mmsi), filter, now) : undefined,
+    passes: filter ? (mmsi, p) => passesFilter(p, vessels.get(mmsi), filter, now, flaggedOf(filter, mmsi)) : undefined,
     changedAt: (mmsi, p) => Math.max(p.ts, vessels.get(mmsi)?.staticTs || 0, infoChanged.get(mmsi) || 0) });
   if (sel.sampled) return null;
   const fc = { filter: filterKey(filter), total: sel.total, features: sel.rows.map(([mmsi, p]) => shipFeature(mmsi, p, { dim })) };
@@ -1351,7 +1378,7 @@ function sendNave(req, res, text, kind) {
 http.createServer((req, res) => {
   const { pathname: url, searchParams: query } = new URL(req.url, 'http://localhost');
   if (url === '/api/locations') return sendLocations(req, res, query);
-  if (url === '/api/vessel') return json(req, res, vesselJson(vessels.get(Number(query.get('mmsi')))));
+  if (url === '/api/vessel') return json(req, res, vesselBody(Number(query.get('mmsi'))));
   if (url === '/api/search') return json(req, res, search(query.get('q') || ''));
   // punti 100 e 102: storia (cambi) e viaggi di una nave dall'archivio; MMSI non valido 400, archivio spento archive: false
   const nave = /^\/api\/nave\/([^/]+)\/(storia|viaggi)$/.exec(url);
@@ -1383,6 +1410,7 @@ http.createServer((req, res) => {
     coverage: coverage ? { ...coverage.stats(), connectedLastHourMs: uptime.msIn(Math.floor(Date.now() / 3600e3) - 1, Date.now()) } : null,
     health: healthBody(Date.now()),   // punto 34
     stream: streamStatus(),           // punto 54
+    navi: VI.dataStatus(wikidata, sanctionsIdx, Date.now()),   // piani 107 e 104
     serverTime: Date.now() });
   if (url === '/config.js') {
     // su GitHub Pages questo file indica l'indirizzo del server; qui le API sono sullo stesso server
