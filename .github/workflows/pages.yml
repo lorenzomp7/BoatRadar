@@ -6,7 +6,7 @@ name: GitHub Pages
 on:
   push:
     branches: [main]
-    paths: [boatradar.html, vesselfinder.html, public/**, vendor/**, tools/config-pages.js, .github/workflows/pages.yml]
+    paths: [boatradar.html, vesselfinder.html, privacy/**, public/**, vendor/**, tools/config-pages.js, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,7 @@ jobs:
           sed -i "s|src=\"public/ais-logic.js\"|src=\"public/ais-logic.js?v=${GITHUB_SHA}\"|" _site/index.html
           grep -qF "src=\"public/ais-logic.js?v=${GITHUB_SHA}\"" _site/index.html || { echo "versione di ais-logic.js non applicata a index.html"; exit 1; }
           cp vesselfinder.html _site/
+          mkdir -p _site/privacy && cp privacy/index.html _site/privacy/
           mkdir -p _site/public && cp public/ais-logic.js _site/public/
           # Leaflet 1.9.4 dalla repo (punto 85), con la versione del commit come ais-logic.js
           mkdir -p _site/vendor/leaflet/images

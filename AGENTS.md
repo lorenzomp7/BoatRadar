@@ -1159,6 +1159,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   file in `deploy/README.md`, «Servizi esterni della scheda»; misure in `docs/prestazioni.md`, «Porto di destinazione».
   Smoke: `port_check` di `tools/smoke-browser.sh`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
+- `privacy/index.html` (voce 99): pagina «Privacy», statica, senza script, linkata in fondo alla legenda; servita da `server.js` con `/privacy/` e `/privacy` (ASSETS). Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `pages.yml` (con `cp` in `_site/privacy/`) e nel `buildFilter` di `render.yaml` (lo controlla `test/privacy-pagina.test.js`).
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
   `/api/locations` (`encodeLocations`: `{fmt, full, time, boot, filter, total, sampled, cols: LOC_COLS, rows, status}`, una
