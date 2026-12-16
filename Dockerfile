@@ -4,7 +4,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8765
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY server.js position-check.js sample.js snapshot.js delta.js track.js objects.js health.js stream.js standby.js boatradar.html vesselfinder.html ./
+COPY server.js position-check.js sample.js snapshot.js delta.js track.js objects.js health.js stream.js standby.js archive.js boatradar.html vesselfinder.html ./
 # fonti AIS a moduli (gruppo 6): aisstream, Open Waters, … (sources/index.js è il registro)
 COPY sources/ ./sources/
 COPY public/ais-logic.js ./public/
@@ -14,7 +14,7 @@ COPY vendor/leaflet/images/ ./vendor/leaflet/images/
 # mari e porti di Natural Earth v5.1.2 (gruppo 5, lotto C, punto 50), pubblico dominio: LICENSE va con il file
 COPY vendor/naturalearth/mari.json vendor/naturalearth/LICENSE ./vendor/naturalearth/
 COPY vendor/unlocode/porti.json vendor/unlocode/ATTRIBUTION.txt ./vendor/unlocode/
-# dati statici fra un riavvio e l'altro (punto 22): /data è il volume di deploy/compose.yml, dell'utente node
+# dati statici fra un riavvio e l'altro (punto 22) e archivio SQLite (punti 100 e 102): /data è il volume di deploy/compose.yml, dell'utente node
 RUN mkdir -p /data && chown node:node /data
 # file leggibili dall'utente node qualunque sia il loro modo sulla VM (il cancello della VM, repo GateVM, li tiene root e non leggibili
 # dagli altri utenti della VM: senza questa riga server.js non si apre)

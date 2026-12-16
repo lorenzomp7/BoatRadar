@@ -171,7 +171,7 @@ function main() {
       OPENWATERS_TOKEN: '' });
     env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
-    for (const k of Object.keys(env)) if (/^SNAPSHOT_/i.test(k)) delete env[k];
+    for (const k of Object.keys(env)) if (/^(SNAPSHOT|ARCHIVE)_/i.test(k)) delete env[k];
     server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'inherit', 'inherit'] });
     server.on('exit', code => { console.error(`server.js terminato (codice ${code})`); fakeAis.close(); process.exit(1); });
     waitReady();

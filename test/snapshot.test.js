@@ -415,6 +415,8 @@ test('snapshot.js è nell\'immagine Docker, nei paths dei workflow e controllato
   // volume dei dati sulla VM: /data dell'utente node, conservato fra un deploy e l'altro
   assert.match(read('Dockerfile'), /RUN mkdir -p \/data && chown node:node \/data\n(?:.*\n)*USER node/);
   const compose = read('deploy/compose.yml');
+  // punti 100 e 102: sulla VM i dati statici stanno nell'archivio SQLite; SNAPSHOT_FILE resta come ripiego (si ignora con l'archivio aperto)
+  assert.match(compose, /ARCHIVE_FILE: \/data\/archive\.sqlite/);
   assert.match(compose, /SNAPSHOT_FILE: \/data\/vessels\.json\.gz/);
   assert.match(compose, /volumes: \[boatradar-data:\/data\]/);
   assert.match(compose, /stop_grace_period: 20s/);

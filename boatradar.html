@@ -494,6 +494,12 @@
   #around p { color:var(--text); font-size:13px; margin:2px 0; }
   #around .src, #around .note { color:var(--muted); font-size:12px; }
   #around .src a { color:inherit; text-decoration:underline; }
+  /* voce 102: sezione «Viaggi e storico» (#history), stessi stili essenziali di #around; liste senza stile del browser */
+  #history h4 { margin:12px 0 4px; font-size:12.5px; font-weight:600; color:var(--text); }
+  #history p { color:var(--text); font-size:13px; margin:2px 0; }
+  #history .src, #history .note { color:var(--muted); font-size:12px; }
+  #history .hist { list-style:none; margin:4px 0; padding:0; }
+  #history .hist li { color:var(--text); font-size:13px; margin:3px 0; overflow-wrap:anywhere; }
   #near-list { list-style:none; margin:4px 0 0; padding:0; }
   #near-list .row { display:block; width:100%; min-height:36px; margin:0 0 4px; padding:5px 10px; text-align:left; cursor:pointer;
     background:#0f1720; border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; font-size:13px; }
@@ -1029,6 +1035,7 @@ const $ = id => document.getElementById(id);
 // Punto 25: link condivisibili ?mmsi=…&segui=1#lat,lon,zoom (parseLink di ais-logic.js). La vista iniziale viene dal link,
 // altrimenti quella di sempre. location e history possono mancare (alcuni contesti di test): allora niente link.
 const { parseLink, viewHash, linkUrl, followPan } = AisLogic;
+const { historyWords: shipHistoryWords, inPortWords, voyageWords } = AisLogic;   // voce 102
 const LOC = typeof location === 'object' && location ? location : null;
 const HIST = typeof history === 'object' && history && typeof history.replaceState === 'function' ? history : null;
 const LINK = (() => { try { return parseLink(LOC?.search, LOC?.hash); } catch { return { view: null, mmsi: null, follow: false }; } })();
@@ -2337,6 +2344,7 @@ function deselect() {
   selectedProps = null;
   trailClear();   // lotto A (punto 20)
   aroundClear();   // gruppo 5, lotto C: «Intorno» (richieste del meteo annullate)
+  voyagesClear();   // voce 102: richieste dello storico annullate
   routeSync();   // Piano 69: linea verso il porto tolta
   requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
   requestStacks();   // gruppo 5, punto 78: la nave torna nelle pile
@@ -2406,6 +2414,7 @@ function select(mmsi, props) {
   if (m) { m.marker.setStyle(markerStyle(m.props, true)).bringToFront(); pulseMarker(m, mmsi); }   // gruppo 5, punto 82: battito
   // punto 76: la richiesta dei dati statici parte prima di render, che così mostra già le barre grigie
   const detail = meta.get(mmsi)?.staticTs ? null : loadDetail(mmsi, true);
+  voyagesOpen(mmsi);    // voce 102: storico e viaggi dall'archivio del server principale, una richiesta per tipo
   render(mmsi);
   openPanel();
   keepVisible(mmsi);   // punto 71: la nave non resta sotto la scheda (in basso su telefono, a destra su computer)
@@ -2679,7 +2688,7 @@ function render(mmsi) {
   if ($('content').dataset.mmsi === String(mmsi) && $('facts')) {
     // se nel frattempo sono arrivati IMO o tipo (sottotitolo, carico pericoloso, registri) rifaccio la scheda,
     // conservando il nome annotato; altrimenti solo titolo (se cambia) e tabella
-    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); renderAround(mmsi); return; }
+    if ($('content').dataset.known === knownKey(v)) { writeHead(mmsi, v); writeFacts(mmsi); renderVoyages(mmsi); renderAround(mmsi); return; }
   }
   const imo = v.imo && v.imo > 0 ? v.imo : null;
   const ids = { IMO: imo, MMSI: mmsi, Nome: v.name };
@@ -2694,6 +2703,7 @@ function render(mmsi) {
   writeHead(mmsi, v);
   $('content').innerHTML = `
     <table id="facts">${fillLive(factsHtml = facts(mmsi), liveHtml = liveParts(mmsi))}</table>
+    <section id="history" aria-labelledby="history-title"><h3 id="history-title">Viaggi e storico</h3><div id="history-body"></div></section>
     <section id="around" aria-labelledby="around-title"></section>
     <a class="link vfmore" target="_blank" rel="noopener" href="https://www.vesselfinder.com/vessels/details/${imo || mmsi}">📷 Foto, stazza, anno di costruzione e porti
       <small>Dati che il segnale AIS non trasmette: scheda completa su VesselFinder</small></a>
@@ -2724,6 +2734,7 @@ function render(mmsi) {
     ${group('Servizi a pagamento (armatore e gruppo già pronti)', ['seaweb', 'clarksons', 'kpler', 'vfpro', 'datalastic'])}
     ${!italian ? group('Barche da diporto in Italia', ['sted', 'guardiacostiera']) : ''}`;
   $('facts').setAttribute('aria-busy', String(detailLoading(mmsi)));
+  renderVoyages(mmsi);   // voce 102: sezione «Viaggi e storico» nuova (#history appena scritto)
   renderAround(mmsi);   // gruppo 5, lotto C: sezione «Intorno» nuova (#around appena scritto)
 }
 
@@ -4875,6 +4886,60 @@ function aroundRef(p) {
   if (h != null) return { ref: h, kind: 'prua' };
   return validSog(p.sog) && p.sog > 0.5 && Number.isFinite(p.cog) && p.cog >= 0 && p.cog < 360 ? { ref: p.cog, kind: 'rotta' } : { ref: null, kind: null };
 }
+// Voce 102: «Viaggi e storico» della scheda (archivio SQLite del server principale, archive.js). Due richieste a scheda
+// (/nave/<mmsi>/storia e /viaggi, 10 s), mai a ogni giro; un server senza archivio (Render) risponde archive:false.
+// Tutti i testi vengono da historyWords, inPortWords e voyageWords di public/ais-logic.js e passano da esc().
+const HISTORY_TIMEOUT_MS = 10000;
+const voyages = { mmsi: null, seq: 0, ctl: null, storia: null, viaggi: null, el: null, html: null };
+function voyagesClear() {
+  voyages.ctl?.abort();
+  Object.assign(voyages, { mmsi: null, ctl: null, storia: null, viaggi: null, el: null, html: null });
+  voyages.seq++;
+}
+function voyagesOpen(mmsi) {
+  voyagesClear();
+  voyages.mmsi = mmsi;
+  voyages.ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  voyages.storia = voyages.viaggi = { state: 'loading' };
+  const seq = voyages.seq, base = api();
+  const get = kind => fetchApi(`${base}/nave/${mmsi}/${kind}`, HISTORY_TIMEOUT_MS, voyages.ctl?.signal || null)
+    .then(r => (r.ok ? r.json() : null)).catch(() => null)
+    .then(j => {
+      if (seq !== voyages.seq) return;
+      voyages[kind === 'storia' ? 'storia' : 'viaggi'] = !j || j.mmsi !== mmsi ? { state: 'failed' }
+        : j.archive === false ? { state: 'off' } : j.ok === false || j.archive !== true ? { state: 'failed' } : { state: 'done', data: j };
+      renderVoyages(mmsi);
+    });
+  get('storia'); get('viaggi');
+}
+function renderVoyages(mmsi) {
+  const box = $('history-body');
+  if (!box || mmsi == null || voyages.mmsi !== mmsi) return;
+  const s = voyages.storia, v = voyages.viaggi, u = unitPrefs;
+  const sHtml = !s || s.state === 'loading' ? '<p class="note">Carico lo storico…</p>'
+    : s.state === 'off' ? '<p class="note">Storico solo sul server principale.</p>'
+    : s.state === 'failed' ? '<p class="note">Storico non disponibile ora.</p>'
+    : (() => {
+      const h = shipHistoryWords(s.data);
+      if (!h) return '<p class="note">Nessuno storico registrato per questa nave.</p>';
+      return `<p>${esc(h.seen)}</p>` + (h.cambi.length ? `<ul class="hist">${h.cambi.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : '');
+    })();
+  const vHtml = !v || v.state === 'loading' ? ''
+    : v.state === 'off' ? '<p class="note">Viaggi solo sul server principale.</p>'
+    : v.state === 'failed' ? '<p class="note">Viaggi non disponibili ora.</p>'
+    : (() => {
+      const port = inPortWords(v.data.inPort, clock.now());
+      const rows = (Array.isArray(v.data.viaggi) ? v.data.viaggi : []).slice(0, 10).map(x => voyageWords(x, u)).filter(Boolean);
+      return (port ? `<p><b>${esc(port)}</b></p>` : '') + (rows.length ? `<h4>Viaggi recenti</h4><ol class="hist">${rows.map(r => `<li>${esc(r)}</li>`).join('')}</ol>`
+        : '<p class="note">Nessun viaggio registrato.</p>');
+    })();
+  const html = sHtml + vHtml;
+  if (voyages.el === box && voyages.html === html) return;
+  voyages.el = box; voyages.html = html;
+  box.innerHTML = html;
+}
+document.addEventListener('boatradar:unita', () => { if (selected != null && voyages.mmsi === selected) { voyages.html = null; renderVoyages(selected); } });
+
 const AROUND_HTML = `<h3 id="around-title">Intorno</h3>
   <h4>Dove si trova</h4><p id="around-where"></p>
   <p class="src">Mari e porti: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> (pubblico dominio)</p>

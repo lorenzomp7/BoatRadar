@@ -20,6 +20,7 @@ const { StreamHub, sseFrame, STREAM_DEFAULTS } = require('./stream');
 const { parseSources, createSources } = require('./sources');
 const { admit, SourceCounter, staticFields, staticPresent, SOURCE_MARGIN_MS } = require('./sources/merge');
 const { Standby } = require('./standby');
+const { openArchive } = require('./archive');
 
 const PORT = Number(process.env.PORT) || 8765; // in cloud la porta la assegna l'hosting
 const MAX_FEATURES = 6000; // oltre questo numero la pagina riceve un campione delle navi visibili
@@ -57,7 +58,32 @@ const isLive = (p, now) => now <= expiresAt(p);
 // volume Docker) il server li rilegge all'avvio (al massimo SNAPSHOT_RESTORE_MS, 5 s, prima di collegarsi comunque ad
 // aisstream), li salva ogni SNAPSHOT_INTERVAL_MS (10 min) e a SIGTERM/SIGINT, con un tetto di SNAPSHOT_EXIT_MS (8 s)
 // prima di uscire comunque. Senza destinazione (Render Free) parte vuoto come prima.
-const SNAPSHOT_STORE = snapshot.storeFromEnv(process.env);
+// Archivio SQLite (punti 100 e 102, archive.js): con ARCHIVE_FILE (sulla VM /data/archive.sqlite) navi, cambi di nome,
+// bandiera, destinazione e pescaggio, soste in porto e passaggi per cella stanno in un file SQLite, e i dati statici
+// tornano da lì all'avvio al posto dello snapshot: con ARCHIVE_FILE SNAPSHOT_FILE si ignora. Senza ARCHIVE_FILE (Render,
+// locale) niente di tutto questo, `node:sqlite` non si carica e l'API risponde `archive: false`. ARCHIVE_FLUSH_MS e
+// ARCHIVE_SEEN_STEP_MS solo per i test; giorni di conservazione, tetto di spazio e ora (UTC) della pulizia: deploy/README.md.
+const ARCHIVE_FILE = (process.env.ARCHIVE_FILE || '').trim();
+// ora UTC della pulizia: intero da 0 a 23; un valore diverso (negativo, 24 o più, testo) → avviso nel log e le 3
+function cleanHourOf(raw) {
+  if (raw == null || String(raw).trim() === '') return 3;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 0 && n <= 23) return n;
+  console.warn(`archivio: ARCHIVE_CLEAN_HOUR «${String(raw).slice(0, 20)}» non valida (serve un intero da 0 a 23): uso le 3 UTC`);
+  return 3;
+}
+const ARCHIVE_FLUSH_MS = envPositive('ARCHIVE_FLUSH_MS', 30000);
+const ARCHIVE_OPTS = {
+  seenStepMs: envNumber('ARCHIVE_SEEN_STEP_MS', 600000),
+  naviDays: envPositive('ARCHIVE_NAVI_DAYS', 365), cambiDays: envPositive('ARCHIVE_CAMBI_DAYS', 365),
+  sosteDays: envPositive('ARCHIVE_SOSTE_DAYS', 365), passaggiDays: envPositive('ARCHIVE_PASSAGGI_DAYS', 30),
+  maxMb: envPositive('ARCHIVE_MAX_MB', 2048),
+  cleanHour: cleanHourOf(process.env.ARCHIVE_CLEAN_HOUR),
+  flushMaxNavi: envPositive('ARCHIVE_FLUSH_MAX_NAVI', 2000),
+};
+let archive = null;          // Archive di archive.js, aperto all'avvio (null senza ARCHIVE_FILE)
+let archiveRestored = 0;     // navi riprese dall'archivio all'avvio
+let SNAPSHOT_STORE = ARCHIVE_FILE ? null : snapshot.storeFromEnv(process.env);   // con un archivio che non si apre torna lo snapshot (startArchive)
 const SNAPSHOT_INTERVAL_MS = envPositive('SNAPSHOT_INTERVAL_MS', 600000);
 const SNAPSHOT_EXIT_MS = envPositive('SNAPSHOT_EXIT_MS', 8000);
 const SNAPSHOT_RESTORE_MS = envPositive('SNAPSHOT_RESTORE_MS', 5000);
@@ -272,6 +298,7 @@ function handle(msg, opts) {
   const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
     oldDim = v.dimBits;
   const oldStaticTs = v.staticTs, tHandle = Date.now();
+  archive?.touch(mmsi, tHandle);   // punto 100: la nave si archivia al prossimo flush
   if (opts?.shipType != null && v.shipType == null) v.shipType = opts.shipType;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
   // revisione 1 di 98a303e: il doppione di una fonte esterna (noPosition con src) non riscrive: nome e tipo solo se mancano,
@@ -336,6 +363,9 @@ function handle(msg, opts) {
         // punto 20: scia campionata (track.js); velocità e rotta come le manda la nave (n.d. = null nel buffer); punto 32:
         // mai una posizione approssimata (~185 m: una scia a zig-zag)
         if (!lr) tracks.add(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat });
+        // punti 100 e 102: passaggi per cella e soste in porto (mai una posizione approssimata)
+        if (!lr) archive?.position(mmsi, { t: fix.ts, lat: fix.lat, lon: fix.lon, sog: fix.sog, cog: fix.cog, navStat: fix.navStat }, recv,
+          { destination: v.destination });
       } else { status.rejected++; flow('rejected'); }
       if (r.candidate) candidates.set(mmsi, r.candidate); else candidates.delete(mmsi);
     }
@@ -1195,6 +1225,67 @@ async function restoreSnapshot() {
   }
 }
 
+// Archivio (punto 100): dati statici delle navi viste nelle ultime 48 h, a blocchi come il ripristino dello snapshot (stesse
+// regole di validazione: snapshot.restore, stessa unione con quello che è già arrivato)
+async function restoreArchive() {
+  try {
+    const now = Date.now();
+    for (const block of archive.loadStatic(now - snapshot.MAX_AGE_MS)) {
+      const list = snapshot.restore({ format: snapshot.FORMAT, version: snapshot.VERSION, vessels: block.map(([m, o]) => [m, o]) }, { now });
+      archiveRestored += snapshot.merge(vessels, list, (mmsi, v) => {
+        indexNames(mmsi, v);
+        const cur = positions.get(mmsi);
+        if (cur) cur.staticScore = staticImportance(v);
+      });
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    if (archiveRestored) dataVersion++;   // risposte in cache di /api/locations (nomi, tipi) non più attuali
+    console.log(`archivio: ${archiveRestored} navi ripristinate`);
+  } catch (err) {
+    console.error('archivio: ripristino non riuscito:', why(err));
+  }
+}
+// Pulizia e copia di sicurezza una volta al giorno all'ora UTC ARCHIVE_CLEAN_HOUR, una alla volta, mai due insieme
+let archiveMaintDay = null, archiveMaint = null;
+function archiveDaily() {
+  const now = new Date(), day = now.toISOString().slice(0, 10);
+  if (!archive?.ok || archiveMaint || archiveMaintDay === day || now.getUTCHours() !== ARCHIVE_OPTS.cleanHour) return;
+  archiveMaintDay = day;
+  archiveMaint = (async () => {
+    const t = Date.now();
+    const r = await archive.clean(t);
+    await archive.backup(t);
+    console.log(`archivio: pulizia (${r.deleted} righe) e copia di sicurezza`);
+  })().catch(err => console.error('archivio: manutenzione non riuscita:', why(err))).finally(() => { archiveMaint = null; });
+}
+function startArchive() {
+  if (process.env.SNAPSHOT_FILE) console.log('archivio: ARCHIVE_FILE impostato, SNAPSHOT_FILE ignorato (i dati statici stanno nell\'archivio)');
+  archive = openArchive(ARCHIVE_FILE, ARCHIVE_OPTS);
+  restoreDone = true;   // lo snapshot non c'è: nessuna attesa
+  if (!archive.ok) {
+    console.error(`archivio: non si apre (${archive.error}): il server continua senza archiviare`);
+    // con SNAPSHOT_FILE impostato torna lo snapshot dei dati statici (come senza ARCHIVE_FILE)
+    SNAPSHOT_STORE = snapshot.storeFromEnv(process.env);
+    if (SNAPSHOT_STORE) {
+      console.log('archivio: ripiego sullo snapshot dei dati statici (SNAPSHOT_FILE)');
+      status.snapshot.store = SNAPSHOT_STORE.kind;
+      restoreDone = false;
+      return startSnapshot();
+    }
+    return sources.start();
+  }
+  console.log('archivio: aperto');
+  const cap = new Promise(resolve => setTimeout(resolve, SNAPSHOT_RESTORE_MS, 'tetto').unref());
+  Promise.race([restoreArchive(), cap]).then(r => {
+    if (r === 'tetto') console.log(`archivio: ripristino oltre ${SNAPSHOT_RESTORE_MS} ms, mi collego ad aisstream intanto`);
+    sources.start();
+    setInterval(() => { try { archive.flush(Date.now(), vessels); } catch (err) { console.error('archivio: flush:', why(err)); } }, ARCHIVE_FLUSH_MS).unref();
+    setInterval(archiveDaily, 60000).unref();
+  });
+}
+// stato per /api/status: solo numeri e codici, mai percorsi (null senza ARCHIVE_FILE)
+const archiveStatus = () => (archive ? { ...archive.stats(), restored: archiveRestored } : ARCHIVE_FILE ? { ok: null, restored: 0 } : null);
+
 let saving = null;   // salvataggio in corso: mai due insieme
 function saveSnapshot() {
   if (!SNAPSHOT_STORE || !restoreDone || saveBlocked) return Promise.resolve();
@@ -1219,6 +1310,13 @@ function saveSnapshot() {
 let exiting = false;
 function onSignal(sig) {
   sources.stop();   // gruppo 6: chiusure nostre (non contano per la pensione di aisstream), niente riconnessioni
+  if (archive?.ok && !exiting) {
+    // archivio (punto 100): ultimo flush sincrono (anche dei passaggi e dei viaggi in corso), chiusura pulita, uscita
+    exiting = true;
+    try { console.log(`${sig}: scrivo l'archivio prima di uscire`); archive.flush(Date.now(), vessels, { final: true }); archive.close(); }
+    catch (err) { console.error('archivio: ultimo flush non riuscito:', why(err)); }
+    process.exit(0);
+  }
   if (exiting || !SNAPSHOT_STORE || !restoreDone || saveBlocked) process.exit(0);
   exiting = true;
   console.log(`${sig}: salvo i dati statici prima di uscire`);
@@ -1228,11 +1326,36 @@ function onSignal(sig) {
 process.on('SIGTERM', onSignal);
 process.on('SIGINT', onSignal);
 
+// /api/nave/<mmsi>/storia e /viaggi (punti 100 e 102): letture dell'archivio, piccole e senza cache (gzip dove la pagina lo chiede).
+// «In porto» solo con la posizione viva (isLive) e vicina al porto della sosta aperta (archive.viaggi).
+function sendNave(req, res, text, kind) {
+  const extra = timeHeaders();
+  if (!/^\d{1,9}$/.test(text) || Number(text) <= 0) return json(req, res, { error: 'MMSI non valido' }, extra, 400);
+  const mmsi = Number(text);
+  if (!ARCHIVE_FILE) return json(req, res, { mmsi, archive: false }, extra);
+  if (!archive?.ok) return json(req, res, { mmsi, archive: true, ok: false }, extra);
+  try {
+    if (kind === 'storia') {
+      const h = archive.storia(mmsi);
+      return json(req, res, { mmsi, archive: true, ok: true, first: h ? h.first : null, last: h ? h.last : null, cambi: h ? h.cambi : [] }, extra);
+    }
+    const p = positions.get(mmsi), now = Date.now();
+    const pos = p ? { lat: p.lat, lon: p.lon, live: isLive(p, now) } : undefined;
+    return json(req, res, { mmsi, archive: true, ok: true, ...archive.viaggi(mmsi, { pos }) }, extra);
+  } catch (err) {
+    console.error('archivio: lettura:', why(err));
+    return json(req, res, { mmsi, archive: true, ok: false }, extra);
+  }
+}
+
 http.createServer((req, res) => {
   const { pathname: url, searchParams: query } = new URL(req.url, 'http://localhost');
   if (url === '/api/locations') return sendLocations(req, res, query);
   if (url === '/api/vessel') return json(req, res, vesselJson(vessels.get(Number(query.get('mmsi')))));
   if (url === '/api/search') return json(req, res, search(query.get('q') || ''));
+  // punti 100 e 102: storia (cambi) e viaggi di una nave dall'archivio; MMSI non valido 400, archivio spento archive: false
+  const nave = /^\/api\/nave\/([^/]+)\/(storia|viaggi)$/.exec(url);
+  if (nave) return sendNave(req, res, nave[1], nave[2]);
   // lotto A, punto 20; Piano 88.4: asincrona (scia di Open Waters), un errore non esce mai dal server
   // revisione 4: il 500 di ripiego con CORS e { error } (la pagina su Pages lo legge); intestazioni già partite → solo end
   if (url === '/api/track') return void sendTrack(req, res, query).catch(err => {
@@ -1254,6 +1377,7 @@ http.createServer((req, res) => {
     standby: standby ? standby.stats() : null,
     vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
+    archive: archiveStatus(),
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
     // revisione 8: ms di connessione con aisstream nell'ultima ora completa (sotto 55 min cov.h è null)
     coverage: coverage ? { ...coverage.stats(), connectedLastHourMs: uptime.msIn(Math.floor(Date.now() / 3600e3) - 1, Date.now()) } : null,
@@ -1273,6 +1397,10 @@ http.createServer((req, res) => {
   res.writeHead(404); res.end('Not found');
 }).listen(PORT, () => {
   console.log(`BoatRadar in ascolto sulla porta ${PORT}`);
+  if (ARCHIVE_FILE) return startArchive();
+  startSnapshot();
+});
+function startSnapshot() {
   if (!SNAPSHOT_STORE) { restoreDone = true; return sources.start(); }
   // prima i dati statici salvati (al massimo SNAPSHOT_RESTORE_MS), poi aisstream e i salvataggi periodici
   const cap = new Promise(resolve => setTimeout(resolve, SNAPSHOT_RESTORE_MS, 'tetto').unref());
@@ -1281,7 +1409,7 @@ http.createServer((req, res) => {
     sources.start();
     setInterval(saveSnapshot, SNAPSHOT_INTERVAL_MS).unref();
   });
-});
+}
 
 // per tools/carico.js --snapshot, che carica server.js nello stesso processo e misura un salvataggio
 module.exports = { saveSnapshot };

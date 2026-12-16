@@ -25,7 +25,7 @@ async function waitFor(fn, what, ms = 5000) {
 }
 
 // Avvia server.js contro un finto aisstream. env si aggiunge a quello del processo; le variabili
-// di proxy e quelle dello snapshot (SNAPSHOT_*, punto 22) dell'ambiente vengono tolte, così i test non dipendono dalla
+// di proxy e quelle dello snapshot (SNAPSHOT_*, punto 22) e dell'archivio (ARCHIVE_*, punto 100) dell'ambiente vengono tolte, così i test non dipendono dalla
 // macchina che li esegue e non sovrascrivono lo snapshot dello sviluppatore: chi le vuole le passa in env.
 // aisOptions va al finto aisstream (es. { perMessageDeflate: true } per accettare la compressione).
 // cwd: cartella con il server.js da avviare (predefinita la repo; serve per provare file mancanti).
@@ -38,7 +38,7 @@ async function startServer(env = {}, aisOptions = {}, { cwd = ROOT, subscribe = 
   }));
   const port = await freePort();
   const base = { ...process.env };
-  for (const k of Object.keys(base)) if (/^(https?|no|all)_proxy$|^NODE_USE_ENV_PROXY$|^SNAPSHOT_/i.test(k)) delete base[k];
+  for (const k of Object.keys(base)) if (/^(https?|no|all)_proxy$|^NODE_USE_ENV_PROXY$|^SNAPSHOT_|^ARCHIVE_/i.test(k)) delete base[k];
   const child = spawn(process.execPath, ['server.js'], {
     cwd,
     // AIS_SOURCES: solo aisstream (il finto) salvo diversa richiesta in env: le altre fonti userebbero la rete vera

@@ -128,6 +128,59 @@ fino a 6 h invece di 30 min. Dopo il deploy del punto 8 il numero cresce quindi 
 `vessels` sulla VM prima del deploy e confrontalo dopo qualche ora (memoria della VM e peso della vista mondo,
 `docs/prestazioni.md`), per esempio con `curl -s https://<API_HOST>/api/status | jq '{vessels, limits}'`.
 
+## Archivio SQLite (punti 100 e 102)
+
+Dal 16/12/2026 la VM tiene i dati delle navi in un archivio SQLite (`archive.js`, modulo `node:sqlite` di Node 22, nessun pacchetto
+nuovo): il file `/data/archive.sqlite` nel volume `boatradar-data`, scelto da `ARCHIVE_FILE` in `deploy/compose.yml`. Senza
+`ARCHIVE_FILE` (Render, locale, test) il modulo `node:sqlite` non viene nemmeno caricato e vale lo snapshot di prima
+(`SNAPSHOT_FILE`, «Dati statici dopo un riavvio»); con `ARCHIVE_FILE` lo snapshot è ignorato (se anche `SNAPSHOT_FILE` è impostato il
+log lo dice) e il file `vessels.json.gz` esistente non viene importato: l'archivio parte vuoto e si riempie in poche ore.
+
+- Tabelle: `navi` (dati statici e prima/ultima volta), `cambi` (nome, destinazione, pescaggio, bandiera), `soste` (soste nei porti
+  di UN/LOCODE: ferma da oltre 20 min entro 3 km dal porto; finisce oltre 5 km dal porto a più di 3 kn) e `passaggi` (navi distinte
+  per cella e per ora, anche ferme). Scrittura con una transazione ogni `ARCHIVE_FLUSH_MS` (30 s) e alla chiusura (SIGTERM).
+- Conservazione: navi, cambi e soste 365 giorni (`ARCHIVE_NAVI_DAYS`, `ARCHIVE_CAMBI_DAYS`, `ARCHIVE_SOSTE_DAYS`), passaggi 30 giorni
+  (`ARCHIVE_PASSAGGI_DAYS`), tetto del file 2048 MB (`ARCHIVE_MAX_MB`: oltre, la pulizia toglie i più vecchi). Pulizia e copia
+  `archive.sqlite.backup` (SQLite `backup()`, poi rinomina) una volta al giorno alle 03 UTC (`ARCHIVE_CLEAN_HOUR`).
+- Pagina e API: `/api/nave/<mmsi>/storia` e `/api/nave/<mmsi>/viaggi` (sezione «Viaggi e storico» della scheda); `archive` in
+  `/api/status` (stato, righe, byte, ultimo flush, scarti, copia). Un server senza archivio risponde `archive: false`.
+- Se il file non si apre o si guasta, `archive.ok` è false con un codice come motivo e il server continua senza archivio (niente
+  storia, i dati statici ripartono vuoti).
+- Snapshot di ripiego: `deploy/compose.yml` imposta anche `SNAPSHOT_FILE: /data/vessels.json.gz`. Finché l'archivio si apre lo snapshot
+  è ignorato (il log lo dice); se l'archivio non si apre il server torna allo snapshot. Per tornare allo snapshot da sempre basta
+  togliere `ARCHIVE_FILE`; il file `archive.sqlite` resta nel volume (si può cancellare).
+- Correzioni del 16/12/2026: il flush scrive al più `ARCHIVE_FLUSH_MAX_NAVI` (2.000) navi per giro (il flush finale di SIGTERM le
+  scrive tutte, in più transazioni, entro 6 s); `ARCHIVE_CLEAN_HOUR` fuori da 0-23 dà un avviso nel log e usa le 3 UTC. Un file
+  danneggiato va in quarantena (`archive.sqlite.bad-<ms>`, con i suoi `-wal` e `-shm` rinominati allo stesso modo; mai sopra una
+  quarantena che c'è già, al più 3, le più vecchie si cancellano) e il server riparte da `archive.sqlite.backup` se è valida,
+  altrimenti da un archivio vuoto (`archive.quickCheck` in `/api/status`: `saltato`, `ok`, `quarantena`, `quarantena+backup`); un
+  file di una versione nuova o occupato resta com'è (`ok: false`). Se l'archivio non si apre e `SNAPSHOT_FILE` è impostato torna lo
+  snapshot. Il flush finale non scrive l'ora in corso dei passaggi (al riavvio nella stessa ora si conterebbe due volte: si perde al più
+  quell'ora parziale). Le righe per tabella in `/api/status` sono `null` con il file oltre 256 MB (niente `COUNT(*)` sincroni).
+- Spazio: `ARCHIVE_MAX_MB` conta solo i dati del file principale. Il WAL (fino a qualche decina di MB prima del checkpoint) e la copia
+  `archive.sqlite.backup` stanno fuori dal tetto: con 2048 MB il volume può arrivare a circa 3 volte quel valore (file, copia e
+  copia in scrittura durante `backup()`).
+- `PRAGMA quick_check` costa circa 8 s per GB di file, sincrono: gira solo dopo una chiusura non pulita, cioè se all'avvio c'è il
+  segnale `archive.sqlite.open` (scritto all'apertura, tolto da `close()` e quindi dalla chiusura con SIGTERM o SIGINT, rimasto dopo
+  un kill -9 o un riavvio della macchina) o un `archive.sqlite-wal` non vuoto; dopo una chiusura pulita lo stato è `saltato` e
+  l'avvio non paga niente. Con il file al tetto di 2 GB un avvio dopo un crash può restare fermo circa 16 s, poi il server parte. Un
+  file nuovo o uno che dà SQLITE_CORRUPT o NOTADB alla prima lettura va in quarantena comunque.
+- Ogni transazione di flush scrive al più `ARCHIVE_FLUSH_MAX_NAVI` (2.000) navi, altrettanti eventi delle soste e altrettante righe di
+  passaggi (un'ora pronta si scrive a pezzi, mai due volte la stessa cella); il flush finale ripete finché la coda è vuota o passano 6 s.
+- Coda e limite N4: `archive.queued` in `/api/status` (`pending`, `ops`, `ore`, `coppie`) dice quante navi, eventi e ore aspettano.
+  Con più di circa 40.000 navi attive ogni 30 s (2.000 per flush a 30 s = 4.000 navi al minuto) la coda cresce: oltre
+  `pendingMax` le navi nuove si scartano e contano in `archive.dropped.pending` (finché il numero sale l'archivio resta indietro).
+  Si rimedia alzando `ARCHIVE_FLUSH_MAX_NAVI` o abbassando `ARCHIVE_FLUSH_MS`, dopo aver guardato `flush.maxMs`.
+- Crescita dei passaggi: `tools/carico.js --archivio --ore 2` con 30.000 navi scrive circa 37.700 righe per ora chiusa, circa 14 byte
+  l'una: circa 13 MB al giorno, circa 0,4 GB con i 30 giorni di conservazione (`docs/prestazioni.md`, «Archivio»).
+- Limiti noti: con due porti a meno di 5 km l'uno dall'altro (Camogli e Recco) una nave che passa da uno all'altro resta nella stessa
+  sosta finché non esce oltre 5 km a più di 3 kn (nessuna sosta nel secondo porto); una nave che oscilla fra due porti equidistanti
+  può risultare ora in uno ora nell'altro (B3, non corretto). Una nave che fa due soste in due porti a meno di 5 km l'uno dall'altro
+  senza uscire di 5 km registra solo la prima (N3, voluto dal brief). Le coordinate di UN/LOCODE sono spesso quelle del centro della
+  città: con 3 km si perdono i terminal lontani (Prà circa 13 km, Maasvlakte circa 30 km) finché non arriva la voce 98 (R1). Dopo un riavvio con una sosta aperta la partenza è l'ultimo fermo
+  scritto (ogni 10 min) e il viaggio è «tratto non visto».
+- Misure: `docs/prestazioni.md`, «Archivio».
+
 ## Dati statici dopo un riavvio
 
 Nome, IMO, nominativo, tipo, destinazione, pescaggio, dimensioni ed ETA arrivano da aisstream solo ogni 6 minuti

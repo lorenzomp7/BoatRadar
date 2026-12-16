@@ -8,8 +8,11 @@ services:
     environment:
       AISSTREAM_KEY: ${AISSTREAM_KEY:?manca il secret AISSTREAM_KEY}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
-      # dati statici delle navi fra un riavvio e l'altro (punto 22): nel volume boatradar-data, che resta fra un
-      # deploy e l'altro (lo cancella solo «docker compose down -v»)
+      # archivio SQLite (punti 100 e 102: navi, cambi, soste in porto, passaggi per cella) nel volume boatradar-data, che resta
+      # fra un deploy e l'altro (lo cancella solo «docker compose down -v»). Con ARCHIVE_FILE i dati statici delle navi fra un
+      # riavvio e l'altro (punto 22) tornano da lì; SNAPSHOT_FILE resta qui sotto come ripiego: si ignora finché l'archivio si apre,
+      # e se l'archivio non si apre il server torna allo snapshot (deploy/README.md, «Archivio SQLite»)
+      ARCHIVE_FILE: /data/archive.sqlite
       SNAPSHOT_FILE: /data/vessels.json.gz
       # Open Waters AIS via REST (openwaters.js) anche sulla VM, insieme ad aisstream: tutte le fonti su tutti e due i server
       OPENWATERS_REST: "1"
@@ -18,7 +21,7 @@ services:
       BARENTSWATCH_CLIENT_ID: ${BARENTSWATCH_CLIENT_ID:-}
       BARENTSWATCH_CLIENT_SECRET: ${BARENTSWATCH_CLIENT_SECRET:-}
     volumes: [boatradar-data:/data]
-    # tempo per l'ultimo salvataggio a SIGTERM (SNAPSHOT_EXIT_MS, 8 s) prima che Docker fermi il processo
+    # tempo per l'ultimo salvataggio a SIGTERM (archivio: ultimo flush; snapshot: SNAPSHOT_EXIT_MS, 8 s) prima che Docker fermi il processo
     stop_grace_period: 20s
     mem_limit: 1g
     networks: [web]

@@ -320,6 +320,39 @@ circa 3 ms con 30000 navi: un indice delle navi cambiate non serve finché il p9
 sintetico: con dati veri le navi cambiate in 15 s sono di più (in moto ogni 2-10 s, ferme ogni 3 min), e il delta cresce fino
 al peso della completa nel caso peggiore. La vista mondo (campione di 6000 navi) non ha delta: resta la completa in cache.
 
+## Archivio
+
+`node tools/carico.js --archivio [--navi N] [--ore N]` (punti 100 e 102, `archive.js`): prima una simulazione di `--ore` ore (default e minimo 2, così
+una ora si chiude e scrive righe in `passaggi`) con ora finta (120 flush da 30 s simulati per ora; N navi sintetiche, 70 % in moto con una posizione al minuto e 30 % ferme in 50 porti finti; dati statici
+ogni 6 min simulati, 2 % con la destinazione cambiata), poi il server vero con `ARCHIVE_FILE` in una cartella temporanea: la vista
+mondo viene dalla cache e va confrontata con la stessa misura senza `--archivio` (`--registra` aggiunge la riga).
+
+Misura del 16/12/2026 su una macchina di sviluppo (Node 22, un solo processo, nessun altro carico):
+
+| Navi | Primo flush (ms) | Flush p50 / p95 / max (ms) | CPU per flush p95 / max (ms) | File + WAL dopo 1 h | Righe `navi` / `cambi` / `soste` |
+|---|---|---|---|---|---|
+| 3.000 | 9,4 | 0,3 / 6,9 / 13 | 8,4 / 13 | 4,9 MB | 3.000 / 14 / 910 |
+| 30.000 | 15 | 12 / 25 / 29 | 24 / 53 | 10,6 MB | 30.000 / 522 / 8.978 |
+
+Dopo le correzioni del 16/12/2026 un flush scrive al più `ARCHIVE_FLUSH_MAX_NAVI` (2.000) navi: con 30.000 navi in coda (primo flush
+dopo un riavvio) il tetto è raggiunto per 15 giri di fila e nessuno supera 29 ms, mentre prima un solo flush con tutte le navi
+arrivava a 78 ms (e il costo cresce con la coda). Il flush finale di SIGTERM resta completo (più transazioni da 2.000 navi) entro 6 s.
+Stato di una nave per le soste: nessun buffer di fix (un viaggio provvisorio di pochi numeri), `test/archivio-correzioni.test.js`
+verifica che 5.000 fix in moto dentro il raggio del porto non allunghino lo stato.
+
+Con 2 ore simulate (30.000 navi) l'ora 0 si chiude e scrive 37.651 righe in `passaggi`, circa 14,4 byte l'una (pagine di `dbstat`): circa
+12-13 MB al giorno e circa 0,4 GB ai 30 giorni di conservazione; flush p50 / p95 / max 11,3 / 24,7 / 55,7 ms (il massimo è il flush che
+scrive l'ora chiusa), file + WAL 11,7 MB dopo 2 h, righe `navi` / `cambi` / `soste` 30.000 / 1.113 / 8.978. Il tetto per transazione vale anche
+per eventi e righe di passaggi. Oltre circa 40.000 navi attive la coda cresce (`archive.queued`, `archive.dropped.pending`).
+
+- Vista mondo con l'archivio acceso (3.000 navi): 1,2 ms mediana, 2,7 ms p95; con 30.000 navi nel server 1,3 / 5,8 ms: l'archivio non
+  tocca la vista dalla cache.
+- La stima «al giorno» stampata (`stimaMbAlGiorno`, 105 MB con 3.000 navi e 248 con 30.000) è grezza: la prima ora contiene tutte le
+  righe di `navi` e le prime soste, quindi sopravvaluta la crescita; la crescita vera si legge da `archive.bytes` di `/api/status`
+  dopo qualche giorno.
+- Limite della simulazione: dura un'ora sola, quindi non chiude nessuna ora dei passaggi (`passaggi` resta a 0 righe): la misura dei
+  passaggi si fa sul server vero.
+
 ## Storico
 
 Lotto A (media-3, punti 20, 65, 45): scia campionata di ogni nave in `track.js` (un `Int32Array` per nave, 16 byte per fix,

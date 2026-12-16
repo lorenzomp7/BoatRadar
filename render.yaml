@@ -15,7 +15,7 @@ services:
     autoDeployTrigger: commit
     # nuovo deploy solo se cambia un file dell'immagine (le righe COPY del Dockerfile: lo controlla un test)
     buildFilter:
-      paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, objects.js, health.js, stream.js, sources/**, standby.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, render.yaml]
+      paths: [server.js, position-check.js, sample.js, snapshot.js, delta.js, track.js, objects.js, health.js, stream.js, sources/**, standby.js, archive.js, boatradar.html, vesselfinder.html, public/**, vendor/**, package.json, package-lock.json, Dockerfile, render.yaml]
     envVars:
       # storico (lotto A, punti 20 e 45): con 512 MB tetti più bassi della VM (deploy/README.md, «Storico: memoria e
       # traffico»): scie al massimo 600.000 slot (circa 10 MB), 20.000 navi (circa 4 MB) e 32 fix per nave (con 60 i 600.000
@@ -54,6 +54,7 @@ services:
         sync: false
       - key: BARENTSWATCH_CLIENT_SECRET
         sync: false
+      # archivio SQLite (punti 100 e 102): niente ARCHIVE_FILE su Render Free, senza disco persistente: archivio spento
       # fonti AIS di Render (sources/index.js, «Fonti AIS» di deploy/README.md): oggi le stesse del default del codice. Per
       # togliere una fonte solo da Render senza toccare il codice si toglie il suo nome da qui (es. barentswatch se la CPU di
       # Render supera la soglia di docs/prestazioni.md, «Fonti»); il push di render.yaml rifà il deploy di Render.

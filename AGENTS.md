@@ -342,6 +342,25 @@ Lavora su `main_claude` salvo indicazione diversa.
   con il Baltico saltato) fa da `balticOkAt` per `networkDown`; `loadBalticMeta` con `fetchApi` e `BALTIC_TIMEOUT_MS`; `syncCredits` con `{ baltic: !serverHasBaltic() }`. Test in `test/pagina-baltico.test.js`. Misura
   `tools/carico.js --digitraffic N [--durata S]` (`docs/prestazioni.md`, «Fonti»); smoke: sezione «baltico» di
   `tools/smoke-browser.sh` con `tools/smoke-server.js --digitraffic` (porta + 1, BALTICA 230000777).
+- `archive.js` (voci 100 e 102; secondo giro: quick_check solo dopo una chiusura non pulita, segnale `<file>.open`, quarantena `.bad-<ms>` con -wal e -shm, al più 3, tetto per transazione anche per eventi e passaggi; `deploy/README.md`, «Archivio SQLite (punti 100 e 102)»): archivio SQLite (`node:sqlite`, caricato solo con
+  `ARCHIVE_FILE`, sulla VM `/data/archive.sqlite`) di navi, cambi (nome, destinazione, pescaggio, bandiera), soste nei porti
+  (UN/LOCODE di `vendor/unlocode/porti.json`) e passaggi per cella e ora. `openArchive(file, opts)` → `Archive` (`touch`, `position`,
+  `flush(now, vessels, { final })` una transazione, `clean`, `backup`, `loadStatic`, `storia`, `viaggi`, `stats`, `close`; un
+  errore all'apertura = `ok: false` con un codice e tutti i metodi senza effetto), `PortIndex`, e le funzioni pure della macchina delle
+  soste (`stopStep`, `newStopState`, `newLeg`, `legStep`; `ARCHIVE_DEFAULTS`). `server.js`: `ARCHIVE_*` (`ARCHIVE_FILE`,
+  `ARCHIVE_FLUSH_MS`, `ARCHIVE_NAVI_DAYS`, `ARCHIVE_CAMBI_DAYS`, `ARCHIVE_SOSTE_DAYS`, `ARCHIVE_PASSAGGI_DAYS`, `ARCHIVE_MAX_MB`,
+  `ARCHIVE_CLEAN_HOUR`, `ARCHIVE_FLUSH_MAX_NAVI` (2.000 navi per flush); `ARCHIVE_SEEN_STEP_MS` solo per i test), con l'archivio lo snapshot è spento e i dati statici si
+  ripristinano da lì (`restoreArchive`), flush finale sincrono su SIGTERM/SIGINT, `archive` in `/api/status`, route
+  `/api/nave/<mmsi>/storia` (`{ mmsi, archive, ok, first, last, cambi: [[t, campo, prima, dopo]] }`) e `/viaggi` (`{ mmsi, archive,
+  ok, inPort, viaggi }`; `inPort` solo con la posizione viva entro 5 km dal porto della sosta aperta), 400 per un MMSI non valido.
+  Pagina: `historyWords`, `inPortWords`, `voyageWords` di `public/ais-logic.js`, sezione `#history` («Viaggi e storico») di
+  `render()` con `voyagesOpen`/`renderVoyages`/`voyagesClear` (due richieste a scheda, testi di ripiego «solo sul server principale»,
+  tutto con `esc()`). Soste: con una sosta aperta e la nave entro 5 km dal suo porto non se ne apre un'altra; stato per nave senza buffer di fix
+  (viaggio provvisorio `prov`), l'ultimo fermo si scrive in `leg_*` della sosta aperta; archivio danneggiato = quarantena `.bad`, poi
+  `.backup`; senza apertura e con `SNAPSHOT_FILE` torna lo snapshot; il flush finale non scrive l'ora dei passaggi in corso. Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di
+  `render.yaml`, in `node --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. `test/helpers.js`, `tools/smoke-server.js` e
+  `tools/carico.js` tolgono le `ARCHIVE_*` dell'ambiente; misura `tools/carico.js --archivio`. Test in `test/archivio.test.js`,
+  `test/soste.test.js`, `test/archivio-server.test.js`, `test/viaggi-logica.test.js`, `test/pagina-storico.test.js`.
 - `standby.js` (dal 01/12/2026): staffetta di aisstream fra la VM e Render con l'unica chiave. Classe pura `Standby`
   (`STANDBY_DEFAULTS`: `checkMs` 60 s, `downMs` 3 min, `upMs` 2 min, `timeoutMs` 10 s; `check(ok, now)` → 'take' |
   'release' | null; `stats()`). `server.js`: con `AISSTREAM_STANDBY_URL` (l'`/api/status` della VM, impostata solo su

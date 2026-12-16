@@ -7,7 +7,7 @@
 //   node tools/carico.js [--navi 30000] [--richieste 100] [--json risultato.json] [--registra "etichetta"]
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
 //                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S] [--viste V]] [--salute]
-//                        [--barentswatch N [--durata S]] [--digitraffic N [--durata S]]
+//                        [--barentswatch N [--durata S]] [--digitraffic N [--durata S]] [--archivio [--ore N]]
 //
 // --barentswatch N (gruppo 6, lotto C, Piano 91): dopo le viste un finto BarentsWatch locale (test/finto-barentswatch.js,
 // token e flusso NDJSON) manda N oggetti «Full» al secondo per --durata S secondi (default 60) di navi sintetiche in Norvegia
@@ -60,6 +60,12 @@
 // tabella, così le due righe si confrontano (soglia: mondo gzip ≤ 70 % del GeoJSON, docs/prestazioni.md).
 // --dim (unione dei lotti A e C, con --formato 2 o --delta): viste e delta con dim=1, come la pagina da zoom 13 (dimensioni
 // A-D nelle righe; le navi sintetiche le hanno tutte).
+// --archivio (punti 100 e 102, archive.js): (a) prima, un Archive su file temporaneo con ora finta (non aspetta niente: 120 flush da
+// 30 s simulati = 1 h): --navi navi sintetiche (70 % in moto con una posizione al minuto, 30 % ferme in 50 porti finti con
+// una posizione ogni 3 min), dati statici di ognuna ogni 6 min simulati e il 2 % con la destinazione cambiata; stampa byte di
+// file + WAL ogni 10 min simulati, righe per tabella, ms di ogni flush (p50, p95, massimo), CPU per flush e la stima al
+// giorno; (b) poi il server vero con ARCHIVE_FILE in una cartella temporanea, con le stesse misure delle viste (la riga di
+// --registra si confronta con quella senza --archivio: l'archivio non tocca la vista dalla cache).
 // --filtro aggiunge una terza misura: la vista mondo con quei parametri di filtro (punto 9), solo stampata e nel JSON
 // (la riga di --registra resta quella delle viste senza filtro). --cerca misura allo stesso modo /api/search con quel testo
 // (punto 12: punteggio di tutte le navi e ordinamento delle corrispondenze; i nomi sintetici sono «NAVE <n>»).
@@ -94,13 +100,13 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
     scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false, barentswatch: 0,
-    digitraffic: 0 };
+    digitraffic: 0, archivio: false, ore: 2 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
-    if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute'].includes(k)) { o[k] = true; continue; }   // senza valore
+    if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute', 'archivio'].includes(k)) { o[k] = true; continue; }   // senza valore
     o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste', 'barentswatch',
-      'digitraffic'].includes(k) ? Number(argv[++i]) : argv[++i];
+      'digitraffic', 'ore'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -111,6 +117,7 @@ function args(argv) {
   if (!(Number.isInteger(o.scia) && o.scia >= 0 && o.scia <= 200)) throw new Error('--scia vuole il numero di giri, da 1 a 200');
   if (!(Number.isInteger(o.copertura) && o.copertura >= 0 && o.copertura <= 1000000)) throw new Error('--copertura vuole il numero di celle, da 1 a 1.000.000');
   if (!(Number.isInteger(o.stream) && o.stream >= 0 && o.stream <= 1000)) throw new Error('--stream vuole il numero di client, da 1 a 1000');
+  if (!(Number.isInteger(o.ore) && o.ore >= 2 && o.ore <= 48)) throw new Error('--ore vuole le ore simulate di --archivio, intere, da 2 a 48 (serve almeno un\'ora chiusa per scrivere i passaggi)');
   if (!(o.durata >= 5 && o.durata <= 3600)) throw new Error('--durata vuole i secondi della misura, da 5 a 3600');
   if (!(Number.isInteger(o.viste) && o.viste >= 0 && o.viste <= 100)) throw new Error('--viste vuole il numero di viste in più, da 0 a 100');
   if (o.viste && !o.stream) throw new Error('--viste vale con --stream');
@@ -652,6 +659,72 @@ async function saluteTimes(port) {
     status: st };
 }
 
+// --archivio, parte (a): simulazione di un'ora dell'archivio con ora finta (nessun timer, nessuna rete)
+async function archivioSim(o) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boatradar-archivio-'));
+  const { openArchive, PortIndex } = require(path.join(ROOT, 'archive.js'));
+  const r = rng(20261212), MIN = 60000, T0 = Date.UTC(2026, 11, 12, 0, 0, 0);
+  // 50 porti finti sulla griglia: nessuno a meno di 3 km da un altro, codici fittizi
+  const byCode = new Map(), fake = [];
+  for (let i = 0; i < 50; i++) {
+    const p = { code: 'XX' + String.fromCharCode(65 + Math.floor(i / 8)) + String.fromCharCode(65 + (i % 8)) + 'A'.slice(0, 0), cc: 'XX', name: 'Porto ' + i,
+      lat: -50 + r() * 100, lon: -170 + r() * 340 };
+    byCode.set(p.code, p); fake.push(p);
+  }
+  const ports = new PortIndex({ byCode, size: byCode.size });
+  const ar = openArchive(path.join(dir, 'archive.sqlite'), { ports });
+  if (!ar.ok) throw new Error('archivio non aperto: ' + ar.error);
+  const n = o.navi, ships = [], vessels = new Map();
+  for (let i = 0; i < n; i++) {
+    const mmsi = 200000000 + i * 37, moving = r() < 0.7, port = fake[Math.floor(r() * fake.length)];
+    const s = { mmsi, moving, lat: moving ? -60 + r() * 130 : port.lat + (r() - 0.5) * 0.02, lon: moving ? -170 + r() * 340 : port.lon + (r() - 0.5) * 0.02,
+      cog: r() * 360, every: moving ? 1 : 6, phase: i % (moving ? 1 : 6) };
+    ships.push(s);
+    vessels.set(mmsi, { mmsi, name: 'NAVE ' + i, imo: 9000000 + i, callSign: 'C' + i, shipType: TYPES[i % TYPES.length], destination: 'PORTO A', draught: 8.5, length: 120, width: 20, staticTs: T0 });
+  }
+  const sizeOf = () => { let b = 0; for (const f of [ar.file, ar.file + '-wal']) try { b += fs.statSync(f).size; } catch { /* manca */ } return b; };
+  const ms = [], cpu = [], rows = [];
+  const steps = o.ore * 120;
+  for (let step = 0; step < steps; step++) {
+    const now = T0 + step * 30000;
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i];
+      if (step % s.every !== s.phase % s.every && s.every !== 1) continue;
+      if (s.every === 1 && step % 2 !== i % 2) continue;   // in moto una posizione al minuto (ogni due passi da 30 s)
+      if (s.moving) { const d = 10 * 1852 / 3600 * 60 / 111320; s.lat = Math.max(-80, Math.min(80, s.lat + d * Math.cos(s.cog * Math.PI / 180))); s.lon += d * Math.sin(s.cog * Math.PI / 180); }
+      ar.touch(s.mmsi, now);
+      ar.position(s.mmsi, { t: now, lat: s.lat, lon: s.lon, sog: s.moving ? 10 : 0, cog: s.cog, navStat: s.moving ? 0 : 5 }, now, { destination: 'PORTO A' });
+    }
+    if (step % 12 === 0) for (let i = step * 100; i < Math.min(n, step * 100 + n / 10); i++) {   // statici ogni 6 min simulati
+      const v = vessels.get(ships[i % n].mmsi);
+      if (r() < 0.02) v.destination = v.destination === 'PORTO A' ? 'PORTO B' : 'PORTO A';
+      v.staticTs = now; ar.touch(v.mmsi, now);
+    }
+    const c0 = process.cpuUsage(), t0 = process.hrtime.bigint();
+    ar.flush(now + 30000, vessels);
+    ms.push(Number(process.hrtime.bigint() - t0) / 1e6);
+    const c = process.cpuUsage(c0); cpu.push((c.user + c.system) / 1000);
+    if ((step + 1) % 20 === 0 && (step + 1) <= 120 * 2) { const st = ar.stats(); rows.push({ min: (step + 1) / 2, kb: Math.round(sizeOf() / 1024), ...st.rows }); }
+  }
+  ar.flush(T0 + o.ore * 3600e3 + 30000, vessels, { final: true });
+  const st = ar.stats(), end = sizeOf();
+  const out = { navi: n, primoFlush: round(ms[0], 2), flush: { p50: round(percentile(ms, 0.5), 2), p95: round(percentile(ms, 0.95), 2), max: round(Math.max(...ms), 2) },
+    cpuMs: { p50: round(percentile(cpu, 0.5), 2), p95: round(percentile(cpu, 0.95), 2), max: round(Math.max(...cpu), 2) },
+    righe: st.rows, byteFinali: end, kbOgni10min: rows.map(x => [x.min, x.kb]), dropped: st.dropped, evicted: st.evicted,
+    ore: o.ore, stimaMbAlGiorno: round(end * 24 / o.ore / 1048576, 0) };
+  // crescita giornaliera dei passaggi dalle righe scritte: ore chiuse = ore simulate - 1 (l'ultima è in corso e non si scrive)
+  const chiuse = o.ore - 1, righePass = st.rows.passaggi;
+  let bytesRiga = null;
+  try { const q = ar.db.prepare("SELECT SUM(pgsize) AS b FROM dbstat WHERE name = 'passaggi'").get(); if (q && q.b) bytesRiga = q.b / Math.max(1, righePass); } catch { /* dbstat non c'è */ }
+  if (bytesRiga == null) bytesRiga = 30;   // senza dbstat: ~30 byte per riga (ora, cella, navi più la chiave)
+  out.passaggi = { oreChiuse: chiuse, righe: righePass, righeAllOra: round(righePass / chiuse, 0), bytesPerRiga: round(bytesRiga, 1),
+    stimaMbAlGiorno: round(righePass / chiuse * 24 * bytesRiga / 1048576, 2) };
+  ar.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log(`archivio, ${o.ore} h simulate:`, JSON.stringify(out));
+  return out;
+}
+
 function appendRow(label, res) {
   const file = path.join(ROOT, 'docs', 'prestazioni.md');
   const text = fs.readFileSync(file, 'utf8');
@@ -666,6 +739,11 @@ function appendRow(label, res) {
 async function main(argv) {
   const o = args(argv);
   if (o.dim) DIM = "&dim=1";
+  // archivio (punti 100 e 102): mai ARCHIVE_* dell'ambiente; con --archivio prima la simulazione, poi il server con un archivio
+  for (const k of Object.keys(process.env)) if (/^ARCHIVE_/i.test(k)) delete process.env[k];
+  const archivioSimRes = o.archivio ? await archivioSim(o) : null;
+  const archDir = o.archivio ? fs.mkdtempSync(path.join(os.tmpdir(), 'boatradar-carico-arch-')) : null;
+  if (archDir) process.env.ARCHIVE_FILE = path.join(archDir, 'archive.sqlite');
   const list = [...ships(o.navi)];
   const fake = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise(r => fake.on('listening', r));
@@ -763,6 +841,11 @@ async function main(argv) {
     if (!broker.ready().length) throw new Error('--digitraffic: server.js non si collega al broker MQTT finto');
     res.digitraffic = await digitrafficTimes(port, ws, list, broker, o);
   }
+  if (archDir) {
+    res.archivio = { sim: archivioSimRes, server: { mondoMsMediana: res.mondo.msMediana, mondoMsP95: res.mondo.msP95 } };
+    try { const st = JSON.parse((await request(port, '/api/status', false)).body).archive; res.archivio.server.stato = st && { ok: st.ok, righe: st.rows, flush: st.flush }; } catch { /* stato non letto */ }
+    fs.rmSync(archDir, { recursive: true, force: true });
+  }
   if (snapDir) {
     try { res.snapshot = await snapshotTimes(server, process.env.SNAPSHOT_FILE); } finally { fs.rmSync(snapDir, { recursive: true, force: true }); }
   }
@@ -775,6 +858,8 @@ async function main(argv) {
     `Vista mondo: ${w.navi} navi su ${w.totale}, ${w.kbGzip} KB gzip (${w.kb} KB), ${w.msMediana} ms mediana, ${w.msP95} ms p95`,
     `Vista porto: ${p.navi} navi su ${p.totale}, ${p.kbGzip} KB gzip (${p.kb} KB), ${p.msMediana} ms mediana, ${p.msP95} ms p95`,
   ].join('\n'));
+  if (res.archivio) console.log(`Con archivio SQLite (server vero): vista mondo ${res.archivio.server.mondoMsMediana} ms mediana, ${res.archivio.server.mondoMsP95} ms p95 `
+    + '(da confrontare con la stessa misura senza --archivio)');
   const f = res.mondoFiltrata;
   if (f) console.log(`Vista mondo filtrata (${f.filtro}): ${f.navi} navi su ${f.totale}, ${f.kbGzip} KB gzip (${f.kb} KB), ` +
     `${f.msMediana} ms mediana, ${f.msP95} ms p95`);

@@ -3797,6 +3797,43 @@
     if (h < 240) return `${Math.floor(h / 24)} g` + (h % 24 ? ` ${h % 24} h` : '');
     return `${Math.round(ms / DAY_MS)} giorni`;
   }
+
+  // Voce 102 (storico e viaggi dall'archivio SQLite del server principale; test/viaggi-logica.test.js). Testi semplici: la
+  // pagina li passa da esc(). Date nel fuso del browser. Mai eccezioni.
+  const ymd = t => { const d = new Date(t); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
+  const hm = t => { const d = new Date(t); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+  const HIST_FIELD = { nome: 'Nome', destinazione: 'Destinazione', pescaggio: 'Pescaggio', bandiera: 'Bandiera' };
+  // /api/nave/<mmsi>/storia → { seen, cambi: ['12 dic 2026 · Destinazione: GENOVA → LIVORNO', …] } o null senza prima e ultima volta
+  function historyWords(h) {
+    if (!h || typeof h !== 'object' || !finite(h.first) || !finite(h.last)) return null;
+    const cambi = [];
+    for (const c of Array.isArray(h.cambi) ? h.cambi : []) {
+      if (!Array.isArray(c) || !finite(c[0]) || !Object.hasOwn(HIST_FIELD, c[1])) continue;
+      const draught = c[1] === 'pescaggio', f = x => (draught ? String(x ?? '').replace('.', ',') : String(x ?? ''));
+      cambi.push(`${ymd(c[0])} · ${HIST_FIELD[c[1]]}: ${f(c[2])} → ${f(c[3])}${draught ? ' m' : ''}`);
+    }
+    return { seen: `Vista la prima volta il ${ymd(h.first)}, ultima il ${ymd(h.last)}.`, cambi };
+  }
+  // «In porto a Genova (ITGOA) da 2 g»: inPort = { code, name, since } da /api/nave/<mmsi>/viaggi
+  function inPortWords(p, now) {
+    if (!p || typeof p.code !== 'string' || !p.code) return null;
+    const since = finite(p.since) && finite(now) && now >= p.since ? durationWords(now - p.since) : null;
+    return `In porto a ${p.name || p.code} (${p.code})` + (since ? ` da ${since}` : '');
+  }
+  const portShort = p => (p && typeof p.code === 'string' && p.code.length >= 5 ? p.code.slice(2) : p && p.code) || null;
+  // Un viaggio: «GOA → BCN · partito 10 dic 08:00 · arrivato 11 dic 05:50 · 21 h 50 min · 350 NM · tratto non visto · dichiarata: BARCELONA ✓»
+  function voyageWords(v, units) {
+    const a = v && portShort(v.from), b = v && portShort(v.to);
+    if (!a || !b || !finite(v.dep) || !finite(v.arr)) return null;
+    const out = [`${a} → ${b}`, `partito ${ymd(v.dep).replace(/ \d{4}$/, '')} ${hm(v.dep)}`, `arrivato ${ymd(v.arr).replace(/ \d{4}$/, '')} ${hm(v.arr)}`];
+    const dur = durationWords(finite(v.durMs) ? v.durMs : v.arr - v.dep);
+    if (dur) out.push(dur);
+    const dist = fmtDist(v.distM, units);
+    if (dist) out.push(dist);
+    if (v.unseen) out.push('tratto non visto');
+    if (v.dest && typeof v.dest.text === 'string' && v.dest.text) out.push(`dichiarata: ${v.dest.text}` + (v.dest.code && v.dest.code === v.to.code ? ' ✓' : ''));
+    return out.join(' · ');
+  }
   const flagEmoji = cc => (typeof cc === 'string' && /^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)) : '');
   // ora d'arrivo arrotondata ai 10 minuti: «12 dic, 06:20 UTC»
   function arrivalWords(t) {
@@ -3893,5 +3930,5 @@
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
     ROUTE, PORT_CHECK, DEST_NOISE, nameKey, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint,
     portRoute, thinMarks, unwrapLon, dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, PORT_RULE, portWords,
-    balticFromBrowser };
+    historyWords, inPortWords, voyageWords, balticFromBrowser };
 });
