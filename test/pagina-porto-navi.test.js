@@ -178,6 +178,33 @@ test('focus: aprendo la pagina del porto, a risposta arrivata e dopo il clic su 
   assert.equal(page.document.activeElement?.id, 'panel-head');
 });
 
+// secondo giro: la risposta in ritardo non porta via il focus a chi nel frattempo è passato altrove
+test('focus: se durante l\'attesa l\'utente è sulla mappa o sulla legenda resta lì; dal body o da un elemento tolto va a #panel-head', async () => {
+  const slow = { body: PORT_RESP(() => Date.now()), delay: 150 };
+  for (const id of ['map', 'legend']) {
+    const page = startPage({ routes: mk({ port: slow }) });
+    await opened(page);
+    await until(() => /data-port-open/.test(body(page)), 'pulsante');
+    clickOpen(page, 'ITGOA');
+    const target = page.el(id);
+    target.focus();
+    assert.equal(page.document.activeElement, target);
+    await until(() => /data-port-ship/.test(content(page)), 'righe');
+    assert.equal(page.document.activeElement, target, `il focus resta su #${id}`);
+    page.stop(); open.pop();
+  }
+  for (const make of [() => page => page.document.body, () => () => ({ tagName: 'BUTTON', isConnected: false })]) {
+    const page = startPage({ routes: mk({ port: slow }) });
+    await opened(page);
+    await until(() => /data-port-open/.test(body(page)), 'pulsante');
+    clickOpen(page, 'ITGOA');
+    page.document.activeElement = make()(page);
+    await until(() => /data-port-ship/.test(content(page)), 'righe');
+    assert.equal(page.document.activeElement?.id, 'panel-head');
+    page.stop(); open.pop();
+  }
+});
+
 test('zona scaduta: 404 con { gone: true } → «Zona non più disponibile.» (non righe vuote), anche senza il corpo JSON → «non disponibile ora»', async () => {
   let page = startPage({ routes: mk({ port: { status: 404, errorBody: true, body: { code: 'Z111', archive: true, ok: false, gone: true, error: 'zona non trovata' } } }) });
   await opened(page);

@@ -2777,18 +2777,15 @@ function showRegistries() {
 // una nave; tre gruppi (in arrivo, in porto o in rada, partite di recente) con una riga-pulsante per nave (data-port-ship) che
 // apre la sua scheda. Testi di portPageWords di public/ais-logic.js, sempre con esc(): il nome AIS è di terzi.
 // il pulsante premuto (o «Navi in questo porto») non c'è più dopo la riscrittura: il focus va al titolo del pannello, come per
-// «Navi vicine» (revisione 2), tranne da un campo di testo
+// «Navi vicine» (revisione 2), ma solo se è sul body, nel pannello o su un elemento tolto dal documento: mai se l'utente è passato
+// alla mappa, alla legenda, all'elenco o a un campo di testo mentre la risposta arrivava
 function focusPanelHead() {
   const a = document.activeElement, tag = String(a?.tagName || '').toUpperCase();
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a?.isContentEditable) return;
-  const h = $('panel-head');
-  if (h) { h.tabIndex = -1; h.focus(); }
-}
-// il pulsante premuto (o «Navi in questo porto») non c'è più dopo la riscrittura: il focus va al titolo del pannello, come per
-// «Navi vicine» (revisione 2), tranne da un campo di testo
-function focusPanelHead() {
-  const a = document.activeElement, tag = String(a?.tagName || '').toUpperCase();
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a?.isContentEditable) return;
+  const panel = $('panel');
+  const mine = !a || a === document.body || (panel && typeof panel.contains === 'function' && panel.contains(a))
+    || a.isConnected === false || (typeof document.body.contains === 'function' && !document.body.contains(a));
+  if (!mine) return;
   const h = $('panel-head');
   if (h) { h.tabIndex = -1; h.focus(); }
 }
