@@ -189,13 +189,18 @@ test('punto 98: --rade e --giorni (simulazione di rade e ormeggi, senza server n
   assert.throws(() => args(['--giorni', '0']), /--giorni/);
   assert.throws(() => args(['--giorni', '61']), /--giorni/);
   assert.throws(() => args(['--giorni', '1.5']), /--giorni/);
+  assert.equal(args([]) ['rade-navi'], 3);
+  assert.equal(args(['--rade-navi', '1'])['rade-navi'], 1);
+  assert.throws(() => args(['--rade-navi', '0']), /--rade-navi/);
 });
 
-test('punto 98: --rade --navi 400 --giorni 2 gira e trova le rade (piccola esecuzione reale)', async () => {
-  const out = await new Promise((resolve, reject) => execFile(process.execPath, [path.join(__dirname, '..', 'tools', 'carico.js'), '--rade', '--navi', '400', '--giorni', '2'],
+test('punto 98: --rade --navi 1200 --giorni 2 gira e trova le rade (piccola esecuzione reale)', async () => {
+  const out = await new Promise((resolve, reject) => execFile(process.execPath, [path.join(__dirname, '..', 'tools', 'carico.js'), '--rade', '--navi', '1200', '--giorni', '2'],
     { env: cleanEnv(), timeout: 60000 }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
   const j = JSON.parse(/rade, 2 giorni simulati: (.*)$/m.exec(out)[1]);
-  assert.equal(j.navi, 400);
+  assert.equal(j.navi, 1200);
+  assert.equal(j.zone.radeNavi, 3);
+  assert.equal(typeof j.zone.bloccoMaxMs, 'number');
   assert.ok(j.celle > 0 && j.flush.n >= 48);
   assert.equal(j.zone.radeAttese, 20);
   assert.ok(j.zone.radeTrovate >= 15, `rade trovate ${j.zone.radeTrovate}`);

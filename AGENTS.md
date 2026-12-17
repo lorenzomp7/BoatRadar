@@ -364,24 +364,42 @@ Lavora su `main_claude` salvo indicazione diversa.
 - `rade.js` (punti 38, 70, 98; `deploy/README.md`, «Rade, ormeggi e pagina del porto»): rade e ormeggi dai dati, funzioni e classi pure.
   `cell500` (fasce di 0,0045° di latitudine, colonne per fascia = floor(80000 × cos(latitudine del centro della fascia)), id =
   fascia × 80000 + colonna), `cellCenter`, `neighbors8`, `stillKind` (ferma = sog < 0,5 o `navStat` 1 ancora / 5 ormeggio; 'a'
-  ancora, 'm' ormeggio, 'w' altra; niente «sog < 3»), `StillCounter` (al più +1 per nave all'ora, buffer cella → `{ w, a, m, t }`
-  scaricato con un upsert da `archive.js`; `take`, `restore`, `size`, `ships`, `dropped`), `scoreAt`/`decayScore` (decadimento senza
+  ancora, 'm' ormeggio, 'o' ferma per velocità; niente «sog < 3»), `StillCounter` (al più +1 per nave all'ora, buffer cella →
+  `{ w, a, m, n, t }` scaricato con un upsert da `archive.js`; `take`, `restore`, `size`, `ships`, `dropped`; giro di correzioni 1,
+  scostamento dalla voce 98 deciso da Lorenzo: `n` = navi distinte, +1 con lo stesso decadimento di `w` solo quando la nave conta in
+  una cella diversa dall'ultima in cui ha contato, `lastCell` mmsi → cella con il tetto di `shipMax`, mai a ogni ora nella stessa
+  cella), `scoreAt`/`decayScore` (decadimento senza
   UPDATE: ogni conteggio vale 2^((t − `T0`) / 30 giorni), `T0` 1/1/2026 UTC, peso adesso = somma × 2^(−(adesso − T0) / 30 giorni)),
-  `buildZones` (celle con peso ≥ `RADE_DEFAULTS.soglia` 5 più le 8 vicine, componenti connesse, tipo rada / ormeggio / sosta, parità
-  = sosta; id `Z<cella più pesante>`; tetti `hotMax` e `zonesMax`, con la proprietà non enumerabile `cut`), `ZoneIndex`,
+  `buildZones` (celle con peso ≥ `RADE_DEFAULTS.soglia` 5 più le 8 vicine, componenti connesse, la zona nasce solo se la somma di `n`
+  delle sue celle calde è ≥ `RADE_DEFAULTS.navi` 3 meno `NAVI_TOL` 0,5, perché `n` decade come `w` (`ARCHIVE_RADE_NAVI`): una nave ferma
+  10 ore non fa più una zona né una sosta «Z…»; tipo rada / ormeggio / sosta, parità = sosta; id `Z<cella più pesante>` solo per le
+  zone nuove: con l'opzione `known` (id → `{ cells, rank: [soste, −nascita] }`, da `Archive._knownZones`: le zone di adesso più i
+  codici `Z…` di `soste`, la cella dell'id come àncora, quindi anche dopo un riavvio) una zona che contiene una cella di un id noto
+  lo tiene, prima l'id la cui cella è nella zona, con due id vince chi ha più soste, poi la nascita più vecchia; tetti `hotMax` e
+  `zonesMax`, con le proprietà non enumerabili `cut` e `hotCut`; è un generatore, `buildZonesAsync` cede al ciclo degli eventi ogni
+  `stepCells` 2.000 unità di lavoro con lo stesso risultato), `ZoneIndex`,
   `AreaIndex` (avvolge `PortIndex`: vince il porto, altrimenti la zona con `cc` null e `zone: true`; `stopStep` non cambia),
-  `zoneName`, `KIND_LABEL`. `archive.js`: tabella `celle_sosta(cella, w, a, m, t)` e indice `soste_porto_partenza`
-  (`CREATE IF NOT EXISTS`, `user_version` resta 1); `position()` conta solo fuori da 8 km (`minPortM`) da un porto; `clean()` toglie
+  `zoneName`, `KIND_LABEL`. `archive.js`: tabella `celle_sosta(cella, w, a, m, t, n)` (la colonna `n REAL NOT NULL DEFAULT 0`
+  si aggiunge con `ALTER TABLE` solo se manca; le righe di prima valgono 0) e indice `soste_porto_partenza`
+  (`CREATE IF NOT EXISTS`, `user_version` resta 1); `clean()` crea `celle_sosta_w` sul peso e fa il `COUNT(*)` una volta; `position()` conta solo fuori da 8 km (`minPortM`) da un porto; `clean()` toglie
   le celle sotto `minWeight` 0,5 e quelle oltre `celleMax` 500.000 (`ARCHIVE_CELLE_MAX`), `celle_sosta` nel tetto dello spazio dopo
-  `passaggi`; `zones(now)` (asincrona a blocchi, mai due insieme, dopo `clean` e all'avvio), `rade(box, now)`, `portInfo`,
+  `passaggi`; `zones(now)` (asincrona a blocchi e a passi, mai due insieme, dopo `clean` e all'avvio; `stats().rade.zonesMaxSliceMs` = il tratto più
+  lungo fra due cessioni, `hotCut`), `rade(box, now)` (filtro per intersezione del riquadro della zona con il bbox, non il centro),
+  `portInfo` (id sconosciuto: ripiego sulla zona che contiene il punto dell'ultima sosta con quel codice; `viaggi()` fa lo stesso),
   `destination(mmsi, dest, eta, pos, now)` (da `handle()` quando cambiano destinazione o ETA), `porto(code, now, { posOf, infoOf })`
   (arrivi = ETA fra adesso e +7 giorni, in porto = soste aperte, partite = ultime 24 h, ognuna al più `portoMax` 200); le soste in
   una zona hanno `porto = 'Z…'`; `viaggi()` e `inPort` capiscono i codici `Z…` (con `kind`). `stats().rade`. `server.js`:
   `/api/porto/<codice>` (codice `[A-Z]{2}[A-Z2-9]{3}` o `Z\d{1,10}`, altrimenti 400; senza `ARCHIVE_FILE` `{ code, archive: false }`;
-  risposta `{ code, name, kind, archive, ok, time, arriving, inPort, departed, counts }`) e `/api/rade?bbox=` (zone nel riquadro
-  con `kind`, `lat`, `lon`, `w`, `box`, `cells`). Variabili `ARCHIVE_CELLE_MAX`, `ARCHIVE_STOP_MS`, `ARCHIVE_RADE_SOGLIA`
-  (`ARCHIVE_RADE_RECOMPUTE` solo per i test). Rischio noto: il peso conta ore-nave, non navi diverse (una nave ferma 5 ore fa una
-  zona): per questo i tetti `hotMax` 30.000 e `zonesMax` 10.000; alzare `ARCHIVE_RADE_SOGLIA` o contare le navi diverse.
+  risposta `{ code, name, kind, archive, ok, time, arriving, inPort, departed, counts }`, in una cache di `PORTO_CACHE_MS` 5 s per
+  codice con `sendCached`; un codice `Z…` sconosciuto o scaduto = 404 JSON con CORS `{ code, archive, ok: false, gone: true }`, che la
+  pagina dice «Zona non più disponibile») e `/api/rade?bbox=` (`{ archive, ok, time, zones, zonesCut, hotCut }`; ogni zona è `[id, lat,
+  lon, tipo, peso, minLat, minLon, maxLat, maxLon]`, senza le celle: attenzione, l'ordine è lat, lon, opposto di `LOC_COLS`). Variabili
+  `ARCHIVE_CELLE_MAX`, `ARCHIVE_STOP_MS`, `ARCHIVE_RADE_SOGLIA`, `ARCHIVE_RADE_NAVI` (default 3), `PORTO_CACHE_MS`
+  (`ARCHIVE_RADE_RECOMPUTE` solo per i test). Rischio noto: il peso conta ore-nave, quindi la mitigazione (scostamento dalla voce 98)
+  sono le navi distinte `n`; resta un limite: una nave che oscilla fra due celle vicine all'ancora aumenta `n` a ogni cambio di
+  cella, e tre navi che si fermano a caso nello stesso posto fanno una zona; i tetti `hotMax` 30.000 e `zonesMax` 10.000
+  restano. La pagina: `radeColors` si legge con `Object.hasOwn` (tipo sconosciuto = colore della sosta); dopo la pagina del porto
+  e il clic su una riga il focus va a `#panel-head`.
   Pagina: `portPageWords(resp, now, units)` e `radeColors` di `public/ais-logic.js`; `inPortWords`, `portShort` e `voyageWords`
   parlano di rada, ormeggio e sosta; `boatradar.html`: pulsante `.portbtn` («Navi in arrivo e in porto», «Navi in questo porto»,
   «Navi in questa rada»…) in «Viaggi recenti» e nella riga «Porto» della scheda (solo con porto trovato e senza dubbio),

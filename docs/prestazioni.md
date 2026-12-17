@@ -359,17 +359,24 @@ per eventi e righe di passaggi. Oltre circa 40.000 navi attive la coda cresce (`
 ora finta, senza server, rete né chiavi (decisione Q5: i «7 giorni di flusso registrato» non esistono). Navi sintetiche: 60 % in moto,
 25 % ferme nei porti finti, 10 % all'ancora per tutto il periodo in 20 punti di rada, 5 % «di passaggio» (ferme 8 ore in un punto a caso).
 
-Misura del 17/12/2026 (Node 22, un processo, 30.000 navi, 7 giorni, 17,7 s di simulazione):
+Misura del 17/12/2026 (Node 22, un processo, 30.000 navi, 7 giorni; `--rade-navi 1` = il comportamento di prima delle navi distinte):
 
-| Celle in tabella | Byte per cella | Flush p50 / p95 / max (ms) | Ricalcolo zone | Rade vere trovate | Zone in più | Heap / RSS |
-|---|---|---|---|---|---|---|
-| 32.271 (1,2 MB) | 40 | 3,2 / 11,6 / 33 | 883 ms (10.000 zone, il tetto) | 20 su 20 | 9.980 | 147 / 259 MB |
+| Variante | Celle in tabella | Flush p50 / p95 / max (ms) | Ricalcolo zone (tutto) | Blocco massimo senza cessioni | Rade vere trovate | Zone in più | Heap / RSS |
+|---|---|---|---|---|---|---|---|
+| Prima (`--rade-navi 1`, ricalcolo a passi) | 32.271 | 2,8 / 9,6 / 40 | 868 ms | 55 ms | 20 su 20 | 9.980 (10.000, il tetto; 19.824 tagliate) | 164 / 266 MB |
+| Dopo, navi distinte ≥ 3 (default) | 32.271 | 2,9 / 9,5 / 23 | 854 ms | **16 ms** | 20 su 20 | **0** | 110 / 249 MB |
+
+Giro di correzioni 1: le zone spurie scendono da 9.980 a 0 (le navi di passaggio ferme 8 ore sono una nave per cella, `n` = 1); il
+ricalcolo cede ogni 2.000 unità di lavoro (`buildZonesAsync`) e il blocco più lungo del ciclo degli eventi (un giro di `setImmediate`
+in parallelo, `zone.bloccoMaxMs`) passa da circa 0,9 s a 16 ms (obiettivo < 100 ms); `zonesMaxSliceMs` di `/api/status` è la stessa
+misura dentro il server. Il tempo totale resta 0,85 s, perché lo dominano le letture a blocchi di 5.000 righe.
 
 - Il file dopo 7 giorni è 48 MB (tutto l'archivio: `passaggi`, `soste`, `navi`); le celle pesano 1,2 MB e crescono con il numero di punti dove
   qualcuno si è fermato, non con il tempo: sono limitate a 500.000 (circa 20 MB) e decadono a metà ogni 30 giorni.
-- Le «zone in più» sono le navi di passaggio ferme 8 ore (peso 8 ≥ 5): la regola della voce 98 conta navi-ore, non navi distinte. Senza il
-  tetto di 10.000 zone sarebbero 32.091 e il ricalcolo 1,1 s. Vedi `deploy/README.md`, «Archivio SQLite», rischi.
-- Il flush resta sotto i 35 ms con il tetto di 2.000 righe per transazione; il ricalcolo delle zone è sincrono (circa 0,9 s al giorno).
+- Le «zone in più» della riga «Prima» sono le navi di passaggio ferme 8 ore (peso 8 ≥ 5): la regola della voce 98 contava navi-ore, non
+  navi distinte. Senza il tetto di 10.000 zone sarebbero 32.091. Vedi `deploy/README.md`, «Archivio SQLite», rischi e scostamento.
+- Il flush resta sotto i 40 ms con il tetto di 2.000 righe per transazione; il ricalcolo delle zone dura circa 0,9 s al giorno ma non
+  blocca il server per più di 16 ms alla volta.
 
 ## Storico
 
