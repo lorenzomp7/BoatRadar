@@ -24,7 +24,7 @@ async function until(fn, what, ms = 5000) {
 
 // Avvia la pagina. config = proprietà di window scritte da config.js (es. { BOATRADAR_APIS: [...] }); session = contenuto
 // iniziale di sessionStorage, oppure 'throw' per un sessionStorage che lancia (Safari privato); routes(url, pageNow) →
-// { body, delay, status, headers } | { fail: true } (rete giù) | { hang: true } (nessuna risposta) | undefined (404). delay in ms
+// { body, delay, status, headers, errorBody (il corpo anche con status ≥ 400) } | { fail: true } (rete giù) | { hang: true } (nessuna risposta) | undefined (404). delay in ms
 // veri. Ogni richiesta registrata ha url, at (ora della pagina alla partenza), outcome e end (ora della pagina alla fine).
 // timeScale: quante volte l'ora e i timer della pagina corrono più veloci di quelli veri (TIME_SCALE; di più per i test
 // che devono far passare minuti, come il ritorno al server principale dopo 5 min).
@@ -278,7 +278,7 @@ function startPage({ eventSource = false, notification = null, routes, config = 
         // intestazioni della risposta (lotto C: X-Server-Time), nomi senza distinzione di maiuscole; valore o funzione(pageNow)
         const hdrs = Object.fromEntries(Object.entries(r?.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
         const headers = { get: k => { const v = hdrs[String(k).toLowerCase()]; return v == null ? null : String(typeof v === 'function' ? v(pageNow) : v); } };
-        resolve({ ok: status < 400, status, headers, json: async () => (r && status < 400 ? (typeof r.body === 'function' ? r.body(pageNow) : r.body) : null) });
+        resolve({ ok: status < 400, status, headers, json: async () => (r && (status < 400 || r.errorBody) ? (typeof r.body === 'function' ? r.body(pageNow) : r.body) : null) });
       }, r?.delay || 0);
     });
   };

@@ -17,12 +17,12 @@ const feature = (mmsi, lon, lat) => ({ type: 'Feature', mmsi, geometry: { type: 
   properties: { mmsi, name: 'NAVE ' + mmsi, timestampExternal: T0 - 1000, sog: 8, cog: 90, navStat: 0, shipType: 70 } });
 const ZONES = [['Z111', 44.0, 11.0, 'rada', 12.5, 43.99, 10.99, 44.01, 11.01], ['Z222', 44.05, 11.05, 'ormeggio', 9, 44.04, 11.04, 44.06, 11.06],
   ['Z333', 44.1, 11.1, 'sosta', 6, 44.09, 11.09, 44.11, 11.11]];
-function routes({ rade = 'ok' } = {}) {
+function routes({ rade = 'ok', zones = ZONES } = {}) {
   return (url, now) => {
     if (url.startsWith('/api/rade')) {
       if (rade === '404') return { status: 404, body: { error: 'non trovato' } };
       if (rade === 'off') return { body: { archive: false } };
-      return { body: () => ({ archive: true, ok: true, time: now(), zones: ZONES }) };
+      return { body: () => ({ archive: true, ok: true, time: now(), zones }) };
     }
     if (url.includes('digitraffic')) return { body: url.endsWith('/vessels') ? [] : { type: 'FeatureCollection', features: [] } };
     if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 1, serverTime: now() }) };
@@ -104,4 +104,13 @@ test('rade: scheda del browser nascosta nessuna richiesta; tornata visibile una'
   assert.equal(reqs(page).length, 0);
   page.setHidden(false);
   await until(() => reqs(page).length === 1, 'richiesta al ritorno');
+});
+
+test('rade: tipo sconosciuto (anche «constructor» o «__proto__») → colore neutro della sosta, mai un errore', async () => {
+  const zones = [['Z1', 44.0, 11.0, 'constructor', 7, 43.99, 10.99, 44.01, 11.01], ['Z2', 44.05, 11.05, '__proto__', 7, 44.04, 11.04, 44.06, 11.06],
+    ['Z3', 44.1, 11.1, 'boh', 7, 44.09, 11.09, 44.11, 11.11]];
+  const page = startPage({ routes: routes({ zones }), manualTime: T0, raf: false, zoom: 11, local: { 'boatradar:strati': 'rade' } });
+  await ready(page);
+  await until(() => rects(page).length === 3, 'rettangoli');
+  for (const r of rects(page)) { assert.equal(r.options.color, AL.radeColors.sosta); assert.ok(!r.options.dashArray); }
 });

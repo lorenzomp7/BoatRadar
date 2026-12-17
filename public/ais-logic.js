@@ -3840,8 +3840,8 @@
     if (v.dest && typeof v.dest.text === 'string' && v.dest.text) out.push(`dichiarata: ${v.dest.text}` + (v.dest.code && v.dest.code === v.to.code ? ' ✓' : ''));
     return out.join(' · ');
   }
-  // Punti 38, 70 e 98: pagina del porto (o della rada) da /api/porto/<codice>. → { state: 'done' | 'off' | 'failed', title, groups:
-  // [{ key, title, rows: [{ mmsi, text }], empty, note }], text }: in arrivo, in porto (in rada, all'ormeggio), partite di recente
+  // Punti 38, 70 e 98: pagina del porto (o della rada) da /api/porto/<codice>. → { state: 'done' | 'off' | 'failed' | 'gone', title, groups:
+  // [{ key, title, rows: [{ mmsi, text }], empty, note }], text }; 'gone' = 404 del server: zona non più in uso: in arrivo, in porto (in rada, all'ormeggio), partite di recente
   // (ultime 24 h). Testi semplici (nome AIS compreso, tagliato a 64 caratteri): la pagina li passa da esc(). `units` per
   // simmetria con le altre parole della scheda (qui nessuna distanza). Mai eccezioni.
   const PORT_GROUPS = [['arriving', 'In arrivo'], ['inPort', null], ['departed', 'Partite di recente, ultime 24 h']];
@@ -3850,6 +3850,7 @@
     try {
       if (!resp || typeof resp !== 'object' || Array.isArray(resp)) return fail('failed', 'Pagina del porto non disponibile ora.');
       if (resp.archive === false) return fail('off', 'Pagina del porto solo sul server principale.');
+      if (resp.gone === true) return fail('gone', 'Zona non più disponibile.');
       if (resp.archive !== true || resp.ok !== true || typeof resp.code !== 'string') return fail('failed', 'Pagina del porto non disponibile ora.');
       const zone = isZoneCode(resp), kind = zone ? zoneKind(resp) : null, name = typeof resp.name === 'string' && resp.name ? resp.name : resp.code;
       const counts = resp.counts && typeof resp.counts === 'object' ? resp.counts : {};

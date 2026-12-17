@@ -85,3 +85,10 @@ test('radeColors: ≥ 3:1 sul fondo scuro e sulla mappa invertita, tre colori di
   assert.equal(new Set(Object.values(L.radeColors)).size, 3);
   for (const [k, c] of Object.entries(L.radeColors)) for (const [n, b] of Object.entries(bg)) assert.ok(ratio(rgb(c), b) >= 3, `${k} su ${n}`);
 });
+
+test('portPageWords: gone (404 del server) → stato «gone» con «Zona non più disponibile.»', () => {
+  const w = L.portPageWords({ code: 'Z1', archive: true, ok: false, gone: true }, NOW, {});
+  assert.equal(w.state, 'gone');
+  assert.equal(w.text, 'Zona non più disponibile.');
+  assert.deepEqual(w.groups, []);
+});

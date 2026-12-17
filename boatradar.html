@@ -2776,12 +2776,29 @@ function showRegistries() {
 // nascosti). Una richiesta a /api/porto/<codice> del server principale (10 s), annullata chiudendo il pannello o scegliendo
 // una nave; tre gruppi (in arrivo, in porto o in rada, partite di recente) con una riga-pulsante per nave (data-port-ship) che
 // apre la sua scheda. Testi di portPageWords di public/ais-logic.js, sempre con esc(): il nome AIS è di terzi.
+// il pulsante premuto (o «Navi in questo porto») non c'è più dopo la riscrittura: il focus va al titolo del pannello, come per
+// «Navi vicine» (revisione 2), tranne da un campo di testo
+function focusPanelHead() {
+  const a = document.activeElement, tag = String(a?.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a?.isContentEditable) return;
+  const h = $('panel-head');
+  if (h) { h.tabIndex = -1; h.focus(); }
+}
+// il pulsante premuto (o «Navi in questo porto») non c'è più dopo la riscrittura: il focus va al titolo del pannello, come per
+// «Navi vicine» (revisione 2), tranne da un campo di testo
+function focusPanelHead() {
+  const a = document.activeElement, tag = String(a?.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a?.isContentEditable) return;
+  const h = $('panel-head');
+  if (h) { h.tabIndex = -1; h.focus(); }
+}
 function renderPortPage(w) {
   $('panel-head').innerHTML = `<h2>${esc(w.title || 'Porto')}</h2><div class="sub">Navi in arrivo, in porto e partite da poco, dall'archivio del server principale.</div>`;
   $('content').innerHTML = w.state !== 'done' ? `<div id="port-page"><p class="note">${esc(w.text)}</p></div>`
     : `<div id="port-page">${w.groups.map(g => `<section aria-labelledby="pg-${g.key}"><h3 id="pg-${g.key}">${esc(g.title)}</h3>`
       + (g.rows.length ? `<ul class="plist">${g.rows.map(r => `<li><button type="button" class="prow" data-port-ship="${r.mmsi}">${esc(r.text)}</button></li>`).join('')}</ul>`
         : `<p class="note">${esc(g.empty)}</p>`) + (g.note ? `<p class="note">${esc(g.note)}</p>` : '') + '</section>').join('')}</div>`;
+  focusPanelHead();
 }
 function showPortPage(code) {
   if (!PORT_CODE_RE.test(code)) return;
@@ -2797,8 +2814,9 @@ function showPortPage(code) {
   $('panel-actions').hidden = true;
   openPanel();
   syncUrl();
+  focusPanelHead();
   fetchApi(`${api()}/porto/${code}`, PORT_PAGE_TIMEOUT_MS, portPage.ctl?.signal || null)
-    .then(r => (r.ok ? r.json() : null)).catch(() => null)
+    .then(r => (r.ok || r.status === 404 ? r.json() : null)).catch(() => null)   // 404 = zona non più disponibile (corpo JSON con gone)
     .then(j => {
       if (seq !== portPage.seq || portPage.code !== code) return;
       renderPortPage(portPageWords(j && j.code === code ? j : null, clock.now(), unitPrefs));
@@ -2811,9 +2829,10 @@ $('content').addEventListener('click', e => {
   if (!validMmsi(mmsi)) return;
   // come una riga di «Le mie navi»: in mappa → la vista sulla nave, altrimenti la scheda e la vista quando arriva con include=
   const m = markers.get(mmsi);
-  if (m) { map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11), { animate: false }); select(mmsi); return; }
+  if (m) { map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11), { animate: false }); select(mmsi); focusPanelHead(); return; }
   select(mmsi);
   linkPending = { mmsi, view: null, follow: false, misses: 0 };
+  focusPanelHead();
 });
 
 $('close').onclick = closePanel;
@@ -4187,7 +4206,7 @@ function drawRade() {
   rade.layer.clearLayers();
   if (!on) return;
   for (const [, , , kind, , s, w, n, e] of rade.rows) {
-    const color = radeColors[kind] || radeColors.sosta, o = { renderer: rade.renderer, pane: 'rade', color, weight: 1.5, opacity: 0.9, fillColor: color,
+    const color = Object.hasOwn(radeColors, kind) ? radeColors[kind] : radeColors.sosta, o = { renderer: rade.renderer, pane: 'rade', color, weight: 1.5, opacity: 0.9, fillColor: color,
       fillOpacity: 0.1, interactive: false };
     if (kind === 'rada') o.dashArray = '6 4';
     // attraverso l'antimeridiano (minLon > maxLon): due rettangoli

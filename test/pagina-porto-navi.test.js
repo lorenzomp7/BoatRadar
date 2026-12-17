@@ -162,3 +162,33 @@ test('riga «Porto» della destinazione: «Navi in arrivo e in porto» solo con 
   await page.tick();
   assert.doesNotMatch(facts(), /data-port-open/);
 });
+
+// giro di correzioni 1: il focus non resta sul body quando il pulsante premuto sparisce, e la zona scaduta ha il suo testo
+test('focus: aprendo la pagina del porto, a risposta arrivata e dopo il clic su una riga → #panel-head (come «Navi vicine»)', async () => {
+  const page = startPage({ routes: mk() });
+  await opened(page);
+  await until(() => /data-port-open/.test(body(page)), 'pulsante');
+  clickOpen(page, 'ITGOA');
+  await until(() => /data-port-ship/.test(content(page)), 'righe');
+  assert.equal(page.document.activeElement?.id, 'panel-head');
+  assert.equal(page.document.activeElement.tabIndex, -1);
+  page.document.activeElement.blur?.();
+  clickShip(page, OTHER);
+  assert.equal(page.get('selected'), OTHER);
+  assert.equal(page.document.activeElement?.id, 'panel-head');
+});
+
+test('zona scaduta: 404 con { gone: true } → «Zona non più disponibile.» (non righe vuote), anche senza il corpo JSON → «non disponibile ora»', async () => {
+  let page = startPage({ routes: mk({ port: { status: 404, errorBody: true, body: { code: 'Z111', archive: true, ok: false, gone: true, error: 'zona non trovata' } } }) });
+  await opened(page);
+  await until(() => /data-port-open/.test(body(page)), 'pulsante');
+  clickOpen(page, 'Z111');
+  await until(() => /Zona non più disponibile/.test(content(page)), 'zona scaduta');
+  assert.doesNotMatch(content(page), /data-port-ship|Nessuna nave/);
+  page.stop(); open.pop();
+  page = startPage({ routes: mk({ port: { status: 404, errorBody: true, body: 'non json' } }) });
+  await opened(page);
+  await until(() => /data-port-open/.test(body(page)), 'pulsante');
+  clickOpen(page, 'ITGOA');
+  await until(() => /non disponibile ora/.test(content(page)), 'testo di ripiego');
+});
