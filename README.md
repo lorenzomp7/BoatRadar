@@ -1,111 +1,111 @@
 # BoatRadar
 
-🇮🇹 Italiano · [🇬🇧 English](README.en.md)
+🇬🇧 English · [🇮🇹 Italiano](README.it.md)
 
-Mappa live delle imbarcazioni in stile Flightradar24, con dati AIS aperti e gratuiti.
+A live vessel map in the style of Flightradar24, built on open, free AIS data.
 
-## Cosa fa
+## What it does
 
-- **Tutto il mondo, da più fonti AIS**: il server unisce le posizioni di [aisstream.io](https://aisstream.io)
-  (chiude il 31/12/2026: dal 1/1/2027 viene messo a riposo da solo), Open Waters AIS,
-  Fintraffic / Digitraffic (Baltico) e BarentsWatch (Norvegia). Una nave ha una sola posizione, quella della fonte più
-  recente. Le fonti senza credenziali restano spente senza errori; il Baltico funziona anche senza chiavi.
-  Le fonti si scelgono con `AIS_SOURCES` ([deploy/README.md](deploy/README.md#fonti-ais-dal-122026)).
-- **Mappa**: la pagina carica solo l'area visibile (da lontano un campione delle navi più importanti, avvicinandosi tutte).
-  Le navi in movimento sono frecce sulla rotta, quelle ferme pallini; con lo zoom vicino compare la sagoma vera della nave
-  (dimensioni AIS), con vettore di rotta, nomi e pile di navi sovrapposte. Movimento fluido e posizione stimata tra due
-  segnali. Aggiornamenti in diretta (SSE) o a intervalli, con modalità «risparmio dati».
-- **Ricerca** per nome, MMSI, IMO o nominativo su tutte le navi ricevute, anche fuori dalla mappa visibile, con ricerche e
-  navi recenti.
-- **Filtri**: per tipo (nastro rapido e pannello), movimento, velocità, ultimo segnale, stato di navigazione e carichi
-  pericolosi, più «Solo le mie navi».
-- **Scheda nave**: tipo, dimensioni, bandiera, IMO, MMSI, viaggio dichiarato (destinazione, ETA, pescaggio), porto di
-  destinazione con linea indicativa sulla mappa, posizione e ora a bordo, mare o porto più vicino, navi vicine, meteo e mare
-  (Open-Meteo), scia dei movimenti, navi sparite nelle ultime 48 h, viaggi e storico dei porti (con l'archivio sul server
-  principale).
-- **Le mie navi e avvisi**: preferite con nome e simbolo personali, avvisi (arrivo, partenza, destinazione, velocità,
-  ricomparsa…) e zone disegnate sulla mappa (entra, esce, attraversa). Preferite, regole, zone e viste salvate restano
-  nel browser.
-- **Oltre le navi**: aiuti alla navigazione (AtoN), stazioni base, aerei di soccorso, radiofari di emergenza con avvisi,
-  segnali nautici OpenSeaMap e copertura delle stazioni.
-- **Preferenze**: unità di misura (nodi, km/h, mph; NM, km, mi; formato delle coordinate), link condivisibili, tastiera e
-  lettori di schermo, telefono e computer.
+- **Worldwide, from several AIS sources**: the server merges positions from [aisstream.io](https://aisstream.io)
+  (shutting down on 31 December 2026: from 1 January 2027 it is retired automatically), Open Waters AIS,
+  Fintraffic / Digitraffic (Baltic Sea) and BarentsWatch (Norway). Each vessel has a single position, taken from the most
+  recent source. Sources without credentials stay off without errors; the Baltic works even with no keys at all.
+  Sources are chosen with `AIS_SOURCES` ([deploy/README.md](deploy/README.md#fonti-ais-dal-122026), in Italian).
+- **Map**: the page loads only the visible area (zoomed out, a sample of the most important vessels; zoomed in, all of
+  them). Moving vessels are arrows pointing along their course, stationary ones are dots; zoomed in close, the real hull
+  outline appears (from AIS dimensions), with course vector, names and stacks of overlapping vessels. Smooth movement and
+  estimated position between two signals. Live updates (SSE) or at intervals, plus a data-saver mode.
+- **Search** by name, MMSI, IMO or call sign across all received vessels, even outside the visible map, with recent
+  searches and recently opened vessels.
+- **Filters**: by type (quick ribbon and panel), movement, speed, last signal, navigation status and hazardous cargo,
+  plus "My vessels only".
+- **Vessel card**: type, dimensions, flag, IMO, MMSI, declared voyage (destination, ETA, draught), destination port with
+  an indicative line on the map, position and ship's time, nearest sea or port, nearby vessels, weather and sea state
+  (Open-Meteo), movement trail, vessels that disappeared in the last 48 h, voyages and port-call history (with the archive
+  on the main server).
+- **My vessels and alerts**: favourites with a personal name and symbol, alerts (arrival, departure, destination, speed,
+  reappearance…) and zones drawn on the map (enters, leaves, crosses). Favourites, rules, zones and saved views stay in
+  the browser.
+- **Beyond vessels**: aids to navigation (AtoN), base stations, search-and-rescue aircraft, emergency beacons with
+  alerts, OpenSeaMap seamarks and station coverage.
+- **Preferences**: units (knots, km/h, mph; NM, km, mi; coordinate format), shareable links, keyboard and screen-reader
+  support, phone and desktop layouts.
 
-La copertura dipende dalle stazioni AIS a terra delle fonti: ottima lungo coste, porti e stretti, scarsa in mare aperto
-(lì servirebbe l'AIS satellitare, a pagamento).
+Coverage depends on the sources' shore-based AIS stations: excellent along coasts, in ports and straits, poor in open sea
+(which would need satellite AIS, a paid service).
 
-## Proprietario della nave
+## Vessel owner
 
-La scheda di ogni nave guida in tre passi:
+Each vessel card walks you through three steps:
 
-1. **Trova il proprietario**: copia l'IMO (o l'MMSI) e apre Equasis (o ITU MARS).
-2. Incolli il nome del proprietario nel campo della scheda: resta salvato su quella nave (nel browser) e compare in cima
-   ai dati.
-3. Un clic cerca quel nome su OpenCorporates, Companies House, registro di Malta, altre navi in Equasis, web e notizie.
+1. **Find the owner**: copy the IMO (or MMSI) and open Equasis (or ITU MARS).
+2. Paste the owner's name into the card's field: it is saved for that vessel (in your browser) and shown at the top of the
+   data.
+3. One click searches that name on OpenCorporates, Companies House, the Malta registry, other vessels in Equasis, the web
+   and the news.
 
-Sotto, a seconda della nave: siti sugli yacht, visura e Guardia Costiera per le barche italiane, società di
-classificazione (Lloyd's Register, DNV, ABS, ClassNK, Bureau Veritas, RINA), VesselFinder e MarineTraffic, servizi a
-pagamento. Il pulsante **📚 Registri** in alto elenca tutte le fonti anche senza scegliere una nave.
+Below, depending on the vessel: yacht sites, the visura (registry extract) and Coast Guard lookups for Italian boats,
+classification societies (Lloyd's Register, DNV, ABS, ClassNK, Bureau Veritas, RINA), VesselFinder and MarineTraffic, and
+paid services. The **📚 Registri** button at the top lists all sources even without selecting a vessel.
 
-## Mappa VesselFinder
+## VesselFinder map
 
-Il pulsante **🌍 VesselFinder** in alto passa alla mappa gratuita di VesselFinder (widget ufficiale, uso non commerciale),
-centrata sulla stessa zona. Dalla scheda di una nave, **Mostra sulla mappa VesselFinder** la segue con la sua rotta.
+The **🌍 VesselFinder** button at the top switches to VesselFinder's free map (official widget, non-commercial use),
+centred on the same area. From a vessel's card, **Mostra sulla mappa VesselFinder** follows it along its course.
 
-## Online (gratuito)
+## Online (free)
 
-- **Pagina**: GitHub Pages, <https://lorenzomp7.github.io/BoatRadar/>. Si aggiorna da sola a ogni push su `main`
+- **Page**: GitHub Pages, <https://lorenzomp7.github.io/BoatRadar/>. It updates itself on every push to `main`
   (workflow `.github/workflows/pages.yml`).
-- **Server principale** (`server.js`): VM Oracle Cloud *Always Free* con Docker e Caddy, 0 €/mese, sempre accesa. Si
-  aggiorna da solo a ogni push su `main` (workflow `.github/workflows/deploy-backend.yml`). Tiene in memoria le navi e,
-  con `ARCHIVE_FILE`, un archivio SQLite di cambi, soste nei porti e viaggi.
-- **Server di riserva** su Render Free (`render.yaml`), senza archivio: ruoli, costi e come cambiare backend in
-  [deploy/README.md, «Due backend»](deploy/README.md#due-backend-vm-oracle-e-render).
-- **Cancello di deploy**: la chiave SSH di ogni progetto pubblica solo quel progetto sulla VM. Il cancello è nella repo
-  [lorenzomp7/GateVM](https://github.com/lorenzomp7/GateVM).
+- **Main server** (`server.js`): Oracle Cloud *Always Free* VM with Docker and Caddy, €0/month, always on. It updates
+  itself on every push to `main` (workflow `.github/workflows/deploy-backend.yml`). It keeps vessels in memory and, with
+  `ARCHIVE_FILE`, a SQLite archive of changes, port calls and voyages.
+- **Backup server** on Render Free (`render.yaml`), without the archive: roles, costs and how to switch backend in
+  [deploy/README.md, "Due backend"](deploy/README.md#due-backend-vm-oracle-e-render) (in Italian).
+- **Deploy gate**: each project's SSH key publishes only that project on the VM. The gate lives in the
+  [lorenzomp7/GateVM](https://github.com/lorenzomp7/GateVM) repo.
 
-Configurazione, una volta sola: segui [deploy/README.md](deploy/README.md) per la VM, poi in
-**Settings → Secrets and variables → Actions** aggiungi i secret `VM_HOST` (l'IP della VM: secret, mai nei file della
-repo), `VM_SSH_KEY`, `AISSTREAM_KEY` e, per le altre fonti, i secret descritti in deploy/README.md (per esempio
-`BARENTSWATCH_CLIENT_ID` e `BARENTSWATCH_CLIENT_SECRET`); in **Settings → Pages** scegli *GitHub Actions* come sorgente.
-Il server risponde su `https://boatradar.<IP con i trattini>.sslip.io` e la pagina lo usa in automatico.
+One-time setup: follow [deploy/README.md](deploy/README.md) for the VM, then under
+**Settings → Secrets and variables → Actions** add the secrets `VM_HOST` (the VM's IP: a secret, never in the repo's
+files), `VM_SSH_KEY`, `AISSTREAM_KEY` and, for the other sources, the secrets described in deploy/README.md (for example
+`BARENTSWATCH_CLIENT_ID` and `BARENTSWATCH_CLIENT_SECRET`); under **Settings → Pages** choose *GitHub Actions* as the
+source. The server answers at `https://boatradar.<IP with dashes>.sslip.io` and the page uses it automatically.
 
-Finché il server non è configurato la pagina su Pages mostra solo il Baltico (dati aperti di Digitraffic, letti dal
-browser).
+Until the server is configured, the page on Pages shows only the Baltic (open Digitraffic data, read by the browser).
 
-## Avvio in locale
+## Running locally
 
-Richiede Node.js 22 o superiore (l'archivio SQLite usa `node:sqlite`).
+Requires Node.js 22 or later (the SQLite archive uses `node:sqlite`).
 
 ```bash
 npm install
 node server.js
 ```
 
-Poi apri http://localhost:8765.
+Then open http://localhost:8765.
 
-Per le fonti con chiave imposta le variabili d'ambiente (per aisstream anche il file `aisstream-key.txt`, escluso da git):
-`AISSTREAM_KEY`, `OPENWATERS_TOKEN`, `BARENTSWATCH_CLIENT_ID` e `BARENTSWATCH_CLIENT_SECRET`.
-Le variabili facoltative del server sono elencate in [deploy/README.md](deploy/README.md#variabili-del-server-facoltative).
+For sources that need a key, set environment variables (for aisstream, also the `aisstream-key.txt` file, which git
+ignores): `AISSTREAM_KEY`, `OPENWATERS_TOKEN`, `BARENTSWATCH_CLIENT_ID` and `BARENTSWATCH_CLIENT_SECRET`.
+Optional server variables are listed in [deploy/README.md](deploy/README.md#variabili-del-server-facoltative).
 
-## Test
+## Tests
 
 ```bash
 npm test
 ```
 
-I test usano un finto aisstream e finte fonti locali: nessuna rete vera. Le misure di prestazioni sono in
-[docs/prestazioni.md](docs/prestazioni.md); le app di tracciamento analizzate per confronto in
-[docs/app-analizzate](docs/app-analizzate/README.md).
+Tests use a fake aisstream and fake local sources: no real network. Performance measurements are in
+[docs/prestazioni.md](docs/prestazioni.md); the vessel-tracking apps analysed for comparison are in
+[docs/app-analizzate](docs/app-analizzate/README.md). (The docs are written in Italian.)
 
-## Struttura
+## Structure
 
-- `server.js`: stato in memoria, API (`/api/locations`, `/api/search`, `/api/vessel`, `/api/track`, `/api/status`, …) e
-  diretta SSE.
-- `sources/`: una fonte AIS per file (aisstream, Open Waters, Digitraffic, BarentsWatch) e regola di unione.
-- `boatradar.html`, `public/ais-logic.js`: pagina e funzioni pure (modulo UMD, testato in Node).
-- `archive.js`, `snapshot.js`, `track.js`, `objects.js`, `health.js`, `stream.js`: archivio, dati dopo il riavvio, scie,
-  oggetti non-nave, salute del flusso, diretta.
-- `vendor/`: Leaflet, mari e porti di Natural Earth, porti UN/LOCODE (con le rispettive licenze).
-- `deploy/`, `render.yaml`, `Dockerfile`, `.github/workflows/`: pubblicazione.
-- `AGENTS.md`: descrizione dettagliata dei moduli per chi sviluppa (anche con agenti di IA).
+- `server.js`: in-memory state, API (`/api/locations`, `/api/search`, `/api/vessel`, `/api/track`, `/api/status`, …) and
+  SSE live stream.
+- `sources/`: one AIS source per file (aisstream, Open Waters, Digitraffic, BarentsWatch) and the merge rule.
+- `boatradar.html`, `public/ais-logic.js`: the page and its pure functions (UMD module, tested in Node).
+- `archive.js`, `snapshot.js`, `track.js`, `objects.js`, `health.js`, `stream.js`: archive, data kept across restarts,
+  trails, non-vessel objects, stream health, live stream.
+- `vendor/`: Leaflet, Natural Earth seas and ports, UN/LOCODE ports (with their licences).
+- `deploy/`, `render.yaml`, `Dockerfile`, `.github/workflows/`: publishing.
+- `AGENTS.md`: detailed description of the modules for developers (including AI agents).
