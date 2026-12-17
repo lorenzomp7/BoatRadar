@@ -79,3 +79,28 @@ test('smoke-server --openwaters (Piano 88.4): finto Open Waters, scia di 6 punti
   assert.equal(openWatersReply('/v1/vessels/247123450/track', now).status, 404, 'LAGUNA PRIMA: nessuna scia');
   assert.equal(JSON.parse(openWatersReply('/v1/vessels?bbox=40,0,50,10', now).body).features.length, 0);
 });
+
+test('smoke-server --porto (punti 38, 70 e 98): archivio di prova con la sosta di GEMELLA, la partenza di VELA BLU e una rada con ANCORATA; ARRIVO verso GENOVA', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { portoSeed, portoMessages, PORTO } = require('../tools/smoke-server');
+  const { openArchive } = require('../archive');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boatradar-smoke-test-'));
+  try {
+    const now = Date.UTC(2026, 11, 12, 12);
+    const { file, zone } = portoSeed(path.join(dir, 'a.sqlite'), now);
+    const ar = openArchive(file);
+    assert.equal(ar.ok, true);
+    const live = mmsi => ({ lat: mmsi === PORTO.gemella ? 44.42 : PORTO.rada.lat, lon: mmsi === PORTO.gemella ? 8.9 : PORTO.rada.lon, live: true });
+    const g = ar.porto('ITGOA', now, { posOf: live });
+    assert.deepEqual(g.inPort.map(x => x[0]), [PORTO.gemella]);
+    assert.deepEqual(g.departed.map(x => x[0]), [PORTO.velaBlu]);
+    await ar.zones(now);
+    assert.equal(ar.rade(null, now)[0][0], zone);
+    assert.deepEqual(ar.porto(zone, now, { posOf: live }).inPort.map(x => x[0]), [PORTO.ancorata]);
+    ar.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const m = portoMessages(Date.UTC(2026, 11, 12, 12));
+  assert.deepEqual(m.map(x => x.MetaData.MMSI), [PORTO.ancorata, PORTO.arrivo, PORTO.arrivo]);
+  assert.deepEqual(m[2].Message.ShipStaticData.Eta, { Month: 12, Day: 13, Hour: 12, Minute: 0 });
+  assert.equal(m[2].Message.ShipStaticData.Destination, 'GENOVA');
+});

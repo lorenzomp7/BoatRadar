@@ -62,7 +62,7 @@ const isLive = (p, now) => now <= expiresAt(p);
 // bandiera, destinazione e pescaggio, soste in porto e passaggi per cella stanno in un file SQLite, e i dati statici
 // tornano da lì all'avvio al posto dello snapshot: con ARCHIVE_FILE SNAPSHOT_FILE si ignora. Senza ARCHIVE_FILE (Render,
 // locale) niente di tutto questo, `node:sqlite` non si carica e l'API risponde `archive: false`. ARCHIVE_FLUSH_MS e
-// ARCHIVE_SEEN_STEP_MS solo per i test; giorni di conservazione, tetto di spazio e ora (UTC) della pulizia: deploy/README.md.
+// ARCHIVE_SEEN_STEP_MS solo per i test; punto 98 (rade.js): celle di sosta e zone nello stesso file, ARCHIVE_CELLE_MAX; giorni di conservazione, tetto di spazio e ora (UTC) della pulizia: deploy/README.md.
 const ARCHIVE_FILE = (process.env.ARCHIVE_FILE || '').trim();
 // ora UTC della pulizia: intero da 0 a 23; un valore diverso (negativo, 24 o più, testo) → avviso nel log e le 3
 function cleanHourOf(raw) {
@@ -80,7 +80,13 @@ const ARCHIVE_OPTS = {
   maxMb: envPositive('ARCHIVE_MAX_MB', 2048),
   cleanHour: cleanHourOf(process.env.ARCHIVE_CLEAN_HOUR),
   flushMaxNavi: envPositive('ARCHIVE_FLUSH_MAX_NAVI', 2000),
+  // punto 98 (rade e ormeggi): tetto delle celle di sosta; ARCHIVE_STOP_MS, ARCHIVE_RADE_SOGLIA e ARCHIVE_RADE_RECOMPUTE solo per i test
+  celleMax: envPositive('ARCHIVE_CELLE_MAX', 500000),
+  stopMs: envPositive('ARCHIVE_STOP_MS', 20 * 60000),
+  radeSoglia: envPositive('ARCHIVE_RADE_SOGLIA', 5),
+  radeNavi: envPositive('ARCHIVE_RADE_NAVI', 3),   // navi distinte che una zona deve avere almeno (n di celle_sosta)
 };
+const ARCHIVE_RADE_RECOMPUTE = envNumber('ARCHIVE_RADE_RECOMPUTE', 0);   // ms; 0 = solo all'avvio e ogni giorno dopo la pulizia
 let archive = null;          // Archive di archive.js, aperto all'avvio (null senza ARCHIVE_FILE)
 let archiveRestored = 0;     // navi riprese dall'archivio all'avvio
 let SNAPSHOT_STORE = ARCHIVE_FILE ? null : snapshot.storeFromEnv(process.env);   // con un archivio che non si apre torna lo snapshot (startArchive)
@@ -297,7 +303,7 @@ function handle(msg, opts) {
   dataVersion++;
   const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
     oldDim = v.dimBits;
-  const oldStaticTs = v.staticTs, tHandle = Date.now();
+  const oldStaticTs = v.staticTs, oldDest = v.destination, oldEta = v.eta, tHandle = Date.now();
   archive?.touch(mmsi, tHandle);   // punto 100: la nave si archivia al prossimo flush
   if (opts?.shipType != null && v.shipType == null) v.shipType = opts.shipType;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
@@ -415,6 +421,11 @@ function handle(msg, opts) {
   // parte statica del punteggio del campione (sample.js), ricalcolata qui perché i dati statici cambiano solo qui
   const cur = positions.get(mmsi);
   if (cur) cur.staticScore = staticImportance(v);
+  // punto 70: destinazione e ETA dichiarate per «in arrivo» (indice inverso dell'archivio): solo se cambiano, o alla prima
+  // posizione di una nave di cui l'archivio non sa ancora niente; l'archivio non fa niente se testo ed ETA sono quelli di prima
+  if (archive && cur && v.destination && (v.destination !== oldDest || v.eta !== oldEta || (moved && !archive.arrivals.has(mmsi)))) {
+    archive.destination(mmsi, v.destination, v.eta, cur, tHandle);
+  }
 }
 
 // Punto 17 (decisione 2): smista i messaggi che non sono di navi in objects. true = messaggio di un oggetto (niente vessels).
@@ -1254,6 +1265,7 @@ function archiveDaily() {
   archiveMaint = (async () => {
     const t = Date.now();
     const r = await archive.clean(t);
+    await archive.zones(Date.now());   // punto 98: zone dalle celle di sosta dopo la pulizia
     await archive.backup(t);
     console.log(`archivio: pulizia (${r.deleted} righe) e copia di sicurezza`);
   })().catch(err => console.error('archivio: manutenzione non riuscita:', why(err))).finally(() => { archiveMaint = null; });
@@ -1279,6 +1291,8 @@ function startArchive() {
   Promise.race([restoreArchive(), cap]).then(r => {
     if (r === 'tetto') console.log(`archivio: ripristino oltre ${SNAPSHOT_RESTORE_MS} ms, mi collego ad aisstream intanto`);
     sources.start();
+    archive.zones(Date.now());   // punto 98: zone dalla tabella delle celle, a blocchi, senza aspettarle
+    if (ARCHIVE_RADE_RECOMPUTE) setInterval(() => archive.zones(Date.now()), ARCHIVE_RADE_RECOMPUTE).unref();
     setInterval(() => { try { archive.flush(Date.now(), vessels); } catch (err) { console.error('archivio: flush:', why(err)); } }, ARCHIVE_FLUSH_MS).unref();
     setInterval(archiveDaily, 60000).unref();
   });
@@ -1348,6 +1362,47 @@ function sendNave(req, res, text, kind) {
   }
 }
 
+// /api/porto/<codice> (punti 38 e 70) e /api/rade (punto 98): letture dell'archivio, piccole e senza cache. Il codice è di un
+// porto UN/LOCODE (due lettere e tre fra A-Z e 2-9) o di una zona (Z e fino a 10 cifre); altro = 400. Senza ARCHIVE_FILE
+// `archive: false`. «In porto» solo con la posizione viva vicino al punto della sosta, «in arrivo» solo con la posizione viva.
+const PORTO_CACHE_MS = envNumber('PORTO_CACHE_MS', 5000);   // pagina del porto: una piccola cache per codice (0 = spenta)
+const portoCache = new Map();
+function sendPorto(req, res, code) {
+  const extra = timeHeaders();
+  if (!/^(?:[A-Z]{2}[A-Z2-9]{3}|Z\d{1,10})$/.test(code)) return json(req, res, { error: 'codice non valido' }, extra, 400);
+  if (!ARCHIVE_FILE) return json(req, res, { code, archive: false }, extra);
+  if (!archive?.ok) return json(req, res, { code, archive: true, ok: false }, extra);
+  try {
+    // una zona («Z…») sconosciuta o scaduta (ricalcolata, mai più in uso) = 404 JSON con CORS: la pagina dice «Zona non più disponibile»
+    if (code[0] === 'Z' && !archive.portInfo(code)) return json(req, res, { code, archive: true, ok: false, gone: true, error: 'zona non trovata' }, extra, 404);
+    return sendCached(req, res, portoCache, { key: code, ttl: PORTO_CACHE_MS, size: 200, build: now => {
+      const info = archive.portInfo(code);
+      const posOf = mmsi => { const p = positions.get(mmsi); return p ? { lat: p.lat, lon: p.lon, live: isLive(p, now) } : null; };
+      const infoOf = mmsi => { const v = vessels.get(mmsi); return v ? { name: v.name ?? null, shipType: v.shipType ?? null } : null; };
+      const r = archive.porto(code, now, { posOf, infoOf });
+      return { code, name: info ? info.name : code, kind: info ? info.kind : null, archive: true, ok: true, time: now,
+        arriving: r.arriving, inPort: r.inPort, departed: r.departed, counts: r.counts };
+    } });
+  } catch (err) {
+    console.error('archivio: lettura:', why(err));
+    return json(req, res, { code, archive: true, ok: false }, extra);
+  }
+}
+function sendRade(req, res, query) {
+  const extra = timeHeaders();
+  if (!ARCHIVE_FILE) return json(req, res, { archive: false }, extra);
+  if (!archive?.ok) return json(req, res, { archive: true, ok: false }, extra);
+  try {
+    const box = query.get('bbox')?.split(',').map(Number);
+    const now = Date.now();
+    return json(req, res, { archive: true, ok: true, time: now, zones: archive.rade(box?.length === 4 && !box.some(isNaN) ? box : null, now),
+      zonesCut: archive.zoneStat.cut, hotCut: archive.zoneStat.hotCut }, extra);
+  } catch (err) {
+    console.error('archivio: lettura:', why(err));
+    return json(req, res, { archive: true, ok: false }, extra);
+  }
+}
+
 http.createServer((req, res) => {
   const { pathname: url, searchParams: query } = new URL(req.url, 'http://localhost');
   if (url === '/api/locations') return sendLocations(req, res, query);
@@ -1356,6 +1411,9 @@ http.createServer((req, res) => {
   // punti 100 e 102: storia (cambi) e viaggi di una nave dall'archivio; MMSI non valido 400, archivio spento archive: false
   const nave = /^\/api\/nave\/([^/]+)\/(storia|viaggi)$/.exec(url);
   if (nave) return sendNave(req, res, nave[1], nave[2]);
+  const porto = /^\/api\/porto\/([^/]+)$/.exec(url);   // punti 38, 70 e 98: pagina del porto e rade dall'archivio
+  if (porto) return sendPorto(req, res, porto[1]);
+  if (url === '/api/rade') return sendRade(req, res, query);
   // lotto A, punto 20; Piano 88.4: asincrona (scia di Open Waters), un errore non esce mai dal server
   // revisione 4: il 500 di ripiego con CORS e { error } (la pagina su Pages lo legge); intestazioni già partite → solo end
   if (url === '/api/track') return void sendTrack(req, res, query).catch(err => {

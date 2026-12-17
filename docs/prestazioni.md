@@ -353,6 +353,49 @@ per eventi e righe di passaggi. Oltre circa 40.000 navi attive la coda cresce (`
 - Limite della simulazione: dura un'ora sola, quindi non chiude nessuna ora dei passaggi (`passaggi` resta a 0 righe): la misura dei
   passaggi si fa sul server vero.
 
+### Rade e ormeggi (punto 98)
+
+`node tools/carico.js --rade [--giorni N] [--navi N]` (`rade.js`, `archive.js`): simulazione di N giorni (default 7) a passi di un'ora con
+ora finta, senza server, rete né chiavi (decisione Q5: i «7 giorni di flusso registrato» non esistono). Navi sintetiche: 60 % in moto,
+25 % ferme nei porti finti, 10 % all'ancora per tutto il periodo in 20 punti di rada, 5 % «di passaggio» (ferme 8 ore in un punto a caso).
+
+Misura del 17/12/2026 (Node 22, un processo, 30.000 navi, 7 giorni; `--rade-navi 1` = il comportamento di prima delle navi distinte):
+
+| Variante | Celle in tabella | Flush p50 / p95 / max (ms) | Ricalcolo zone (tutto) | Blocco massimo senza cessioni | Rade vere trovate | Zone in più | Heap / RSS |
+|---|---|---|---|---|---|---|---|
+| Prima (`--rade-navi 1`, ricalcolo a passi) | 32.271 | 2,8 / 9,6 / 40 | 868 ms | 55 ms | 20 su 20 | 9.980 (10.000, il tetto; 19.824 tagliate) | 164 / 266 MB |
+| Dopo, navi distinte ≥ 3 (default) | 32.271 | 2,9 / 9,5 / 23 | 854 ms | **16 ms** | 20 su 20 | **0** | 110 / 249 MB |
+
+Giro di correzioni 1: le zone spurie scendono da 9.980 a 0 (le navi di passaggio ferme 8 ore sono una nave per cella, `n` = 1); il
+ricalcolo cede ogni 2.000 unità di lavoro (`buildZonesAsync`) e il blocco più lungo del ciclo degli eventi (un giro di `setImmediate`
+in parallelo, `zone.bloccoMaxMs`) passa da circa 0,9 s a 16 ms (obiettivo < 100 ms); `zonesMaxSliceMs` di `/api/status` è la stessa
+misura dentro il server. Il tempo totale resta 0,85 s, perché lo dominano le letture a blocchi di 5.000 righe.
+
+Secondo giro di correzioni (17/12/2026): `n` non cresce più passando a una cella adiacente né dopo un riavvio (`nave_cella`).
+`--rade-oscilla F` fa sì che una frazione F delle navi stia sola all'ancora in un punto lontano dai porti e a ogni ora si sposti di una
+cella (0,0045°):
+
+| Variante (30.000 navi, 7 giorni, default `--rade-navi 3`) | Celle | Flush p50 / p95 / max (ms) | Ricalcolo zone | Blocco massimo | Rade vere trovate | Zone in più | Heap / RSS |
+|---|---|---|---|---|---|---|---|
+| Senza oscillanti | 32.271 | 3,5 / 14,5 / 42 | 818 ms | 17 ms | 20 su 20 | 0 | 119 / 253 MB |
+| 10 % oscillanti (3.000 navi) | 34.761 | 2,9 / 17,3 / 44 | 878 ms | 15 ms | 20 su 20 | **0** | 84 / 238 MB |
+
+Con la regola del giro 1 (cambio di cella = +1) le 3.000 navi oscillanti avrebbero fatto salire `n` a ogni ora (peso e `n` alti in
+ogni punto): il test `test/rade-qa2.test.js` mostra una nave per 40 ore e una per 5 riavvii.
+
+Memoria del contatore (`StillCounter`) e delle destinazioni, ai tetti: `last` (ultima ora contata per nave) e `lastCell` (ultima cella)
+hanno ciascuno al più `shipMax` 200.000 voci e la coda `dirty` delle celle da scrivere in `nave_cella` lo stesso tetto: misurati
+circa 38 MB con i tre pieni e 100.000 celle in coda (`bufMax`), cioè circa 25 MB per le tre mappe delle navi; `arrivals` (destinazioni
+ed ETA per `porto()`) e `byDest`, al più `stateMax` 100.000 navi, circa 25-30 MB (misurato 22 MB con testi condivisi). Tutto in memoria
+del processo, nessun costo di disco oltre `nave_cella` (circa 30 byte per nave che ha contato).
+
+- Il file dopo 7 giorni è 48 MB (tutto l'archivio: `passaggi`, `soste`, `navi`); le celle pesano 1,2 MB e crescono con il numero di punti dove
+  qualcuno si è fermato, non con il tempo: sono limitate a 500.000 (circa 20 MB) e decadono a metà ogni 30 giorni.
+- Le «zone in più» della riga «Prima» sono le navi di passaggio ferme 8 ore (peso 8 ≥ 5): la regola della voce 98 contava navi-ore, non
+  navi distinte. Senza il tetto di 10.000 zone sarebbero 32.091. Vedi `deploy/README.md`, «Archivio SQLite», rischi e scostamento.
+- Il flush resta sotto i 40 ms con il tetto di 2.000 righe per transazione; il ricalcolo delle zone dura circa 0,9 s al giorno ma non
+  blocca il server per più di 16 ms alla volta.
+
 ## Storico
 
 Lotto A (media-3, punti 20, 65, 45): scia campionata di ogni nave in `track.js` (un `Int32Array` per nave, 16 byte per fix,

@@ -361,6 +361,58 @@ Lavora su `main_claude` salvo indicazione diversa.
   `render.yaml`, in `node --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. `test/helpers.js`, `tools/smoke-server.js` e
   `tools/carico.js` tolgono le `ARCHIVE_*` dell'ambiente; misura `tools/carico.js --archivio`. Test in `test/archivio.test.js`,
   `test/soste.test.js`, `test/archivio-server.test.js`, `test/viaggi-logica.test.js`, `test/pagina-storico.test.js`.
+- `rade.js` (punti 38, 70, 98; `deploy/README.md`, «Rade, ormeggi e pagina del porto»): rade e ormeggi dai dati, funzioni e classi pure.
+  `cell500` (fasce di 0,0045° di latitudine, colonne per fascia = floor(80000 × cos(latitudine del centro della fascia)), id =
+  fascia × 80000 + colonna), `cellCenter`, `neighbors8`, `stillKind` (ferma = sog < 0,5 o `navStat` 1 ancora / 5 ormeggio; 'a'
+  ancora, 'm' ormeggio, 'o' ferma per velocità; niente «sog < 3»), `StillCounter` (al più +1 per nave all'ora, buffer cella →
+  `{ w, a, m, n, t }` scaricato con un upsert da `archive.js`; `take`, `restore`, `size`, `ships`, `dropped`; scostamento dalla voce 98
+  scelto dal coordinatore della sessione (Claude), da confermare con Lorenzo: `n` = navi distinte, +1 con lo stesso decadimento di `w` solo
+  se la nave è nuova o conta in una cella non adiacente (oltre le 8 `neighbors8`) all'ultima in cui ha contato, mai nella stessa
+  cella o fra celle vicine (secondo giro); `lastCell` mmsi → cella con il tetto di `shipMax`, e dopo un riavvio la rilegge con
+  `lookup` dalla tabella `nave_cella(mmsi, cella, t)` di `archive.js` (`dirty`, `takeShips`/`restoreShips`, scritta nello stesso flush, pulita
+  con `ARCHIVE_NAVI_DAYS`)), `scoreAt`/`decayScore` (decadimento senza
+  UPDATE: ogni conteggio vale 2^((t − `T0`) / 30 giorni), `T0` 1/1/2026 UTC, peso adesso = somma × 2^(−(adesso − T0) / 30 giorni)),
+  `buildZones` (celle con peso ≥ `RADE_DEFAULTS.soglia` 5 più le 8 vicine, componenti connesse, la zona nasce solo se la somma di `n`
+  delle sue celle calde è ≥ `RADE_DEFAULTS.navi` 3 meno `NAVI_TOL` 0,5, perché `n` decade come `w` (`ARCHIVE_RADE_NAVI`): una nave ferma
+  10 ore non fa più una zona né una sosta «Z…»; tipo rada / ormeggio / sosta, parità = sosta; id `Z<cella più pesante>` solo per le
+  zone nuove: con l'opzione `known` (id → `{ cells, rank: [soste, −nascita] }`, da `Archive._knownZones`: le zone di adesso più i
+  codici `Z…` di `soste`, la cella dell'id come àncora, quindi anche dopo un riavvio) una zona che contiene una cella di un id noto
+  lo tiene, prima l'id la cui cella è nella zona, con due id vince chi ha più soste, poi la nascita più vecchia; tetti `hotMax` e
+  `zonesMax`, con le proprietà non enumerabili `cut` e `hotCut`; è un generatore, `buildZonesAsync` cede al ciclo degli eventi ogni
+  `stepCells` 2.000 unità di lavoro con lo stesso risultato), `ZoneIndex`,
+  `AreaIndex` (avvolge `PortIndex`: vince il porto, altrimenti la zona con `cc` null e `zone: true`; `stopStep` non cambia),
+  `zoneName`, `KIND_LABEL`. `archive.js`: tabella `celle_sosta(cella, w, a, m, t, n)` (la colonna `n REAL NOT NULL DEFAULT 0`
+  si aggiunge con `ALTER TABLE` solo se manca e, solo allora, `n = MIN(w / 5, 3 × 2^((t − T0) / 30 giorni))` per le righe di prima),
+  `nave_cella` (`user_version` resta 1); `clean()` crea `celle_sosta_w` sul peso e l'indice `soste_porto_partenza` (non più all'apertura: non blocca l'avvio) e fa il `COUNT(*)` una volta; `position()` conta solo fuori da 8 km (`minPortM`) da un porto; `clean()` toglie
+  le celle sotto `minWeight` 0,5 e quelle oltre `celleMax` 500.000 (`ARCHIVE_CELLE_MAX`), `celle_sosta` nel tetto dello spazio dopo
+  `passaggi`; `zones(now)` (asincrona a blocchi e a passi, mai due insieme, dopo `clean` e all'avvio; `stats().rade.zonesMaxSliceMs` = il tratto più
+  lungo fra due cessioni, `hotCut`), `rade(box, now)` (filtro per intersezione del riquadro della zona con il bbox, non il centro),
+  `portInfo` (id sconosciuto: ripiego sulla zona che contiene il punto dell'ultima sosta con quel codice; `viaggi()` fa lo stesso),
+  `destination(mmsi, dest, eta, pos, now)` (da `handle()` quando cambiano destinazione o ETA), `porto(code, now, { posOf, infoOf })`
+  (arrivi = ETA fra adesso e +7 giorni, in porto = soste aperte, partite = ultime 24 h, ognuna al più `portoMax` 200); le soste in
+  una zona hanno `porto = 'Z…'`; `viaggi()` e `inPort` capiscono i codici `Z…` (con `kind`). `stats().rade`. `server.js`:
+  `/api/porto/<codice>` (codice `[A-Z]{2}[A-Z2-9]{3}` o `Z\d{1,10}`, altrimenti 400; senza `ARCHIVE_FILE` `{ code, archive: false }`;
+  risposta `{ code, name, kind, archive, ok, time, arriving, inPort, departed, counts }`, in una cache di `PORTO_CACHE_MS` 5 s per
+  codice con `sendCached`; un codice `Z…` sconosciuto o scaduto = 404 JSON con CORS `{ code, archive, ok: false, gone: true }`, che la
+  pagina dice «Zona non più disponibile») e `/api/rade?bbox=` (`{ archive, ok, time, zones, zonesCut, hotCut }`; ogni zona è `[id, lat,
+  lon, tipo, peso, minLat, minLon, maxLat, maxLon]`, senza le celle: attenzione, l'ordine è lat, lon, opposto di `LOC_COLS`). Variabili
+  `ARCHIVE_CELLE_MAX`, `ARCHIVE_STOP_MS`, `ARCHIVE_RADE_SOGLIA`, `ARCHIVE_RADE_NAVI` (default 3), `PORTO_CACHE_MS`
+  (`ARCHIVE_RADE_RECOMPUTE` solo per i test). Rischio noto: il peso conta ore-nave, quindi la mitigazione (scostamento dalla voce 98)
+  sono le navi distinte `n`; restano due limiti: tre navi che si fermano a caso nello stesso posto fanno una zona, e una nave che alterna fra
+  celle non adiacenti conta di nuovo; i tetti `hotMax` 30.000 e `zonesMax` 10.000
+  restano. La pagina: `radeColors` si legge con `Object.hasOwn` (tipo sconosciuto = colore della sosta); dopo la pagina del porto
+  e il clic su una riga il focus va a `#panel-head`.
+  Pagina: `portPageWords(resp, now, units)` e `radeColors` di `public/ais-logic.js`; `inPortWords`, `portShort` e `voyageWords`
+  parlano di rada, ormeggio e sosta; `boatradar.html`: pulsante `.portbtn` («Navi in arrivo e in porto», «Navi in questo porto»,
+  «Navi in questa rada»…) in «Viaggi recenti» e nella riga «Porto» della scheda (solo con porto trovato e senza dubbio),
+  `showPortPage`/`renderPortPage` (`#port-page` in `#content`, tre gruppi, righe `data-port-ship`, tutto con `esc()`,
+  `portPageClear` da `deselect`) e strato `#lay-rade` «Rade e ormeggi» (zoom ≥ 10, `RADE_ZOOM`, `fetchRade`/`syncRade`/`drawRade`,
+  pane `rade` 305, rettangoli, rada tratteggiata, 404 o `archive: false` = nota e niente altre richieste). Va nella `COPY` del
+  `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node --check` di
+  `test.yml` e nell'elenco di `test/api-pagina.test.js` (lo controlla `test/rade.test.js`). Test in `test/rade.test.js`,
+  `test/archivio-rade.test.js`, `test/porto-server.test.js`, `test/porto-logica.test.js`, `test/pagina-porto-navi.test.js`,
+  `test/pagina-rade.test.js`. Misura: `tools/carico.js --rade [--giorni N]` (`docs/prestazioni.md`, «Rade e ormeggi»). Smoke:
+  sezione «porto» di `tools/smoke-browser.sh` con `tools/smoke-server.js --porto` (porta + 4, archivio temporaneo).
 - `standby.js` (dal 01/12/2026): staffetta di aisstream fra la VM e Render con l'unica chiave. Classe pura `Standby`
   (`STANDBY_DEFAULTS`: `checkMs` 60 s, `downMs` 3 min, `upMs` 2 min, `timeoutMs` 10 s; `check(ok, now)` → 'take' |
   'release' | null; `stats()`). `server.js`: con `AISSTREAM_STANDBY_URL` (l'`/api/status` della VM, impostata solo su

@@ -3815,12 +3815,18 @@
     return { seen: `Vista la prima volta il ${ymd(h.first)}, ultima il ${ymd(h.last)}.`, cambi };
   }
   // «In porto a Genova (ITGOA) da 2 g»: inPort = { code, name, since } da /api/nave/<mmsi>/viaggi
+  // Punto 98: una zona dai dati (codice «Z…», kind rada, ormeggio o sosta): «In rada da 2 g», «All'ormeggio da 2 g»
+  const isZoneCode = p => !!p && typeof p.code === 'string' && /^Z\d/.test(p.code);
+  const ZONE_IN = Object.freeze({ rada: 'In rada', ormeggio: 'All\'ormeggio', sosta: 'In zona di sosta' });
+  const ZONE_SHORT = Object.freeze({ rada: 'rada', ormeggio: 'ormeggio', sosta: 'sosta' });
+  const zoneKind = p => (Object.hasOwn(ZONE_IN, p.kind) ? p.kind : 'sosta');
   function inPortWords(p, now) {
     if (!p || typeof p.code !== 'string' || !p.code) return null;
     const since = finite(p.since) && finite(now) && now >= p.since ? durationWords(now - p.since) : null;
+    if (isZoneCode(p)) return ZONE_IN[zoneKind(p)] + (since ? ` da ${since}` : '');
     return `In porto a ${p.name || p.code} (${p.code})` + (since ? ` da ${since}` : '');
   }
-  const portShort = p => (p && typeof p.code === 'string' && p.code.length >= 5 ? p.code.slice(2) : p && p.code) || null;
+  const portShort = p => (isZoneCode(p) ? ZONE_SHORT[zoneKind(p)] : p && typeof p.code === 'string' && p.code.length >= 5 ? p.code.slice(2) : p && p.code) || null;
   // Un viaggio: «GOA → BCN · partito 10 dic 08:00 · arrivato 11 dic 05:50 · 21 h 50 min · 350 NM · tratto non visto · dichiarata: BARCELONA ✓»
   function voyageWords(v, units) {
     const a = v && portShort(v.from), b = v && portShort(v.to);
@@ -3834,6 +3840,46 @@
     if (v.dest && typeof v.dest.text === 'string' && v.dest.text) out.push(`dichiarata: ${v.dest.text}` + (v.dest.code && v.dest.code === v.to.code ? ' ✓' : ''));
     return out.join(' · ');
   }
+  // Punti 38, 70 e 98: pagina del porto (o della rada) da /api/porto/<codice>. → { state: 'done' | 'off' | 'failed' | 'gone', title, groups:
+  // [{ key, title, rows: [{ mmsi, text }], empty, note }], text }; 'gone' = 404 del server: zona non più in uso: in arrivo, in porto (in rada, all'ormeggio), partite di recente
+  // (ultime 24 h). Testi semplici (nome AIS compreso, tagliato a 64 caratteri): la pagina li passa da esc(). `units` per
+  // simmetria con le altre parole della scheda (qui nessuna distanza). Mai eccezioni.
+  const PORT_GROUPS = [['arriving', 'In arrivo'], ['inPort', null], ['departed', 'Partite di recente, ultime 24 h']];
+  function portPageWords(resp, now, units) {
+    const fail = (state, text) => ({ state, title: null, groups: [], text });
+    try {
+      if (!resp || typeof resp !== 'object' || Array.isArray(resp)) return fail('failed', 'Pagina del porto non disponibile ora.');
+      if (resp.archive === false) return fail('off', 'Pagina del porto solo sul server principale.');
+      if (resp.gone === true) return fail('gone', 'Zona non più disponibile.');
+      if (resp.archive !== true || resp.ok !== true || typeof resp.code !== 'string') return fail('failed', 'Pagina del porto non disponibile ora.');
+      const zone = isZoneCode(resp), kind = zone ? zoneKind(resp) : null, name = typeof resp.name === 'string' && resp.name ? resp.name : resp.code;
+      const counts = resp.counts && typeof resp.counts === 'object' ? resp.counts : {};
+      const row = (r, key) => {
+        if (!Array.isArray(r) || !Number.isInteger(r[0]) || r[0] <= 0 || r[0] > 999999999) return null;
+        const label = typeof r[1] === 'string' && r[1].trim() ? r[1].trim().slice(0, 64) : `MMSI ${r[0]}`;
+        const parts = [label];
+        const type = Number.isInteger(r[2]) ? typeName(r[2]) : null;
+        if (type) parts.push(type);
+        const t = r[3];
+        if (finite(t) && finite(now)) {
+          if (key === 'arriving') { const d = durationWords(t - now); parts.push(`ETA ${arrivalWords(t)}` + (d ? ` (tra ${d})` : '')); }
+          else if (key === 'inPort') { const d = now >= t ? durationWords(now - t) : null; if (d) parts.push(`da ${d}`); }
+          else { const d = now >= t ? durationWords(now - t) : null; if (d) parts.push(`partita ${d} fa`); }
+        }
+        return { mmsi: r[0], text: parts.join(' · ') };
+      };
+      const groups = PORT_GROUPS.map(([key, label]) => {
+        const rows = (Array.isArray(resp[key]) ? resp[key] : []).map(r => row(r, key)).filter(Boolean);
+        const total = Number.isInteger(counts[key]) && counts[key] >= 0 ? counts[key] : rows.length;
+        const base = label || (zone ? ZONE_IN[kind] : 'In porto');
+        return { key, title: `${base} (${total})`, rows, empty: rows.length ? null : 'Nessuna nave.',
+          note: rows.length && total > rows.length ? `Mostro le prime ${rows.length}.` : null };
+      });
+      return { state: 'done', title: zone ? name : `${name} (${resp.code})`, groups, text: null };
+    } catch { return fail('failed', 'Pagina del porto non disponibile ora.'); }
+  }
+  // colori delle zone dai dati (rada tratteggiata, ormeggio continuo, sosta mista), ≥ 3:1 sul fondo scuro e sulla mappa invertita
+  const radeColors = Object.freeze({ rada: '#ffb454', ormeggio: '#5ad1c0', sosta: '#c9d4e0' });
   const flagEmoji = cc => (typeof cc === 'string' && /^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)) : '');
   // ora d'arrivo arrotondata ai 10 minuti: «12 dic, 06:20 UTC»
   function arrivalWords(t) {
@@ -3930,5 +3976,5 @@
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
     ROUTE, PORT_CHECK, DEST_NOISE, nameKey, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint,
     portRoute, thinMarks, unwrapLon, dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, PORT_RULE, portWords,
-    historyWords, inPortWords, voyageWords, balticFromBrowser };
+    historyWords, inPortWords, voyageWords, portPageWords, radeColors, balticFromBrowser };
 });

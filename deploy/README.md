@@ -180,6 +180,76 @@ log lo dice) e il file `vessels.json.gz` esistente non viene importato: l'archiv
   città: con 3 km si perdono i terminal lontani (Prà circa 13 km, Maasvlakte circa 30 km) finché non arriva la voce 98 (R1). Dopo un riavvio con una sosta aperta la partenza è l'ultimo fermo
   scritto (ogni 10 min) e il viaggio è «tratto non visto».
 - Misure: `docs/prestazioni.md`, «Archivio».
+- Rade, ormeggi e pagina del porto (punti 38, 70 e 98, `rade.js`, 17/12/2026). Nessuna tabella nuova da creare a mano: `celle_sosta`
+  (`cella` intero, `w`, `a`, `m`, `n` punteggi in virgola mobile, `t` ora dell'ultimo conteggio) e l'indice `soste_porto_partenza` nascono
+  con `CREATE ... IF NOT EXISTS` all'apertura di un archivio della versione di prima (`user_version` resta 1); la colonna `n` si
+  aggiunge con `ALTER TABLE celle_sosta ADD COLUMN n REAL NOT NULL DEFAULT 0` solo se manca, e `celle_sosta_w` (indice sul peso) si crea
+  alla prima pulizia. Mai nello snapshot (Render non le ha).
+  - **Primo avvio dopo l'aggiornamento**: l'`ALTER TABLE celle_sosta ADD COLUMN n …` (in SQLite aggiunge una colonna con valore di
+    default senza riscrivere le righe: immediato) e, solo quella volta, `UPDATE celle_sosta SET n = MIN(w / 5, 3 × 2^((t − T0) / 30
+    giorni))` (una scansione sola della tabella, fino a 500.000 righe: al più qualche secondo) sono sincroni all'apertura. La stima di
+    `n` è prudente: una cella con peso alto (le zone già nate) riceve fino a 3 navi e la zona resta; una cella con poco peso (5 = una
+    nave ferma 5 ore) riceve 1 e da sola non basta (servono 3 navi). Una seconda apertura non ricalcola (la colonna c'è). L'indice
+    `celle_sosta_w` e l'indice `soste_porto_partenza` (sulla tabella `soste`, usato da `porto()` per «in porto» e «partite») NON si creano
+    più all'apertura: li crea `clean()` (all'avvio e ogni giorno), così su un archivio pieno la prima creazione (secondi) non blocca
+    l'avvio; finché non esistono le query funzionano lo stesso, solo più lente (scansione di `soste`). `docker compose` o la
+    sentinella possono segnalare la VM come non pronta durante la prima pulizia: aspettare, non riavviare.
+  - **Scostamento dalla voce 98 (giro di correzioni 1, 17/12/2026; scelta del coordinatore della sessione, Claude, non di Lorenzo:
+    da confermare con lui)**: il peso `w` conta navi-ore, quindi una sola
+    nave ferma 6 ore creava una zona e faceva da «porto» per le soste (nella simulazione 9.980 zone spurie su 10.000). Si aggiunge
+    `n`, le navi distinte, con lo stesso decadimento di `w`. Secondo giro di correzioni: `n` aumenta di 1 solo se la nave è nuova
+    (nessuna cella nota) oppure conta in una cella **non adiacente** (oltre le 8 vicine) all'ultima in cui ha contato; la stessa cella
+    e le vicine non contano (una nave sola all'ancora che oscilla al confine fra due celle per la rotazione o per il GPS resta `n` 1).
+    L'ultima cella di ogni nave sta in memoria (`StillCounter.lastCell`, tetto di `shipMax` 200.000) **e** nella tabella
+    `nave_cella(mmsi, cella, t)`, scritta nello stesso flush delle celle e riletta (una lettura per nave, solo se la memoria non la
+    ricorda) dopo un riavvio: la stessa nave ormeggiata non fa risalire `n` a ogni riavvio (riavvii simulati nel test). Le righe di
+    `nave_cella` più vecchie di `ARCHIVE_NAVI_DAYS` si tolgono nella pulizia. Una zona nasce solo con peso ≥ `ARCHIVE_RADE_SOGLIA` (5)
+    nelle sue celle calde **e** somma di `n` ≥ `ARCHIVE_RADE_NAVI` (default 3; si accetta mezza nave in meno perché `n` decade: tre
+    navi di ieri valgono 2,9). Limiti che restano: tre navi diverse che si fermano per caso nello stesso punto fanno comunque una zona, e
+    una nave che alterna fra due celle NON adiacenti (oltre 500 m) conta di nuovo a ogni cambio. Zone più larghe di `exitM` (5 km):
+    lasciato com'è, una nave all'estremo della zona può risultare «in rada»
+    (sosta aperta nel punto della prima posizione) e non essere più nella pagina quando si è spostata oltre 5 km da quel punto.
+    Gli id delle zone sono stabili: al ricalcolo una zona che contiene la cella di un id già dato lo tiene (con due id vince chi ha più
+    soste, poi il più vecchio), dai codici `Z…` di `soste` anche dopo un riavvio; un id sparito risponde 404 (`gone`) e la pagina dice
+    «Zona non più disponibile». Asimmetria di `/api/porto/<codice>`: un UN/LOCODE ben formato ma inesistente (es. `ZZZZZ`) risponde
+    200 con i gruppi vuoti (non c'è un elenco dei porti sul server per dire che non esiste), una zona `Z…` sconosciuta o scaduta
+    risponde 404 con `gone: true` (gli id delle zone li conosce il server).
+  - Come si contano: la griglia è a celle di circa 500 × 500 m (fasce di 0,0045° di latitudine, colonne ∝ cos(lat)). Una nave
+    «ferma» aggiunge al più 1 all'ora alla cella della sua posizione: ferma = velocità sotto 0,5 kn **oppure** stato di
+    navigazione 1 (all'ancora) o 5 (ormeggiata), alla lettera della voce 98 (decisione Q4); le celle a meno di 8 km da un porto
+    UN/LOCODE non si contano. Il decadimento non aggiorna mai niente: ogni conteggio vale 2^((t − 1/1/2026) / 30 giorni) e il peso di
+    adesso è la somma × 2^(−(adesso − 1/1/2026) / 30 giorni), quindi dimezza ogni 30 giorni (con i punteggi in `REAL` si arriva a
+    circa 85 anni dal 2026 prima di uscire dai numeri rappresentabili).
+  - Zone: ogni giorno alle `ARCHIVE_CLEAN_HOUR` (dopo la pulizia) e all'avvio, a blocchi da 5.000 righe con un `setImmediate` fra
+    l'uno e l'altro, si prendono le celle con peso ≥ 5 (decisione Q6) più le loro 8 vicine; le componenti connesse sono le zone
+    (id `Z<cella più pesante>`, tipo «rada» se prevale l'ancora, «ormeggio» se prevale l'ormeggio, «zona di sosta» se pari o senza
+    stato); una zona con il centro a meno di 8 km da un porto è scartata (Q3). Le soste nelle zone finiscono in `soste` con
+    `porto = 'Z…'` e compaiono in «Viaggi recenti» come «rada» / «ormeggio». Il calcolo cede al ciclo degli eventi ogni 2.000 unità
+    di lavoro (`buildZonesAsync`, stesso risultato): con 30.000 celle calde dura circa 0,9 s in tutto, ma il tratto più lungo senza
+    cessioni è di circa 16 ms (`rade.zonesMaxSliceMs` di `/api/status`, `docs/prestazioni.md`); memoria sotto controllo con al più 30.000 celle calde e 10.000 zone (le più
+    pesanti; `rade.hotCells`, `rade.zonesCut`, `rade.hotCut`).
+  - Spazio: `celle_sosta` tiene al più `ARCHIVE_CELLE_MAX` (500.000) celle, circa 40 byte l'una = circa 20 MB al massimo. La pulizia
+    toglie le celle con peso sotto 0,5 e poi, oltre il tetto, le più leggere; è anche il primo passo del tetto di spazio
+    (`ARCHIVE_MAX_MB`), dopo i passaggi. Simulazione `tools/carico.js --rade --giorni 7` (30.000 navi): 32.271 celle, circa 1,3 MB,
+    flush p95 12 ms (`docs/prestazioni.md`, «Archivio»). I «7 giorni di flusso registrato» non esistono (decisione Q5): la misura sul
+    traffico vero si legge da `/api/status` (`archive.rade`) dopo qualche giorno sulla VM.
+  - Rischi, da guardare dopo il deploy: (1) la regola alla lettera conta **navi-ore**: una sola nave ferma per 5 ore faceva una zona di peso 5
+    (simulazione senza `n`: 9.980 zone spurie su 10.000). Mitigato dal giro di correzioni 1 con le navi distinte `n` (sopra):
+    la stessa simulazione dà 0 zone in più. Se `rade.zones` di `/api/status` cresce troppo, alzare `ARCHIVE_RADE_NAVI` o
+    `ARCHIVE_RADE_SOGLIA`. (2) Niente
+    «sog < 3»: un'unità lenta, ma in moto, non conta; una nave ferma per un guasto sì (Q4). (3) Dopo un riavvio le destinazioni
+    per «in arrivo» ripartono vuote e si riempiono con i dati statici di ogni nave (circa ogni 6 min); le navi di classe B non le
+    mandano. (4) `/api/rade` e `/api/porto/<codice>` leggono l'archivio sul processo principale: 5.000 soste aperte al massimo per
+    porto (le più recenti).
+  - Pagina del porto (`/api/porto/<codice>`, codice di un porto o `Z…`; 400 se non valido; `archive: false` senza archivio): «in
+    arrivo» = navi con la destinazione dichiarata risolta in quel codice (stessa `findPort` della scheda, solo senza dubbi), l'ETA
+    fra adesso e 7 giorni (ETA passata o assente: escluse) e la posizione viva (Q2); «in porto» = sosta aperta con la posizione viva
+    entro 5 km dal punto della sosta; «partite di recente» = sosta chiusa con partenza nelle ultime 24 h (Q1), senza chi è già
+    tornato. Al più 200 righe per gruppo (`counts` dà il numero vero). La risposta sta 5 s in una cache per codice
+    (`PORTO_CACHE_MS`, 0 la spegne; `X-Cache`); un codice `Z…` che non c'è più dà 404 JSON con CORS (`gone: true`).
+    `/api/rade?bbox=` dà le zone il cui riquadro tocca il bbox (al più 500; `zonesCut` e `hotCut`: zone e celle calde tagliate dai
+    tetti); ogni zona è `[id, lat, lon, tipo, peso, minLat, minLon, maxLat, maxLon]`.
+    Variabili: `ARCHIVE_RADE_NAVI` (default 3), `PORTO_CACHE_MS`. Solo per i test: `ARCHIVE_STOP_MS`, `ARCHIVE_RADE_SOGLIA`, `ARCHIVE_RADE_RECOMPUTE`.
 
 ## Dati statici dopo un riavvio
 

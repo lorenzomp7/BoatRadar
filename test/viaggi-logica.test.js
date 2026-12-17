@@ -51,3 +51,14 @@ test('voyageWords: tratta, partenza, arrivo, durata e distanza con le unità sce
   assert.equal(L.voyageWords(null), null);
   assert.equal(L.voyageWords({ from: {}, to: {} }), null);
 });
+
+test('inPortWords e voyageWords con le zone (punto 98): rada e ormeggio, estremi «rada» e «ormeggio»', () => {
+  const now = T(12);
+  assert.equal(L.inPortWords({ code: 'Z77', name: 'Rada 40,00° N 5,00° E', cc: null, kind: 'rada', since: now - 2 * 86400e3 }, now), 'In rada da 2 g');
+  assert.equal(L.inPortWords({ code: 'Z77', name: 'x', cc: null, kind: 'ormeggio', since: now - 2 * 86400e3 }, now), 'All\'ormeggio da 2 g');
+  const v = { from: { code: 'ITGOA', name: 'Genova' }, to: { code: 'Z77', name: 'Rada', cc: null, kind: 'rada' }, dep: T(10, 8), arr: T(10, 12), durMs: 4 * 3600e3, distM: 20 * 1852, unseen: false, dest: null };
+  assert.match(L.voyageWords(v, { dist: 'nm' }), /^GOA → rada · partito 10 dic \d\d:\d\d · arrivato 10 dic \d\d:\d\d · 4 h · 20 NM$/);
+  const w = L.voyageWords({ ...v, from: { code: 'Z5', kind: 'ormeggio' }, to: { code: 'ESBCN' } }, { dist: 'nm' });
+  assert.match(w, /^ormeggio → BCN · /);
+  assert.match(L.voyageWords({ ...v, to: { code: 'Z9', kind: 'sosta' } }, {}), /^GOA → sosta · /);
+});
