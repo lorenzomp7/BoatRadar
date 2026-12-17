@@ -23,7 +23,7 @@ const posMsg = (mmsi, lat, lon, sog = 0, navStat = sog ? 0 : 5) => ({ MetaData: 
 const staticMsg = (mmsi, name, destination, eta) => ({ MetaData: { MMSI: mmsi, ShipName: name },
   Message: { ShipStaticData: { Name: name, ImoNumber: 9074729, CallSign: 'IABC', Type: 70, Destination: destination, Dimension: { A: 100, B: 20, C: 10, D: 8 },
     Eta: eta } } });
-const FAST = { ARCHIVE_FLUSH_MS: '100', ARCHIVE_SEEN_STEP_MS: '0', ARCHIVE_STOP_MS: '150' };   // solo per i test
+const FAST = { PORTO_CACHE_MS: '0', ARCHIVE_FLUSH_MS: '100', ARCHIVE_SEEN_STEP_MS: '0', ARCHIVE_STOP_MS: '150' };   // solo per i test
 const GOA = { lat: 44.41, lon: 8.93 };
 const SEA = { lat: 40.0, lon: 5.0 };
 
@@ -153,4 +153,48 @@ test('/api/rade: la zona nasce dalle navi ferme in mare, con soglia e ricalcolo 
   assert.equal(p.kind, 'rada');
   assert.ok((await s.getJson('/api/status')).archive.rade.zones >= 1);
   assert.ok(!JSON.stringify(await s.getJson('/api/status')).includes(dir));
+});
+
+test('/api/porto: codice Z sconosciuto o scaduto → 404 JSON con CORS (gone), nessuna risposta vuota ok:true; i porti restano 200', async t => {
+  const dir = tmpDir(t), file = path.join(dir, 'archive.sqlite');
+  const s = await startServer({ ARCHIVE_FILE: file, ...FAST });
+  t.after(() => s.stop());
+  const r = await s.get('/api/porto/Z123456');
+  assert.equal(r.status, 404);
+  assert.equal(r.headers['access-control-allow-origin'], '*');
+  const j = JSON.parse(r.body.toString());
+  assert.equal(j.gone, true); assert.equal(j.code, 'Z123456'); assert.equal(j.archive, true); assert.notEqual(j.ok, true);
+  assert.equal((await s.get('/api/porto/ITGOA')).status, 200);
+});
+
+test('/api/porto: cache di pochi secondi per codice (X-Cache miss poi hit, stesso corpo); PORTO_CACHE_MS=0 la spegne', async t => {
+  const dir = tmpDir(t), file = path.join(dir, 'archive.sqlite');
+  const s = await startServer({ ARCHIVE_FILE: file, ARCHIVE_FLUSH_MS: '100' });
+  t.after(() => s.stop());
+  const a = await s.get('/api/porto/ITGOA'), b = await s.get('/api/porto/ITGOA'), c = await s.get('/api/porto/ESBCN');
+  assert.equal(a.headers['x-cache'], 'miss');
+  assert.equal(b.headers['x-cache'], 'hit');
+  assert.equal(c.headers['x-cache'], 'miss', 'un altro codice ha la sua voce');
+  assert.equal(a.body.toString(), b.body.toString());
+  assert.equal(b.headers['access-control-allow-origin'], '*');
+  const off = await startServer({ ARCHIVE_FILE: path.join(dir, 'b.sqlite'), PORTO_CACHE_MS: '0' });
+  t.after(() => off.stop());
+  assert.equal((await off.get('/api/porto/ITGOA')).headers['x-cache'], 'miss');
+  assert.equal((await off.get('/api/porto/ITGOA')).headers['x-cache'], 'miss');
+});
+
+test('/api/rade: stats con zonesMaxSliceMs e hotCut; la risposta dice quante zone e celle sono state tagliate', async t => {
+  const dir = tmpDir(t), file = path.join(dir, 'archive.sqlite');
+  const s = await startServer({ ARCHIVE_FILE: file, ...FAST, ARCHIVE_RADE_SOGLIA: '2', ARCHIVE_RADE_RECOMPUTE: '150' });
+  t.after(() => s.stop());
+  for (const m of [247000041, 247000042]) await send(s, posMsg(m, SEA.lat, SEA.lon, 0, 1));
+  await new Promise(r => setTimeout(r, 600));
+  assert.deepEqual((await s.getJson('/api/rade')).zones, [], 'due navi diverse non bastano (ARCHIVE_RADE_NAVI 3)');
+  await send(s, posMsg(247000043, SEA.lat, SEA.lon, 0, 1));
+  await waitFor(async () => (await s.getJson('/api/rade')).zones?.length === 1, 'zona con tre navi', 10000);
+  const j = await s.getJson('/api/rade');
+  assert.equal(j.zonesCut, 0); assert.equal(j.hotCut, 0);
+  const st = (await s.getJson('/api/status')).archive.rade;
+  assert.equal(st.hotCut, 0);
+  assert.equal(typeof st.zonesMaxSliceMs, 'number');
 });

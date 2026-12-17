@@ -84,6 +84,7 @@ const ARCHIVE_OPTS = {
   celleMax: envPositive('ARCHIVE_CELLE_MAX', 500000),
   stopMs: envPositive('ARCHIVE_STOP_MS', 20 * 60000),
   radeSoglia: envPositive('ARCHIVE_RADE_SOGLIA', 5),
+  radeNavi: envPositive('ARCHIVE_RADE_NAVI', 3),   // navi distinte che una zona deve avere almeno (n di celle_sosta)
 };
 const ARCHIVE_RADE_RECOMPUTE = envNumber('ARCHIVE_RADE_RECOMPUTE', 0);   // ms; 0 = solo all'avvio e ogni giorno dopo la pulizia
 let archive = null;          // Archive di archive.js, aperto all'avvio (null senza ARCHIVE_FILE)
@@ -1364,18 +1365,24 @@ function sendNave(req, res, text, kind) {
 // /api/porto/<codice> (punti 38 e 70) e /api/rade (punto 98): letture dell'archivio, piccole e senza cache. Il codice è di un
 // porto UN/LOCODE (due lettere e tre fra A-Z e 2-9) o di una zona (Z e fino a 10 cifre); altro = 400. Senza ARCHIVE_FILE
 // `archive: false`. «In porto» solo con la posizione viva vicino al punto della sosta, «in arrivo» solo con la posizione viva.
+const PORTO_CACHE_MS = envNumber('PORTO_CACHE_MS', 5000);   // pagina del porto: una piccola cache per codice (0 = spenta)
+const portoCache = new Map();
 function sendPorto(req, res, code) {
   const extra = timeHeaders();
   if (!/^(?:[A-Z]{2}[A-Z2-9]{3}|Z\d{1,10})$/.test(code)) return json(req, res, { error: 'codice non valido' }, extra, 400);
   if (!ARCHIVE_FILE) return json(req, res, { code, archive: false }, extra);
   if (!archive?.ok) return json(req, res, { code, archive: true, ok: false }, extra);
   try {
-    const now = Date.now(), info = archive.portInfo(code);
-    const posOf = mmsi => { const p = positions.get(mmsi); return p ? { lat: p.lat, lon: p.lon, live: isLive(p, now) } : null; };
-    const infoOf = mmsi => { const v = vessels.get(mmsi); return v ? { name: v.name ?? null, shipType: v.shipType ?? null } : null; };
-    const r = archive.porto(code, now, { posOf, infoOf });
-    return json(req, res, { code, name: info ? info.name : code, kind: info ? info.kind : null, archive: true, ok: true, time: now,
-      arriving: r.arriving, inPort: r.inPort, departed: r.departed, counts: r.counts }, extra);
+    // una zona («Z…») sconosciuta o scaduta (ricalcolata, mai più in uso) = 404 JSON con CORS: la pagina dice «Zona non più disponibile»
+    if (code[0] === 'Z' && !archive.portInfo(code)) return json(req, res, { code, archive: true, ok: false, gone: true, error: 'zona non trovata' }, extra, 404);
+    return sendCached(req, res, portoCache, { key: code, ttl: PORTO_CACHE_MS, size: 200, build: now => {
+      const info = archive.portInfo(code);
+      const posOf = mmsi => { const p = positions.get(mmsi); return p ? { lat: p.lat, lon: p.lon, live: isLive(p, now) } : null; };
+      const infoOf = mmsi => { const v = vessels.get(mmsi); return v ? { name: v.name ?? null, shipType: v.shipType ?? null } : null; };
+      const r = archive.porto(code, now, { posOf, infoOf });
+      return { code, name: info ? info.name : code, kind: info ? info.kind : null, archive: true, ok: true, time: now,
+        arriving: r.arriving, inPort: r.inPort, departed: r.departed, counts: r.counts };
+    } });
   } catch (err) {
     console.error('archivio: lettura:', why(err));
     return json(req, res, { code, archive: true, ok: false }, extra);
@@ -1388,7 +1395,8 @@ function sendRade(req, res, query) {
   try {
     const box = query.get('bbox')?.split(',').map(Number);
     const now = Date.now();
-    return json(req, res, { archive: true, ok: true, time: now, zones: archive.rade(box?.length === 4 && !box.some(isNaN) ? box : null, now) }, extra);
+    return json(req, res, { archive: true, ok: true, time: now, zones: archive.rade(box?.length === 4 && !box.some(isNaN) ? box : null, now),
+      zonesCut: archive.zoneStat.cut, hotCut: archive.zoneStat.hotCut }, extra);
   } catch (err) {
     console.error('archivio: lettura:', why(err));
     return json(req, res, { archive: true, ok: false }, extra);
