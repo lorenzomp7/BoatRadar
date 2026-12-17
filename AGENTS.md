@@ -361,6 +361,38 @@ Lavora su `main_claude` salvo indicazione diversa.
   `render.yaml`, in `node --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. `test/helpers.js`, `tools/smoke-server.js` e
   `tools/carico.js` tolgono le `ARCHIVE_*` dell'ambiente; misura `tools/carico.js --archivio`. Test in `test/archivio.test.js`,
   `test/soste.test.js`, `test/archivio-server.test.js`, `test/viaggi-logica.test.js`, `test/pagina-storico.test.js`.
+- `rade.js` (punti 38, 70, 98; `deploy/README.md`, «Rade, ormeggi e pagina del porto»): rade e ormeggi dai dati, funzioni e classi pure.
+  `cell500` (fasce di 0,0045° di latitudine, colonne per fascia = floor(80000 × cos(latitudine del centro della fascia)), id =
+  fascia × 80000 + colonna), `cellCenter`, `neighbors8`, `stillKind` (ferma = sog < 0,5 o `navStat` 1 ancora / 5 ormeggio; 'a'
+  ancora, 'm' ormeggio, 'w' altra; niente «sog < 3»), `StillCounter` (al più +1 per nave all'ora, buffer cella → `{ w, a, m, t }`
+  scaricato con un upsert da `archive.js`; `take`, `restore`, `size`, `ships`, `dropped`), `scoreAt`/`decayScore` (decadimento senza
+  UPDATE: ogni conteggio vale 2^((t − `T0`) / 30 giorni), `T0` 1/1/2026 UTC, peso adesso = somma × 2^(−(adesso − T0) / 30 giorni)),
+  `buildZones` (celle con peso ≥ `RADE_DEFAULTS.soglia` 5 più le 8 vicine, componenti connesse, tipo rada / ormeggio / sosta, parità
+  = sosta; id `Z<cella più pesante>`; tetti `hotMax` e `zonesMax`, con la proprietà non enumerabile `cut`), `ZoneIndex`,
+  `AreaIndex` (avvolge `PortIndex`: vince il porto, altrimenti la zona con `cc` null e `zone: true`; `stopStep` non cambia),
+  `zoneName`, `KIND_LABEL`. `archive.js`: tabella `celle_sosta(cella, w, a, m, t)` e indice `soste_porto_partenza`
+  (`CREATE IF NOT EXISTS`, `user_version` resta 1); `position()` conta solo fuori da 8 km (`minPortM`) da un porto; `clean()` toglie
+  le celle sotto `minWeight` 0,5 e quelle oltre `celleMax` 500.000 (`ARCHIVE_CELLE_MAX`), `celle_sosta` nel tetto dello spazio dopo
+  `passaggi`; `zones(now)` (asincrona a blocchi, mai due insieme, dopo `clean` e all'avvio), `rade(box, now)`, `portInfo`,
+  `destination(mmsi, dest, eta, pos, now)` (da `handle()` quando cambiano destinazione o ETA), `porto(code, now, { posOf, infoOf })`
+  (arrivi = ETA fra adesso e +7 giorni, in porto = soste aperte, partite = ultime 24 h, ognuna al più `portoMax` 200); le soste in
+  una zona hanno `porto = 'Z…'`; `viaggi()` e `inPort` capiscono i codici `Z…` (con `kind`). `stats().rade`. `server.js`:
+  `/api/porto/<codice>` (codice `[A-Z]{2}[A-Z2-9]{3}` o `Z\d{1,10}`, altrimenti 400; senza `ARCHIVE_FILE` `{ code, archive: false }`;
+  risposta `{ code, name, kind, archive, ok, time, arriving, inPort, departed, counts }`) e `/api/rade?bbox=` (zone nel riquadro
+  con `kind`, `lat`, `lon`, `w`, `box`, `cells`). Variabili `ARCHIVE_CELLE_MAX`, `ARCHIVE_STOP_MS`, `ARCHIVE_RADE_SOGLIA`
+  (`ARCHIVE_RADE_RECOMPUTE` solo per i test). Rischio noto: il peso conta ore-nave, non navi diverse (una nave ferma 5 ore fa una
+  zona): per questo i tetti `hotMax` 30.000 e `zonesMax` 10.000; alzare `ARCHIVE_RADE_SOGLIA` o contare le navi diverse.
+  Pagina: `portPageWords(resp, now, units)` e `radeColors` di `public/ais-logic.js`; `inPortWords`, `portShort` e `voyageWords`
+  parlano di rada, ormeggio e sosta; `boatradar.html`: pulsante `.portbtn` («Navi in arrivo e in porto», «Navi in questo porto»,
+  «Navi in questa rada»…) in «Viaggi recenti» e nella riga «Porto» della scheda (solo con porto trovato e senza dubbio),
+  `showPortPage`/`renderPortPage` (`#port-page` in `#content`, tre gruppi, righe `data-port-ship`, tutto con `esc()`,
+  `portPageClear` da `deselect`) e strato `#lay-rade` «Rade e ormeggi» (zoom ≥ 10, `RADE_ZOOM`, `fetchRade`/`syncRade`/`drawRade`,
+  pane `rade` 305, rettangoli, rada tratteggiata, 404 o `archive: false` = nota e niente altre richieste). Va nella `COPY` del
+  `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di `render.yaml`, in `node --check` di
+  `test.yml` e nell'elenco di `test/api-pagina.test.js` (lo controlla `test/rade.test.js`). Test in `test/rade.test.js`,
+  `test/archivio-rade.test.js`, `test/porto-server.test.js`, `test/porto-logica.test.js`, `test/pagina-porto-navi.test.js`,
+  `test/pagina-rade.test.js`. Misura: `tools/carico.js --rade [--giorni N]` (`docs/prestazioni.md`, «Rade e ormeggi»). Smoke:
+  sezione «porto» di `tools/smoke-browser.sh` con `tools/smoke-server.js --porto` (porta + 4, archivio temporaneo).
 - `standby.js` (dal 01/12/2026): staffetta di aisstream fra la VM e Render con l'unica chiave. Classe pura `Standby`
   (`STANDBY_DEFAULTS`: `checkMs` 60 s, `downMs` 3 min, `upMs` 2 min, `timeoutMs` 10 s; `check(ok, now)` → 'take' |
   'release' | null; `stats()`). `server.js`: con `AISSTREAM_STANDBY_URL` (l'`/api/status` della VM, impostata solo su
