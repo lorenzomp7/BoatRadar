@@ -353,6 +353,24 @@ per eventi e righe di passaggi. Oltre circa 40.000 navi attive la coda cresce (`
 - Limite della simulazione: dura un'ora sola, quindi non chiude nessuna ora dei passaggi (`passaggi` resta a 0 righe): la misura dei
   passaggi si fa sul server vero.
 
+### Rade e ormeggi (punto 98)
+
+`node tools/carico.js --rade [--giorni N] [--navi N]` (`rade.js`, `archive.js`): simulazione di N giorni (default 7) a passi di un'ora con
+ora finta, senza server, rete né chiavi (decisione Q5: i «7 giorni di flusso registrato» non esistono). Navi sintetiche: 60 % in moto,
+25 % ferme nei porti finti, 10 % all'ancora per tutto il periodo in 20 punti di rada, 5 % «di passaggio» (ferme 8 ore in un punto a caso).
+
+Misura del 17/12/2026 (Node 22, un processo, 30.000 navi, 7 giorni, 17,7 s di simulazione):
+
+| Celle in tabella | Byte per cella | Flush p50 / p95 / max (ms) | Ricalcolo zone | Rade vere trovate | Zone in più | Heap / RSS |
+|---|---|---|---|---|---|---|
+| 32.271 (1,2 MB) | 40 | 3,2 / 11,6 / 33 | 883 ms (10.000 zone, il tetto) | 20 su 20 | 9.980 | 147 / 259 MB |
+
+- Il file dopo 7 giorni è 48 MB (tutto l'archivio: `passaggi`, `soste`, `navi`); le celle pesano 1,2 MB e crescono con il numero di punti dove
+  qualcuno si è fermato, non con il tempo: sono limitate a 500.000 (circa 20 MB) e decadono a metà ogni 30 giorni.
+- Le «zone in più» sono le navi di passaggio ferme 8 ore (peso 8 ≥ 5): la regola della voce 98 conta navi-ore, non navi distinte. Senza il
+  tetto di 10.000 zone sarebbero 32.091 e il ricalcolo 1,1 s. Vedi `deploy/README.md`, «Archivio SQLite», rischi.
+- Il flush resta sotto i 35 ms con il tetto di 2.000 righe per transazione; il ricalcolo delle zone è sincrono (circa 0,9 s al giorno).
+
 ## Storico
 
 Lotto A (media-3, punti 20, 65, 45): scia campionata di ogni nave in `track.js` (un `Int32Array` per nave, 16 byte per fix,
