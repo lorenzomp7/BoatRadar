@@ -193,3 +193,17 @@ test('ZoneIndex e AreaIndex: la zona risponde per cella e per codice; il porto v
   assert.equal(area.data, ports.data);
   assert.equal(area.nearest(NaN, 1, 3000), null);
 });
+
+test('rade.js va in tutti gli elenchi di file: COPY del Dockerfile, paths di deploy-backend.yml e browser.yml (due), buildFilter, node --check, api-pagina', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const copied = read('Dockerfile').split('\n').filter(l => /^\s*COPY\s/i.test(l)).flatMap(l => l.trim().split(/\s+/).slice(1, -1));
+  assert.ok(copied.includes('rade.js'), 'Dockerfile');
+  for (const f of ['.github/workflows/deploy-backend.yml', '.github/workflows/browser.yml', 'render.yaml']) {
+    const lists = [...read(f).matchAll(/^\s*paths:\s*\[([^\]]*)\]/gm)].map(m => m[1].split(',').map(s => s.trim()));
+    assert.ok(lists.length >= 1, f);
+    for (const l of lists) assert.ok(l.includes('rade.js'), `rade.js manca in un elenco di ${f}`);
+  }
+  assert.match(read('.github/workflows/test.yml'), /node --check rade\.js/);
+  assert.match(read('test/api-pagina.test.js'), /'archive\.js', 'rade\.js'/);
+});
