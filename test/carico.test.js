@@ -180,3 +180,23 @@ test('con --barentswatch N misura la fonte BarentsWatch contro il finto locale (
   assert.equal(m[3], m[1], 'tutti accettati (navi diverse o più nuove)');
   assert.match(out, /server [\d.]+ µs per messaggio, [\d.]+ % di un core/);
 });
+
+test('punto 98: --rade e --giorni (simulazione di rade e ormeggi, senza server né chiavi)', () => {
+  assert.equal(args(['--rade']).rade, true);
+  assert.equal(args([]).rade, false);
+  assert.equal(args(['--rade', '--giorni', '3']).giorni, 3);
+  assert.equal(args([]).giorni, 7);
+  assert.throws(() => args(['--giorni', '0']), /--giorni/);
+  assert.throws(() => args(['--giorni', '61']), /--giorni/);
+  assert.throws(() => args(['--giorni', '1.5']), /--giorni/);
+});
+
+test('punto 98: --rade --navi 400 --giorni 2 gira e trova le rade (piccola esecuzione reale)', async () => {
+  const out = await new Promise((resolve, reject) => execFile(process.execPath, [path.join(__dirname, '..', 'tools', 'carico.js'), '--rade', '--navi', '400', '--giorni', '2'],
+    { env: cleanEnv(), timeout: 60000 }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
+  const j = JSON.parse(/rade, 2 giorni simulati: (.*)$/m.exec(out)[1]);
+  assert.equal(j.navi, 400);
+  assert.ok(j.celle > 0 && j.flush.n >= 48);
+  assert.equal(j.zone.radeAttese, 20);
+  assert.ok(j.zone.radeTrovate >= 15, `rade trovate ${j.zone.radeTrovate}`);
+});

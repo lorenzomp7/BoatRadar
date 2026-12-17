@@ -279,3 +279,18 @@ test('rade(box): solo le zone nel riquadro, anche attraverso il confine; box non
   assert.equal(row.length, 9);   // id, lat, lon, tipo, peso, minLat, minLon, maxLat, maxLon
   assert.ok(row[5] < row[7] && Number.isFinite(row[4]));
 });
+
+test('tetto di memoria delle zone: oltre radeZonesMax restano le più pesanti (zonesCut), oltre radeHotMax le celle più pesanti', async () => {
+  const ar = open(null, { radeZonesMax: 2 });
+  for (let i = 0; i < 4; i++) crowd(ar, 6 + i, T0, { lat: 38 + i, lon: 5 }, 1, 100 * (i + 1));
+  ar.flush(T0 + HOUR, new Map());
+  assert.equal((await ar.zones(T0 + HOUR)).zones, 2);
+  assert.equal(ar.stats().rade.zones, 2);
+  assert.equal(ar.stats().rade.zonesCut, 2);
+  assert.deepEqual(ar.rade(null, T0).map(z => Math.round(z[4])).sort(), [8, 9], 'le due più pesanti (peso 9 e 8 contando solo la cella calda)');
+  const hot = open(null, { radeHotMax: 1 });
+  for (let i = 0; i < 3; i++) crowd(hot, 6 + i, T0, { lat: 38 + i, lon: 5 }, 1, 100 * (i + 1));
+  hot.flush(T0 + HOUR, new Map());
+  assert.equal((await hot.zones(T0 + HOUR)).zones, 1);
+  assert.equal(hot.stats().rade.hotCells, 3);
+});

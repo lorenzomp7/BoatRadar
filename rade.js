@@ -24,6 +24,8 @@ const RADE_DEFAULTS = Object.freeze({
   celleMax: 500000,      // celle in tabella al massimo
   bufMax: 100000,        // celle in coda in memoria al massimo
   shipMax: 200000,       // navi ricordate (ultima ora contata)
+  hotMax: 30000,         // celle calde considerate al ricalcolo delle zone (le più pesanti): memoria e tempo sotto controllo
+  zonesMax: 10000,       // zone tenute in memoria (le più pesanti)
 });
 
 const bandCols = band => Math.max(1, Math.floor(COLS_MAX * Math.cos((-90 + (band + 0.5) * BAND_DEG) * Math.PI / 180)));
@@ -138,9 +140,12 @@ function zoneName(z) {
 
 // cells: Map o elenco di [cella, { w, a, m }] con i PESI di adesso. → zone [{ id, kind, lat, lon, w, a, m, hot, cells (Set),
 // box [minLat, minLon, maxLat, maxLon] (minLon > maxLon attraverso l'antimeridiano) }], le più pesanti prima
-function buildZones(cells, { soglia = RADE_DEFAULTS.soglia, ports = null, minPortM = RADE_DEFAULTS.minPortM } = {}) {
-  const hot = new Map();
-  for (const [id, e] of cells || []) if (e && finite(e.w) && e.w >= soglia && parts(id)) hot.set(id, e);
+function buildZones(cells, { soglia = RADE_DEFAULTS.soglia, ports = null, minPortM = RADE_DEFAULTS.minPortM, hotMax = RADE_DEFAULTS.hotMax,
+  zonesMax = RADE_DEFAULTS.zonesMax } = {}) {
+  let list = [];
+  for (const [id, e] of cells || []) if (e && finite(e.w) && e.w >= soglia && parts(id)) list.push([id, e]);
+  if (list.length > hotMax) list = list.sort((x, y) => y[1].w - x[1].w || x[0] - y[0]).slice(0, hotMax);   // le più pesanti
+  const hot = new Map(list);
   const nb = new Map(), nbOf = id => { let n = nb.get(id); if (!n) { n = neighbors8(id); nb.set(id, n); } return n; };
   const all = new Set();
   for (const id of hot.keys()) { all.add(id); for (const n of nbOf(id)) all.add(n); }
@@ -178,6 +183,9 @@ function buildZones(cells, { soglia = RADE_DEFAULTS.soglia, ports = null, minPor
       box: [Math.max(-90, minLat), norm(minLon), Math.min(90, maxLat), norm(maxLon)] });
   }
   zones.sort((x, y) => y.w - x.w || (x.id < y.id ? -1 : 1));
+  // zone oltre il tetto: non entrano nell'indice; il numero sta in `cut`, non enumerabile (l'elenco resta un array normale)
+  Object.defineProperty(zones, 'cut', { value: Math.max(0, zones.length - zonesMax), enumerable: false });
+  if (zones.cut) zones.length = zonesMax;
   return zones;
 }
 

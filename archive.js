@@ -47,6 +47,7 @@ const ARCHIVE_DEFAULTS = Object.freeze({
   recentMs: DAY,           // pagina del porto, «partite di recente»: ultime 24 ore (Q1)
   portoMax: 200,           // righe per gruppo nella pagina del porto
   radeMax: 500,            // zone in una risposta di /api/rade
+  radeHotMax: rade.RADE_DEFAULTS.hotMax, radeZonesMax: rade.RADE_DEFAULTS.zonesMax,   // celle calde e zone tenute al ricalcolo
 });
 
 // IMO segnaposto: cifre tutte uguali o una sequenza crescente o decrescente (1234567, 7654321, 1111111, 0000000)
@@ -318,7 +319,7 @@ class Archive {
     // destinazioni dichiarate (mmsi → { text, etaKey, eta, code }, ordine = ultimo cambio) e indice inverso codice → MMSI
     this.counter = new rade.StillCounter({ bufMax: o.radeBufMax, shipMax: o.radeShipMax });
     this.areas = this.ports ? new rade.AreaIndex(this.ports, new rade.ZoneIndex()) : null;
-    this.zoneStat = { at: null, ms: null, error: null };
+    this.zoneStat = { at: null, ms: null, error: null, cut: 0, hot: 0 };
     this.zonesBusy = null;
     this.arrivals = new Map();
     this.byDest = new Map();
@@ -835,9 +836,9 @@ class Archive {
           last = rows[rows.length - 1].cella;
           await tick();
         }
-        const list = rade.buildZones(hot, { soglia: o.radeSoglia, ports: this.ports, minPortM: o.minPortM });
+        const list = rade.buildZones(hot, { soglia: o.radeSoglia, ports: this.ports, minPortM: o.minPortM, hotMax: o.radeHotMax, zonesMax: o.radeZonesMax });
         this.areas = new rade.AreaIndex(this.ports, new rade.ZoneIndex(list));
-        Object.assign(this.zoneStat, { at: now, ms: Math.round((performance.now() - t0) * 10) / 10, error: null });
+        Object.assign(this.zoneStat, { at: now, ms: Math.round((performance.now() - t0) * 10) / 10, error: null, cut: list.cut, hot: hot.size });
         return { zones: list.length };
       } catch (err) {
         this.zoneStat.error = String((err && (err.code || err.name)) || 'errore');
@@ -940,7 +941,7 @@ class Archive {
       quickCheck: this.quickCheck, states: this.states.size, cleanAt: this.cleanAt, cleanError: this.cleanError || null,
       backupAt: this.backupAt, backupError: this.backupError, ports: this.ports ? this.ports.size : 0,
       rade: { cells: this.rows.celle, buffer: this.counter.size, ships: this.counter.ships, dropped: this.counter.dropped,
-        zones: this.areas ? this.areas.zones.size : 0, zonesAt: this.zoneStat.at, zonesMs: this.zoneStat.ms, zonesError: this.zoneStat.error,
+        zones: this.areas ? this.areas.zones.size : 0, zonesAt: this.zoneStat.at, zonesMs: this.zoneStat.ms, zonesError: this.zoneStat.error, zonesCut: this.zoneStat.cut, hotCells: this.zoneStat.hot,
         arrivals: this.arrivals.size } };
     if (this.ok && !this.closed) { try { r.bytes = this._used(); } catch { /* chiuso */ } }
     return r;
