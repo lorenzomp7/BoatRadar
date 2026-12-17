@@ -152,6 +152,9 @@
      arrivava sopra «Aggiorna quest'area» del risparmio dati) */
   #legend { max-height:calc(100% - max(var(--header-b, 86px), var(--notice-b, 0px)) - 32px); }
   #cov-legend[hidden], #cov-note[hidden] { display:none; }
+  #rade-legend[hidden], #rade-note[hidden] { display:none; }
+  .radesw { display:inline-block; width:14px; height:10px; border:2px solid; vertical-align:middle; }
+  .radesw.rada { border-color:#ffb454; border-style:dashed; } .radesw.ormeggio { border-color:#5ad1c0; }
   /* punto 19: gradini della copertura (colori di COV.colors, opacità come sulla mappa) */
   #cov-legend { display:grid; grid-template-columns:auto 1fr; gap:2px 6px; align-items:center; margin:0 0 4px 24px; font-size:12px; }
   .covsw { display:inline-block; width:12px; height:12px; border:1px solid var(--line); }
@@ -500,6 +503,16 @@
   #history .src, #history .note { color:var(--muted); font-size:12px; }
   #history .hist { list-style:none; margin:4px 0; padding:0; }
   #history .hist li { color:var(--text); font-size:13px; margin:3px 0; overflow-wrap:anywhere; }
+  /* punti 38, 70 e 98: pulsante «Navi in questo porto» e pagina del porto (#port-page) con le navi in arrivo, in porto, partite */
+  .portbtn { display:inline-block; margin:6px 0 2px; min-height:32px; padding:4px 12px; background:#0f1720; border:1px solid var(--line);
+    color:var(--text); border-radius:8px; font:inherit; font-size:13px; cursor:pointer; }
+  .portbtn:hover { border-color:var(--accent); }
+  #facts .portbtn { display:block; margin-top:6px; }
+  #port-page .plist { list-style:none; margin:4px 0; padding:0; }
+  #port-page .prow { display:block; width:100%; min-height:44px; text-align:left; background:none; cursor:pointer; font:inherit; font-size:13px; padding:8px 10px;
+    margin:4px 0; border:1px solid var(--line); border-radius:8px; color:var(--text); overflow-wrap:anywhere; }
+  #port-page .prow:hover { border-color:var(--accent); }
+  #port-page .note { color:var(--muted); font-size:12.5px; }
   #near-list { list-style:none; margin:4px 0 0; padding:0; }
   #near-list .row { display:block; width:100%; min-height:36px; margin:0 0 4px; padding:5px 10px; text-align:left; cursor:pointer;
     background:#0f1720; border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; font-size:13px; }
@@ -775,6 +788,11 @@
     <p class="tnote" id="cov-note">aisstream non dice quale stazione riceve: sono i messaggi di posizione arrivati, quindi anche dove ci sono navi. Nessuna cella = nessun segnale.</p>
     <p class="tnote">I radiofari di emergenza attivi si vedono sempre, in rosso.</p>
     <p class="tnote" id="layers-note" hidden></p>
+    <!-- punto 98: rade e ormeggi dedotti dalle navi ferme per ore fuori dai porti (archivio del server principale), zoom ≥ 10 -->
+    <label class="smooth"><input type="checkbox" id="lay-rade" aria-describedby="rade-legend rade-note"> Rade e ormeggi (dai dati, zoom ≥ 10)</label>
+    <p class="tnote" id="rade-legend" hidden><span class="radesw rada" aria-hidden="true"></span> Tratteggiata: rada, dove le navi stanno all'ancora.
+      <span class="radesw ormeggio" aria-hidden="true"></span> Continua: ormeggio. Grigia: zona di sosta. Zone dedotte dai segnali ricevuti, non dalle carte.</p>
+    <p class="tnote" id="rade-note" hidden></p>
   </fieldset>
   </details>
   <!-- gruppo 5, lotto A (punto 34): salute del flusso di aisstream (health di /api/status), chiesta solo con il riquadro
@@ -1035,7 +1053,7 @@ const $ = id => document.getElementById(id);
 // Punto 25: link condivisibili ?mmsi=…&segui=1#lat,lon,zoom (parseLink di ais-logic.js). La vista iniziale viene dal link,
 // altrimenti quella di sempre. location e history possono mancare (alcuni contesti di test): allora niente link.
 const { parseLink, viewHash, linkUrl, followPan } = AisLogic;
-const { historyWords: shipHistoryWords, inPortWords, voyageWords } = AisLogic;   // voce 102
+const { historyWords: shipHistoryWords, inPortWords, voyageWords, portPageWords } = AisLogic;   // voce 102
 const LOC = typeof location === 'object' && location ? location : null;
 const HIST = typeof history === 'object' && history && typeof history.replaceState === 'function' ? history : null;
 const LINK = (() => { try { return parseLink(LOC?.search, LOC?.hash); } catch { return { view: null, mmsi: null, follow: false }; } })();
@@ -2333,7 +2351,7 @@ async function loadLocations() {
   linkRound(world && !noView && asked && med.status === 'fulfilled' && inc.status === 'fulfilled');
   followCheck();   // punto 24: con l'animazione spenta «Segui» lavora solo qui, a ogni giro
   trailRound(); syncGhosts();   // lotto A (punti 20, 65, 45): scia (aggiornamento, Baltico) e navi sparite
-  syncObjects(); syncCoverage();   // lotto A (media-4, punti 17, 19): strati «Oltre le navi» e copertura
+  syncObjects(); syncCoverage(); syncRade();   // lotto A (media-4, punti 17, 19): strati «Oltre le navi» e copertura; punto 98: rade
   syncStream();   // gruppo 5, lotto A (punto 54): diretta aperta, chiusa o lasciata com'è
 }
 
@@ -2345,6 +2363,7 @@ function deselect() {
   trailClear();   // lotto A (punto 20)
   aroundClear();   // gruppo 5, lotto C: «Intorno» (richieste del meteo annullate)
   voyagesClear();   // voce 102: richieste dello storico annullate
+  portPageClear();   // punti 38 e 70: richiesta della pagina del porto annullata
   routeSync();   // Piano 69: linea verso il porto tolta
   requestLabels();   // lotto C (media-4, punto 77): la nave non è più «sempre visibile»
   requestStacks();   // gruppo 5, punto 78: la nave torna nelle pile
@@ -2751,6 +2770,50 @@ function showRegistries() {
   openPanel();
   syncUrl();
 }
+
+// Punti 38, 70 e 98: pagina di un porto o di una rada, nel pannello come «Registri» (niente nave, «Segui» e «Condividi»
+// nascosti). Una richiesta a /api/porto/<codice> del server principale (10 s), annullata chiudendo il pannello o scegliendo
+// una nave; tre gruppi (in arrivo, in porto o in rada, partite di recente) con una riga-pulsante per nave (data-port-ship) che
+// apre la sua scheda. Testi di portPageWords di public/ais-logic.js, sempre con esc(): il nome AIS è di terzi.
+function renderPortPage(w) {
+  $('panel-head').innerHTML = `<h2>${esc(w.title || 'Porto')}</h2><div class="sub">Navi in arrivo, in porto e partite da poco, dall'archivio del server principale.</div>`;
+  $('content').innerHTML = w.state !== 'done' ? `<div id="port-page"><p class="note">${esc(w.text)}</p></div>`
+    : `<div id="port-page">${w.groups.map(g => `<section aria-labelledby="pg-${g.key}"><h3 id="pg-${g.key}">${esc(g.title)}</h3>`
+      + (g.rows.length ? `<ul class="plist">${g.rows.map(r => `<li><button type="button" class="prow" data-port-ship="${r.mmsi}">${esc(r.text)}</button></li>`).join('')}</ul>`
+        : `<p class="note">${esc(g.empty)}</p>`) + (g.note ? `<p class="note">${esc(g.note)}</p>` : '') + '</section>').join('')}</div>`;
+}
+function showPortPage(code) {
+  if (!PORT_CODE_RE.test(code)) return;
+  setFollow(false);
+  deselect();
+  $('content').dataset.mmsi = '';
+  headHtml = '';
+  portPage.code = code;
+  const seq = ++portPage.seq;
+  portPage.ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  $('panel-head').innerHTML = `<h2>${esc(code)}</h2><div class="sub">Navi in arrivo, in porto e partite da poco, dall'archivio del server principale.</div>`;
+  $('content').innerHTML = '<div id="port-page"><p class="note">Carico le navi…</p></div>';
+  $('panel-actions').hidden = true;
+  openPanel();
+  syncUrl();
+  fetchApi(`${api()}/porto/${code}`, PORT_PAGE_TIMEOUT_MS, portPage.ctl?.signal || null)
+    .then(r => (r.ok ? r.json() : null)).catch(() => null)
+    .then(j => {
+      if (seq !== portPage.seq || portPage.code !== code) return;
+      renderPortPage(portPageWords(j && j.code === code ? j : null, clock.now(), unitPrefs));
+    });
+}
+$('content').addEventListener('click', e => {
+  const open = e.target?.closest?.('[data-port-open]');
+  if (open) { showPortPage(String(open.dataset.portOpen)); return; }
+  const mmsi = Number(e.target?.closest?.('[data-port-ship]')?.dataset?.portShip);
+  if (!validMmsi(mmsi)) return;
+  // come una riga di «Le mie navi»: in mappa → la vista sulla nave, altrimenti la scheda e la vista quando arriva con include=
+  const m = markers.get(mmsi);
+  if (m) { map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11), { animate: false }); select(mmsi); return; }
+  select(mmsi);
+  linkPending = { mmsi, view: null, follow: false, misses: 0 };
+});
 
 $('close').onclick = closePanel;
 // Esc chiude la scheda; nel campo di ricerca con i risultati aperti chiude prima i risultati; senza scheda chiude il
@@ -3773,7 +3836,7 @@ const OBJ_REFRESH_MS = 3 * 60 * 1000, OBJ_AIR_REFRESH_MS = 60 * 1000, OBJ_LIMIT 
 const CAN_OBJECTS = typeof L.layerGroup === 'function' && typeof map.createPane === 'function' && typeof L.CircleMarker?.extend === 'function';
 // on: strati accesi; rows: oggetti dell'ultima risposta (decodeObjects); key/server/fetchedAt: ultima richiesta; unavailable:
 // server che ha risposto 404; shown: simboli disegnati con l'oggetto (pickObject)
-const objects = { on: (() => { try { return new Set((localStorage.getItem(LAYERS_KEY) || '').split(',').filter(k => Object.hasOwn(LAYER_ZOOM, k) || k === 'cov')); }
+const objects = { on: (() => { try { return new Set((localStorage.getItem(LAYERS_KEY) || '').split(',').filter(k => Object.hasOwn(LAYER_ZOOM, k) || k === 'cov' || k === 'rade')); }
   catch { return new Set(); } })(), rows: [], key: null, server: null, fetchedAt: -Infinity, unavailable: null, busy: false, seq: 0,
   version: 0, drawnKey: '', layer: null, renderer: null, shown: [], stats: { requests: 0, draws: 0 } };
 // radiofari attivi della vista (mmsi → { mmsi, lon, lat, ts, sub, state, name }); alarmMisses: giri senza vista
@@ -4075,10 +4138,67 @@ function drawCoverage() {
   for (const o of coverage.stations) coverage.stationLayer.addLayer(objectMarker(o, 'base', objects.renderer, 'objects'));
   coverage.stats.draws++;
 }
+// Punto 98: rade e ormeggi (#lay-rade, chiave 'rade' di boatradar:strati, fuori da LAYER_ZOOM così non va mai fra i tipi di
+// /api/objects), spenti di default. /api/rade con il riquadro chiesto da zoom RADE_ZOOM (10) quando riquadro o server cambiano
+// o dopo RADE_REFRESH_MS (30 min: le zone si ricalcolano una volta al giorno); mai a scheda nascosta; 404 o archive:false
+// (server senza archivio) = nota e nessun'altra richiesta a quel server. Rettangoli (il riquadro della zona) non
+// interattivi nel pane rade (zIndex 305, sopra la copertura e sotto le zone dell'utente), canvas suo; rada tratteggiata,
+// ormeggio continuo, zona di sosta grigia (radeColors). La pagina del porto si apre dalla scheda di una nave.
+const RADE_ZOOM = 10, RADE_REFRESH_MS = 30 * 60 * 1000, { radeColors } = AisLogic;
+const rade = { get on() { return objects.on.has('rade'); }, rows: [], key: null, server: null, fetchedAt: -Infinity, unavailable: null,
+  busy: false, seq: 0, version: 0, drawnKey: '', layer: null, renderer: null, netErrors: 0, stats: { requests: 0, draws: 0 } };
+const radeWanted = () => CAN_OBJECTS && typeof L.rectangle === 'function' && rade.on && !document.hidden && map.getZoom() >= RADE_ZOOM;
+function radeNote(text) { $('rade-note').textContent = text; $('rade-note').hidden = !text; }
+function fetchRade(server, key) {
+  const seq = ++rade.seq;
+  Object.assign(rade, { busy: true, key, server, fetchedAt: clock.now() });
+  rade.stats.requests++;
+  fetchApi(`${server}/rade?bbox=${key}`, API_TIMEOUT_MS).then(async r => {
+    rade.netErrors = 0;
+    if (r.status === 404) { rade.unavailable = server; return null; }
+    return r.ok ? r.json() : null;
+  }).catch(err => { apiNetError(rade, server, err); return null; }).then(b => {
+    if (seq !== rade.seq) return;
+    rade.busy = false;
+    if (b && b.archive === false) rade.unavailable = server;
+    radeNote(rade.unavailable !== server ? '' : b && b.archive === false ? 'Rade e ormeggi solo sul server principale.' : 'Rade e ormeggi non disponibili su questo server.');
+    const rows = b && b.archive === true && b.ok === true && Array.isArray(b.zones) ? b.zones.filter(z => Array.isArray(z) && typeof z[3] === 'string'
+      && z.slice(5, 9).every(Number.isFinite)).slice(0, 500) : null;
+    if (rows) { rade.rows = rows; rade.version++; }
+    drawRade();
+  });
+}
+function syncRade() {
+  if (radeWanted()) {
+    const server = api(), key = boxParam(lastAsked || askedBox());
+    if (rade.unavailable !== server && !rade.busy
+      && (rade.key !== key || rade.server !== server || clock.now() - rade.fetchedAt >= RADE_REFRESH_MS)) fetchRade(server, key);
+    if (rade.unavailable !== server) radeNote('');
+  }
+  drawRade();
+}
+function drawRade() {
+  if (!CAN_OBJECTS || typeof L.rectangle !== 'function' || (!rade.layer && !radeWanted())) return;
+  if (!rade.layer) ({ layer: rade.layer, renderer: rade.renderer } = objectPane('rade', 305));
+  const on = radeWanted() && rade.unavailable !== api(), key = on ? String(rade.version) : 'off';
+  if (key === rade.drawnKey) return;
+  rade.drawnKey = key;
+  rade.layer.clearLayers();
+  if (!on) return;
+  for (const [, , , kind, , s, w, n, e] of rade.rows) {
+    const color = radeColors[kind] || radeColors.sosta, o = { renderer: rade.renderer, pane: 'rade', color, weight: 1.5, opacity: 0.9, fillColor: color,
+      fillOpacity: 0.1, interactive: false };
+    if (kind === 'rada') o.dashArray = '6 4';
+    // attraverso l'antimeridiano (minLon > maxLon): due rettangoli
+    for (const [a, b] of w > e ? [[w, 180], [-180, e]] : [[w, e]]) rade.layer.addLayer(L.rectangle([[s, a], [n, b]], { ...o }));
+  }
+  rade.stats.draws++;
+}
 // gradini e nota della copertura solo con lo strato acceso (la legenda resta più corta); quanti strati sono accesi nel
 // titolo del riquadro «Oltre le navi»
 function syncCovLegend() {
   $('cov-legend').hidden = $('cov-note').hidden = !objects.on.has('cov');
+  $('rade-legend').hidden = !objects.on.has('rade');
   $('layers-count').textContent = objects.on.size ? ` · ${objects.on.size} ${objects.on.size === 1 ? 'acceso' : 'accesi'}` : '';
 }
 function setLayer(k, on) {
@@ -4086,17 +4206,17 @@ function setLayer(k, on) {
   $('lay-' + k).checked = on;
   syncCovLegend();
   saveLayers();
-  if (k === 'cov') syncCoverage(); else syncObjects();
+  if (k === 'cov') syncCoverage(); else if (k === 'rade') syncRade(); else syncObjects();
 }
 syncCovLegend();
 if (objects.on.size) $('layers-box').open = true;   // dopo una ricarica con strati accesi il riquadro parte aperto
-for (const k of [...Object.keys(LAYER_ZOOM), 'cov']) {
+for (const k of [...Object.keys(LAYER_ZOOM), 'cov', 'rade']) {
   const box = $('lay-' + k);
   box.checked = objects.on.has(k);
   box.addEventListener('change', () => setLayer(k, !!box.checked));
 }
-map.on('moveend', () => { if (!saver.on) { syncObjects(); syncCoverage(); } });   // gruppo 5, punto 79
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !saver.on) { syncObjects(); syncCoverage(); } });   // gruppo 5, punto 79
+map.on('moveend', () => { if (!saver.on) { syncObjects(); syncCoverage(); syncRade(); } });   // gruppo 5, punto 79
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !saver.on) { syncObjects(); syncCoverage(); syncRade(); } });   // gruppo 5, punto 79
 
 // --- Diretta e salute (gruppo 5, lotto A, punti 54, 34) -------------------------------------------------------------------
 const { healthWords, sparkPath, liveDelayMs } = AisLogic;
@@ -4891,6 +5011,16 @@ function aroundRef(p) {
 // Tutti i testi vengono da historyWords, inPortWords e voyageWords di public/ais-logic.js e passano da esc().
 const HISTORY_TIMEOUT_MS = 10000;
 const voyages = { mmsi: null, seq: 0, ctl: null, storia: null, viaggi: null, el: null, html: null };
+// punti 38, 70 e 98: pagina di un porto o di una rada (portPage: richiesta in corso e codice mostrato)
+const PORT_CODE_RE = /^(?:[A-Z]{2}[A-Z2-9]{3}|Z\d{1,10})$/;
+const PORT_BTN = { porto: 'Navi in questo porto', rada: 'Navi in questa rada', ormeggio: 'Navi in questo ormeggio', sosta: 'Navi in questa zona di sosta' };
+const PORT_PAGE_TIMEOUT_MS = 10000;
+const portPage = { code: null, seq: 0, ctl: null };
+function portPageClear() {
+  portPage.ctl?.abort();
+  Object.assign(portPage, { code: null, ctl: null });
+  portPage.seq++;
+}
 function voyagesClear() {
   voyages.ctl?.abort();
   Object.assign(voyages, { mmsi: null, ctl: null, storia: null, viaggi: null, el: null, html: null });
@@ -4930,7 +5060,9 @@ function renderVoyages(mmsi) {
     : (() => {
       const port = inPortWords(v.data.inPort, clock.now());
       const rows = (Array.isArray(v.data.viaggi) ? v.data.viaggi : []).slice(0, 10).map(x => voyageWords(x, u)).filter(Boolean);
-      return (port ? `<p><b>${esc(port)}</b></p>` : '') + (rows.length ? `<h4>Viaggi recenti</h4><ol class="hist">${rows.map(r => `<li>${esc(r)}</li>`).join('')}</ol>`
+      // punti 38 e 70: la nave è in un porto o in una rada → l'elenco delle navi lì (codice dal server: PORT_CODE_RE)
+      const ip = v.data.inPort, go = ip && PORT_CODE_RE.test(ip.code || '') ? `<button type="button" class="portbtn" data-port-open="${esc(ip.code)}">${esc(PORT_BTN[/^Z/.test(ip.code) ? ip.kind : 'porto'] || PORT_BTN.sosta)}</button>` : '';
+      return (port ? `<p><b>${esc(port)}</b></p>${go}` : '') + (rows.length ? `<h4>Viaggi recenti</h4><ol class="hist">${rows.map(r => `<li>${esc(r)}</li>`).join('')}</ol>`
         : '<p class="note">Nessun viaggio registrato.</p>');
     })();
   const html = sHtml + vHtml;
@@ -5195,6 +5327,8 @@ function portParts(mmsi) {
   const p = info.hit.port, flag = p && !info.hit.doubt ? flagEmoji(p.cc) : '';
   out['port-name'] = `<td>Porto</td><td>${flag ? `<span aria-hidden="true">${flag} </span>` : ''}${esc(w.port)}`
     + `${w.alt ? `<small class="portsrc">${esc(w.alt)}</small>` : ''}${PORT_SRC}</td>`;
+  // punti 38 e 70: porto trovato senza «Forse» → elenco delle navi in arrivo e in porto (pagina del porto)
+  if (p && !info.hit.doubt && PORT_CODE_RE.test(p.code || '')) out['port-name'] = out['port-name'].replace(/<\/td>$/, `<button type="button" class="portbtn" data-port-open="${esc(p.code)}">Navi in arrivo e in porto</button></td>`);
   if (w.dist) out['port-dist'] = `<td>Distanza</td><td>${esc(w.dist)}</td>`;
   if (w.time) out['port-time'] = `<td>Arrivo stimato</td><td>${esc(w.time)}`
     + `${w.note ? `<small class="portsrc">${esc([w.note, w.mapNote].filter(Boolean).join(' '))}</small>` : ''}</td>`;
