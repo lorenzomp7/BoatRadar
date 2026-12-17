@@ -108,7 +108,7 @@ test('decadimento: il peso dimezza ogni 30 giorni, il punteggio non si aggiorna 
 function fill(counter, n, lat, lon, extra, base = 1000) {
   for (let i = 0; i < n; i++) counter.add(base + i, fixAt(NOW, lat, lon, extra));
 }
-const toMap = (counter, now = NOW) => new Map(counter.take(1e6).map(([id, e]) => [id, { w: R.decayScore(e.w, now), a: R.decayScore(e.a, now), m: R.decayScore(e.m, now) }]));
+const toMap = (counter, now = NOW) => new Map(counter.take(1e6).map(([id, e]) => [id, { w: R.decayScore(e.w, now), a: R.decayScore(e.a, now), m: R.decayScore(e.m, now), n: R.decayScore(e.n, now) }]));
 
 test('buildZones: 30 navi ferme in due gruppi lontani → 2 zone col tipo giusto, id Z<cella più pesante>, vicine incluse', () => {
   const c = new R.StillCounter();
@@ -206,4 +206,82 @@ test('rade.js va in tutti gli elenchi di file: COPY del Dockerfile, paths di dep
   }
   assert.match(read('.github/workflows/test.yml'), /node --check rade\.js/);
   assert.match(read('test/api-pagina.test.js'), /'archive\.js', 'rade\.js'/);
+});
+
+// ---- Giro di correzioni 1: navi distinte (n), passi, id stabili ----
+const H = HOUR;
+test('StillCounter: n cresce di 1 solo cambiando cella, non a ogni ora nella stessa cella; due navi in una cella = n 2', () => {
+  const c = new R.StillCounter();
+  for (let h = 0; h < 10; h++) c.add(1, fixAt(NOW + h * H, 40, 5, { navStat: 1 }));
+  const [[, e]] = c.take(10);
+  assert.ok(Math.abs(e.w / R.scoreAt(NOW) - 10) < 0.1, `w ${e.w / R.scoreAt(NOW)}`);
+  assert.ok(Math.abs(e.n / R.scoreAt(NOW) - 1) < 0.001, `una nave = n 1, non ${e.n / R.scoreAt(NOW)}`);
+  // la stessa nave in un'altra cella conta di nuovo (e tornando nella prima, ancora)
+  const d = new R.StillCounter();
+  d.add(1, fixAt(NOW, 40, 5)); d.add(1, fixAt(NOW + H, 41, 5)); d.add(1, fixAt(NOW + 2 * H, 40, 5)); d.add(2, fixAt(NOW, 40, 5));
+  const m = new Map(d.take(10));
+  assert.ok(Math.abs(m.get(R.cell500(40, 5)).n / R.scoreAt(NOW) - 3) < 0.01, '1 + ritorno + nave 2');
+  assert.ok(Math.abs(m.get(R.cell500(41, 5)).n / R.scoreAt(NOW) - 1) < 0.01);
+  // restore somma anche n; il ricordo mmsi → cella ha lo stesso tetto delle navi ricordate
+  const t = new R.StillCounter({ shipMax: 2 });
+  for (let i = 1; i <= 5; i++) t.add(i, fixAt(NOW, 40, 5));
+  assert.equal(t.lastCell.size, 2);
+  const taken = t.take(10); t.add(9, fixAt(NOW, 40, 5)); t.restore(taken);
+  assert.ok(Math.abs(t.take(1)[0][1].n / R.scoreAt(NOW) - 6) < 0.01);
+});
+
+test('buildZones: una sola nave ferma 10 ore → nessuna zona; tre navi diverse → zona; `navi` regolabile; stessa nave in tre celle di una componente conta 3', () => {
+  const one = new R.StillCounter();
+  for (let h = 0; h < 10; h++) one.add(1, fixAt(NOW + h * H, 40, 5, { navStat: 1 }));
+  const now = NOW + 10 * H;
+  const mk = c => new Map(c.take(1e6).map(([id, e]) => [id, { w: R.decayScore(e.w, now), a: R.decayScore(e.a, now), m: R.decayScore(e.m, now), n: R.decayScore(e.n, now) }]));
+  const cells = mk(one);
+  assert.ok([...cells.values()][0].w >= 5);
+  assert.deepEqual(R.buildZones(cells, { soglia: 5 }), []);
+  assert.equal(R.buildZones(cells, { soglia: 5, navi: 1 }).length, 1, 'con navi = 1 vale il comportamento di prima');
+  const three = new R.StillCounter();
+  for (let s = 0; s < 3; s++) for (let h = 0; h < 2; h++) three.add(10 + s, fixAt(NOW + h * H, 40, 5, { navStat: 1 }));
+  const z = R.buildZones(mk(three), { soglia: 5 });
+  assert.equal(z.length, 1);
+  assert.ok(Math.abs(z[0].n - 3) < 0.1);
+  const two = new R.StillCounter();
+  for (let s = 0; s < 2; s++) for (let h = 0; h < 4; h++) two.add(20 + s, fixAt(NOW + h * H, 40, 5, { navStat: 1 }));
+  assert.deepEqual(R.buildZones(mk(two), { soglia: 5 }), [], 'due navi non bastano');
+  // celle senza n (ingresso vecchio) valgono 0
+  assert.deepEqual(R.buildZones(new Map([[R.cell500(40, 5), { w: 30, a: 30, m: 0 }]]), { soglia: 5 }), []);
+});
+
+test('buildZonesAsync: stesso risultato di buildZones (anche con known e tetti), cede più volte e non blocca oltre una fetta', async () => {
+  const c = new R.StillCounter();
+  let seed = 7; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let g = 0; g < 40; g++) { const lat = -50 + r() * 100, lon = -170 + r() * 340; for (let i = 0; i < 6; i++) c.add(g * 100 + i, fixAt(NOW, lat, lon, { navStat: r() < 0.5 ? 1 : 5 })); }
+  const cells = new Map(c.take(1e6).map(([id, e]) => [id, { w: R.decayScore(e.w, NOW), a: R.decayScore(e.a, NOW), m: R.decayScore(e.m, NOW), n: R.decayScore(e.n, NOW) }]));
+  const strip = zs => JSON.stringify(zs.map(z => ({ ...z, cells: [...z.cells] })));
+  for (const opts of [{ soglia: 5 }, { soglia: 5, hotMax: 20, zonesMax: 10 }]) {
+    const sync = R.buildZones(cells, opts);
+    let slices = 0;
+    const asy = await R.buildZonesAsync(cells, { ...opts, every: 10 }, { onSlice: () => slices++ });
+    assert.equal(strip(asy), strip(sync));
+    assert.equal(asy.cut, sync.cut); assert.equal(asy.hotCut, sync.hotCut);
+    assert.ok(slices > 5, `cessioni ${slices}`);
+  }
+  const sync = R.buildZones(cells, { soglia: 5 });
+  const known = new Map([[sync[0].id, { cells: sync[0].cells, rank: [1, 0] }]]);
+  assert.equal(strip(await R.buildZonesAsync(cells, { soglia: 5, known, every: 7 })), strip(R.buildZones(cells, { soglia: 5, known })));
+  assert.ok(R.buildZones(cells, { soglia: 5, hotMax: 20 }).hotCut > 0, 'hotCut: celle calde lasciate fuori da hotMax');
+});
+
+test('buildZones con known: id vecchi tenuti, due id vecchi nella stessa zona → vince chi ha più soste, poi il più vecchio; id mai doppi', () => {
+  const a = R.cell500(40, 5), b = R.cell500(40.0045, 5);
+  const cells = new Map([[a, { w: 6, a: 6, m: 0, n: 6 }], [b, { w: 9, a: 9, m: 0, n: 9 }]]);
+  const k = (id, cs, soste, born) => [id, { cells: new Set(cs), rank: [soste, -born] }];
+  assert.equal(R.buildZones(cells, { known: new Map([k('Z' + a, [a], 0, 5)]) })[0].id, 'Z' + a);
+  assert.equal(R.buildZones(cells, { known: new Map([k('Z' + a, [a], 0, 5), k('Z' + b, [b], 3, 9)]) })[0].id, 'Z' + b, 'più soste');
+  assert.equal(R.buildZones(cells, { known: new Map([k('Z' + a, [a], 2, 5), k('Z' + b, [b], 2, 9)]) })[0].id, 'Z' + a, 'a parità di soste il più vecchio');
+  // una vecchia zona che si divide: l'id va a una sola delle nuove, l'altra prende il suo
+  const far = R.cell500(40.5, 5.5), s = new Map([[a, { w: 6, a: 6, m: 0, n: 6 }], [far, { w: 7, a: 7, m: 0, n: 7 }]]);
+  const zs = R.buildZones(s, { known: new Map([k('Z' + a, [a, far], 0, 1)]) });
+  assert.equal(zs.length, 2);
+  assert.equal(new Set(zs.map(z => z.id)).size, 2);
+  assert.ok(zs.some(z => z.id === 'Z' + a) && zs.some(z => z.id === 'Z' + far));
 });

@@ -12,7 +12,6 @@ const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const L = require('./public/ais-logic');
 const rade = require('./rade');
-const { inBox } = require('./delta');
 
 const MIN = 60000, HOUR = 3600e3, DAY = 24 * HOUR, MB = 1024 * 1024;
 const KN = 1852 / 3600;   // m/s per nodo
@@ -40,6 +39,8 @@ const ARCHIVE_DEFAULTS = Object.freeze({
   finalMs: 6000,           // il flush finale (SIGTERM) scrive tutta la coda in più transazioni, ma si ferma dopo questo tempo
   countMaxMb: 256,         // oltre questa dimensione le righe per tabella non si contano (COUNT(*) sincroni): null in /api/status
   radeSoglia: rade.RADE_DEFAULTS.soglia,   // punto 98: peso minimo di una cella di zona (ARCHIVE_RADE_SOGLIA, solo test)
+  radeNavi: rade.RADE_DEFAULTS.navi,      // punto 98: navi distinte (n) che una zona deve avere almeno (ARCHIVE_RADE_NAVI)
+  radeStep: rade.RADE_DEFAULTS.stepCells, // unità di lavoro fra due cessioni al ricalcolo delle zone (solo test e misure)
   minPortM: rade.RADE_DEFAULTS.minPortM,   // zone e conteggi a meno di 8 km da un porto UN/LOCODE: niente
   celleMax: rade.RADE_DEFAULTS.celleMax,   // celle di sosta in tabella al massimo (ARCHIVE_CELLE_MAX)
   minWeight: rade.RADE_DEFAULTS.minWeight, // sotto questo peso (decaduto) la cella si toglie nella pulizia
@@ -295,8 +296,17 @@ CREATE INDEX IF NOT EXISTS soste_porto_partenza ON soste (porto, partenza);
 CREATE TABLE IF NOT EXISTS passaggi (
   ora INTEGER NOT NULL, cella INTEGER NOT NULL, navi INTEGER NOT NULL, PRIMARY KEY (ora, cella)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS celle_sosta (
-  cella INTEGER PRIMARY KEY, w REAL NOT NULL, a REAL NOT NULL, m REAL NOT NULL, t INTEGER NOT NULL);`;
+  cella INTEGER PRIMARY KEY, w REAL NOT NULL, a REAL NOT NULL, m REAL NOT NULL, t INTEGER NOT NULL, n REAL NOT NULL DEFAULT 0);`;
 const TABLES = ['navi', 'cambi', 'soste', 'passaggi', 'celle_sosta'];
+// Due riquadri si toccano? q = [minLon, minLat, maxLon, maxLat] (minLon > maxLon = attraverso l'antimeridiano), zb = [minLat, minLon,
+// maxLat, maxLon] come il riquadro di una zona
+function boxesMeet(q, zb) {
+  if (q[3] < zb[0] || q[1] > zb[2]) return false;
+  const segs = (lo, hi) => (lo <= hi ? [[Math.max(-180, lo), Math.min(180, hi)]] : [[Math.max(-180, lo), 180], [-180, Math.min(180, hi)]]);
+  if (q[2] - q[0] >= 360) return true;
+  for (const a of segs(q[0], q[2])) for (const b of segs(zb[1], zb[3])) if (a[0] <= b[1] && b[0] <= a[1]) return true;
+  return false;
+}
 const BLOCK = 5000;
 const QUARANTINES = 3;   // quarantene .bad-<ms> tenute
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -319,7 +329,8 @@ class Archive {
     // destinazioni dichiarate (mmsi → { text, etaKey, eta, code }, ordine = ultimo cambio) e indice inverso codice → MMSI
     this.counter = new rade.StillCounter({ bufMax: o.radeBufMax, shipMax: o.radeShipMax });
     this.areas = this.ports ? new rade.AreaIndex(this.ports, new rade.ZoneIndex()) : null;
-    this.zoneStat = { at: null, ms: null, error: null, cut: 0, hot: 0 };
+    this.zoneStat = { at: null, ms: null, error: null, cut: 0, hot: 0, hotCut: 0, maxSliceMs: null, slices: 0 };
+    this.zoneBorn = new Map();     // id di zona → ora del primo ricalcolo in cui è comparso (stabilità degli id, solo in memoria)
     this.zonesBusy = null;
     this.arrivals = new Map();
     this.byDest = new Map();
@@ -414,6 +425,8 @@ class Archive {
     db.exec('PRAGMA synchronous = NORMAL');
     db.exec('PRAGMA cache_size = -8000');
     db.exec(SCHEMA);
+    // archivio di prima della colonna n (navi distinte): ALTER TABLE solo se manca (le righe vecchie valgono 0 e ripartono dai nuovi conteggi)
+    if (!db.prepare('PRAGMA table_info(celle_sosta)').all().some(c => c.name === 'n')) db.exec('ALTER TABLE celle_sosta ADD COLUMN n REAL NOT NULL DEFAULT 0');
     if (uv === 0) db.exec('PRAGMA user_version = 1');
     const p = sql => db.prepare(sql);
     this.s = {
@@ -440,9 +453,11 @@ class Archive {
       storiaCambi: p('SELECT t, campo, prima, dopo FROM cambi WHERE mmsi = ? ORDER BY t DESC, id DESC LIMIT ?'),
       statici: p('SELECT * FROM navi WHERE mmsi > ? AND static_ts >= ? ORDER BY mmsi LIMIT ?'),
       cellaGet: p('SELECT 1 FROM celle_sosta WHERE cella = ?'),
-      cellaUp: p(`INSERT INTO celle_sosta (cella, w, a, m, t) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(cella) DO UPDATE SET w = w + excluded.w, a = a + excluded.a, m = m + excluded.m, t = MAX(t, excluded.t)`),
-      celleBlocco: p('SELECT cella, w, a, m FROM celle_sosta WHERE cella > ? ORDER BY cella LIMIT ?'),
+      cellaUp: p(`INSERT INTO celle_sosta (cella, w, a, m, n, t) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(cella) DO UPDATE SET w = w + excluded.w, a = a + excluded.a, m = m + excluded.m, n = n + excluded.n, t = MAX(t, excluded.t)`),
+      celleBlocco: p('SELECT cella, w, a, m, n FROM celle_sosta WHERE cella > ? ORDER BY cella LIMIT ?'),
+      sosteZone: p(`SELECT porto, COUNT(*) AS n, MIN(arrivo) AS first FROM soste WHERE porto >= 'Z0' AND porto < 'Z:' GROUP BY porto ORDER BY n DESC LIMIT 20000`),
+      sostaPunto: p('SELECT lat, lon FROM soste WHERE porto = ? ORDER BY arrivo DESC LIMIT 1'),
       sosteAperte: p(`SELECT s.mmsi, s.arrivo, s.lat, s.lon, n.name, n.shipType FROM soste s LEFT JOIN navi n ON n.mmsi = s.mmsi
         WHERE s.porto = ? AND s.partenza IS NULL ORDER BY s.arrivo DESC LIMIT ?`),
       sostePartite: p(`SELECT s.mmsi, s.partenza, n.name, n.shipType FROM soste s LEFT JOIN navi n ON n.mmsi = s.mmsi
@@ -570,7 +585,7 @@ class Archive {
         taken = this.counter.take(cap);
         for (const [cella, e] of taken) {
           if (!S.cellaGet.get(cella)) nCelle++;
-          S.cellaUp.run(cella, e.w, e.a, e.m, Math.round(e.t));
+          S.cellaUp.run(cella, e.w, e.a, e.m, e.n || 0, Math.round(e.t));
         }
         for (const [mmsi, e] of entries) {
           const v = vessels && typeof vessels.get === 'function' ? vessels.get(mmsi) : null;
@@ -691,13 +706,15 @@ class Archive {
       await del('DELETE FROM soste WHERE id IN (SELECT id FROM soste WHERE arrivo < ? LIMIT ?)', old(o.sosteDays), BLOCK);
       await del('DELETE FROM passaggi WHERE (ora, cella) IN (SELECT ora, cella FROM passaggi WHERE ora < ? LIMIT ?)', Math.floor(old(o.passaggiDays) / HOUR), BLOCK);
       // punto 98: celle di sosta sotto il peso minimo (decaduto) e oltre celleMax, le più leggere prima
+      // l'indice sul peso (creato qui, una volta: su un archivio pieno la prima volta richiede un po') evita la scansione completa
+      db.exec('CREATE INDEX IF NOT EXISTS celle_sosta_w ON celle_sosta (w)');
       await del('DELETE FROM celle_sosta WHERE cella IN (SELECT cella FROM celle_sosta WHERE w < ? LIMIT ?)',
         rade.scoreAt(now) * o.minWeight, BLOCK);
-      for (;;) {
-        const n = db.prepare('SELECT COUNT(*) AS n FROM celle_sosta').get().n - o.celleMax;
-        if (n <= 0) break;
-        const r = Number(db.prepare('DELETE FROM celle_sosta WHERE cella IN (SELECT cella FROM celle_sosta ORDER BY w LIMIT ?)').run(Math.min(n, BLOCK)).changes);
+      let extra = db.prepare('SELECT COUNT(*) AS n FROM celle_sosta').get().n - o.celleMax;   // una volta sola, poi si scala
+      while (extra > 0) {
+        const r = Number(db.prepare('DELETE FROM celle_sosta WHERE cella IN (SELECT cella FROM celle_sosta ORDER BY w LIMIT ?)').run(Math.min(extra, BLOCK)).changes);
         deleted += r;
+        extra -= r;
         if (!r) break;
         await tick();
       }
@@ -791,9 +808,10 @@ class Archive {
   viaggi(mmsi, { pos } = {}) {
     if (!this.ok) return { inPort: null, viaggi: [] };
     const o = this.o, rows = this.s.recenti.all(mmsi, o.viaggiMax + 1);
-    const port = code => {
-      // punto 98: «Z…» = rada o ormeggio dai dati (nessun paese; senza la zona nell'indice di adesso resta «zona di sosta»)
-      if (/^Z\d/.test(code)) { const z = this.areas && this.areas.zones.byCode(code); return { code, name: z ? rade.zoneName(z) : rade.KIND_LABEL.sosta, cc: null, kind: z ? z.kind : 'sosta' }; }
+    const port = (code, row) => {
+      // punto 98: «Z…» = rada o ormeggio dai dati (nessun paese; senza la zona nell'indice di adesso resta «zona di sosta»);
+      // se l'id non c'è più (zona ricalcolata) si cerca la zona che contiene il punto della sosta
+      if (/^Z\d/.test(code)) { const z = this.areas && (this.areas.zones.byCode(code) || (row && finite(row.lat) && finite(row.lon) ? this.areas.zones.at(row.lat, row.lon) : null)); return { code, name: z ? rade.zoneName(z) : rade.KIND_LABEL.sosta, cc: null, kind: z ? z.kind : 'sosta' }; }
       const p = this.ports && this.ports.byCode(code);
       return { code, name: p ? p.name : code, cc: code.slice(0, 2) };
     };
@@ -801,13 +819,13 @@ class Archive {
     const top = rows[0];
     if (top && top.partenza == null && pos && pos.live === true && finite(pos.lat) && finite(pos.lon)) {
       const d = L.distanceM(pos, top);
-      if (d != null && d <= o.exitM) inPort = { ...port(top.porto), since: top.arrivo };
+      if (d != null && d <= o.exitM) inPort = { ...port(top.porto, top), since: top.arrivo };
     }
     const viaggi = [];
     for (let i = 0; i + 1 < rows.length && viaggi.length < o.viaggiMax; i++) {
       const to = rows[i], from = rows[i + 1];
       if (from.partenza == null) continue;
-      viaggi.push({ from: port(from.porto), to: port(to.porto), dep: from.partenza, arr: to.arrivo, durMs: to.arrivo - from.partenza,
+      viaggi.push({ from: port(from.porto, from), to: port(to.porto, to), dep: from.partenza, arr: to.arrivo, durMs: to.arrivo - from.partenza,
         distM: to.dist_m, unseen: to.gap_ms == null || to.gap_ms > o.gapMs,
         dest: to.dest ? { text: to.dest, code: to.dest_code || null } : null });
     }
@@ -815,30 +833,46 @@ class Archive {
   }
 
   // Punto 98: ricalcola le zone dalla tabella celle_sosta (all'avvio e ogni giorno, dopo clean()). Legge a blocchi con un
-  // setImmediate fra l'uno e l'altro, tiene solo le celle sopra soglia (peso decaduto a `now`), poi buildZones e il nuovo
-  // indice per le soste. Mai due insieme. → { zones }
+  // setImmediate fra l'uno e l'altro, tiene solo le celle sopra soglia (peso decaduto a `now`), poi buildZonesAsync (cede ogni
+  // radeStep unità di lavoro; `maxSliceMs` = il tratto più lungo fra due cessioni) e il nuovo indice per le soste. Gli id già dati
+  // restano (known: zone di adesso e id delle soste, con i conteggi). Mai due insieme. → { zones }
   zones(now) {
     if (!this.ok || !this.ports) return Promise.resolve({ zones: 0 });
     if (this.zonesBusy) return this.zonesBusy;
     const t0 = performance.now(), o = this.o;
     this.zonesBusy = (async () => {
       try {
+        let maxSlice = 0, slices = 0, t = performance.now();
+        const cut = () => { const n = performance.now(); maxSlice = Math.max(maxSlice, n - t); slices++; };
         const hot = new Map();
         let last = -1;
         for (;;) {
           if (!this.ok) return { zones: 0 };
+          t = performance.now();
           const rows = this.s.celleBlocco.all(last, BLOCK);
           for (const r of rows) {
             const w = rade.decayScore(r.w, now);
-            if (w >= o.radeSoglia) hot.set(r.cella, { w, a: rade.decayScore(r.a, now), m: rade.decayScore(r.m, now) });
+            if (w >= o.radeSoglia) hot.set(r.cella, { w, a: rade.decayScore(r.a, now), m: rade.decayScore(r.m, now), n: rade.decayScore(r.n || 0, now) });
           }
+          cut();
           if (rows.length < BLOCK) break;
           last = rows[rows.length - 1].cella;
           await tick();
         }
-        const list = rade.buildZones(hot, { soglia: o.radeSoglia, ports: this.ports, minPortM: o.minPortM, hotMax: o.radeHotMax, zonesMax: o.radeZonesMax });
-        this.areas = new rade.AreaIndex(this.ports, new rade.ZoneIndex(list));
-        Object.assign(this.zoneStat, { at: now, ms: Math.round((performance.now() - t0) * 10) / 10, error: null, cut: list.cut, hot: hot.size });
+        t = performance.now();
+        const known = this._knownZones(now);
+        const list = await rade.buildZonesAsync(hot, { soglia: o.radeSoglia, navi: o.radeNavi, ports: this.ports, minPortM: o.minPortM,
+          hotMax: o.radeHotMax, zonesMax: o.radeZonesMax, known, every: o.radeStep }, { tick, onSlice: ms => { maxSlice = Math.max(maxSlice, ms); slices++; } });
+        t = performance.now();
+        const areas = new rade.AreaIndex(this.ports, new rade.ZoneIndex(list));
+        cut();
+        if (!this.ok) return { zones: 0 };
+        this.areas = areas;
+        const born = new Map();
+        for (const z of list) born.set(z.id, this.zoneBorn.get(z.id) ?? now);
+        this.zoneBorn = born;
+        Object.assign(this.zoneStat, { at: now, ms: Math.round((performance.now() - t0) * 10) / 10, error: null, cut: list.cut, hot: hot.size,
+          hotCut: list.hotCut, maxSliceMs: Math.round(maxSlice * 10) / 10, slices });
         return { zones: list.length };
       } catch (err) {
         this.zoneStat.error = String((err && (err.code || err.name)) || 'errore');
@@ -846,6 +880,26 @@ class Archive {
       }
     })().finally(() => { this.zonesBusy = null; });
     return this.zonesBusy;
+  }
+  // Id di zona già dati → { cells, rank: [soste, −nascita] }: le zone di adesso (tutte le loro celle) e i codici Z delle soste (la
+  // cella dell'id come àncora), così gli id restano anche dopo un riavvio. Più soste e nascita più vecchia vincono.
+  _knownZones(now) {
+    const known = new Map();
+    try {
+      for (const r of this.s.sosteZone.all()) {
+        const cell = Number(String(r.porto).slice(1));
+        if (rade.cellCenter(cell)) known.set(r.porto, { cells: new Set([cell]), soste: r.n, born: r.first });
+      }
+    } catch { /* senza soste: solo le zone di adesso */ }
+    if (this.areas) {
+      for (const z of this.areas.zones.list) {
+        const k = known.get(z.id);
+        const born = Math.min(this.zoneBorn.get(z.id) ?? now, k ? k.born : Infinity);
+        known.set(z.id, { cells: z.cells, soste: k ? k.soste : 0, born });
+      }
+    }
+    for (const k of known.values()) { k.rank = [k.soste, -k.born]; }
+    return known;
   }
   // /api/rade: zone nel riquadro [minLon, minLat, maxLon, maxLat] (minLon > maxLon = attraverso l'antimeridiano; null = tutte),
   // al più radeMax, le più pesanti prima: [id, lat, lon, tipo, peso, minLat, minLon, maxLat, maxLon]
@@ -855,7 +909,7 @@ class Archive {
     const out = [];
     for (const z of this.areas.zones.list) {
       if (out.length >= this.o.radeMax) break;
-      if (b && !inBox(b, z)) continue;
+      if (b && !boxesMeet(b, z.box)) continue;
       const r4 = x => Math.round(x * 1e4) / 1e4;
       out.push([z.id, r4(z.lat), r4(z.lon), z.kind, Math.round(z.w * 10) / 10, r4(z.box[0]), r4(z.box[1]), r4(z.box[2]), r4(z.box[3])]);
     }
@@ -863,7 +917,14 @@ class Archive {
   }
   // Nome, paese e tipo di un porto o di una zona per la pagina del porto; null se il codice non è noto
   portInfo(code) {
-    if (/^Z\d/.test(code)) { const z = this.areas && this.areas.zones.byCode(code); return z ? { code, name: rade.zoneName(z), cc: null, kind: z.kind } : null; }
+    if (/^Z\d/.test(code)) {
+      let z = this.areas && this.areas.zones.byCode(code);
+      if (!z && this.ok && this.areas) {   // id non più in uso: la zona che contiene il punto dell'ultima sosta con quel codice
+        const r = this.s.sostaPunto.get(code);
+        if (r) z = this.areas.zones.at(r.lat, r.lon);
+      }
+      return z ? { code, name: rade.zoneName(z), cc: null, kind: z.kind } : null;
+    }
     const p = this.ports && this.ports.byCode(code);
     return p ? { code, name: p.name, cc: p.cc, kind: null } : null;
   }
@@ -941,7 +1002,7 @@ class Archive {
       quickCheck: this.quickCheck, states: this.states.size, cleanAt: this.cleanAt, cleanError: this.cleanError || null,
       backupAt: this.backupAt, backupError: this.backupError, ports: this.ports ? this.ports.size : 0,
       rade: { cells: this.rows.celle, buffer: this.counter.size, ships: this.counter.ships, dropped: this.counter.dropped,
-        zones: this.areas ? this.areas.zones.size : 0, zonesAt: this.zoneStat.at, zonesMs: this.zoneStat.ms, zonesError: this.zoneStat.error, zonesCut: this.zoneStat.cut, hotCells: this.zoneStat.hot,
+        zones: this.areas ? this.areas.zones.size : 0, zonesAt: this.zoneStat.at, zonesMs: this.zoneStat.ms, zonesError: this.zoneStat.error, zonesCut: this.zoneStat.cut, hotCells: this.zoneStat.hot, hotCut: this.zoneStat.hotCut, zonesMaxSliceMs: this.zoneStat.maxSliceMs,
         arrivals: this.arrivals.size } };
     if (this.ok && !this.closed) { try { r.bytes = this._used(); } catch { /* chiuso */ } }
     return r;

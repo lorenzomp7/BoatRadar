@@ -69,7 +69,7 @@ function portoSeed(file, now = Date.now()) {
   ins.run(PORTO.gemella, 'ITGOA', 44.4167, 8.95, now - 5 * H, null);
   ins.run(PORTO.velaBlu, 'ITGOA', 44.4167, 8.95, now - 30 * H, now - 3 * H);
   ins.run(PORTO.ancorata, zone, c.lat, c.lon, now - 20 * H, null);
-  ar.db.prepare('INSERT INTO celle_sosta (cella, w, a, m, t) VALUES (?, ?, ?, ?, ?)').run(cell, R.scoreAt(now) * 30, R.scoreAt(now) * 30, 0, now);
+  ar.db.prepare('INSERT INTO celle_sosta (cella, w, a, m, n, t) VALUES (?, ?, ?, ?, ?, ?)').run(cell, R.scoreAt(now) * 30, R.scoreAt(now) * 30, 0, R.scoreAt(now) * 12, now);   // 12 navi diverse
   ar.close();
   return { file, zone };
 }

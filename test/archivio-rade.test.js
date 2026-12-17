@@ -294,3 +294,124 @@ test('tetto di memoria delle zone: oltre radeZonesMax restano le più pesanti (z
   assert.equal((await hot.zones(T0 + HOUR)).zones, 1);
   assert.equal(hot.stats().rade.hotCells, 3);
 });
+
+// ---- Giro di correzioni 1 ----
+test('una sola nave ferma 10 ore (anche con navStat 1) → nessuna zona, nessuna sosta «Z…» e nessuna «Rada»', async () => {
+  const ar = open();
+  for (let t = T0; t < T0 + 10 * HOUR; t += 3 * MIN) ar.position(5, still(t, SEA, 1), t);
+  ar.flush(T0 + 11 * HOUR, new Map());
+  const [row] = celle(ar);
+  assert.ok(R.decayScore(row.w, T0 + 10 * HOUR) > 5, 'il peso supera la soglia (ore-nave)');
+  assert.ok(R.decayScore(row.n, T0 + 10 * HOUR) < 1.1, 'ma è una nave sola');
+  assert.equal((await ar.zones(T0 + 11 * HOUR)).zones, 0);
+  assert.deepEqual(ar.rade(null, T0 + 11 * HOUR), []);
+  const t1 = T0 + 11 * HOUR;
+  for (let m = 0; m <= 60; m += 3) ar.position(6, still(t1 + m * MIN, SEA, 1), t1 + m * MIN);
+  ar.flush(t1 + 2 * HOUR, new Map());
+  assert.equal(ar.db.prepare("SELECT COUNT(*) n FROM soste WHERE porto LIKE 'Z%'").get().n, 0);
+  assert.equal(ar.viaggi(6, { pos: { lat: SEA.lat, lon: SEA.lon, live: true } }).inPort, null);
+});
+
+test('3 navi diverse nella stessa cella → zona; ARCHIVE_RADE_NAVI (radeNavi) la alza; la somma di n delle celle di una componente decide', async () => {
+  const mk = opts => {
+    const ar = open(null, { radeSoglia: 2, ...opts });
+    for (let i = 0; i < 3; i++) ar.position(100 + i, still(T0, SEA), T0);
+    ar.flush(T0 + HOUR, new Map());
+    return ar;
+  };
+  assert.equal((await mk().zones(T0 + HOUR)).zones, 1);
+  assert.equal((await mk({ radeNavi: 4 }).zones(T0 + HOUR)).zones, 0);
+  // 2 navi in una cella e 2 nella vicina: n 4 in una componente (ogni cella calda con soglia 1,5)
+  const ar = open(null, { radeSoglia: 1.5 });
+  const B = { lat: SEA.lat + 0.0045, lon: SEA.lon };
+  for (let i = 0; i < 2; i++) { ar.position(200 + i, still(T0, SEA), T0); ar.position(300 + i, still(T0, B), T0); }
+  ar.flush(T0 + HOUR, new Map());
+  assert.equal((await ar.zones(T0 + HOUR)).zones, 1);
+});
+
+test('archivio senza la colonna n (versione di prima): si apre, ALTER TABLE ADD COLUMN solo se manca, le righe restano con n 0', () => {
+  const file = path.join(tmp(), 'a.sqlite');
+  open(file).close();
+  const { DatabaseSync } = require('node:sqlite');
+  const raw = new DatabaseSync(file);
+  raw.exec('DROP TABLE celle_sosta; CREATE TABLE celle_sosta (cella INTEGER PRIMARY KEY, w REAL NOT NULL, a REAL NOT NULL, m REAL NOT NULL, t INTEGER NOT NULL)');
+  raw.prepare('INSERT INTO celle_sosta VALUES (?, ?, ?, ?, ?)').run(123, 9, 9, 0, T0);
+  assert.ok(!raw.prepare('PRAGMA table_info(celle_sosta)').all().some(c => c.name === 'n'));
+  raw.close();
+  const ar = open(file);
+  assert.equal(ar.ok, true, ar.error);
+  assert.deepEqual(ar.db.prepare('SELECT cella, w, n FROM celle_sosta').all().map(r => ({ ...r })), [{ cella: 123, w: 9, n: 0 }]);
+  // dopo l'ALTER si scrive e si riapre (la colonna c'è: nessun secondo ALTER, che fallirebbe)
+  crowd(ar, 3, T0);
+  ar.flush(T0 + HOUR, new Map());
+  assert.ok(ar.db.prepare('SELECT n FROM celle_sosta WHERE cella <> 123').get().n > 0);
+  ar.close();
+  assert.equal(open(file).ok, true);
+});
+
+test('ricalcolo a passi: stesso risultato di buildZones, più cessioni (zonesMaxSliceMs in stats) e id stabili fra due ricalcoli', async () => {
+  const ar = open(null, { radeStep: 5 });
+  for (let i = 0; i < 6; i++) crowd(ar, 6, T0, { lat: 30 + i, lon: 5 }, 1, 100 * (i + 1));
+  ar.flush(T0 + HOUR, new Map());
+  const r1 = await ar.zones(T0 + HOUR);
+  assert.equal(r1.zones, 6);
+  const st = ar.stats().rade;
+  assert.ok(st.zonesMaxSliceMs >= 0 && st.zonesMaxSliceMs < 1000, `fetta ${st.zonesMaxSliceMs}`);
+  assert.equal(st.hotCut, 0);
+  const ids = ar.areas.zones.list.map(z => z.id).sort();
+  await ar.zones(T0 + 2 * HOUR);
+  assert.deepEqual(ar.areas.zones.list.map(z => z.id).sort(), ids);
+});
+
+test('rade(box): una zona il cui riquadro tocca il bbox ma il cui centro è fuori si vede; fuori del tutto no; attraverso l\'antimeridiano', async () => {
+  const ar = open();
+  crowd(ar, 6, T0, { lat: 40, lon: 5 }, 1);
+  ar.flush(T0 + HOUR, new Map());
+  await ar.zones(T0 + HOUR);
+  const z = ar.areas.zones.list[0];   // box ≈ 40 ± 0,007, 5 ± 0,01
+  assert.equal(ar.rade([5.5, 39, 6, 41], T0).length, 0, 'a est del riquadro');
+  assert.equal(ar.rade([4, 40.5, 6, 41], T0).length, 0, 'a nord, oltre il margine');
+  assert.equal(ar.rade([5.005, 39.995, 5.3, 40.3], T0).length, 1, 'tocca l\'angolo, il centro è fuori');
+  assert.equal(ar.rade([4, 39, 5.002, 41], T0).length, 1);
+  assert.equal(ar.rade([170, 39, -170, 41], T0).length, 0);
+  assert.ok(z.box[1] < 5 && z.box[3] > 5);
+  const w = open();
+  crowd(w, 6, T0, { lat: 10, lon: 179.9999 }, 1); crowd(w, 6, T0, { lat: 10, lon: -179.9999 }, 1, 2000);
+  w.flush(T0 + HOUR, new Map());
+  await w.zones(T0 + HOUR);
+  assert.equal(w.rade([179.5, 9, -179.5, 11], T0).length, 1);
+  assert.equal(w.rade([-179.99, 9, -170, 11], T0).length, 1, 'tocca solo la metà ovest del riquadro');
+  assert.equal(w.rade([100, 9, 120, 11], T0).length, 0);
+});
+
+test('clean(): indice sul peso creato, COUNT(*) una volta, celle oltre celleMax tolte le più leggere', async () => {
+  const ar = open(null, { celleMax: 2 });
+  for (let i = 0; i < 4; i++) crowd(ar, 1 + i, T0, { lat: 20 + i, lon: 5 }, 1, 100 * (i + 1));
+  ar.flush(T0 + HOUR, new Map());
+  assert.equal(celle(ar).length, 4);
+  await ar.clean(T0 + 2 * HOUR);
+  assert.equal(ar.db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name = 'celle_sosta_w'").get().n, 1);
+  assert.equal(celle(ar).length, 2);
+  assert.deepEqual(celle(ar).map(r => Math.round(R.decayScore(r.w, T0))).sort(), [3, 4], 'restano le più pesanti');
+  await ar.clean(T0 + 3 * HOUR);   // di nuovo: l'indice c'è già
+  assert.equal(celle(ar).length, 2);
+});
+
+test('id sconosciuto: viaggi() e portInfo() ripiegano sulla zona che contiene il punto della sosta; zona sparita → null', async () => {
+  const ar = open();
+  crowd(ar, 6, T0, SEA, 1);
+  ar.flush(T0 + HOUR, new Map());
+  await ar.zones(T0 + HOUR);
+  const real = ar.areas.zones.list[0].id;
+  // sosta con un id che non esiste più, nel punto della zona
+  ar.db.prepare('INSERT INTO soste (mmsi, porto, lat, lon, arrivo, partenza) VALUES (?, ?, ?, ?, ?, NULL)').run(77, 'Z12345', SEA.lat, SEA.lon, T0);
+  const v = ar.viaggi(77, { pos: { lat: SEA.lat, lon: SEA.lon, live: true } });
+  assert.equal(v.inPort.kind, 'rada');
+  assert.match(v.inPort.name, /^Rada /);
+  assert.equal(v.inPort.code, 'Z12345');
+  assert.equal(ar.portInfo('Z12345').kind, 'rada');
+  assert.equal(ar.portInfo('Z999999'), null, 'nessuna sosta con quel codice');
+  assert.ok(ar.portInfo(real));
+  ar.db.prepare('INSERT INTO soste (mmsi, porto, lat, lon, arrivo, partenza) VALUES (?, ?, ?, ?, ?, NULL)').run(78, 'Z777', 10, 10, T0);
+  assert.equal(ar.portInfo('Z777'), null, 'il punto della sosta non è più in nessuna zona');
+});
