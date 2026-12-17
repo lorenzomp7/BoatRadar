@@ -365,10 +365,12 @@ Lavora su `main_claude` salvo indicazione diversa.
   `cell500` (fasce di 0,0045° di latitudine, colonne per fascia = floor(80000 × cos(latitudine del centro della fascia)), id =
   fascia × 80000 + colonna), `cellCenter`, `neighbors8`, `stillKind` (ferma = sog < 0,5 o `navStat` 1 ancora / 5 ormeggio; 'a'
   ancora, 'm' ormeggio, 'o' ferma per velocità; niente «sog < 3»), `StillCounter` (al più +1 per nave all'ora, buffer cella →
-  `{ w, a, m, n, t }` scaricato con un upsert da `archive.js`; `take`, `restore`, `size`, `ships`, `dropped`; giro di correzioni 1,
-  scostamento dalla voce 98 deciso da Lorenzo: `n` = navi distinte, +1 con lo stesso decadimento di `w` solo quando la nave conta in
-  una cella diversa dall'ultima in cui ha contato, `lastCell` mmsi → cella con il tetto di `shipMax`, mai a ogni ora nella stessa
-  cella), `scoreAt`/`decayScore` (decadimento senza
+  `{ w, a, m, n, t }` scaricato con un upsert da `archive.js`; `take`, `restore`, `size`, `ships`, `dropped`; scostamento dalla voce 98
+  scelto dal coordinatore della sessione (Claude), da confermare con Lorenzo: `n` = navi distinte, +1 con lo stesso decadimento di `w` solo
+  se la nave è nuova o conta in una cella non adiacente (oltre le 8 `neighbors8`) all'ultima in cui ha contato, mai nella stessa
+  cella o fra celle vicine (secondo giro); `lastCell` mmsi → cella con il tetto di `shipMax`, e dopo un riavvio la rilegge con
+  `lookup` dalla tabella `nave_cella(mmsi, cella, t)` di `archive.js` (`dirty`, `takeShips`/`restoreShips`, scritta nello stesso flush, pulita
+  con `ARCHIVE_NAVI_DAYS`)), `scoreAt`/`decayScore` (decadimento senza
   UPDATE: ogni conteggio vale 2^((t − `T0`) / 30 giorni), `T0` 1/1/2026 UTC, peso adesso = somma × 2^(−(adesso − T0) / 30 giorni)),
   `buildZones` (celle con peso ≥ `RADE_DEFAULTS.soglia` 5 più le 8 vicine, componenti connesse, la zona nasce solo se la somma di `n`
   delle sue celle calde è ≥ `RADE_DEFAULTS.navi` 3 meno `NAVI_TOL` 0,5, perché `n` decade come `w` (`ARCHIVE_RADE_NAVI`): una nave ferma
@@ -380,8 +382,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   `stepCells` 2.000 unità di lavoro con lo stesso risultato), `ZoneIndex`,
   `AreaIndex` (avvolge `PortIndex`: vince il porto, altrimenti la zona con `cc` null e `zone: true`; `stopStep` non cambia),
   `zoneName`, `KIND_LABEL`. `archive.js`: tabella `celle_sosta(cella, w, a, m, t, n)` (la colonna `n REAL NOT NULL DEFAULT 0`
-  si aggiunge con `ALTER TABLE` solo se manca; le righe di prima valgono 0) e indice `soste_porto_partenza`
-  (`CREATE IF NOT EXISTS`, `user_version` resta 1); `clean()` crea `celle_sosta_w` sul peso e fa il `COUNT(*)` una volta; `position()` conta solo fuori da 8 km (`minPortM`) da un porto; `clean()` toglie
+  si aggiunge con `ALTER TABLE` solo se manca e, solo allora, `n = MIN(w / 5, 3 × 2^((t − T0) / 30 giorni))` per le righe di prima),
+  `nave_cella` (`user_version` resta 1); `clean()` crea `celle_sosta_w` sul peso e l'indice `soste_porto_partenza` (non più all'apertura: non blocca l'avvio) e fa il `COUNT(*)` una volta; `position()` conta solo fuori da 8 km (`minPortM`) da un porto; `clean()` toglie
   le celle sotto `minWeight` 0,5 e quelle oltre `celleMax` 500.000 (`ARCHIVE_CELLE_MAX`), `celle_sosta` nel tetto dello spazio dopo
   `passaggi`; `zones(now)` (asincrona a blocchi e a passi, mai due insieme, dopo `clean` e all'avvio; `stats().rade.zonesMaxSliceMs` = il tratto più
   lungo fra due cessioni, `hotCut`), `rade(box, now)` (filtro per intersezione del riquadro della zona con il bbox, non il centro),
@@ -396,8 +398,8 @@ Lavora su `main_claude` salvo indicazione diversa.
   lon, tipo, peso, minLat, minLon, maxLat, maxLon]`, senza le celle: attenzione, l'ordine è lat, lon, opposto di `LOC_COLS`). Variabili
   `ARCHIVE_CELLE_MAX`, `ARCHIVE_STOP_MS`, `ARCHIVE_RADE_SOGLIA`, `ARCHIVE_RADE_NAVI` (default 3), `PORTO_CACHE_MS`
   (`ARCHIVE_RADE_RECOMPUTE` solo per i test). Rischio noto: il peso conta ore-nave, quindi la mitigazione (scostamento dalla voce 98)
-  sono le navi distinte `n`; resta un limite: una nave che oscilla fra due celle vicine all'ancora aumenta `n` a ogni cambio di
-  cella, e tre navi che si fermano a caso nello stesso posto fanno una zona; i tetti `hotMax` 30.000 e `zonesMax` 10.000
+  sono le navi distinte `n`; restano due limiti: tre navi che si fermano a caso nello stesso posto fanno una zona, e una nave che alterna fra
+  celle non adiacenti conta di nuovo; i tetti `hotMax` 30.000 e `zonesMax` 10.000
   restano. La pagina: `radeColors` si legge con `Object.hasOwn` (tipo sconosciuto = colore della sosta); dopo la pagina del porto
   e il clic su una riga il focus va a `#panel-head`.
   Pagina: `portPageWords(resp, now, units)` e `radeColors` di `public/ais-logic.js`; `inPortWords`, `portShort` e `voyageWords`

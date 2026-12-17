@@ -371,6 +371,24 @@ ricalcolo cede ogni 2.000 unità di lavoro (`buildZonesAsync`) e il blocco più 
 in parallelo, `zone.bloccoMaxMs`) passa da circa 0,9 s a 16 ms (obiettivo < 100 ms); `zonesMaxSliceMs` di `/api/status` è la stessa
 misura dentro il server. Il tempo totale resta 0,85 s, perché lo dominano le letture a blocchi di 5.000 righe.
 
+Secondo giro di correzioni (17/12/2026): `n` non cresce più passando a una cella adiacente né dopo un riavvio (`nave_cella`).
+`--rade-oscilla F` fa sì che una frazione F delle navi stia sola all'ancora in un punto lontano dai porti e a ogni ora si sposti di una
+cella (0,0045°):
+
+| Variante (30.000 navi, 7 giorni, default `--rade-navi 3`) | Celle | Flush p50 / p95 / max (ms) | Ricalcolo zone | Blocco massimo | Rade vere trovate | Zone in più | Heap / RSS |
+|---|---|---|---|---|---|---|---|
+| Senza oscillanti | 32.271 | 3,5 / 14,5 / 42 | 818 ms | 17 ms | 20 su 20 | 0 | 119 / 253 MB |
+| 10 % oscillanti (3.000 navi) | 34.761 | 2,9 / 17,3 / 44 | 878 ms | 15 ms | 20 su 20 | **0** | 84 / 238 MB |
+
+Con la regola del giro 1 (cambio di cella = +1) le 3.000 navi oscillanti avrebbero fatto salire `n` a ogni ora (peso e `n` alti in
+ogni punto): il test `test/rade-qa2.test.js` mostra una nave per 40 ore e una per 5 riavvii.
+
+Memoria del contatore (`StillCounter`) e delle destinazioni, ai tetti: `last` (ultima ora contata per nave) e `lastCell` (ultima cella)
+hanno ciascuno al più `shipMax` 200.000 voci e la coda `dirty` delle celle da scrivere in `nave_cella` lo stesso tetto: misurati
+circa 38 MB con i tre pieni e 100.000 celle in coda (`bufMax`), cioè circa 25 MB per le tre mappe delle navi; `arrivals` (destinazioni
+ed ETA per `porto()`) e `byDest`, al più `stateMax` 100.000 navi, circa 25-30 MB (misurato 22 MB con testi condivisi). Tutto in memoria
+del processo, nessun costo di disco oltre `nave_cella` (circa 30 byte per nave che ha contato).
+
 - Il file dopo 7 giorni è 48 MB (tutto l'archivio: `passaggi`, `soste`, `navi`); le celle pesano 1,2 MB e crescono con il numero di punti dove
   qualcuno si è fermato, non con il tempo: sono limitate a 500.000 (circa 20 MB) e decadono a metà ogni 30 giorni.
 - Le «zone in più» della riga «Prima» sono le navi di passaggio ferme 8 ore (peso 8 ≥ 5): la regola della voce 98 contava navi-ore, non

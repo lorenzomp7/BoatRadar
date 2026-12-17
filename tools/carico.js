@@ -8,7 +8,7 @@
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
 //                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S] [--viste V]] [--salute]
 //                        [--barentswatch N [--durata S]] [--digitraffic N [--durata S]] [--archivio [--ore N]]
-//                        [--rade [--giorni N] [--rade-navi N]]
+//                        [--rade [--giorni N] [--rade-navi N] [--rade-oscilla F]]
 //
 // --barentswatch N (gruppo 6, lotto C, Piano 91): dopo le viste un finto BarentsWatch locale (test/finto-barentswatch.js,
 // token e flusso NDJSON) manda N oggetti «Full» al secondo per --durata S secondi (default 60) di navi sintetiche in Norvegia
@@ -109,13 +109,13 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
     scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false, barentswatch: 0,
-    digitraffic: 0, archivio: false, ore: 2, rade: false, giorni: 7, 'rade-navi': 3 };
+    digitraffic: 0, archivio: false, ore: 2, rade: false, giorni: 7, 'rade-navi': 3, 'rade-oscilla': 0 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
     if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute', 'archivio', 'rade'].includes(k)) { o[k] = true; continue; }   // senza valore
     o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste', 'barentswatch',
-      'digitraffic', 'ore', 'giorni', 'rade-navi'].includes(k) ? Number(argv[++i]) : argv[++i];
+      'digitraffic', 'ore', 'giorni', 'rade-navi', 'rade-oscilla'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
   if (o.formato !== 1 && o.formato !== 2) throw new Error('--formato vuole 1 (GeoJSON) o 2 (fmt=2)');
   if (o.dim && o.formato !== 2 && !o.delta) throw new Error('--dim vale con --formato 2 o --delta');
@@ -128,6 +128,7 @@ function args(argv) {
   if (!(Number.isInteger(o.stream) && o.stream >= 0 && o.stream <= 1000)) throw new Error('--stream vuole il numero di client, da 1 a 1000');
   if (!(Number.isInteger(o.ore) && o.ore >= 2 && o.ore <= 48)) throw new Error('--ore vuole le ore simulate di --archivio, intere, da 2 a 48 (serve almeno un\'ora chiusa per scrivere i passaggi)');
   if (!(Number.isInteger(o.giorni) && o.giorni >= 1 && o.giorni <= 60)) throw new Error('--giorni vuole i giorni simulati di --rade, interi, da 1 a 60');
+  if (!(o['rade-oscilla'] >= 0 && o['rade-oscilla'] <= 1)) throw new Error('--rade-oscilla vuole la frazione (0-1) di navi che oscillano all\'ancora fra celle vicine');
   if (!(Number.isInteger(o['rade-navi']) && o['rade-navi'] >= 1 && o['rade-navi'] <= 100)) throw new Error('--rade-navi vuole le navi distinte minime di una zona (ARCHIVE_RADE_NAVI), intere, da 1 a 100; 1 = il comportamento di prima');
   if (!(o.durata >= 5 && o.durata <= 3600)) throw new Error('--durata vuole i secondi della misura, da 5 a 3600');
   if (!(Number.isInteger(o.viste) && o.viste >= 0 && o.viste <= 100)) throw new Error('--viste vuole il numero di viste in più, da 0 a 100');
@@ -760,6 +761,10 @@ async function radeSim(o) {
     else if (x < 0.95) { const sp = spots[Math.floor(r() * spots.length)]; ships.push({ mmsi, kind: 'rada', lat: sp.lat + (r() - 0.5) * 0.01, lon: sp.lon + (r() - 0.5) * 0.01 }); }
     else ships.push({ mmsi, kind: 'passaggio', lat: -40 + r() * 80, lon: -160 + r() * 340, since: 0 });
   }
+  // --rade-oscilla F: una frazione F delle navi sta sola all'ancora in un punto a caso (lontano dai porti) e a ogni ora si sposta
+  // di una cella (rotazione o GPS al confine): non dovrebbe creare nessuna zona
+  const osc = Math.round(o.navi * o['rade-oscilla']);
+  for (let i = 0; i < osc; i++) { const s = ships[Math.floor(r() * ships.length)]; s.kind = 'oscilla'; s.lat = -45 + r() * 20; s.lon = -170 + r() * 100; s.base = s.lat; }
   const ms = [], cpu = [];
   const hours = o.giorni * 24;
   const flushAll = now => {
@@ -778,6 +783,7 @@ async function radeSim(o) {
       let sog = 0, navStat = 5;
       if (s.kind === 'moto') { const d = 10 * 1852 / 3600 * 3600 / 111320; s.lat = Math.max(-80, Math.min(80, s.lat + d * Math.cos(s.cog * Math.PI / 180))); s.lon += d * Math.sin(s.cog * Math.PI / 180); sog = 10; navStat = 0; }
       else if (s.kind === 'rada') navStat = 1;
+      else if (s.kind === 'oscilla') { navStat = 1; s.lat = s.base + (h % 2 ? 0.0045 : 0); }
       else if (s.kind === 'passaggio') {
         if (s.since >= 8) { s.lat = -40 + r() * 80; s.lon = -160 + r() * 340; s.since = 0; }   // dopo 8 ore ferma altrove
         s.since++;
@@ -807,11 +813,11 @@ async function radeSim(o) {
   try { const q = ar.db.prepare("SELECT SUM(pgsize) AS b FROM dbstat WHERE name = 'celle_sosta'").get(); if (q && q.b) bytesCella = q.b / Math.max(1, st.rows.celle); } catch { /* dbstat non c'è */ }
   if (bytesCella == null) bytesCella = 40;
   let bytes = 0; for (const f of [ar.file, ar.file + '-wal']) try { bytes += fs.statSync(f).size; } catch { /* manca */ }
-  const out = { navi: o.navi, giorni: o.giorni, secondiSimulazione: round((Date.now() - t00) / 1000, 1),
+  const out = { navi: o.navi, giorni: o.giorni, oscillano: o['rade-oscilla'], secondiSimulazione: round((Date.now() - t00) / 1000, 1),
     celle: st.rows.celle, bytesPerCella: round(bytesCella, 1), mbCelle: round(st.rows.celle * bytesCella / 1048576, 2), byteFile: bytes,
     flush: { n: ms.length, p50: round(percentile(ms, 0.5), 2), p95: round(percentile(ms, 0.95), 2), max: round(Math.max(...ms), 2) },
     cpuMs: { p50: round(percentile(cpu, 0.5), 2), p95: round(percentile(cpu, 0.95), 2), max: round(Math.max(...cpu), 2) },
-    zone: { ricalcoloMs: round(zonesMs, 1), bloccoMaxMs: round(gap, 1), fettaMaxMs: st.rade.zonesMaxSliceMs, tagliate: st.rade.zonesCut, celleTagliate: st.rade.hotCut, radeNavi: o['rade-navi'], totali: z.zones, radeAttese: spots.length, radeTrovate: found, inPiu: z.zones - found },
+    zone: { ricalcoloMs: round(zonesMs, 1), bloccoMaxMs: round(gap, 1), fettaMaxMs: st.rade.zonesMaxSliceMs, tagliate: st.rade.zonesCut, celleTagliate: st.rade.hotCut, radeNavi: o['rade-navi'], oscillanti: osc, totali: z.zones, radeAttese: spots.length, radeTrovate: found, inPiu: z.zones - found },
     pulizieMs: round(cleanMs, 1), coda: { celle: ar.counter.size, scartate: ar.counter.dropped, navi: ar.counter.ships }, heapMb: round(process.memoryUsage().heapUsed / 1048576, 1),
     rssMb: round(process.memoryUsage().rss / 1048576, 1) };
   ar.close();
