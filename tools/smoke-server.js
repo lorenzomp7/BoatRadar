@@ -3,7 +3,7 @@
 // senza chiave e senza rete: serve alla verifica nel browser (tools/smoke-browser.sh) e alla misura della pagina
 // (tools/misura-pagina.sh).
 //
-//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--digitraffic] [--openwaters] [--stream-ms N]
+//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--digitraffic] [--openwaters] [--porto] [--stream-ms N]
 //   (default 8799, test/fixtures/aisstream-esempio.json)
 //
 // I messaggi si ripetono ogni 20 s; le navi con velocità e rotta valide (punti 13, 42) si spostano coerenti con SOG e
@@ -26,6 +26,10 @@
 // (OPENWATERS_URL): /v1/vessels → FeatureCollection vuota con l'attribuzione; /v1/vessels/<9 cifre di VELA BLU, 247987650>/track
 // → LineString di 6 punti fra −6 h e −1 h a nord-est di Genova (scia precedente di VELA BLU, che va a SO); il resto 404
 // (anche la scia di LAGUNA PRIMA: il suo controllo nella verifica non cambia). Vedi openWatersReply.
+// --porto (punti 38, 70 e 98): server.js con ARCHIVE_FILE in una cartella temporanea, riempita prima dell'avvio (portoSeed):
+// GEMELLA (247555001, ferma a Genova) con la sosta aperta a ITGOA, VELA BLU (247987650) partita da 3 h, tre celle di sosta
+// pesanti nel mare a sud di Genova (una rada, Z + cella di 43,9 N 9,3 E) con ANCORATA (247000889, all'ancora lì) in rada; e,
+// a ogni ripetizione, ARRIVO (247000888, in moto verso GENOVA con l'ETA di domani, portoMessages). Cartella tolta all'uscita.
 // Scrive «pronto http://127.0.0.1:<porta>» quando la pagina ha dati; si ferma con Ctrl+C o SIGTERM.
 'use strict';
 const { spawn } = require('node:child_process');
@@ -53,6 +57,33 @@ function moved(m, ms) {
 // Lotto A: messaggi della nave SPARITA (--storico), mandati solo alla prima ripetizione
 const SPARITA = 247000999;
 const BALTICA = 230000777;   // gruppo 6, lotto B: nave di Digitraffic (--digitraffic)
+const PORTO = Object.freeze({ gemella: 247555001, velaBlu: 247987650, ancorata: 247000889, arrivo: 247000888, rada: { lat: 43.9, lon: 9.3 } });
+// --porto: archivio di prova scritto prima dell'avvio (soste e celle di sosta); → { file, zone: id della rada }
+function portoSeed(file, now = Date.now()) {
+  const { openArchive } = require('../archive');
+  const R = require('../rade');
+  const ar = openArchive(file);
+  if (!ar.ok) throw new Error('archivio di prova non aperto: ' + ar.error);
+  const H = 3600e3, cell = R.cell500(PORTO.rada.lat, PORTO.rada.lon), zone = 'Z' + cell, c = R.cellCenter(cell);
+  const ins = ar.db.prepare('INSERT INTO soste (mmsi, porto, lat, lon, arrivo, partenza) VALUES (?, ?, ?, ?, ?, ?)');
+  ins.run(PORTO.gemella, 'ITGOA', 44.4167, 8.95, now - 5 * H, null);
+  ins.run(PORTO.velaBlu, 'ITGOA', 44.4167, 8.95, now - 30 * H, now - 3 * H);
+  ins.run(PORTO.ancorata, zone, c.lat, c.lon, now - 20 * H, null);
+  ar.db.prepare('INSERT INTO celle_sosta (cella, w, a, m, t) VALUES (?, ?, ?, ?, ?)').run(cell, R.scoreAt(now) * 30, R.scoreAt(now) * 30, 0, now);
+  ar.close();
+  return { file, zone };
+}
+// --porto: ANCORATA (all'ancora nella rada) e ARRIVO (in moto verso GENOVA, ETA domani alla stessa ora) all'ora now
+function portoMessages(now = Date.now()) {
+  const d = new Date(now + 86400e3);
+  return [{ MessageType: 'PositionReport', MetaData: { MMSI: PORTO.ancorata, ShipName: 'ANCORATA' },
+    Message: { PositionReport: { Latitude: PORTO.rada.lat, Longitude: PORTO.rada.lon, Sog: 0, Cog: 0, TrueHeading: 0, NavigationalStatus: 1, Valid: true } } },
+  { MessageType: 'PositionReport', MetaData: { MMSI: PORTO.arrivo, ShipName: 'ARRIVO' },
+    Message: { PositionReport: { Latitude: 44.2, Longitude: 8.6, Sog: 8, Cog: 90, TrueHeading: 90, NavigationalStatus: 0, Valid: true } } },
+  { MessageType: 'ShipStaticData', MetaData: { MMSI: PORTO.arrivo, ShipName: 'ARRIVO' },
+    Message: { ShipStaticData: { Name: 'ARRIVO', Type: 70, Destination: 'GENOVA', Dimension: { A: 80, B: 20, C: 8, D: 8 },
+      Eta: { Month: d.getUTCMonth() + 1, Day: d.getUTCDate(), Hour: d.getUTCHours(), Minute: 0 } } } }];
+}
 const STORICO_ENV = Object.freeze({ STALE_MOVING_MS: '20000', POSITIONS_CLEANUP_MS: '2000', TRACK_MOVING_MS: '5000', TRACK_MIN_GAP_MS: '2000' });
 function storicoMessages() {
   return [{ MessageType: 'PositionReport', MetaData: { MMSI: SPARITA, ShipName: 'SPARITA' },
@@ -100,6 +131,8 @@ function main() {
   if (digitraffic) argv.splice(dg, 1);
   const owi = argv.indexOf('--openwaters'), openwaters = owi >= 0;
   if (openwaters) argv.splice(owi, 1);
+  const pi = argv.indexOf('--porto'), porto = pi >= 0;
+  if (porto) argv.splice(pi, 1);
   const oltreList = oltre ? JSON.parse(fs.readFileSync(OLTRE, 'utf8')).messaggi : [];
   const sm = argv.indexOf('--stream-ms');
   const streamMs = sm >= 0 ? Number(argv.splice(sm, 2)[1]) : 2000;
@@ -118,6 +151,7 @@ function main() {
     firstSend ??= now;
     for (const m of messaggi) ws.send(JSON.stringify(moved(m, now - firstSend)));
     if (oltre) for (const m of oltreMessages(now - firstSend, oltreList)) ws.send(JSON.stringify(m));
+    if (porto) for (const m of portoMessages(now)) ws.send(JSON.stringify(m));
   };
 
   let server = null;
@@ -155,7 +189,9 @@ function main() {
       res.end(r.body);
     }).listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${owServer.address().port}`));
   }) : Promise.resolve(null);
-  const stop = code => { server?.kill(); fakeAis.close(); clearInterval(brokerTimer); broker?.close(); owServer?.close(); process.exit(code); };
+  const portoDir = porto ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'boatradar-smoke-porto-')) : null;
+  const stop = code => { server?.kill(); fakeAis.close(); clearInterval(brokerTimer); broker?.close(); owServer?.close();
+    if (portoDir) fs.rmSync(portoDir, { recursive: true, force: true }); process.exit(code); };
   process.on('SIGINT', () => stop(0));
   process.on('SIGTERM', () => stop(0));
 
@@ -172,6 +208,7 @@ function main() {
     env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
     for (const k of Object.keys(env)) if (/^(SNAPSHOT|ARCHIVE)_/i.test(k)) delete env[k];
+    if (porto) env.ARCHIVE_FILE = portoSeed(path.join(portoDir, 'archive.sqlite')).file;   // punti 38, 70 e 98
     server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'inherit', 'inherit'] });
     server.on('exit', code => { console.error(`server.js terminato (codice ${code})`); fakeAis.close(); process.exit(1); });
     waitReady();
@@ -192,7 +229,7 @@ function main() {
         res.on('end', () => {
           try {
             const st = JSON.parse(body);
-            if (st.vessels >= expected + (digitraffic ? 1 : 0) && (!digitraffic || st.sources?.digitraffic?.active)) return console.log(`pronto http://127.0.0.1:${port}`);
+            if (st.vessels >= expected + (digitraffic ? 1 : 0) + (porto ? 2 : 0) && (!digitraffic || st.sources?.digitraffic?.active)) return console.log(`pronto http://127.0.0.1:${port}`);
           } catch { /* riprova */ }
           setTimeout(poll, 100);
         });
@@ -202,4 +239,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { moved, storicoMessages, SPARITA, STORICO_ENV, oltreMessages, BALTICA, openWatersReply, OW_TRACK_MMSI };
+module.exports = { portoSeed, portoMessages, PORTO, moved, storicoMessages, SPARITA, STORICO_ENV, oltreMessages, BALTICA, openWatersReply, OW_TRACK_MMSI };
