@@ -292,11 +292,11 @@ CREATE TABLE IF NOT EXISTS soste (
   leg_dist_m INTEGER, leg_gap_ms INTEGER, leg_t INTEGER, leg_lat REAL, leg_lon REAL, leg_dest TEXT);
 CREATE INDEX IF NOT EXISTS soste_mmsi_arrivo ON soste (mmsi, arrivo);
 CREATE INDEX IF NOT EXISTS soste_arrivo ON soste (arrivo);
-CREATE INDEX IF NOT EXISTS soste_porto_partenza ON soste (porto, partenza);
 CREATE TABLE IF NOT EXISTS passaggi (
   ora INTEGER NOT NULL, cella INTEGER NOT NULL, navi INTEGER NOT NULL, PRIMARY KEY (ora, cella)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS celle_sosta (
-  cella INTEGER PRIMARY KEY, w REAL NOT NULL, a REAL NOT NULL, m REAL NOT NULL, t INTEGER NOT NULL, n REAL NOT NULL DEFAULT 0);`;
+  cella INTEGER PRIMARY KEY, w REAL NOT NULL, a REAL NOT NULL, m REAL NOT NULL, t INTEGER NOT NULL, n REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS nave_cella (mmsi INTEGER PRIMARY KEY, cella INTEGER NOT NULL, t INTEGER NOT NULL) WITHOUT ROWID;`;
 const TABLES = ['navi', 'cambi', 'soste', 'passaggi', 'celle_sosta'];
 // Due riquadri si toccano? q = [minLon, minLat, maxLon, maxLat] (minLon > maxLon = attraverso l'antimeridiano), zb = [minLat, minLon,
 // maxLat, maxLon] come il riquadro di una zona
@@ -327,7 +327,8 @@ class Archive {
     this.pass = { ora: null, set: new Set() };
     // punto 98 (rade.js): contatori delle navi ferme per cella da 500 m, zone e indice porti + zone per le soste; punto 70:
     // destinazioni dichiarate (mmsi → { text, etaKey, eta, code }, ordine = ultimo cambio) e indice inverso codice → MMSI
-    this.counter = new rade.StillCounter({ bufMax: o.radeBufMax, shipMax: o.radeShipMax });
+    this.counter = new rade.StillCounter({ bufMax: o.radeBufMax, shipMax: o.radeShipMax,
+      lookup: mmsi => { const r = this.ok && this.s ? this.s.naveCella.get(mmsi) : null; return r ? Number(r.cella) : undefined; } });
     this.areas = this.ports ? new rade.AreaIndex(this.ports, new rade.ZoneIndex()) : null;
     this.zoneStat = { at: null, ms: null, error: null, cut: 0, hot: 0, hotCut: 0, maxSliceMs: null, slices: 0 };
     this.zoneBorn = new Map();     // id di zona → ora del primo ricalcolo in cui è comparso (stabilità degli id, solo in memoria)
@@ -426,7 +427,12 @@ class Archive {
     db.exec('PRAGMA cache_size = -8000');
     db.exec(SCHEMA);
     // archivio di prima della colonna n (navi distinte): ALTER TABLE solo se manca (le righe vecchie valgono 0 e ripartono dai nuovi conteggi)
-    if (!db.prepare('PRAGMA table_info(celle_sosta)').all().some(c => c.name === 'n')) db.exec('ALTER TABLE celle_sosta ADD COLUMN n REAL NOT NULL DEFAULT 0');
+    // e, solo quella volta, una stima prudente di n dal peso (w / 5, al più 3 navi, nell'unità dei punteggi: 3 × 2^((t − T0) / 30 giorni)):
+    // le zone già nate non spariscono, una cella con poco peso non basta da sola
+    if (!db.prepare('PRAGMA table_info(celle_sosta)').all().some(c => c.name === 'n')) {
+      db.exec('ALTER TABLE celle_sosta ADD COLUMN n REAL NOT NULL DEFAULT 0');
+      db.prepare('UPDATE celle_sosta SET n = MIN(w / 5.0, 3.0 * pow(2, (t - ?) / ?))').run(rade.T0, rade.HALF_LIFE_MS);
+    }
     if (uv === 0) db.exec('PRAGMA user_version = 1');
     const p = sql => db.prepare(sql);
     this.s = {
@@ -452,6 +458,8 @@ class Archive {
       storia: p('SELECT first_seen, last_seen FROM navi WHERE mmsi = ?'),
       storiaCambi: p('SELECT t, campo, prima, dopo FROM cambi WHERE mmsi = ? ORDER BY t DESC, id DESC LIMIT ?'),
       statici: p('SELECT * FROM navi WHERE mmsi > ? AND static_ts >= ? ORDER BY mmsi LIMIT ?'),
+      naveCella: p('SELECT cella FROM nave_cella WHERE mmsi = ?'),
+      naveCellaUp: p('INSERT INTO nave_cella (mmsi, cella, t) VALUES (?, ?, ?) ON CONFLICT(mmsi) DO UPDATE SET cella = excluded.cella, t = excluded.t'),
       cellaGet: p('SELECT 1 FROM celle_sosta WHERE cella = ?'),
       cellaUp: p(`INSERT INTO celle_sosta (cella, w, a, m, n, t) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(cella) DO UPDATE SET w = w + excluded.w, a = a + excluded.a, m = m + excluded.m, n = n + excluded.n, t = MAX(t, excluded.t)`),
@@ -549,7 +557,7 @@ class Archive {
     // flush finale: tutta la coda, in più transazioni da flushMaxNavi navi, ma al più finalMs (poi il processo esce lo stesso)
     const t0 = performance.now();
     let r, n = 0;
-    do { r = this._flush(now, vessels, true); n += r.n; } while (r.ok && (this.pending.size || this.ops.length || this.ready.length || this.counter.size) && performance.now() - t0 < this.o.finalMs);
+    do { r = this._flush(now, vessels, true); n += r.n; } while (r.ok && (this.pending.size || this.ops.length || this.ready.length || this.counter.size || this.counter.pendingShips) && performance.now() - t0 < this.o.finalMs);
     return { ...r, n, ms: performance.now() - t0 };
   }
   _flush(now, vessels, final) {
@@ -576,13 +584,15 @@ class Archive {
       for (const r of this.ready) { for (const [cella, navi] of r.cells) { if (cellRows.length >= cap) break; cellRows.push([r, cella, navi]); } if (cellRows.length >= cap) break; }
       const nOps = Math.min(this.ops.length, cap), entries = [];
       for (const e of this.pending) { if (entries.length >= cap) break; entries.push(e); }
-      if (!entries.length && !nOps && !cellRows.length && !this.ready.length && !this.counter.size) return { ok: true, n: 0, ms: 0 };
+      if (!entries.length && !nOps && !cellRows.length && !this.ready.length && !this.counter.size && !this.counter.pendingShips) return { ok: true, n: 0, ms: 0 };
       const S = this.s, ids = new Map(), next = new Map();
       let nuove = 0, nCambi = 0, nSoste = 0, nCelle = 0;
-      let taken = [];   // punto 98: celle prese dalla coda, rimesse se la transazione fallisce
+      let taken = [], takenShips = [];   // punto 98: celle prese dalla coda, rimesse se la transazione fallisce
       this.db.exec('BEGIN');
       try {
         taken = this.counter.take(cap);
+        takenShips = this.counter.takeShips(cap);
+        for (const [mmsi, v] of takenShips) S.naveCellaUp.run(mmsi, v.cell, Math.round(v.t));
         for (const [cella, e] of taken) {
           if (!S.cellaGet.get(cella)) nCelle++;
           S.cellaUp.run(cella, e.w, e.a, e.m, e.n || 0, Math.round(e.t));
@@ -612,7 +622,7 @@ class Archive {
         this.db.exec('COMMIT');
       } catch (err) {
         try { this.db.exec('ROLLBACK'); } catch { /* nessuna transazione aperta */ }
-        this.counter.restore(taken);
+        this.counter.restore(taken); this.counter.restoreShips(takenShips);
         throw err;
       }
       // dopo il COMMIT: la memoria segue il disco
@@ -708,6 +718,10 @@ class Archive {
       // punto 98: celle di sosta sotto il peso minimo (decaduto) e oltre celleMax, le più leggere prima
       // l'indice sul peso (creato qui, una volta: su un archivio pieno la prima volta richiede un po') evita la scansione completa
       db.exec('CREATE INDEX IF NOT EXISTS celle_sosta_w ON celle_sosta (w)');
+      // l'indice delle soste per porto e partenza (porto(): in porto e partite) si crea qui, non all'apertura: su un archivio
+      // pieno la prima creazione richiede secondi e non deve bloccare l'avvio; senza, le query funzionano comunque (più lente)
+      db.exec('CREATE INDEX IF NOT EXISTS soste_porto_partenza ON soste (porto, partenza)');
+      await del('DELETE FROM nave_cella WHERE mmsi IN (SELECT mmsi FROM nave_cella WHERE t < ? LIMIT ?)', old(o.naviDays), BLOCK);
       await del('DELETE FROM celle_sosta WHERE cella IN (SELECT cella FROM celle_sosta WHERE w < ? LIMIT ?)',
         rade.scoreAt(now) * o.minWeight, BLOCK);
       let extra = db.prepare('SELECT COUNT(*) AS n FROM celle_sosta').get().n - o.celleMax;   // una volta sola, poi si scala

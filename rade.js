@@ -6,8 +6,9 @@
 //   «a metà ogni 30 giorni» fatto SENZA aggiornamenti: ogni conteggio vale 2^((t − T0) / 30 g) e il peso di adesso è la somma
 //   × 2^(−(adesso − T0) / 30 g). Regola «ferma» alla lettera della voce 98 (Q4 delle decisioni): sog < 0,5 oppure stato di
 //   navigazione 1 (all'ancora) o 5 (ormeggiata); niente «sog < 3» (rischio annotato in deploy/README.md, «Archivio SQLite»).
-//   Navi distinte (n): +1 (con lo stesso decadimento di w) quando la nave conta in una cella diversa dall'ultima in cui ha contato
-//   (StillCounter tiene mmsi → ultima cella, con tetto), non a ogni ora nella stessa cella. Scostamento dalla voce 98, motivato:
+//   Navi distinte (n): +1 (con lo stesso decadimento di w) quando la nave è nuova o conta in una cella NON adiacente all'ultima
+//   in cui ha contato (StillCounter tiene mmsi → ultima cella, con tetto, e dopo un riavvio la rilegge dall'archivio con `lookup`):
+//   né a ogni ora nella stessa cella né oscillando fra celle vicine (secondo giro di correzioni). Scostamento dalla voce 98, motivato:
 //   il peso w conta ore-nave, quindi una nave ferma 6 ore bastava a creare una zona e a far da «porto» per le soste.
 //   Zone (buildZones): celle con peso ≥ soglia (5) più le loro 8 vicine, componenti connesse, la zona solo se la somma di n delle
 //   sue celle calde è ≥ `navi` (3, ARCHIVE_RADE_NAVI); tipo dai contatori a (ancora) e
@@ -90,8 +91,10 @@ const scoreAt = t => Math.pow(2, (t - T0) / HALF_LIFE_MS);
 const decayScore = (score, now) => (finite(score) && finite(now) ? score * Math.pow(2, -(now - T0) / HALF_LIFE_MS) : 0);
 
 class StillCounter {
-  constructor({ bufMax = RADE_DEFAULTS.bufMax, shipMax = RADE_DEFAULTS.shipMax } = {}) {
-    this.bufMax = bufMax; this.shipMax = shipMax;
+  // lookup(mmsi) → ultima cella nota della nave (dall'archivio: sopravvive ai riavvii) o undefined; solo quando la memoria non la ricorda
+  constructor({ bufMax = RADE_DEFAULTS.bufMax, shipMax = RADE_DEFAULTS.shipMax, lookup = null } = {}) {
+    this.bufMax = bufMax; this.shipMax = shipMax; this.lookup = lookup;
+    this.dirty = new Map();   // mmsi → { cell, t }: ultime celle da scrivere nell'archivio (stesso tetto)
     this.last = new Map();   // mmsi → ultima ora contata (ordine = ultimo conteggio)
     this.lastCell = new Map();   // mmsi → ultima cella in cui ha contato (stesso tetto): n cresce solo cambiando cella
     this.buf = new Map();    // cella → { w, a, m, n, t } (punteggi, non pesi)
@@ -99,6 +102,7 @@ class StillCounter {
   }
   get size() { return this.buf.size; }
   get ships() { return this.last.size; }
+  get pendingShips() { return this.dirty.size; }
   // Una posizione accettata: conta se la nave è ferma e in quest'ora non è già stata contata. skip(fix, cella) → true = non
   // contare (es. cella vicina a un porto); l'ora risulta comunque presa. → true se contata
   add(mmsi, fix, skip) {
@@ -118,9 +122,15 @@ class StillCounter {
     }
     const s = scoreAt(fix.t);
     e.w += s;
-    if (this.lastCell.get(mmsi) !== cell) e.n += s;
+    // n cresce solo se la nave è nuova o ha cambiato posto davvero: la stessa cella e le 8 vicine (oscillazione di GPS o di
+    // rotazione al confine di una cella) non contano; la cella di prima viene dalla memoria o, dopo un riavvio, dall'archivio
+    let lc = this.lastCell.get(mmsi);
+    if (lc === undefined && this.lookup) { try { const v = this.lookup(mmsi); if (typeof v === 'number') lc = v; } catch { /* nave nuova */ } }
+    if (lc === undefined || (lc !== cell && !neighbors8(lc).includes(cell))) e.n += s;
     this.lastCell.delete(mmsi); this.lastCell.set(mmsi, cell);
     while (this.lastCell.size > this.shipMax) this.lastCell.delete(this.lastCell.keys().next().value);
+    this.dirty.delete(mmsi); this.dirty.set(mmsi, { cell, t: fix.t });
+    while (this.dirty.size > this.shipMax) this.dirty.delete(this.dirty.keys().next().value);
     if (kind === 'a') e.a += s; else if (kind === 'm') e.m += s;
     if (fix.t > e.t) e.t = fix.t;
     return true;
@@ -132,6 +142,14 @@ class StillCounter {
     for (const [cell] of out) this.buf.delete(cell);
     return out;
   }
+  // Ultime celle delle navi da scrivere → [[mmsi, { cell, t }]]; restoreShips le rimette se la transazione fallisce (le più nuove vincono)
+  takeShips(max) {
+    const out = [];
+    for (const kv of this.dirty) { if (out.length >= max) break; out.push(kv); }
+    for (const [m] of out) this.dirty.delete(m);
+    return out;
+  }
+  restoreShips(list) { for (const [m, v] of list) if (!this.dirty.has(m) && this.dirty.size < this.shipMax) this.dirty.set(m, v); }
   // Rimette in coda celle prese e non scritte (transazione fallita): si sommano a quelle arrivate nel frattempo
   restore(list) {
     for (const [cell, e] of list) {

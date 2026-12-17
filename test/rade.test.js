@@ -210,18 +210,26 @@ test('rade.js va in tutti gli elenchi di file: COPY del Dockerfile, paths di dep
 
 // ---- Giro di correzioni 1: navi distinte (n), passi, id stabili ----
 const H = HOUR;
-test('StillCounter: n cresce di 1 solo cambiando cella, non a ogni ora nella stessa cella; due navi in una cella = n 2', () => {
+test('StillCounter: n cresce di 1 solo spostandosi in una cella non adiacente, non a ogni ora nella stessa cella o fra celle vicine; due navi in una cella = n 2', () => {
   const c = new R.StillCounter();
   for (let h = 0; h < 10; h++) c.add(1, fixAt(NOW + h * H, 40, 5, { navStat: 1 }));
   const [[, e]] = c.take(10);
   assert.ok(Math.abs(e.w / R.scoreAt(NOW) - 10) < 0.1, `w ${e.w / R.scoreAt(NOW)}`);
   assert.ok(Math.abs(e.n / R.scoreAt(NOW) - 1) < 0.001, `una nave = n 1, non ${e.n / R.scoreAt(NOW)}`);
-  // la stessa nave in un'altra cella conta di nuovo (e tornando nella prima, ancora)
+  // la stessa nave in una cella lontana (non adiacente) conta di nuovo (e tornando nella prima, ancora)
   const d = new R.StillCounter();
   d.add(1, fixAt(NOW, 40, 5)); d.add(1, fixAt(NOW + H, 41, 5)); d.add(1, fixAt(NOW + 2 * H, 40, 5)); d.add(2, fixAt(NOW, 40, 5));
   const m = new Map(d.take(10));
   assert.ok(Math.abs(m.get(R.cell500(40, 5)).n / R.scoreAt(NOW) - 3) < 0.01, '1 + ritorno + nave 2');
   assert.ok(Math.abs(m.get(R.cell500(41, 5)).n / R.scoreAt(NOW) - 1) < 0.01);
+  // celle adiacenti (stessa nave): n non cresce
+  const a = new R.StillCounter();
+  a.add(1, fixAt(NOW, 40, 5)); a.add(1, fixAt(NOW + H, 40.0045, 5)); a.add(1, fixAt(NOW + 2 * H, 40, 5));
+  assert.ok(Math.abs([...a.take(10)].reduce((x, [, e]) => x + e.n, 0) / R.scoreAt(NOW) - 1) < 0.01, 'una nave, celle vicine: n 1 in tutto');
+  // con `lookup` (ultima cella dall'archivio) una nave già vista prima del riavvio non conta di nuovo nella stessa cella o nelle vicine
+  const k = new R.StillCounter({ lookup: () => R.cell500(40, 5) });
+  k.add(1, fixAt(NOW, 40.0045, 5));
+  assert.equal(k.take(10)[0][1].n, 0);
   // restore somma anche n; il ricordo mmsi → cella ha lo stesso tetto delle navi ricordate
   const t = new R.StillCounter({ shipMax: 2 });
   for (let i = 1; i <= 5; i++) t.add(i, fixAt(NOW, 40, 5));

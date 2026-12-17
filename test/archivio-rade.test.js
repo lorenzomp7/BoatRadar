@@ -45,7 +45,7 @@ test('archivio senza la tabella celle_sosta (versione di prima, user_version 1) 
   const b = open(file);
   assert.equal(b.ok, true, b.error);
   assert.equal(b.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'celle_sosta'").get().n, 1);
-  assert.equal(b.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'soste_porto_partenza'").get().n, 1);
+  assert.equal(b.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'soste_porto_partenza'").get().n, 0, 'l\'indice lo crea clean(), non l\'apertura');
   assert.equal(b.db.prepare('SELECT COUNT(*) AS n FROM navi').get().n, 1);
   assert.equal(b.db.prepare('PRAGMA user_version').get().user_version, 1, 'la versione resta 1');
 });
@@ -340,7 +340,7 @@ test('archivio senza la colonna n (versione di prima): si apre, ALTER TABLE ADD 
   raw.close();
   const ar = open(file);
   assert.equal(ar.ok, true, ar.error);
-  assert.deepEqual(ar.db.prepare('SELECT cella, w, n FROM celle_sosta').all().map(r => ({ ...r })), [{ cella: 123, w: 9, n: 0 }]);
+  assert.deepEqual(ar.db.prepare('SELECT cella, w, n FROM celle_sosta').all().map(r => ({ ...r })), [{ cella: 123, w: 9, n: 9 / 5 }], 'stima di n dal peso, prima volta');
   // dopo l'ALTER si scrive e si riapre (la colonna c'è: nessun secondo ALTER, che fallirebbe)
   crowd(ar, 3, T0);
   ar.flush(T0 + HOUR, new Map());
