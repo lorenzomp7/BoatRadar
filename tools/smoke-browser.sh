@@ -155,6 +155,10 @@
 #      Resource Timing; le richieste a meri.digitraffic.fi sono comunque annullate) dopo 3 giri e balticMetaTick();
 #      BALTICA in mappa con «Fonte: Digitraffic (Fintraffic, Baltico)» e la scia chiesta al server; attribuzione con
 #      Fintraffic (screenshot <dim>-baltico.png).
+#  13. (solo con il server locale, punti 38, 70, 98; sezione «porto») server tutto suo (smoke-server.js --porto, porta + 4, archivio
+#      in una cartella temporanea): scheda di GEMELLA → clic vero su «Navi in arrivo e in porto» → pagina del porto con tre gruppi
+#      (ARRIVO, GEMELLA, VELA BLU), clic su una riga → scheda; strato «Rade e ormeggi» a zoom 10 con la zona di prova
+#      (screenshot <dim>-porto.png, <dim>-rade.png).
 # Esce con 0 se tutto va bene, con 1 al primo controllo fallito. Screenshot in diagnosi/smoke/.
 #
 #   bash tools/smoke-browser.sh                 # server locale con la fixture di esempio
@@ -177,16 +181,18 @@ SERVER_PID=""
 STORICO_PID=""
 OLTRE_PID=""
 BALTIC_PID=""
+PORTO_PID=""
 TMP="$(mktemp -d)"
 
 cleanup() {
   agent-browser --session "$SESSION" close >/dev/null 2>&1 || true
   agent-browser --session "$SESSION-40min" close >/dev/null 2>&1 || true
-  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
+  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono porto-desktop porto-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "$STORICO_PID" ] && kill "$STORICO_PID" 2>/dev/null || true
   [ -n "$OLTRE_PID" ] && kill "$OLTRE_PID" 2>/dev/null || true
   [ -n "$BALTIC_PID" ] && kill "$BALTIC_PID" 2>/dev/null || true
+  [ -n "$PORTO_PID" ] && kill "$PORTO_PID" 2>/dev/null || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -2927,6 +2933,60 @@ JS
     ok "baltico $1: server con digitraffic → nessuna richiesta a meri.digitraffic.fi ($nskip giri e $nmeta dati statici saltati), BALTICA con «Fonte: Digitraffic» e la scia del server · $attr"
     problems=$(page_problems)
     [ -z "$problems" ] || fail "baltico $1: $problems"
+    "${AB[@]}" close >/dev/null 2>&1 || true
+  done
+
+  # --- porto e rade (punti 38, 70, 98) -------------------------------------------
+  # Server tutto suo (smoke-server.js --porto, porta + 4) con un archivio SQLite in una cartella temporanea: soste a Genova,
+  # una zona di rada con la nave ANCORATA e ARRIVO diretta a GENOVA con l'ETA di domani.
+  kill "$BALTIC_PID" 2>/dev/null || true
+  PPORT=$((PORT + 4))
+  node tools/smoke-server.js "$PPORT" --porto > "$TMP/porto.log" 2>&1 &
+  PORTO_PID=$!
+  for _ in $(seq 1 200); do
+    grep -q '^pronto ' "$TMP/porto.log" && break
+    kill -0 "$PORTO_PID" 2>/dev/null || { cat "$TMP/porto.log" >&2; fail "il server del porto si è fermato"; }
+    sleep 0.1
+  done
+  grep -q '^pronto ' "$TMP/porto.log" || { cat "$TMP/porto.log" >&2; fail "il server del porto non è pronto dopo 20 s"; }
+  PURL="http://127.0.0.1:$PPORT/"
+  for size in "desktop 1280 800" "telefono 390 844"; do
+    set -- $size
+    name="$1"
+    AB=(agent-browser --session "$SESSION-porto-$1")
+    block_unpkg
+    "${AB[@]}" set viewport "$2" "$3" >/dev/null
+    "${AB[@]}" open "${PURL}#44.41,8.92,11" >/dev/null || fail "porto $1: la pagina non si apre"
+    js "(localStorage.clear(), true)" >/dev/null
+    "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.has(247555001)" >/dev/null || fail "porto $1: GEMELLA non arriva"
+    js "(select(247555001), true)" >/dev/null
+    "${AB[@]}" wait --fn "!!document.querySelector('#content .portbtn')" >/dev/null \
+      || fail "porto $1: la scheda di GEMELLA non ha il pulsante «Navi in arrivo e in porto»"
+    click_el "porto-$1" "#content .portbtn" 44 || fail "porto $1: pulsante del porto: $CLICK_WHY"
+    "${AB[@]}" wait --fn "document.querySelectorAll('#port-page section').length === 3 && document.querySelectorAll('#port-page [data-port-ship]').length >= 2" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-porto-errore.png" >/dev/null || true; fail "porto $1: la pagina del porto non ha i tre gruppi con le navi (testo «$(js "document.getElementById('content').textContent.slice(0, 200)")»)"; }
+    titles=$(js "[...document.querySelectorAll('#port-page h3')].map(h => h.textContent).join('|')" | tr -d '"')
+    txt=$(js "document.getElementById('port-page').textContent")
+    [[ "$txt" == *"ARRIVO"* && "$txt" == *"GEMELLA"* && "$txt" == *"VELA BLU"* ]] || fail "porto $1: mancano ARRIVO, GEMELLA o VELA BLU nei gruppi ($titles): $txt"
+    "${AB[@]}" screenshot "$OUT/$1-porto.png" >/dev/null
+    click_el "porto-$1" "#port-page [data-port-ship]" 44 || fail "porto $1: riga della nave: $CLICK_WHY"
+    "${AB[@]}" wait --fn "!document.getElementById('port-page') && !!selected" >/dev/null \
+      || fail "porto $1: un clic su una riga non apre la scheda della nave"
+    ok "porto $1: scheda di GEMELLA → pulsante del porto → tre gruppi ($titles) con ARRIVO, GEMELLA e VELA BLU, una riga apre la scheda"
+    # rada: strato «Rade e ormeggi» a zoom 10 sulla zona di prova
+    js "(deselect(), map.setView([43.9, 9.3], 10, { animate: false }), true)" >/dev/null
+    "${AB[@]}" wait 500 >/dev/null
+    "${AB[@]}" wait --fn "!roundBusy" >/dev/null || fail "porto $1: il giro dello spostamento non finisce"
+    legend_click "porto $1" lay-rade "$1-porto"
+    "${AB[@]}" wait --fn "rade.on && rade.layer?.getLayers().length > 0" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-rade-errore.png" >/dev/null || true; fail "porto $1: «Rade e ormeggi» non disegna la zona di prova (nota «$(js "document.getElementById('rade-note').textContent")»)"; }
+    js "(document.getElementById('legend').open = false, true)" >/dev/null
+    "${AB[@]}" wait 300 >/dev/null
+    "${AB[@]}" screenshot "$OUT/$1-rade.png" >/dev/null
+    ok "porto $1: clic vero su «Rade e ormeggi» → $(js "rade.layer.getLayers().length" | tr -d '"') rettangoli nel pane rade"
+    problems=$(page_problems)
+    [ -z "$problems" ] || fail "porto $1: $problems"
+    js "(localStorage.clear(), true)" >/dev/null
     "${AB[@]}" close >/dev/null 2>&1 || true
   done
 fi
