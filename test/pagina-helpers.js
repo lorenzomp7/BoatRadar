@@ -67,7 +67,15 @@ async function until(fn, what, ms = 5000) {
 // Gruppo 5, lotto A (punto 54): eventSource = true mette EventSource nel contesto (senza: assente, come in un browser che non
 // lo ha): ogni new EventSource(url) va in page.sources con url, closed e i listener; source.emit(type, data) manda un evento
 // (data in JSON come il server), source.fail() un errore (onerror e listener 'error').
+// Voci 29, 67, 40 (Vicino a me e bussola): geo = null (default: navigator senza geolocation, come prima) o {} → navigator.geolocation
+// finto: watchPosition(ok, err, opts) registrato in page.geo.watches (ritorna l'id), clearWatch(id) in page.geo.cleared,
+// getCurrentPosition in page.geo.once; page.geo.fix({ latitude, longitude, accuracy, speed }, t?) chiama gli ok attivi con
+// { coords, timestamp }, page.geo.fail(code) gli err con { code, message }. orientation = null (nessun DeviceOrientationEvent)
+// o { ios, perm, absolute }: classe DeviceOrientationEvent (requestPermission solo con ios, in page.orient.log) e
+// ondeviceorientationabsolute su window con absolute. screenAngle → window.screen.orientation.angle. isSecureContext vero
+// (secure: false per provare il contesto non sicuro). page.fire(type, data) passa anche i campi di data all'evento.
 function startPage({ eventSource = false, notification = null, routes, config = {}, session = {}, local = {}, timeScale = TIME_SCALE, media = {},
+  geo = null, orientation = null, screenAngle = null, secure = true,
   size = { x: 1000, y: 800 }, project = ll => ({ x: 500 + (ll.lng - 11) * 1e5, y: 400 - (ll.lat - 44) * 1e5 }),
   manualTime = null, raf = manualTime != null, zoom = 6, bounds = { w: 10, s: 43, e: 12, n: 45 }, canvas = () => ({}),
   viewport = { w: size.x, h: size.y }, rects = {}, href = null, nav = {}, trackView = false, unproject = null }) {
@@ -332,6 +340,23 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     static requestPermission() { notification.log.push('request'); return Promise.resolve(notification.permission); }
     close() {}
   };
+  // Voci 29, 67, 40: geolocalizzazione e sensori finti
+  const geoWatches = [], geoCleared = [], geoOnce = [];
+  const geoState = { watches: geoWatches, cleared: geoCleared, once: geoOnce };
+  if (geo) {
+    let wid = 0;
+    geoState.fix = (c, t = pageNow()) => { for (const w of geoWatches) if (!geoCleared.includes(w.id)) w.ok({ coords: { accuracy: 10, speed: null, ...c }, timestamp: t }); };
+    geoState.fail = code => { for (const w of geoWatches) if (!geoCleared.includes(w.id)) w.err?.({ code, message: 'errore ' + code }); };
+    geoState.api = { watchPosition(ok, err, opts) { const id = ++wid; geoWatches.push({ id, ok, err, opts }); return id; },
+      clearWatch(id) { geoCleared.push(id); }, getCurrentPosition(ok, err, opts) { geoOnce.push({ ok, err, opts }); } };
+  }
+  const orient = { log: [] };
+  const OrientationEvent = orientation && class DeviceOrientationEvent {
+    constructor(type, init = {}) { this.type = type; Object.assign(this, init); }
+    static get requestPermission() {
+      return orientation.ios ? () => { orient.log.push('request'); return Promise.resolve(orientation.perm || 'granted'); } : undefined;
+    }
+  };
   const sources = [];
   const EventSource = eventSource && class {
     constructor(url) { this.url = String(url); this.closed = false; this.listeners = []; this.onerror = null; sources.push(this); }
@@ -345,6 +370,8 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     }
   };
   const ctx = vm.createContext({
+    isSecureContext: secure, ...(OrientationEvent && { DeviceOrientationEvent: OrientationEvent }),
+    ...(screenAngle != null && { screen: { orientation: { angle: screenAngle } } }),
     ...(href && { location: loc, history }), ...(Notification && { Notification }), ...(EventSource && { EventSource }),
     ...rafApi, performance: { now: () => pageNow() },
     console, URLSearchParams, URL, Promise, Map, Set, Math, JSON, Number, String, Array, Object, Error, TypeError,
@@ -368,10 +395,12 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     },
     setInterval: () => 0,   // gli aggiornamenti periodici li fa il test chiamando tick()
     ResizeObserver: class { observe() {} }, matchMedia: q => mediaList(q),
-    localStorage, navigator: { ...nav }, innerWidth: viewport.w, innerHeight: viewport.h,
+    localStorage, navigator: { ...nav, ...(geo && { geolocation: geoState.api }) }, innerWidth: viewport.w, innerHeight: viewport.h,
     addEventListener(type, fn) { if (!winListeners.has(type)) winListeners.set(type, []); winListeners.get(type).push(fn); },
+    removeEventListener(type, fn) { const l = winListeners.get(type); if (l) winListeners.set(type, l.filter(x => x !== fn)); },
   });
   ctx.window = ctx;
+  if (orientation?.absolute) ctx.ondeviceorientationabsolute = null;
   Object.assign(ctx, config);
   vm.runInContext(logicScript, ctx);
   vm.runInContext(pageScript, ctx);
@@ -387,7 +416,7 @@ function startPage({ eventSource = false, notification = null, routes, config = 
   // scheda nascosta o di nuovo visibile, come fa il browser: document.hidden e poi l'evento visibilitychange
   const setHidden = hidden => { document.hidden = hidden; for (const fn of listeners.get('visibilitychange') || []) fn({ type: 'visibilitychange' }); };
   // evento di window, come lo manda il browser (es. 'online' quando torna la rete)
-  const fire = type => { for (const fn of winListeners.get(type) || []) fn({ type }); };
+  const fire = (type, data = {}) => { for (const fn of [...(winListeners.get(type) || [])]) fn({ type, ...data }); };
   // evento sull'elemento id (es. 'click' o 'change' delegati su #legend): event è il resto dell'evento (target…)
   const fireEl = (id, type, event = {}) => { for (const l of el(id).listeners) if (l.type === type) l.fn({ type, preventDefault() {}, ...event }); };
   // evento su un elemento (es. 'input' o 'keydown' sul campo di ricerca): chiama i gestori registrati, restituisce
@@ -403,7 +432,7 @@ function startPage({ eventSource = false, notification = null, routes, config = 
     setNow: t => { manual = t; }, setBounds, advance: ms => { manual += ms; }, setZoom: z => { zoomNow = z; for (const m of get('markers').values()) reproject(m.marker); }, setCenter: c => { centerNow = c; },
     sources, urls, location: loc, history, storage, local: localMap, fireEl, retryTimers, pageNow,
     timers: fn => [...timerLog.values()].filter(t => !fn || t.fn === fn), status, setHidden, fire, tick: () => ctx.tick(), markers: () => get('markers'),
-    map, canvasOptions, mapOptions, zoomOptions, keydown, document, layers,
+    geo: geoState, orient, winListeners: type => (winListeners.get(type) || []).length, map, canvasOptions, mapOptions, zoomOptions, keydown, document, layers,
     waitStatus: (re, what = String(re), ms) => until(() => re.test(status()), `${what} (stato: «${status()}»)`, ms) };
 }
 
