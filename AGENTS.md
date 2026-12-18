@@ -1158,6 +1158,54 @@ Lavora su `main_claude` salvo indicazione diversa.
   in legenda. `test/pagina-helpers.js` ha `L.marker` (kind 'marker') e `L.divIcon` finti. Licenza, banda e come togliere il
   file in `deploy/README.md`, «Servizi esterni della scheda»; misure in `docs/prestazioni.md`, «Porto di destinazione».
   Smoke: `port_check` di `tools/smoke-browser.sh`.
+- Vicino a me, CPA e bussola (voci 29, 67, 40; solo pagina: nessun server, richiesta, endpoint, chiave o account nuovo; funzioni
+  pure nella sezione «Voci 29, 67, 40» in fondo a `public/ais-logic.js`, blocco «Vicino a me» della pagina dopo «Intorno della
+  nave»; test in `test/vicino-logica.test.js` e `test/pagina-vicino.test.js`, un caso in `test/pagina-intorno.test.js`, nel
+  browser `near_check`). Quinta scheda «Vicino a me» di `#sheet` (`SHEET_TABS` = area, favs, zones, views, near; frecce a giro
+  sulle cinque schede). **La posizione dell'utente sta solo in memoria** (`nearMe.fixes`, al più `NEARME.fixMax` 5): mai al
+  server, mai nel link (`viewHash`/`linkUrl` non cambiano), mai in `localStorage`/`sessionStorage`, mai in una richiesta; la
+  mappa non si sposta sulla posizione («Porta la mappa qui» non c'è: il centro finirebbe nel link e nella vista chiesta al
+  server) e non c'è un marker dell'utente. Il GPS si chiede solo con un clic su `#near-go` (`watchPosition`,
+  `enableHighAccuracy`, `maximumAge` 10 s, `timeout` 20 s); aprire la scheda o muoversi con le frecce non chiede niente.
+  Scheda nascosta: `clearWatch` e bussola spenta, al ritorno nuova `watchPosition` (permesso già dato); «Smetti di usare la
+  posizione» svuota fix, elenco, avviso e bussola. Errori in `#nm-error` (`role="alert"`): niente `navigator.geolocation` o
+  `isSecureContext === false`, permesso negato (watch chiuso), posizione non disponibile (watch aperto), timeout senza fix
+  (watch chiuso). Voce 29: `nearShips` (10 NM, `NEARME.radiusM`) sulle navi in mappa (`lastFix`, mai richieste), dalla più
+  vicina, al più 10 righe + «e altre N», con distanza (`radiusWords`, unità scelte) e rilevamento vero («a SO, rilevamento
+  225°»); note come «Navi vicine» (nessuna zona caricata, filtri, campione, zona caricata che non copre i 10 NM, utente fuori
+  dalla zona). Per chi è fermo (`observerState`: velocità del GPS fino a 0,5 m/s, altrimenti spostamento fra due fix a
+  10 s-2 min, un solo fix senza velocità = fermo) ogni riga ha «passerà a dritta, a 0,8 NM tra 12 min» (`passWords`); chi si
+  muove (D4: anche chi cammina) vede solo distanza e direzione («Ti stai spostando…»). Voce 67: `cpa(a, b, opts)` è l'unica
+  funzione CPA/TCPA (utente, incrocio fra navi, avviso); `a` è il riferimento dei lati. Filtri: precisione oltre
+  `CPA.maxAccM` 500 m (`accuracy`), distanza oltre 10 NM (`range`), fix più vecchio di 10 min per l'utente o la nave
+  (`stale`, D2), TCPA oltre 2 h (`late`), rotte che si allontanano (`diverging`), nessun CPA con velocità o rotta non
+  disponibili (mai la prua al posto della rotta); i fix si portano a adesso con la stima morta di tutte e due. Il lato è
+  quello della nave di riferimento da cui passa l'altra (D5: «a dritta» = l'utente resta sulla dritta della nave; riga fissa
+  «Dritta e sinistra sono i lati della nave.»), rispetto alla rotta o, se ferma, alla prua; sotto 10 m niente lato. CPA fra due
+  navi: nessun controllo nuovo; nella scheda di una nave («Navi vicine (entro 5 NM)») ogni vicina con CPA valido ha in
+  coda «incrocio a dritta 117°, a 1,3 NM tra 10 min» (`crossWords`), le altre righe restano com'erano. Avviso facoltativo
+  (`#nm-alert`, soglia `#nm-alert-d` 0,2/0,5/1/2 NM nell'unità scelta e tempo `#nm-alert-t` 5/15/30/60 min): regola della
+  pagina come quelle di «Le mie navi» ma **solo in memoria, spenta a ogni caricamento** (D3: nessuna chiave in
+  `localStorage`, niente in `boatradar:avvisi` né nello storico, che rivelerebbe dov'era l'utente; una pagina vecchia aperta
+  non vede né cancella niente); `cpaAlertStep(st, res, opts, now, mmsi, fixTs)` (un evento a ogni ingresso sotto soglia,
+  silenzio `ALERT.settleMs` per nave, isteresi, riarmo con `diverging`; un risultato non valido per dati non riarma), consegna
+  con `queueAlertToast` (annunciata da `#toast-live`), nessuna `Notification` (a scheda nascosta la posizione è spenta);
+  sospeso con precisione oltre 500 m o utente in moto. Voce 40: `#near-compass` (solo con `DeviceOrientationEvent` e
+  `(pointer: coarse)`; su iPhone `requestPermission` chiamata per prima nel clic, poi la posizione se spenta): `phoneHeading`
+  (iPhone `webkitCompassHeading`, altrimenti `deviceorientationabsolute` o `deviceorientation` con `absolute`; telefono in
+  piedi, `|beta| ≥ 45`, direzione del retro; in piano quella del lato alto con `screen.orientation.angle`), `smoothHeading`
+  (media sui versori, nessun salto a 0/360), `coneShips` (±15°, per distanza, riusa le righe di `nearShips` e `cpa` della
+  voce 29), eventi che aggiornano solo la media e ridisegno a ~3 Hz (`NEARME.compassMs`) solo se l'HTML cambia; `#nm-live`
+  annuncia solo quando cambia la nave davanti (al più ogni 3 s); nessun evento in 3 s → «Bussola non disponibile…»; spenta con
+  il pulsante, Esc (focus nella scheda; listener in capture dopo quelli di dialog e zona), uscendo dalla scheda, scheda
+  nascosta e «Smetti» (`removeEventListener` sempre). Limiti: la bussola dà il nord **magnetico** e i rilevamenti sono veri:
+  la declinazione (+2…+6° nel Mediterraneo, +5…+10° nel Nord Europa, fino a ±15° sulle coste USA) sposta il cono (nessuna
+  correzione: servirebbe il modello WMM); su iPhone vanno dati il permesso e «Movimento e orientamento»; il verso di `alpha`
+  e `screenAngle` fra i browser e i sensori veri sono provati solo con eventi finti: **da provare dal telefono dalla costa**
+  (anche precisione e `coords.speed` reali del GPS). `privacy/index.html` non c'è in `main_claude`: quando arriva (voce
+  101/99) aggiungere «“Vicino a me” e la bussola usano la posizione del telefono solo dentro la pagina: non la mandiamo al
+  server, non va nel link e non resta salvata nel browser.» `test/pagina-helpers.js`: `geo`, `orientation`, `screenAngle`,
+  `secure`, `page.fire(type, data)`, `page.geo`, `page.orient`, `page.winListeners(type)`.
 - `vesselfinder.html`: mappa alternativa con il widget VesselFinder.
 - Formato e traffico della vista (lotto C, punti 21 e 56; funzioni pure dopo `networkDown` in `public/ais-logic.js`, test
   in `test/formato-logica.test.js`, `test/formato.test.js`, `test/pagina-traffico.test.js`). Server: `fmt=2` di
@@ -1731,6 +1779,14 @@ Funziona anche nelle sessioni cloud e in GitHub Actions.
   tornano com'erano e il focus è sul titolo della vicina. Clic vero sulla riga «Segnali nautici» (≥ 44 px a 390): a Genova zoom 8 nessuna `img` in `.seamarks`
   e la nota, zoom 10 tile `tiles.openseamap.org/seamark/10/…`, `filter: none`, zIndex 2, «OpenSeaMap» nell'attribuzione
   (screenshot `<dim>-segnali.png`); secondo clic → strato tolto; `localStorage` pulito.
+- «Vicino a me» e bussola (voci 29, 67, 40; `near_check`, solo server locale, a 1280 e 390, dopo `seamarks_check`):
+  `navigator.geolocation` sostituito da eval (posizione a 1,2 NM davanti a VELA BLU e 0,3 NM di lato, ferma, mai quella
+  dell'utente) e `DeviceOrientationEvent` finto; nessuna `watchPosition` aprendo `#tab-near` (clic vero, ≥ 44 px a 390),
+  `#sheet-tabs` senza scorrimento orizzontale, clic vero su `#near-go` (≥ 44 px) → `enableHighAccuracy`, righe con
+  «rilevamento» e VELA BLU con «passerà», posizione finta mai in `location.href`, `localStorage` o nelle richieste
+  (`performance` resource), bussola verso VELA BLU → nel cono, girata di 180° → fuori, riga ≥ 44 px → scheda, «Smetti» →
+  `clearWatch` e `nearMe.fixes` vuoto (screenshot `<dim>-vicino.png` e `<dim>-bussola.png`). Sensori e GPS veri: da
+  provare dal telefono.
 - In CI il workflow `Browser` la esegue quando cambiano pagina, server, fixture o la verifica.
 
 ## Prestazioni (flameox)

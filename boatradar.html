@@ -5347,11 +5347,11 @@ function onOrientation(e) {
   c.seen = true; c.h = h;
   c.smooth = smoothHeading(c.smooth, h.deg);
   if (!c.last) compassFlush();   // il primo subito, poi al più uno ogni NEARME.compassMs
-  else if (!c.timer) c.timer = setTimeout(compassFlush, Math.max(0, NEARME.compassMs - (Date.now() - c.last)));
+  else if (!c.timer) c.timer = setTimeout(compassFlush, Math.max(0, NEARME.compassMs - (perfNow() - c.last)));
 }
 function compassFlush() {
   const c = nearMe.compass;
-  c.timer = null; c.last = Date.now();
+  c.timer = null; c.last = perfNow();
   if (!c.on || !c.smooth) return;
   const deg = Math.round(c.smooth.deg) % 360, bad = c.h && Number.isFinite(c.h.accDeg) && (c.h.accDeg < 0 || c.h.accDeg > 25);
   $('nm-heading').hidden = false;

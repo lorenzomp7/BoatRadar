@@ -19,6 +19,10 @@
 #      vicine» con il lato; riaprendola nessuna richiesta nuova a Open-Meteo; × libera (screenshot $name-intorno.png); clic
 #      vero su una vicina → la sua scheda; clic vero su «Segnali nautici» (≥ 44 px a 390): a zoom 8 nessuna tile e la nota,
 #      a zoom 10 le tile di tiles.openseamap.org mai invertite e l'attribuzione (screenshot $name-segnali.png);
+#   2 bis bis. (solo con il server locale, voci 29, 67, 40; vedi near_check) «Vicino a me» con posizione e bussola finte: nessuna
+#      posizione prima del clic, scheda e pulsante ≥ 44 px, schede senza scorrimento orizzontale a 390, righe con rilevamento e
+#      «passerà», niente coordinate nel link, in localStorage o nelle richieste, bussola che filtra il cono (screenshot
+#      $name-vicino.png e $name-bussola.png);
 #   2 quater. (solo con il server locale, Piano 37 e 69; vedi port_check) scheda di GEMELLA (destinazione GENOVA) → righe
 #      «Porto» (Genova, Italia (ITGOA), fonte UN/LOCODE), «Distanza» e «Nave ferma»; LAGUNA PRIMA con la destinazione «US
 #      NYC» → linea tratteggiata rosa, almeno 10 segni ogni 24 h e date leggibili, × libera (screenshot $name-porto.png);
@@ -1234,6 +1238,64 @@ around_check() {
   ok "$name: intorno di VELA BLU: «$where» · «$time» · $(echo "$wx" | cut -c1-90)… · vicina «$near» · 2 richieste a Open-Meteo (finte), 0 riaprendo · × libera · focus sul titolo della vicina"
   js "(closePanel(), true)" >/dev/null
 }
+# «Vicino a me» e bussola (voci 29, 67, 40): geolocalizzazione finta (navigator.geolocation sostituito da eval: posizione a 1,2 NM
+# davanti a VELA BLU e 0,3 NM di lato, ferma) e un DeviceOrientationEvent finto. Controlla: nessuna posizione chiesta finché non
+# c'è un clic vero su «Vicino a me»; #tab-near e #near-go ≥ 44 px a 390; #sheet-tabs senza scorrimento orizzontale; righe ≥ 44 px
+# con «rilevamento» e, per VELA BLU, «passerà»; la posizione finta non finisce nell'indirizzo, in localStorage né in nessuna
+# richiesta; un clic vero su una riga apre la scheda; la bussola filtra l'elenco (VELA BLU davanti sì, alle spalle no).
+# Screenshot $name-vicino.png e $name-bussola.png. Sensori e GPS veri non si provano qui (da provare dal telefono).
+near_check() {
+  local name="$1" ship=247987650
+  "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
+  js "(() => { if (document.getElementById('panel').style.display === 'block') closePanel();
+    document.getElementById('legend').open = false; map.setView([44.4056, 8.9201], 11, { animate: false }); return true; })()" >/dev/null
+  "${AB[@]}" wait --fn "markers.has($ship)" >/dev/null || fail "$name: vicino a me: VELA BLU non in mappa"
+  js "(() => { const f = lastFix(markers.get($ship)), c = Math.cos(f.lat * Math.PI / 180), R = Math.PI / 180;
+    const lat = f.lat + (1.2 * Math.cos(210 * R) + 0.3 * Math.cos(300 * R)) / 60, lon = f.lon + (1.2 * Math.sin(210 * R) + 0.3 * Math.sin(300 * R)) / 60 / c;
+    window.__geo = { ok: null, opts: null, cleared: 0, lat, lon };
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { watchPosition(ok, err, o) { window.__geo.ok = ok; window.__geo.opts = o; return 7; },
+      clearWatch() { window.__geo.cleared++; }, getCurrentPosition() { window.__geo.once = true; } } });
+    return true; })()" >/dev/null
+  click_el "$name" "#tab-near" 44 || fail "$name: vicino a me: scheda «Vicino a me»: $CLICK_WHY"
+  [ "$(js "window.__geo.ok === null && !window.__geo.once")" = true ] || fail "$name: vicino a me: la posizione è stata chiesta senza un clic su «Vicino a me»"
+  [ "$(js "(t => t.scrollWidth <= t.clientWidth + 1)(document.getElementById('sheet-tabs'))")" = true ] \
+    || fail "$name: vicino a me: #sheet-tabs scorre in orizzontale (larghezza $(js "document.getElementById('sheet-tabs').scrollWidth") su $(js "document.getElementById('sheet-tabs').clientWidth"))"
+  click_el "$name" "#near-go" 44 || fail "$name: vicino a me: pulsante «Vicino a me»: $CLICK_WHY"
+  "${AB[@]}" wait --fn "window.__geo.ok && window.__geo.opts && window.__geo.opts.enableHighAccuracy === true" >/dev/null || fail "$name: vicino a me: nessuna watchPosition dopo il clic"
+  js "(window.__geo.ok({ coords: { latitude: window.__geo.lat, longitude: window.__geo.lon, accuracy: 12, speed: 0 }, timestamp: Date.now() }), true)" >/dev/null
+  "${AB[@]}" wait --fn "document.querySelectorAll('#near-me-list [data-nearme]').length > 0" >/dev/null \
+    || fail "$name: vicino a me: nessuna riga: $(js "document.getElementById('sheet-near').innerText.replace(/\n/g, ' / ')" | head -c 400)"
+  local row vela
+  row=$(js "document.querySelector('#near-me-list [data-nearme]').innerText.replace(/\n/g, ' · ')" | tr -d '"')
+  case "$row" in *rilevamento*) ;; *) fail "$name: vicino a me: riga senza rilevamento: $row" ;; esac
+  vela=$(js "(b => b ? b.innerText.replace(/\n/g, ' · ') : 'manca')(document.querySelector('#near-me-list [data-mmsi=\"$ship\"]'))" | tr -d '"')
+  case "$vela" in *"passerà"*) ;; *) fail "$name: vicino a me: VELA BLU senza previsione di passaggio: $vela" ;; esac
+  # nessun segno della posizione finta nell'indirizzo, in localStorage e nelle richieste fatte dalla pagina
+  [ "$(js "(() => { const k = [window.__geo.lat, window.__geo.lon].map(x => x.toFixed(4)), all = [location.href, JSON.stringify(localStorage),
+    ...performance.getEntriesByType('resource').map(e => e.name)].join('\n'); return !k.some(x => all.includes(x)); })()")" = true ] \
+    || fail "$name: vicino a me: la posizione finta compare nell'indirizzo, in localStorage o in una richiesta"
+  "${AB[@]}" wait 300 >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-vicino.png" >/dev/null
+  # bussola: la direzione verso VELA BLU (nel cono) e quella opposta (fuori)
+  js "(() => { window.__brg = AisLogic.bearingDeg({ lat: window.__geo.lat, lon: window.__geo.lon }, lastFix(markers.get($ship)));
+    window.__spin = deg => window.dispatchEvent(new DeviceOrientationEvent('deviceorientationabsolute', { alpha: (360 - deg) % 360, beta: 10, gamma: 0, absolute: true }));
+    compassStart(); for (let i = 0; i < 12; i++) window.__spin(window.__brg); return true; })()" >/dev/null
+  "${AB[@]}" wait --fn "document.querySelector('#near-me-list [data-mmsi=\"$ship\"]') && !document.getElementById('nm-heading').hidden" >/dev/null \
+    || fail "$name: vicino a me: con la bussola VELA BLU non è nel cono: $(js "document.getElementById('sheet-near').innerText.replace(/\n/g, ' / ')" | head -c 300)"
+  "${AB[@]}" wait 400 >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-bussola.png" >/dev/null
+  js "(() => { for (let i = 0; i < 30; i++) window.__spin((window.__brg + 180) % 360); return true; })()" >/dev/null
+  "${AB[@]}" wait --fn "!document.querySelector('#near-me-list [data-mmsi=\"$ship\"]')" >/dev/null \
+    || fail "$name: vicino a me: con la bussola girata di 180° VELA BLU è ancora nel cono"
+  js "(compassStop(), renderNearMe(), true)" >/dev/null
+  "${AB[@]}" wait --fn "document.querySelector('#near-me-list [data-mmsi=\"$ship\"]')" >/dev/null || fail "$name: vicino a me: spenta la bussola l'elenco non torna per distanza"
+  click_el "$name" "#near-me-list [data-mmsi=\"$ship\"]" 44 || fail "$name: vicino a me: riga di VELA BLU: $CLICK_WHY"
+  "${AB[@]}" wait --fn "selected === $ship" >/dev/null || fail "$name: vicino a me: il clic sulla riga non apre la scheda"
+  js "(closePanel(), true)" >/dev/null
+  click_el "$name" "#near-go" 44 || fail "$name: vicino a me: «Smetti»: $CLICK_WHY"
+  [ "$(js "window.__geo.cleared >= 1 && nearMe.fixes.length === 0")" = true ] || fail "$name: vicino a me: «Smetti» non ha fermato la posizione"
+  ok "$name: vicino a me: nessuna posizione prima del clic · schede senza scorrimento orizzontale, ≥ 44 px · riga «$row» · VELA BLU «$vela» · posizione finta mai nell'indirizzo, in localStorage né nelle richieste · bussola filtra il cono · riga → scheda · «Smetti» ferma tutto"
+}
 # Segnali nautici: tile di OpenSeaMap annullate (block_external). Legenda aperta, clic vero sulla riga «Segnali nautici» (≥ 44
 # px a 390) a Genova zoom 8 → nessuna img nello strato .seamarks e la nota «Si vedono da zoom 9»; zoom 10 → img con
 # tiles.openseamap.org/seamark/, strato senza il filtro di .tiles, «OpenSeaMap» nell'attribuzione (screenshot
@@ -2207,6 +2269,8 @@ check() {
   # intorno della nave e segnali nautici (gruppo 5, lotto C): servizi esterni simulati o bloccati da block_external
   [ -n "${SMOKE_URL:-}" ] || around_check "$name"
   [ -n "${SMOKE_URL:-}" ] || seamarks_check "$name"
+  # «Vicino a me» e bussola (voci 29, 67, 40): posizione e sensori finti, mai richieste né link con le coordinate
+  [ -n "${SMOKE_URL:-}" ] || near_check "$name"
   # porto di destinazione (Piano 37 e 69): righe in scheda, linea verso il porto e interruttore
   [ -n "${SMOKE_URL:-}" ] || port_check "$name"
 
