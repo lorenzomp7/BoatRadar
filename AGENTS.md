@@ -378,7 +378,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   (`#stops-title`, righe da 44 px su telefono), tutto con `esc()`.
 - `replay.js` (voce 61, traffico passato; `deploy/README.md`, «Traffico passato (voce 61)»): file giornalieri `<REPLAY_DIR>/AAAA-MM-GG.brp`
   (sulla VM `/data/replay`) con una posizione per nave ogni 2 minuti per 7 giorni pieni più quello in corso, separati dall'archivio SQLite e con un tetto proprio di
-  2 GB (`REPLAY_MAX_MB`), costo 0 €; spento senza `REPLAY_DIR` e su Render. Formato v1: blocco = intestazione di 32 byte (`BRP1`, versione,
+  2 GB (`REPLAY_MAX_MB`), costo 0 €; spento senza `REPLAY_DIR` e su Render. Dopo un riavvio la mappa delle posizioni riparte vuota: nei primi 10 minuti (`WARMUP_MS`) un giro con meno navi di metà dell'ultimo scritto non si scrive (buco vero, `replay.dropped.cold`); poi si scrive comunque. Formato v1: blocco = intestazione di 32 byte (`BRP1`, versione,
   passo in s, numero di navi, tMin, tMax, lunghezza, CRC32) + corpo `deflateRaw` di 21 piani di byte (MMSI come differenza, dt, lat e lon × 1e5,
   sog e cog, flag: stato di navigazione 4 bit, `approx`, classe A: aggiunto al piano per far arrivare la classe al campione); `encodeChunk`,
   `decodeChunk` (e le `…Async` nel pool di thread), `scanChunks`, `parseHeader`. `replayAt(a, b, t, box, { limit, staticOf })` interpola fra i

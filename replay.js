@@ -26,6 +26,11 @@ const MAGIC = 0x31505242;   // 'BRP1' in little-endian
 const VERSION = 1, HEADER = 32, MAX_CLEN = 64 * MB, MAX_N = 1e6;
 const SOG_ND = 1023, COG_ND = 3600;
 
+// Riscaldamento dopo un riavvio: la mappa delle posizioni riparte vuota e si riempie con i messaggi AIS. Nei primi WARMUP_MS dall'apertura
+// un giro con meno navi di metà dell'ultimo giro scritto non si scrive (un buco vero, non un blocco quasi vuoto che sembra traffico);
+// passato il tempo si scrive comunque, così un vero calo di traffico non lascia un buco per sempre.
+const WARMUP_MS = 10 * 60000;
+
 const REPLAY_DEFAULTS = Object.freeze({
   stepMs: 120000,      // un giro ogni 2 minuti (REPLAY_STEP_MS: solo test, smoke e misure)
   days: 7,             // giorni di file tenuti (REPLAY_DAYS)
@@ -215,11 +220,12 @@ class ReplayStore {
     this.dir = dir;
     this.files = new Map();     // nome → { name, day (ms UTC), size, chunks: [{ R, off, len, n, tMin, tMax }] }
     this.ok = false; this.error = null;
-    this.lastR = -Infinity;
+    this.lastR = -Infinity; this.lastN = 0;   // lastN: navi dell'ultimo giro scritto (anche di prima del riavvio)
+    this.startedAt = null;
     this.busy = false;
     this.round_ = { at: null, n: 0, ms: null, bytes: 0 };
     this.maxRoundMs = 0;
-    this.dropped = { cap: 0, write: 0 };
+    this.dropped = { cap: 0, write: 0, cold: 0 };
     this.errors = 0;
     this.cache = new Map(); this.inflight = new Map();
     this.cacheStat = { hits: 0, misses: 0 };
@@ -227,6 +233,7 @@ class ReplayStore {
 
   // Cartella, indice dei file (solo le intestazioni), taglio della coda del file di oggi e conservazione
   async init(now) {
+    this.startedAt = finite(now) ? now : null;
     try {
       await fs.promises.mkdir(this.dir, { recursive: true });
       const today = dayName(now);
@@ -262,7 +269,7 @@ class ReplayStore {
       }
       const end = chunks.length ? chunks[chunks.length - 1].off + chunks[chunks.length - 1].len : 0;
       if (isToday && end < size) await fh.truncate(end);
-      for (const c of chunks) if (c.R > this.lastR) this.lastR = c.R;
+      for (const c of chunks) if (c.R > this.lastR) { this.lastR = c.R; this.lastN = c.n; }
       return { name, day: dayStart(name), size: isToday ? end : size, chunks };
     } finally { await fh.close(); }
   }
@@ -281,13 +288,14 @@ class ReplayStore {
       const keys = new Uint32Array(positions.size);
       let n = 0;
       for (const [mmsi, p] of positions) if (Number.isInteger(mmsi) && mmsi > 0 && live(p, R)) keys[n++] = mmsi;
+      if (this.startedAt != null && now - this.startedAt < WARMUP_MS && n < this.lastN / 2) { this.dropped.cold++; return { ok: false, skipped: true, cold: true }; }
       const sorted = keys.subarray(0, n).sort();
       const { buf, tMin, tMax } = await encodeChunkAsync(R, sorted, i => positions.get(sorted[i]), this.o.level);
       const file = path.join(this.dir, today.name);
       await fs.promises.appendFile(file, buf);
       today.chunks.push({ R, off: today.size, len: buf.length, n, tMin, tMax });
       today.size += buf.length;
-      this.lastR = R; this.error = null;
+      this.lastR = R; this.lastN = n; this.error = null;
       const ms = performance.now() - t0;
       this.round_ = { at: R, n, ms: Math.round(ms * 10) / 10, bytes: buf.length };
       if (ms > this.maxRoundMs) this.maxRoundMs = Math.round(ms * 10) / 10;
@@ -385,5 +393,5 @@ class ReplayStore {
   }
 }
 
-module.exports = { REPLAY_DEFAULTS, encodeChunk, encodeChunkAsync, decodeChunk, decodeChunkAsync, scanChunks, parseHeader, packSogCog, fixOf, replayAt,
+module.exports = { REPLAY_DEFAULTS, WARMUP_MS, encodeChunk, encodeChunkAsync, decodeChunk, decodeChunkAsync, scanChunks, parseHeader, packSogCog, fixOf, replayAt,
   ReplayStore, dayName, HEADER };

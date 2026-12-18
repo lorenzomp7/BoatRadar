@@ -270,7 +270,9 @@ con 7 giorni pieni più quello in corso, quindi il formato v1 resta (soglia 256 
 potrebbero comprimersi diversamente: controlla `replay.bytes` e `replay.files` in `/api/status` dopo qualche giorno. Altre variabili:
 `REPLAY_LIMIT` (navi al massimo per risposta, 6.000, poi il campione per importanza), `REPLAY_CACHE_CHUNKS` (blocchi letti tenuti in
 memoria, 8), `REPLAY_MAX_CONCURRENT` (richieste a `/api/replay` in corso insieme, 4: ognuna legge e decomprime due blocchi e interpola su tutte le navi; oltre 503 con `Retry-After: 2`, la pagina dice «non disponibile ora»); solo per test, smoke e misure `REPLAY_STEP_MS`. Su Render non c'è (nessuna persistenza, 512 MB): `/api/replay` risponde
-`{ replay: false }` e la pagina dice «Traffico passato solo sul server principale.». Spegnere: togliere `REPLAY_DIR` e riavviare (i file restano
+`{ replay: false }` e la pagina dice «Traffico passato solo sul server principale.». Dopo ogni riavvio (anche a ogni deploy) la mappa delle posizioni riparte vuota: nei primi 10 minuti (costante fissa `WARMUP_MS` di `replay.js`) un giro con meno
+navi di metà dell'ultimo giro scritto non si scrive, così nel cursore resta un buco vero («Nessun dato per quest'ora») e non un blocco quasi vuoto
+che sembra traffico; i giri saltati sono `replay.dropped.cold` in `/api/status`. Passati 10 minuti si scrive comunque. Spegnere: togliere `REPLAY_DIR` e riavviare (i file restano
 e si possono cancellare a mano).
 
 ## Dati statici dopo un riavvio

@@ -157,6 +157,34 @@ test('conservazione: REPLAY_DAYS 7 → 7 giorni pieni più quello in corso; il n
   assert.equal(store.stats().from, T0 + 86400e3);
 });
 
+test('dopo un riavvio la mappa vuota non scrive giri vuoti: il giro aspetta che le navi siano almeno metà dell\'ultimo scritto, o il riscaldamento', async () => {
+  const dir = tmp();
+  const big = new Map(); for (let i = 1; i <= 100; i++) big.set(i, ship({ ts: T0 - 5000 }));
+  const a = new R.ReplayStore(dir);
+  await a.init(T0);
+  assert.equal((await a.round(new Map(), T0 + 5000, () => true)).ok, true, 'primo giro in assoluto: si scrive anche vuoto, non c\'è un giro prima');
+  assert.equal((await a.round(big, T0 + STEP + 5000, () => true)).ok, true);
+  // riavvio: stessa cartella, mappa quasi vuota
+  const b = new R.ReplayStore(dir);
+  const t1 = T0 + 2 * STEP + 5000;
+  await b.init(t1);
+  const small = new Map([[1, ship({ ts: t1 - 1000 })], [2, ship({ ts: t1 - 1000 })]]);
+  const r1 = await b.round(small, t1 + STEP, () => true);
+  assert.deepEqual([r1.ok, r1.skipped, r1.cold], [false, true, true]);
+  assert.equal(b.stats().dropped.cold, 1);
+  assert.equal(b.stats().chunks, 2, 'nessun blocco nuovo');
+  // la mappa si riempie (almeno metà di 100): il giro si scrive
+  const half = new Map(); for (let i = 1; i <= 50; i++) half.set(i, ship({ ts: t1 - 1000 }));
+  assert.equal((await b.round(half, t1 + 2 * STEP, () => true)).ok, true);
+  assert.equal(b.stats().chunks, 3);
+  // oppure passa il tempo di riscaldamento fisso: da lì si scrive comunque (un vero calo di traffico non lascia un buco per sempre)
+  const c = new R.ReplayStore(dir);
+  const t2 = t1 + 3 * STEP;
+  await c.init(t2);
+  assert.equal((await c.round(small, t2 + STEP, () => true)).cold, true);
+  assert.equal((await c.round(small, t2 + R.WARMUP_MS + STEP, () => true)).ok, true);
+});
+
 test('tetto di spazio: giorni vecchi cancellati interi, oggi mai; con oggi al tetto i giri si saltano (dropped.cap)', async () => {
   const dir = tmp(), store = new R.ReplayStore(dir, { maxMb: 0.0075 });
   await store.init(T0);
