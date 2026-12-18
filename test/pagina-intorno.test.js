@@ -323,3 +323,15 @@ test('revisione 5: esito parziale in cache solo 5 min; dopo un 429 nessuna richi
   page.get('render(selected)');
   await until(() => /Onde/.test(page.el('wx').innerHTML), 'meteo dopo la pausa');
 });
+
+// Voce 29: incrocio fra la nave della scheda e una vicina (stessa cpa() di «Vicino a me»)
+test('voce 29: la vicina in rotta d\'incrocio ha «incrocio a …» nella riga; quella che si allontana resta invariata', async () => {
+  shift = 0;
+  const page = startPage({ routes });
+  await opened(page);
+  const html = page.el('near-list').innerHTML;
+  const row = mmsi => html.split('<li>').find(x => x.includes(`data-near="${mmsi}"`)) || '';
+  assert.match(row(247200003), /NORDOVEST<\/b><small>[^<]* · a sinistra 45° · incrocio a (dritta|sinistra) \d+°, a [\d,]+ (NM|m) tra \d+ min<\/small>/);
+  assert.doesNotMatch(row(247200004), /incrocio/, 'SUD si allontana: riga come prima');
+  assert.match(row(247200004), /a poppa<\/small>/);
+});

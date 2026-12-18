@@ -346,7 +346,7 @@
     #alerts-dialog label, #alerts-dialog .hbtn, #alerts-dialog select, #alerts-dialog input[type="text"] { min-height:44px; }
     #alerts-dialog .ablock { min-height:0; }
     #alert-history summary, #ah-clear { min-height:44px; }
-    #sheet-tabs [role="tab"] { min-height:44px; }
+    #sheet-tabs [role="tab"] { min-height:44px; padding:4px 2px; font-size:12px; }
     #favs-alerts { min-height:44px; }   /* bersaglio da 44 px */
     /* ☆, 🔔 e ✎ solo con l'icona (il nome resta per i lettori di schermo): con «Segui» e «Condividi» stanno in una riga e la
        scheda a metà mostra ancora velocità e prossimo porto */
@@ -419,7 +419,7 @@
   #units-box label { display:flex; align-items:center; gap:6px; min-height:24px; cursor:pointer; }
   #units-box summary:focus-visible, #units-box input:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
   /* punto 39: scheda «Viste», righe come quelle delle zone */
-  #sheet-views[hidden] { display:none; }
+  #sheet-views[hidden], #sheet-near[hidden] { display:none; }
   #view-name { flex:1 1 140px; min-width:0; min-height:32px; background:#0f1720; border:1px solid var(--line); color:var(--text);
     border-radius:6px; padding:4px 8px; font:inherit; }
   #view-list { list-style:none; margin:8px 0 0; padding:0; }
@@ -500,13 +500,20 @@
   #history .src, #history .note { color:var(--muted); font-size:12px; }
   #history .hist { list-style:none; margin:4px 0; padding:0; }
   #history .hist li { color:var(--text); font-size:13px; margin:3px 0; overflow-wrap:anywhere; }
-  #near-list { list-style:none; margin:4px 0 0; padding:0; }
-  #near-list .row { display:block; width:100%; min-height:36px; margin:0 0 4px; padding:5px 10px; text-align:left; cursor:pointer;
+  #near-list, #near-me-list { list-style:none; margin:4px 0 0; padding:0; }
+  #near-list .row, #near-me-list .row { display:block; width:100%; min-height:36px; margin:0 0 4px; padding:5px 10px; text-align:left; cursor:pointer;
     background:#0f1720; border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; font-size:13px; }
-  #near-list .row:hover { background:#1f2c3b; }
-  #near-list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
-  #near-list .row:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
-  #near-list .empty { color:var(--muted); font-size:12.5px; padding:4px 2px; }
+  #near-list .row:hover, #near-me-list .row:hover { background:#1f2c3b; }
+  #near-list .row small, #near-me-list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  #near-list .row:focus-visible, #near-me-list .row:focus-visible { outline:2px solid #7cc4ff; outline-offset:-2px; }
+  #near-list .empty, #near-me-list .empty { color:var(--muted); font-size:12.5px; padding:4px 2px; }
+  /* voci 29, 67, 40: scheda «Vicino a me» */
+  #sheet-near .note { color:var(--muted); font-size:12px; margin:4px 0; }
+  #sheet-near .nm-error { color:#ff9b9b; }
+  #nm-alert-box { border:1px solid var(--line); border-radius:8px; margin:6px 0; padding:4px 10px 8px; font-size:13px; color:var(--text); }
+  #nm-alert-box legend { padding:0 4px; font-size:12px; color:var(--muted); }
+  #nm-alert-box select { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
+  #sheet-tabs [role="tab"] { overflow-wrap:anywhere; }
   /* punto 53: segnali nautici di OpenSeaMap mai invertiti come la mappa di base (.tiles): i colori di boe e fari contano */
   .seamarks { filter:none; }
   /* Piano 37 e 69: date dei segni ogni 24 h sulla linea verso il porto (testo chiaro con alone scuro come le etichette) */
@@ -515,7 +522,9 @@
   #facts .portsrc { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
   #facts .portsrc a { color:inherit; text-decoration:underline; }   /* come la fonte di «Intorno»: il blu di default è illeggibile */
   @media (max-width: 640px) {
-    #near-list .row { min-height:44px; }
+    #near-list .row, #near-me-list .row { min-height:44px; }
+    #near-go, #near-compass, #nm-alert-box select { min-height:44px; }
+    #nm-alert-box label { display:inline-flex; align-items:center; min-height:44px; }
   }
   /* lotto C (media-3, punti 73, 74): nastro dei filtri rapidi nell'header, su una riga sua sotto la riga di stato (order
      dopo #status e «Mostra tutte», che su telefono hanno 5 e 6). Scorre in orizzontale (col dito; la rotella verticale la
@@ -845,6 +854,8 @@
       <button type="button" role="tab" id="tab-zones" aria-selected="false" aria-controls="sheet-zones" tabindex="-1">Zone (<span id="zone-count">0</span>)</button>
       <!-- gruppo 5, lotto B, punto 39: viste salvate (centro e zoom), solo in questo browser -->
       <button type="button" role="tab" id="tab-views" aria-selected="false" aria-controls="sheet-views" tabindex="-1">Viste (<span id="view-count">0</span>)</button>
+      <!-- voci 29, 67, 40: navi vicino a te (la posizione resta in questa pagina) -->
+      <button type="button" role="tab" id="tab-near" aria-selected="false" aria-controls="sheet-near" tabindex="-1">Vicino a me</button>
     </div>
     <div id="sheet-area" role="tabpanel" aria-labelledby="tab-area">
     <p id="list-count"></p>
@@ -878,6 +889,28 @@
         <input id="view-name" maxlength="32" autocomplete="off" placeholder="Es. Porto di Genova">
         <button type="button" id="view-new" class="hbtn">Salva questa vista</button></div>
       <ul id="view-list" aria-label="Viste salvate"></ul>
+    </div>
+    <!-- voci 29, 67, 40: «Vicino a me» e bussola; la posizione dell'utente resta in memoria in questa pagina (mai al server, mai nel link, mai salvata) -->
+    <div id="sheet-near" role="tabpanel" aria-labelledby="tab-near" hidden>
+      <div class="sheet-tools">
+        <button type="button" id="near-go" class="hbtn" aria-pressed="false"><span aria-hidden="true">📍</span> <span id="near-go-text">Vicino a me</span></button>
+        <button type="button" id="near-compass" class="hbtn" aria-pressed="false" hidden><span aria-hidden="true">🧭</span> Bussola</button>
+      </div>
+      <p id="nm-state" class="note">Posizione usata solo in questa pagina: non va al server né nel link.</p>
+      <p id="nm-error" class="note nm-error" role="alert"></p>
+      <fieldset id="nm-alert-box" disabled>
+        <legend>Avviso</legend>
+        <label><input type="checkbox" id="nm-alert"> Avvisami quando una nave passerà entro</label>
+        <select id="nm-alert-d" aria-label="Distanza dell'avviso"></select>
+        <label for="nm-alert-t">nei prossimi</label>
+        <select id="nm-alert-t"></select>
+        <span id="nm-alert-note" class="note"></span>
+      </fieldset>
+      <p id="nm-heading" class="note" hidden></p>
+      <p id="nm-note" class="note"></p>
+      <ul id="near-me-list" aria-label="Navi vicino a te"></ul>
+      <p class="note" id="nm-sides">Dritta e sinistra sono i lati della nave.</p>
+      <p id="nm-live" class="sr-only" aria-live="polite"></p>
     </div>
   </div>
 </section>
@@ -2300,6 +2333,7 @@ async function loadLocations() {
   }
   syncLegendCounts();   // punto 18: navi per tipo nella vista, a legenda aperta
   favRound(merged, inc);   // lotto B (punti 26, 28, 48): le mie navi (ultime posizioni, dati di viaggio) e avvisi
+  nearRound();   // voci 29, 67, 40: «Vicino a me»
   anim.stats.loadMs = perfNow() - loadT0;
   anim.stats.loads++;
   perfMark('boatradar:load-end');
@@ -4258,6 +4292,7 @@ function streamRound(d) {
   // gruppo 5 (integrazione A + C): vicine e «Intorno» della scheda aperta anche a ogni evento (renderAround riscrive solo le
   // parti cambiate; misura nel vm: 4,5 ms con 6.000 navi, il massimo di una vista senza campione)
   if (selected != null && $('panel').style.display === 'block') renderAround(selected);
+  nearRound();   // voci 29, 67, 40
   // gruppo 5 (integrazione A + B): pile (punto 78) come a fine giro; l'annuncio della mappa che aspettava le navi della vista
   // nuova (punto 80) solo se la diretta è della vista di adesso e la copre (con la mappa uscita dalla vista o un giro in
   // corso per una vista nuova le navi in mappa non sono ancora quelle: lo fa la fine del giro che la chiede)
@@ -4971,13 +5006,20 @@ function renderNear(mmsi, pos, fmt) {
   aroundPart('near-note', esc([filtered && near ? 'Solo le navi con i filtri di adesso.' : '',
     sampled && near ? 'La mappa ha un campione delle navi: avvicina la mappa per vederle tutte.' : '',
     edge ? 'Solo le navi della zona caricata: la nave è vicina al bordo della mappa.' : ''].filter(Boolean).join(' ')));
+  // voce 29 (CPA fra due navi): la nave della scheda e la vicina della riga, con la stessa cpa() di «Vicino a me»; la riga la
+  // dice solo se i dati bastano e le rotte si avvicinano (nessun «non valido» a rumore)
+  const selM = markers.get(mmsi), selFix = selM?.track?.length ? lastFix(selM) : null, nowX = clock.now();
+  const crossText = r => {
+    const o = markers.get(r.mmsi), of = o?.track?.length ? lastFix(o) : null;
+    return selFix && of ? crossWords(cpa(selFix, of, { now: nowX }), fmt) : null;
+  };
   const html = !pos ? '<li class="empty">Posizione della nave non nota.</li>'
     : !near ? '<li class="empty">Nessuna zona caricata intorno alla nave (con «nessun tipo», «nessuno stato» o «solo le mie navi» la mappa non chiede le altre navi).</li>'
     : !near.rows.length ? `<li class="empty">${esc(`Nessuna nave ${within} fra quelle in mappa${filtered ? ' con i filtri di adesso' : ''}.`)}</li>`
     : near.rows.map(r => {
       const v = meta.get(r.mmsi) || {}, type = typeName(v.shipType) || typeOf(v.shipType).label;
       return `<li><button type="button" class="row" data-near="${r.mmsi}" data-mmsi="${r.mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
-        + `<small>${esc(`${type} · ${radiusWords(r.d)} · ${nearWords(r, kind)}`)}</small></button></li>`;
+        + `<small>${esc([type, radiusWords(r.d), nearWords(r, kind), crossText(r)].filter(Boolean).join(' · '))}</small></button></li>`;
     }).join('') + (near.total > near.rows.length ? `<li class="empty">e altre ${near.total - near.rows.length}</li>` : '');
   const a = document.activeElement, keep = a && a !== $('near-list') && $('near-list').contains(a) ? a.dataset?.mmsi : null;
   if (aroundPart('near-list', html) && keep) {
@@ -5072,6 +5114,161 @@ async function fetchWx(mmsi, cell, seq) {
   renderAround(mmsi);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && selected != null && around.mmsi === selected) renderAround(selected); });
+
+// --- Vicino a me (voci 29, 67, 40) -------------------------------------------------------------------------------------
+// Scheda «Vicino a me» di #sheet: le navi in mappa entro 10 NM dalla posizione dell'utente, con distanza e rilevamento; per
+// chi è fermo anche CPA e TCPA («passerà a dritta, a 0,8 NM tra 12 min», voce 67: solo con precisione e distanza buone, dati
+// freschi, lato di passaggio), un avviso facoltativo sotto una soglia e la modalità bussola (voce 40). La posizione dell'utente
+// sta solo in memoria (nearMe.fixes): mai al server, mai nel link, mai in localStorage; la mappa non si sposta. Il GPS si
+// chiede solo con un clic su #near-go. Dati AIS sempre con esc(). Funzioni pure in public/ais-logic.js (sezione «Voci 29, 67,
+// 40»), test in test/pagina-vicino.test.js; nel browser near_check di tools/smoke-browser.sh.
+const { CPA, NEARME, CPA_ALERT, cpa, passWords, crossWords, userPos, observerState, phoneHeading, smoothHeading, coneShips,
+  cpaAlertStep, angleOff } = AisLogic;
+const NM_M = 1852, NM_MIN = 60000;
+const nearMe = { on: false, paused: false, watchId: null, fixes: [], err: '', all: null, user: null, obs: null, shown: null,
+  html: '', parts: {}, lastKey: '', stats: { rounds: 0 },
+  compass: { on: false, perm: false, h: null, smooth: null, last: 0, timer: null, seen: false, noSensor: null, announced: null,
+    announcedAt: -Infinity, ev: null, evType: '' },
+  alert: { on: false, distM: CPA_ALERT.distDefault * NM_M, tcpaMs: CPA_ALERT.minsDefault * NM_MIN, st: new Map(), note: '' } };
+const NEAR_PRIVACY = 'Posizione usata solo in questa pagina: non va al server né nel link.';
+function nearPart(id, text) {
+  if (nearMe.parts[id] === text) return;
+  nearMe.parts[id] = text;
+  $(id).textContent = text;
+}
+function nearError(text) {
+  nearMe.err = text;
+  nearPart('nm-error', text);
+}
+function nearWatch() {
+  try {
+    nearMe.watchId = navigator.geolocation.watchPosition(onNearFix, onNearError, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+  } catch { nearMe.watchId = null; nearStop(); nearError('Questo browser non dà la posizione (serve una pagina https).'); }
+}
+function nearUnwatch() {
+  if (nearMe.watchId == null) return;
+  try { navigator.geolocation.clearWatch(nearMe.watchId); } catch { /* niente */ }
+  nearMe.watchId = null;
+}
+// clic su «Vicino a me»: l'unico punto in cui si chiede la posizione (gesto dell'utente)
+function nearStart() {
+  if (nearMe.on) return;
+  const g = typeof navigator !== 'undefined' ? navigator.geolocation : null;
+  if (!g || window.isSecureContext === false) { nearError('Questo browser non dà la posizione (serve una pagina https).'); return; }
+  nearError('');
+  Object.assign(nearMe, { on: true, paused: !!document.hidden, fixes: [] });
+  if (!nearMe.paused) nearWatch();
+  nearRound();
+}
+function nearStop() {
+  nearUnwatch();
+  compassStop();
+  Object.assign(nearMe, { on: false, paused: false, fixes: [], all: null, user: null, obs: null, shown: null, html: null });
+  nearMe.alert.on = false; nearMe.alert.st.clear(); $('nm-alert').checked = false;
+  renderNearMe();
+}
+function onNearFix(pos) {
+  const p = userPos(pos?.coords, clock.now());
+  if (!p || !nearMe.on) return;
+  nearMe.fixes.push(p);
+  if (nearMe.fixes.length > NEARME.fixMax) nearMe.fixes.shift();
+  nearError('');
+  nearRound();
+}
+function onNearError(err) {
+  const code = err?.code;
+  if (code === 1) { nearStop(); nearError('Permesso di posizione negato. Puoi darlo dalle impostazioni del sito nel browser.'); }
+  else if (code === 2) { nearError('Posizione non disponibile ora. Riprova all\'aperto o accendi la localizzazione.'); renderNearMe(); }
+  else if (code === 3 && !nearMe.fixes.length) { nearStop(); nearError('La posizione non è arrivata in 20 s. Riprova.'); }
+  else renderNearMe();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!nearMe.on) return;
+  if (document.hidden) { nearUnwatch(); compassStop(); nearMe.paused = true; }
+  else if (nearMe.paused) { nearMe.paused = false; nearWatch(); }
+});
+// ricalcolo (fine giro, fix, unità, apertura della scheda): navi vicine, CPA di ognuna e avviso
+function nearRound() {
+  if (!nearMe.on) { renderNearMe(); return; }
+  const now = clock.now(), u = nearMe.fixes[nearMe.fixes.length - 1] || null;
+  nearMe.user = u;
+  nearMe.obs = observerState(nearMe.fixes, now);
+  if (!u || !lastAsked || (sheet.tab !== 'near' && !nearMe.alert.on)) { nearMe.all = null; renderNearMe(); return; }
+  const list = [];
+  for (const [k, m] of markers) { const f = m.track?.length ? lastFix(m) : null; if (f) list.push({ mmsi: k, lat: f.lat, lon: f.lon, f }); }
+  const found = AisLogic.nearShips({ mmsi: null, lat: u.lat, lon: u.lon }, list, { radiusM: NEARME.radiusM, max: 500 });
+  const age = now - u.t, canCpa = nearMe.obs.still === true && age <= 2 * NM_MIN;
+  const me = { lat: u.lat, lon: u.lon, sog: 0, acc: u.acc, ts: u.t };
+  const byMmsi = new Map(list.map(x => [x.mmsi, x.f]));
+  nearMe.all = { total: found.total, rows: found.rows.map(r => {
+    const f = byMmsi.get(r.mmsi);
+    return { mmsi: r.mmsi, d: r.d, b: r.b, ts: f?.ts, res: canCpa ? cpa({ ...f, acc: null }, me, { now }) : null };
+  }) };
+  nearAlertRound(now);
+  renderNearMe();
+}
+function nearStateText(fmt) {
+  const u = nearMe.user, o = nearMe.obs;
+  if (!nearMe.on) return NEAR_PRIVACY;
+  if (!u) return NEAR_PRIVACY + (nearMe.paused ? ' Posizione in pausa: scheda nascosta.' : ' Cerco la posizione…');
+  const age = clock.now() - u.t;
+  const bits = [];
+  if (Number.isFinite(u.acc) && u.acc > CPA.maxAccM) bits.push(`Posizione poco precisa (±${radiusWords(u.acc)}): niente previsione di passaggio.`);
+  else if (o?.still === false) bits.push('Ti stai spostando: solo distanza e direzione, senza la previsione di passaggio.');
+  else if (age > 2 * NM_MIN) bits.push(`Posizione non aggiornata da ${Math.floor(age / NM_MIN)} min: niente previsione di passaggio.`);
+  else bits.push(`Sei fermo${Number.isFinite(u.acc) ? `, precisione ±${radiusWords(u.acc)}` : ''}.`);
+  if (age > NM_MIN && age <= 2 * NM_MIN) bits.push('Posizione non aggiornata da 1 min.');
+  return NEAR_PRIVACY + ' ' + bits.join(' ');
+}
+// righe: sempre le più vicine (o, con la bussola, quelle nel cono); scritte solo se l'HTML cambia, focus sulla stessa nave
+function renderNearMe() {
+  const fmt = unitFmt(), all = nearMe.all, u = nearMe.user, c = nearMe.compass;
+  $('near-go').setAttribute('aria-pressed', String(nearMe.on));
+  nearPart('near-go-text', nearMe.on ? 'Smetti di usare la posizione' : 'Vicino a me');
+  $('near-compass').setAttribute('aria-pressed', String(c.on));
+  nearPart('nm-state', nearStateText(fmt));
+  const loaded = !!lastAsked, filtered = activeFilterKey() !== '', sampled = worldShown < worldTotal && worldKey === activeFilterKey();
+  const edge = !!(u && loaded && !circleInBox(u, NEARME.radiusM, lastAsked));
+  let rows = all ? all.rows : [], total = all ? all.total : 0, title = '';
+  if (all && c.on && c.smooth) { const cone = coneShips(rows, c.smooth.deg, { halfDeg: NEARME.coneDeg, max: NEARME.max }); rows = cone.rows; total = cone.total; title = 'Davanti a te (±15°)'; }
+  else { rows = rows.slice(0, NEARME.max); }
+  c.front = c.on && c.smooth ? rows[0]?.mmsi ?? null : null;
+  nearPart('nm-note', !nearMe.on || !u ? '' : [filtered && loaded ? 'Solo le navi con i filtri di adesso.' : '',
+    sampled && loaded ? 'La mappa ha un campione delle navi: avvicina la mappa per vederle tutte.' : '',
+    edge ? 'Solo le navi della zona caricata: sposta la mappa sulla tua zona per vederle tutte.' : '',
+    c.on ? 'Direzione dalla bussola del telefono (nord magnetico): può sbagliare di qualche grado.' : ''].filter(Boolean).join(' '));
+  const within = 'entro ' + String(fmt.dist(NEARME.radiusM)).replace(/,0 /, ' ');
+  const item = r => {
+    const v = meta.get(r.mmsi) || {}, type = typeName(v.shipType) || typeOf(v.shipType).label;
+    const pw = passWords(r.res, fmt);
+    return `<li><button type="button" class="row" data-nearme data-mmsi="${r.mmsi}"><b>${esc(v.name || 'Senza nome')}</b>`
+      + `<small>${esc([type, radiusWords(r.d), AisLogic.nearWords({ b: r.b }), pw].filter(Boolean).join(' · '))}</small></button></li>`;
+  };
+  const html = !nearMe.on ? '<li class="empty">Premi «Vicino a me» per vedere le navi intorno a te.</li>'
+    : !u ? '<li class="empty">In attesa della posizione…</li>'
+    : !loaded ? '<li class="empty">Nessuna zona caricata: con «nessun tipo», «nessuno stato» o «solo le mie navi» la mappa non chiede le altre navi.</li>'
+    : !all ? '<li class="empty">Apri la scheda per l\'elenco.</li>'
+    : !rows.length ? `<li class="empty">${esc(!circleInBox(u, 1, lastAsked) ? 'Nessuna nave caricata vicino a te: sposta la mappa sulla tua zona.'
+      : c.on && c.smooth ? 'Nessuna nave nella direzione del telefono.' : `Nessuna nave ${within} fra quelle in mappa${filtered ? ' con i filtri di adesso' : ''}.`)}</li>`
+    : (title ? `<li class="empty">${title}</li>` : '') + rows.map(item).join('') + (total > rows.length ? `<li class="empty">e altre ${total - rows.length}</li>` : '');
+  nearMe.stats.rounds++;
+  $('nm-alert-box').disabled = !(nearMe.on && u);
+  nearAlertUi(fmt);
+  if (html === nearMe.html) return;
+  const list = $('near-me-list'), a = document.activeElement;
+  const keep = a && a !== list && list.contains(a) ? a.dataset?.mmsi : null;
+  list.innerHTML = nearMe.html = html;
+  if (keep) (list.querySelector(`[data-mmsi="${keep}"]`) || $('near-go')).focus();
+}
+$('near-go').addEventListener('click', () => { if (nearMe.on) nearStop(); else nearStart(); });
+$('sheet-near').addEventListener('click', e => {
+  const b = e.target?.closest?.('[data-nearme]'), mmsi = Number(b?.dataset?.mmsi);
+  if (b && validMmsi(mmsi)) select(mmsi);
+});
+document.addEventListener('boatradar:unita', () => { nearRound(); });
+function nearAlertRound() { /* passo 9 */ }
+function nearAlertUi() { /* passo 9 */ }
+function compassStop() { /* passo 10 */ }
 // Punto 52: ora a bordo nel fuso nautico (dalla longitudine dell'ultimo segnale) e, se la destinazione dichiarata è un
 // UN/LOCODE di un paese con un solo fuso, l'ETA nell'ora del porto (con l'ora legale); a ogni giro
 function renderTime(mmsi, pos) {
@@ -5815,7 +6012,7 @@ $('fav-emoji').addEventListener('change', e => {
 // Schede dell'elenco: «In quest'area» (punto 71) e «Le mie navi»; le righe dell'area solo con la sua scheda (renderList)
 // Lotto B (media-4, punto 47): terza scheda «Zone» (renderZones solo con lei: prima dell'avvio la sezione delle zone non
 // c'è ancora); frecce a giro sulle tre schede, Home e Fine
-const SHEET_TABS = ['area', 'favs', 'zones', 'views'];   // gruppo 5, lotto B, punto 39: quarta scheda «Viste»
+const SHEET_TABS = ['area', 'favs', 'zones', 'views', 'near'];   // gruppo 5, lotto B, punto 39: quarta scheda «Viste»; voci 29, 67, 40: quinta «Vicino a me»
 function setSheetTab(key, focus = false) {
   sheet.tab = SHEET_TABS.includes(key) ? key : 'area';
   for (const k of SHEET_TABS) {
@@ -5826,11 +6023,13 @@ function setSheetTab(key, focus = false) {
   $('sheet-favs').hidden = sheet.tab !== 'favs';
   $('sheet-zones').hidden = sheet.tab !== 'zones';
   $('sheet-views').hidden = sheet.tab !== 'views';
+  $('sheet-near').hidden = sheet.tab !== 'near';
   if (focus) $('tab-' + sheet.tab).focus();
   renderList();
   renderFavs();
   if (sheet.tab === 'zones') renderZones();
   if (sheet.tab === 'views') renderViews();
+  if (sheet.tab === 'near') nearRound(); else compassStop();   // voci 29, 67, 40
 }
 $('sheet-tabs').addEventListener('click', e => {
   const t = e.target?.closest?.('[role="tab"]');

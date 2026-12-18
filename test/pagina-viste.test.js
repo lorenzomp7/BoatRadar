@@ -95,7 +95,7 @@ test('«Link» copia l\'indirizzo della vista (senza nave): appunti o il campo d
   await until(() => /Link della vista «A» copiato/.test(page.el('toast').innerHTML), 'avviso');
 });
 
-test('frecce sulle quattro schede, a giro; Home e Fine', async () => {
+test('frecce sulle cinque schede, a giro; Home e Fine', async () => {
   const page = await ready();
   const key = k => page.dispatch('sheet-tabs', 'keydown', { key: k });
   page.get('setSheetTab("zones")');
@@ -104,12 +104,15 @@ test('frecce sulle quattro schede, a giro; Home e Fine', async () => {
   assert.equal(page.el('tab-views').attributes['aria-selected'], 'true');
   assert.equal(page.el('tab-views').attributes.tabindex, '0');
   key('ArrowRight');
+  assert.equal(page.get('sheet.tab'), 'near', 'quinta scheda «Vicino a me» (voci 29, 67, 40)');
+  key('ArrowRight');
   assert.equal(page.get('sheet.tab'), 'area', 'a giro');
   key('ArrowLeft');
-  assert.equal(page.get('sheet.tab'), 'views');
+  assert.equal(page.get('sheet.tab'), 'near');
   key('Home');
   assert.equal(page.get('sheet.tab'), 'area');
   key('End');
-  assert.equal(page.get('sheet.tab'), 'views');
+  assert.equal(page.get('sheet.tab'), 'near');
   assert.equal(page.el('sheet-zones').hidden, true);
+  assert.equal(page.el('sheet-near').hidden, false);
 });
