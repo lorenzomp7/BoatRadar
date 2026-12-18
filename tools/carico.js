@@ -8,7 +8,7 @@
 //                        [--filtro "types=tanker"] [--cerca "NAVE 1"] [--snapshot] [--formato 2 [--dim]] [--delta [--spostate 5]]
 //                        [--scia R] [--fantasmi] [--oltre] [--copertura C] [--stream C [--durata S] [--viste V]] [--salute]
 //                        [--barentswatch N [--durata S]] [--digitraffic N [--durata S]] [--archivio [--ore N]]
-//                        [--rade [--giorni N] [--rade-navi N] [--rade-oscilla F]]
+//                        [--rade [--giorni N] [--rade-navi N] [--rade-oscilla F]] [--replay [--ore N]]
 //
 // --barentswatch N (gruppo 6, lotto C, Piano 91): dopo le viste un finto BarentsWatch locale (test/finto-barentswatch.js,
 // token e flusso NDJSON) manda N oggetti «Full» al secondo per --durata S secondi (default 60) di navi sintetiche in Norvegia
@@ -75,6 +75,13 @@
 // (le navi di passaggio ferme 5 ore pesano 5: sono zone, la regola della voce 98 alla lettera; decadono in un mese).
 // --rade-navi N (default 3 = ARCHIVE_RADE_NAVI; 1 = come prima della colonna n) e, nel risultato, `zone.bloccoMaxMs` (il tratto più
 // lungo senza cessioni al ciclo degli eventi durante il ricalcolo, con un giro di setImmediate in parallelo) e `zone.fettaMaxMs`.
+// --replay [--ore N] (voce 61, replay.js; nessun server, nessuna rete): un ReplayStore su cartella temporanea con ora finta,
+// --navi navi sintetiche (70 % in moto a 6-20 kn, che avanzano a ogni giro con una posizione ogni 5-60 s; 30 % ferme, per metà
+// in 200 porti con una posizione ogni 3 min e per metà all'ancora; coordinate raggruppate su 400 centri come le rotte vere) e un
+// giro ogni 2 minuti per N ore (default 2; 60 giri = 2 h). Stampa byte per giro (media e massimo), MB al giorno (× 720 giri;
+// soglia dell'Architect 280 MB/giorno, sopra si passa al formato 2), GB in 7 giorni, ms di ogni giro (CPU sul ciclo principale
+// + compressione nel thread pool) e le letture di /api/replay (`at` + `replayAt` con il riquadro del mondo, campione a 6.000,
+// e con un riquadro da porto): ms p50 / p95.
 // --filtro aggiunge una terza misura: la vista mondo con quei parametri di filtro (punto 9), solo stampata e nel JSON
 // (la riga di --registra resta quella delle viste senza filtro). --cerca misura allo stesso modo /api/search con quel testo
 // (punto 12: punteggio di tutte le navi e ordinamento delle corrispondenze; i nomi sintetici sono «NAVE <n>»).
@@ -109,11 +116,11 @@ const TYPES = [71, 70, 70, 84, 80, 60, 30, 37, 52, 0];
 function args(argv) {
   const o = { navi: 30000, richieste: 100, json: null, registra: null, filtro: null, cerca: null, snapshot: false, formato: 1, delta: false, spostate: 5, dim: false,
     scia: 0, fantasmi: false, oltre: false, copertura: 0, stream: 0, durata: 60, viste: 0, salute: false, barentswatch: 0,
-    digitraffic: 0, archivio: false, ore: 2, rade: false, giorni: 7, 'rade-navi': 3, 'rade-oscilla': 0 };
+    digitraffic: 0, archivio: false, ore: 2, rade: false, replay: false, giorni: 7, 'rade-navi': 3, 'rade-oscilla': 0 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (!(k in o)) throw new Error(`opzione sconosciuta: ${argv[i]}`);
-    if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute', 'archivio', 'rade'].includes(k)) { o[k] = true; continue; }   // senza valore
+    if (['snapshot', 'delta', 'dim', 'fantasmi', 'oltre', 'salute', 'archivio', 'rade', 'replay'].includes(k)) { o[k] = true; continue; }   // senza valore
     o[k] = ['navi', 'richieste', 'formato', 'spostate', 'scia', 'copertura', 'stream', 'durata', 'viste', 'barentswatch',
       'digitraffic', 'ore', 'giorni', 'rade-navi', 'rade-oscilla'].includes(k) ? Number(argv[++i]) : argv[++i];
   }
@@ -826,6 +833,72 @@ async function radeSim(o) {
   return out;
 }
 
+// --replay (voce 61): N ore di giri da 2 minuti con ora finta, poi qualche lettura. Nessun timer, nessuna rete.
+async function replaySim(o) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boatradar-replay-'));
+  const { ReplayStore, replayAt } = require(path.join(ROOT, 'replay.js'));
+  const L = require(path.join(ROOT, 'public', 'ais-logic.js'));
+  const r = rng(20261218), STEP = 120000, T0 = Date.UTC(2026, 11, 18, 0, 0, 0), KNMS = 1852 / 3600000;
+  const centers = Array.from({ length: 400 }, () => ({ lat: -55 + r() * 120, lon: -175 + r() * 350 }));
+  const gauss = () => (r() + r() + r() - 1.5) * 2;
+  const ports = Array.from({ length: 200 }, () => centers[Math.floor(r() * centers.length)]);
+  const map = new Map();
+  const ships = [];
+  for (let i = 0; i < o.navi; i++) {
+    const x = r(), c = centers[Math.floor(r() * centers.length)], mmsi = 200000000 + i * 31 + Math.floor(r() * 30);
+    const base = { mmsi, lat: c.lat + gauss() * 3, lon: c.lon + gauss() * 4, classA: r() < 0.8 };
+    if (x < 0.7) ships.push({ ...base, kind: 'moto', sog: 6 + r() * 14, cog: Math.floor(r() * 360), every: 5000 + r() * 55000 });
+    else if (x < 0.85) { const p = ports[Math.floor(r() * ports.length)]; ships.push({ ...base, kind: 'porto', lat: p.lat + (r() - 0.5) * 0.03, lon: p.lon + (r() - 0.5) * 0.03, every: 180000 }); }
+    else ships.push({ ...base, kind: 'ancora', every: 180000 });
+  }
+  const live = (p, now) => now <= p.ts + L.retentionMs(p);
+  const store = new ReplayStore(dir);
+  await store.init(T0);
+  const rounds = o.ore * 30, sizes = [], ms = [];
+  const heap0 = process.memoryUsage().heapUsed;
+  for (let k = 0; k < rounds; k++) {
+    const now = T0 + k * STEP;
+    for (const s of ships) {
+      if (s.kind === 'moto') {   // avanza di 2 minuti lungo la rotta (con una piccola accostata)
+        const m = s.sog * KNMS * STEP, th = (s.cog + (r() - 0.5) * 6) * Math.PI / 180;
+        s.lat = Math.max(-80, Math.min(80, s.lat + m * Math.cos(th) / 111320));
+        s.lon = s.lon + m * Math.sin(th) / (111320 * Math.max(0.2, Math.cos(s.lat * Math.PI / 180)));
+        if (s.lon > 180) s.lon -= 360; else if (s.lon < -180) s.lon += 360;
+      }
+      const age = Math.floor(r() * s.every);
+      map.set(s.mmsi, { lat: s.lat, lon: s.lon, sog: s.kind === 'moto' ? Math.round(s.sog * 10) / 10 : 0, cog: s.kind === 'moto' ? s.cog : 0,
+        navStat: s.kind === 'moto' ? 0 : s.kind === 'porto' ? 5 : 1, ts: now - age, approx: false, classA: s.classA });
+    }
+    const t0 = performance.now();
+    const res = await store.round(map, now + 1000, live);
+    ms.push(performance.now() - t0);
+    if (!res.ok) throw new Error('giro non scritto: ' + JSON.stringify(res));
+    sizes.push(res.bytes);
+  }
+  const heapMb = Math.round((process.memoryUsage().heapUsed - heap0) / 1048576);
+  const reads = { mondo: [], porto: [] }, times = [];
+  for (let i = 0; i < 40; i++) times.push(T0 + STEP + Math.floor(r() * (rounds - 2) * STEP));
+  for (const [name, box] of [['mondo', null], ['porto', [3.5, 51.7, 4.6, 52.2]]]) {
+    for (const t of times) {
+      const t0 = performance.now();
+      const at = await store.at(t);
+      if (!at.a) throw new Error('lettura senza dati');
+      replayAt(at.a, at.b, t, box, { limit: 6000 });
+      reads[name].push(performance.now() - t0);
+    }
+  }
+  const avg = sizes.reduce((a, b) => a + b, 0) / sizes.length, MiB = 1048576;
+  const out = { navi: o.navi, giri: rounds, byteGiroMedio: Math.round(avg), byteGiroMax: Math.max(...sizes), byteGrezziGiro: 21 * map.size,
+    mbAlGiorno: Math.round(avg * 720 / MiB * 10) / 10, gbIn7Giorni: Math.round(avg * 720 * 7 / MiB / 1024 * 100) / 100,
+    soglia280: avg * 720 / MiB <= 280, giroMs: { p50: Math.round(percentile(ms, 0.5) * 10) / 10, p95: Math.round(percentile(ms, 0.95) * 10) / 10, max: Math.round(Math.max(...ms) * 10) / 10 },
+    letturaMondoMs: { p50: Math.round(percentile(reads.mondo, 0.5) * 10) / 10, p95: Math.round(percentile(reads.mondo, 0.95) * 10) / 10 },
+    letturaPortoMs: { p50: Math.round(percentile(reads.porto, 0.5) * 10) / 10, p95: Math.round(percentile(reads.porto, 0.95) * 10) / 10 },
+    heapMb, rssMb: Math.round(process.memoryUsage().rss / MiB), node: process.version };
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log(`replay, ${o.ore} h simulate (${rounds} giri, ${o.navi} navi):`, JSON.stringify(out));
+  return out;
+}
+
 function appendRow(label, res) {
   const file = path.join(ROOT, 'docs', 'prestazioni.md');
   const text = fs.readFileSync(file, 'utf8');
@@ -845,6 +918,12 @@ async function main(argv) {
     const out = await radeSim(o);
     if (o.json) fs.writeFileSync(o.json, JSON.stringify({ rade: out }, null, 1) + '\n');
     return { rade: out };
+  }
+  if (o.replay) {   // voce 61: solo la simulazione, nessun server
+    for (const k of Object.keys(process.env)) if (/^REPLAY_/i.test(k)) delete process.env[k];
+    const out = await replaySim(o);
+    if (o.json) fs.writeFileSync(o.json, JSON.stringify({ replay: out }, null, 1) + '\n');
+    return { replay: out };
   }
   // archivio (punti 100 e 102): mai ARCHIVE_* dell'ambiente; con --archivio prima la simulazione, poi il server con un archivio
   for (const k of Object.keys(process.env)) if (/^ARCHIVE_/i.test(k)) delete process.env[k];
