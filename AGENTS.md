@@ -481,6 +481,16 @@ Lavora su `main_claude` salvo indicazione diversa.
   (ordine alternato spenta/accesa/accesa/spenta e mediane, ridisegni divisi per causa, finestre dei dati dai segni
   `boatradar:load-start`/`-end`; soglie e perché in `docs/prestazioni.md`, «Pagina»). `ANIM_MAX` 500 e `ANIM_MIN_MS` 16
   restano finché reggono le soglie sui ridisegni causati dall'animatore; altrimenti `ANIM_MAX` 200 e `ANIM_MIN_MS` 50.
+- Pagina incorporabile (punto 41): `embed.html?mmsi=…` (radice) e `public/embed.js` (`startEmbed({ window, document, L, AisLogic,
+  fetch, now })`, parte da sola nel browser e si testa in Node con stub). Una nave su mappa e scheda corta: `/locations?include=MMSI`
+  ogni 15 s e `/status` all'avvio e ogni 5 min verso `apiList(window)`, mai con `document.hidden`, dopo un errore o 8 s il server
+  dopo (senza salvarlo); nessun archivio del browser, cookie o posizione; testo AIS sempre da `esc()`; fonti sotto la scheda con
+  `sourcesLine(embedSources(…), { baltic: false })`. Funzioni pure in `public/ais-logic.js` (`esc`, `embedCard`, `embedSources`).
+  Incorporabile da qualunque sito: né `X-Frame-Options` né `Content-Security-Policy` da `server.js`, nessun `<meta name="referrer">`.
+  Posti delle liste: `ASSETS` di `server.js`, `Dockerfile` (`embed.html` e `public/embed.js`), `paths` di `deploy-backend.yml`,
+  `buildFilter` di `render.yaml`, le due liste `paths` di `browser.yml`, `pages.yml` (paths, copie, `?v=` su `_site/embed.html`),
+  `node --check` di `test.yml`, `test/api-pagina.test.js` (500) e `test/server.test.js`. Test in `test/embed-logica.test.js`,
+  `test/pagina-embed.test.js` e `test/embed.test.js`; smoke `embed_check`; condizioni delle fonti in `deploy/README.md`.
 - Pannello con l'elenco (punto 71): `#sheet` «Navi in quest'area». Telefono (≤ 640 px): sempre in basso a tre altezze
   (`sheetStops`: chiuso 72 px con il conteggio, metà, aperto fin sotto l'header; `sheet.stop`, `--sheet-h` su `:root` per
   scheda, attribuzione, toast e legenda); maniglia (`#sheet-handle`, e `#panel-handle` della scheda, che ha la stessa
@@ -490,10 +500,15 @@ Lavora su `main_claude` salvo indicazione diversa.
   discesa (`sheet.hold`). Chiudendo la scheda il pannello torna all'altezza di prima (anche dopo una rotazione), con il
   focus sulla riga; aprendola si chiudono il popup «N navi qui» (anche quando il pannello sale) e, su telefono, la legenda.
   Computer: `#listbtn` «☰ Elenco» (`aria-pressed`, `body.list-open`) lo apre a destra, sotto la scheda. Righe (`listRows`,
-  al massimo 100, «e altre N») delle navi in mappa già filtrate nella vista, ordinate per nome/velocità/ultimo segnale/tipo
+  al massimo 300, «e altre N») delle navi in mappa già filtrate nella vista, ordinate per nome/velocità/ultimo segnale/tipo
   (senza tipo in fondo; `localStorage['boatradar:ordine']`, solo chiavi proprie con `Object.hasOwn`), ridisegnate a ogni
   giro e `moveend` solo se visibili, cambiate e senza un puntatore premuto nell'elenco (focus sulla stessa nave, se sparisce
-  sulla prima riga o sulla maniglia); a elenco chiuso solo il conteggio. Nota « · M di N nei dintorni: avvicina…» solo se
+  sulla prima riga o sulla maniglia); a elenco chiuso solo il conteggio. Punto 31: campo «Filtra» (`#list-filter`, `type="text"`,
+  solo in memoria, mai in `localStorage`) davanti a «Ordina per»: `listRows(items, sort, limit, query)` tiene le navi con
+  `scoreFields` > 0 (stesse regole della ricerca, punto 12: nome, inizio di parola, MMSI, IMO anche «IMO 9074729», nominativo;
+  maiuscole, accenti e `- . /` indifferenti) su TUTTE le navi in vista, poi ordina come prima (il punteggio non cambia
+  l'ordine); `more` conta solo quelle che passano; il conteggio resta quello di tutte; senza risultati una riga «Nessuna nave
+  in quest'area corrisponde a «…».» (testo da `esc`). Nota « · M di N nei dintorni: avvicina…» solo se
   il server ha mandato un campione (`worldShown` < `worldTotal`) per il filtro di adesso (`worldKey`, `activeFilterKey`).
   Nave scelta: su telefono zoom almeno 11 (da una riga); `keepVisible` → `panBy(panToKeepVisible(…))` (senza animazione con
   `prefers-reduced-motion`): sotto l'header, su telefono sopra la cima più alta di pannello, legenda e attribuzione, su

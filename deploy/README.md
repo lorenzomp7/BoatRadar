@@ -911,6 +911,42 @@ funzionante: la richiesta della vista riesce (senza navi). La pagina resta su qu
 il Baltico, senza passare all'altro.
 In quel caso sistema la chiave di quel server, oppure toglilo come sopra.
 
+## Pagina incorporabile (Piano 41)
+
+`embed.html?mmsi=<MMSI>` mostra una sola nave su una mappa a tutta pagina, con una scheda corta (nome, MMSI, tipo, velocità,
+rotta, stato, destinazione, ultimo segnale) e le fonti con i loro link. Si può incorporare da qualunque sito, senza account né
+chiavi: costi 0 €. File: `embed.html` (radice) e `public/embed.js`, serviti dal server (`/embed.html`, `/public/embed.js`, `no-store`)
+e pubblicati su Pages da `pages.yml`.
+
+- **Indirizzo**: `https://lorenzomp7.github.io/BoatRadar/embed.html?mmsi=247123450` (Pages; `config.js` dice alla pagina quali server
+  interrogare, come la pagina principale) oppure `https://<server>/embed.html?mmsi=…`. Senza un MMSI valido la pagina scrive «Manca
+  un MMSI valido: usa embed.html?mmsi=123456789».
+- **Esempio**:
+
+  ```html
+  <iframe src="https://lorenzomp7.github.io/BoatRadar/embed.html?mmsi=247123450" width="400" height="300"
+    title="Posizione della nave" loading="lazy" style="border:0"></iframe>
+  ```
+
+- **Chi può incorporarla**: chiunque. Il server non manda `X-Frame-Options` né `Content-Security-Policy` (lo controlla
+  `test/embed.test.js`) e `embed.html` non ha script in linea né `<meta name="referrer">`. La pagina non legge né scrive niente nel
+  browser (nessun archivio, nessun cookie), non chiede mai la posizione di chi guarda e passa ogni testo dei dati AIS da `esc()`.
+- **Traffico**: una richiesta `/api/locations?include=<MMSI>` ogni 15 s per spettatore (circa 0,5 KB compressi, fuori dalla cache
+  del server: sempre aggiornata) più `/api/status` all'avvio e ogni 5 min. Con la scheda nascosta (`document.hidden`) nessuna
+  richiesta; tornata visibile ne parte una subito. Dopo un errore o 8 s senza risposta passa al server successivo dell'elenco
+  (`BOATRADAR_APIS`), senza ricordarlo.
+- **Condizioni delle fonti** (la riga sotto la scheda e l'attribuzione della mappa le citano, perché l'embed non ha la legenda):
+  - OpenStreetMap: attribuzione «© OpenStreetMap» visibile, `Referer` valido (per questo niente `referrer` ristretto) e niente
+    scaricamento in blocco delle tile; sono le tile della pagina principale, chieste dal browser di chi guarda.
+  - Digitraffic (Fintraffic): CC BY 4.0.
+  - BarentsWatch: licenza NLOD; «Data delivered by BarentsWatch» con il link.
+  - Open Waters AIS: attribuzione per fonte (Kystverket NLOD, AISHub, ricevitori volontari ODbL); solo uso non commerciale; le
+    posizioni di AISHub non sono ridistribuibili dal 1/1/2027.
+  - aisstream: nessun termine pubblicato; chiude il 31/12/2026.
+- **Dopo il deploy**: le intestazioni di Caddy vengono dal cancello della VM (repo GateVM) e da questa repo non si vedono. Controlla
+  che nessuna blocchi l'incorporamento: `curl -sI https://<vm>/embed.html | grep -iE 'x-frame|content-security'` non deve stampare
+  niente. Stesso controllo, se c'è, per Render.
+
 ## Servizi esterni della scheda (Open-Meteo, OpenSeaMap, Natural Earth, UN/LOCODE)
 
 Gruppo 5, lotto C (UN/LOCODE: Piano 37 e 69). Nessuno passa dal server (né dalla VM né da Render) e nessuno vuole una

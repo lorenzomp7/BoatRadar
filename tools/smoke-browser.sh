@@ -71,6 +71,9 @@
 #      la × libera, Esc torni all'elenco con il focus sulla riga e un altro Esc lo chiuda; a 1280×800 «Elenco» apra l'elenco
 #      a destra non coperto dall'header, la riga di una nave sotto l'elenco apra la scheda e sposti la mappa con la nave a
 #      sinistra della scheda, Esc ed Esc;
+#   3b ter bis. (punto 31, vedi sheet_filter) con tasti veri nel campo «Filtra» dell'elenco (alto ≥ 44 px a 390): «laguna» lascia
+#      solo righe con LAGUNA e il conteggio di tutte le navi in vista, un testo senza risultati mostra la riga «corrisponde a
+#      «…»», svuotato tornano tutte le righe, il focus resta nel campo;
 #   3b ter. (solo con il server locale, lotto B, media-3, punti 26, 28, 48, vedi favs_check) clic vero su «☆ Tra le mie navi»
 #      nella scheda di LAGUNA PRIMA (≥ 44 px a 390) → salvata; nome «Prova» con tasti veri ed emoji ⛵ → titolo «⛵ Prova» e
 #      distintivo; «Le mie navi» con una riga che riapre la scheda; «Solo le mie navi» → solo lei e nessuna vista in 2 giri;
@@ -439,6 +442,50 @@ sheet_phone() {
   "${AB[@]}" wait --fn "sheet.stop === 0 && document.activeElement?.id === 'sheet-handle'" >/dev/null \
     || fail "$name: secondo Esc: tappa $(js "sheet.stop"), focus su $(js "document.activeElement?.id")"
   ok "$name: Esc → elenco a metà con il focus sulla riga; Esc → pannello chiuso, focus sulla maniglia"
+}
+# Filtro di testo dell'elenco (punto 31): dopo sheet_phone o sheet_desktop (elenco chiuso). Apre l'elenco con un clic vero,
+# clic vero nel campo (a 390 alto almeno 44 px), tasti veri «laguna»: solo righe con LAGUNA nel nome e il conteggio di
+# tutte le navi in vista invariato; un testo che non corrisponde → riga «Nessuna nave in quest'area corrisponde a «…»»;
+# svuotato (Ctrl+A, Backspace) tornano tutte le righe; il focus resta nel campo; poi l'elenco si richiude.
+sheet_filter() {
+  local name="$1" phone=0
+  [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ] && phone=1
+  if [ "$phone" = 1 ]; then
+    click_el "$name" "#sheet-handle" 44 || fail "$name: filtro: maniglia: $CLICK_WHY"
+    "${AB[@]}" wait 300 >/dev/null
+  else
+    click_el "$name" "#listbtn" 0 || fail "$name: filtro: «Elenco»: $CLICK_WHY"
+  fi
+  "${AB[@]}" wait --fn "document.querySelectorAll('#list .row').length > 0 && !document.getElementById('sheet-body').hidden
+    && document.getElementById('list-filter').getClientRects().length > 0" >/dev/null || fail "$name: filtro: l'elenco non ha righe o il campo non si vede"
+  local total count_before
+  total=$(js "document.querySelectorAll('#list .row').length")
+  count_before=$(js "document.getElementById('sheet-count').textContent")
+  click_el "$name" "#list-filter" 44 || fail "$name: filtro: campo: $CLICK_WHY"
+  local fh; fh=$(js "Math.round(document.getElementById('list-filter').getBoundingClientRect().height)")
+  [ "$phone" = 0 ] || [ "$fh" -ge 44 ] || fail "$name: il campo del filtro è alto $fh px, meno di 44"
+  "${AB[@]}" keyboard type "laguna" >/dev/null
+  "${AB[@]}" wait --fn "(r => r.length > 0 && r.every(b => /LAGUNA/i.test(b.textContent)))([...document.querySelectorAll('#list .row b')])" >/dev/null \
+    || fail "$name: filtro «laguna»: righe $(js "[...document.querySelectorAll('#list .row b')].map(b => b.textContent).join('|')")"
+  [ "$(js "document.getElementById('sheet-count').textContent")" = "$count_before" ] || fail "$name: filtro: il conteggio è cambiato"
+  [ "$(js "document.activeElement?.id")" = '"list-filter"' ] || fail "$name: filtro: il focus ha lasciato il campo"
+  local some; some=$(js "document.querySelectorAll('#list .row').length")
+  "${AB[@]}" press Control+a >/dev/null
+  "${AB[@]}" keyboard type "zzzz" >/dev/null
+  "${AB[@]}" wait --fn "/corrisponde a «zzzz»/.test(document.querySelector('#list .empty')?.textContent || '')" >/dev/null \
+    || fail "$name: filtro «zzzz»: nessuna riga «corrisponde» ($(js "document.getElementById('list').textContent"))"
+  "${AB[@]}" screenshot "$OUT/$name-filtro.png" >/dev/null
+  "${AB[@]}" press Control+a >/dev/null
+  "${AB[@]}" press Backspace >/dev/null
+  "${AB[@]}" wait --fn "document.querySelectorAll('#list .row').length === $total" >/dev/null \
+    || fail "$name: filtro svuotato: $(js "document.querySelectorAll('#list .row').length") righe invece di $total"
+  ok "$name: filtro con tasti veri: «laguna» $some di $total righe, «zzzz» nessuna con la riga che lo dice, svuotato $total righe; campo alto $fh px, focus nel campo, conteggio invariato"
+  if [ "$phone" = 1 ]; then
+    click_el "$name" "#sheet-handle" 44 || fail "$name: filtro: maniglia: $CLICK_WHY"
+  else
+    click_el "$name" "#listbtn" 0 || fail "$name: filtro: «Elenco»: $CLICK_WHY"
+  fi
+  "${AB[@]}" wait 350 >/dev/null
 }
 # Computer: clic vero su «Elenco» → elenco a destra (aria-pressed, nessun header sopra), clic vero su una riga di una nave
 # che sta sotto l'elenco (spostata a destra di 460 px) → scheda sopra l'elenco e mappa spostata con la nave a sinistra
@@ -2327,6 +2374,7 @@ check() {
 
   # pannello con l'elenco (punto 71): trascinamento vero a telefono, pulsante «Elenco» a computer
   if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then sheet_phone "$name"; else sheet_desktop "$name"; fi
+  sheet_filter "$name"   # filtro di testo dell'elenco (punto 31)
 
   # le mie navi e avvisi (lotto B, media-3, punti 26, 28, 48): solo con il server locale (la nave della fixture)
   [ -n "${SMOKE_URL:-}" ] || favs_check "$name"
