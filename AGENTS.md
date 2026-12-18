@@ -506,9 +506,11 @@ Lavora su `main_claude` salvo indicazione diversa.
   sulla prima riga o sulla maniglia); a elenco chiuso solo il conteggio. Punto 31: campo «Filtra» (`#list-filter`, `type="text"`,
   solo in memoria, mai in `localStorage`) davanti a «Ordina per»: `listRows(items, sort, limit, query)` tiene le navi con
   `scoreFields` > 0 (stesse regole della ricerca, punto 12: nome, inizio di parola, MMSI, IMO anche «IMO 9074729», nominativo;
-  maiuscole, accenti e `- . /` indifferenti) su TUTTE le navi in vista, poi ordina come prima (il punteggio non cambia
+  maiuscole, accenti e `- . /` indifferenti) su TUTTE le navi in vista per nome e MMSI; IMO e nominativo `/api/locations`
+  non li manda, quindi li trova solo per le navi già aperte (in `meta`): campo con segnaposto «Nome o MMSI» e `title` che lo
+  dice, mai una promessa di cercare IMO e nominativo su tutte, poi ordina come prima (il punteggio non cambia
   l'ordine); `more` conta solo quelle che passano; il conteggio resta quello di tutte; senza risultati una riga «Nessuna nave
-  in quest'area corrisponde a «…».» (testo da `esc`). Nota « · M di N nei dintorni: avvicina…» solo se
+  in quest'area corrisponde a «…».» (testo da `esc`, la query mostrata al più 60 caratteri con «…»: `shortQuery`). Nota « · M di N nei dintorni: avvicina…» solo se
   il server ha mandato un campione (`worldShown` < `worldTotal`) per il filtro di adesso (`worldKey`, `activeFilterKey`).
   Nave scelta: su telefono zoom almeno 11 (da una riga); `keepVisible` → `panBy(panToKeepVisible(…))` (senza animazione con
   `prefers-reduced-motion`): sotto l'header, su telefono sopra la cima più alta di pannello, legenda e attribuzione, su

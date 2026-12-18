@@ -213,3 +213,11 @@ test('listRows: stesso risultato dell\'inserimento ordinato di prima, su dati ca
       }
   }
 });
+
+test('shortQuery: al più 60 caratteri con «…», per punti di codice', () => {
+  assert.equal(AL.shortQuery('abc'), 'abc');
+  assert.equal(AL.shortQuery('a'.repeat(60)), 'a'.repeat(60));
+  assert.equal(AL.shortQuery('a'.repeat(61)), 'a'.repeat(60) + '…');
+  assert.equal(AL.shortQuery('😀'.repeat(70)), '😀'.repeat(60) + '…');
+  assert.equal(AL.shortQuery(null), '');
+});

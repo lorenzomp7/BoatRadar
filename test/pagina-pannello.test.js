@@ -594,6 +594,16 @@ test('filtro di testo: nessun risultato → riga «corrisponde» con il testo es
   assert.equal(page.el('list-more').hidden, true);
 });
 
+test('filtro di testo: query lunghissima, nella riga «corrisponde» è troncata a 60 caratteri con «…» (e sempre escapata)', async () => {
+  const page = await ready(PHONE);
+  tap(page);
+  page.el('list-filter').value = '<b>' + 'z'.repeat(300);
+  page.fireEl('list-filter', 'input');
+  assert.deepEqual(rows(page), []);
+  assert.equal(page.el('list').innerHTML,
+    `<li class="empty">Nessuna nave in quest'area corrisponde a «&lt;b&gt;${'z'.repeat(57)}…».</li>`);
+});
+
 test('filtro di testo: vale anche dopo un giro o moveend, e a elenco chiuso non legge i dati statici', async () => {
   const page = await ready(PHONE);
   tap(page);
@@ -718,7 +728,7 @@ test('marcatura: sezione con nome, maniglia con aria-controls/aria-expanded, eti
   assert.match(html, /<section id="sheet" aria-label="Navi in quest'area">/);
   assert.match(html, /<button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false">/);
   assert.match(html, /<label for="list-sort">Ordina per<\/label>\s*<select id="list-sort"><\/select>/);
-  assert.match(html, /<label for="list-filter">Filtra<\/label>\s*<input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome, MMSI, IMO o nominativo">/);
+  assert.match(html, /<label for="list-filter">Filtra<\/label>\s*<input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome o MMSI" title="Nome e MMSI valgono per tutte le navi in vista; IMO e nominativo solo per le navi già aperte">/);
   assert.match(html, /<ul id="list"[^>]*><\/ul>/);
   assert.match(html, /<button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet">/);
   assert.match(html, /<button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda">/);

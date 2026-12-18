@@ -2695,6 +2695,12 @@
     }
     return { rows, more: pass.length - rows.length };
   }
+  // Testo cercato mostrato nella riga «Nessuna nave … corrisponde a «…»»: al più max caratteri (per punti di codice, mai a metà
+  // di una coppia surrogata), poi «…»; il chiamante lo passa sempre da esc()
+  function shortQuery(q, max = 60) {
+    const chars = Array.from(String(q == null ? '' : q));
+    return chars.length > max ? chars.slice(0, max).join('') + '…' : chars.join('');
+  }
   // Spostamento minimo { dx, dy } (px interi, per map.panBy: il punto finisce in pt − d) perché pt (punto del contenitore
   // della mappa) resti a margin px dai bordi, sotto l'header (headerBottom), sopra il pannello alto sheetH (telefono: la
   // cima più alta fra pannello, legenda e attribuzione) e a sinistra di quello che copre la destra della mappa per
@@ -3962,7 +3968,7 @@
     ZONE, ZONE_REASONS, parseZones, saveZones, zoneCheck, simplePolygon, zoneBox, zoneLatLngs, zoneLatLngBounds, pointInZone, zoneDistance, segmentCrossesZone, zoneStep, zoneSeed,
     segmentDepth, withoutZone,
     restoreAt, UNITS, parseUnits, fmtSpeed, fmtDist, fmtCoord, coordWords, compass8, VIEW_MAX, parseViews, saveViews, saverSuggested, moveWords, zoomWords, stackGroups, stackSpread,
-    sheetStops, snapStop, listRows, panToKeepVisible,
+    sheetStops, snapStop, listRows, shortQuery, panToKeepVisible,
     parseLink, viewHash, linkUrl, followPan,
     filterQuery, RIBBON, ribbonState, ribbonApply, filterWithin, previewCount, formatCount, showLabel, activeChips, withoutChip,
     LABEL, labelLine, estimateLabelSize, labelRect, rectsOverlap, declutter, LABEL_POS, labelCandidates, LABEL_FIELDS, labelLines, parseLabelPrefs, labelClass, labelScore,

@@ -851,7 +851,7 @@
     <p id="list-count"></p>
     <div class="sheet-tools">
       <label for="list-filter">Filtra</label>
-      <input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome, MMSI, IMO o nominativo">
+      <input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome o MMSI" title="Nome e MMSI valgono per tutte le navi in vista; IMO e nominativo solo per le navi già aperte">
       <label for="list-sort">Ordina per</label>
       <select id="list-sort"></select>
       <button type="button" id="list-legend" class="hbtn">Legenda e filtri</button>
@@ -993,7 +993,7 @@ const { TYPES, typeOf, typeName, validHeading, symbol, stopped, decodeEta, match
   apiList, createFailover, networkDown, validSog, pickRadius, canvasTolerance, nearbyMarkers, pickTouch, pickLimit, pickMaxHeight,
   NAV_GROUPS, parseFilter, filterKey, passesFilter, filterCount, migrateSavedFilter, savedFilterText,
   KN, R_EARTH, ANIM_DELAY_MS, canEstimate, pushFix, positionAt, playbackTime, metersPerPixel, approach, animPriority,
-  pickAnimated, frameInterval, inViewBox, boundsBox, sheetStops, snapStop, listRows, panToKeepVisible } = AisLogic;
+  pickAnimated, frameInterval, inViewBox, boundsBox, sheetStops, snapStop, listRows, shortQuery, panToKeepVisible } = AisLogic;
 
 // Server dei dati mondiali (punto 86). Su GitHub Pages config.js scrive l'elenco in window.BOATRADAR_APIS (prima la VM
 // Oracle, poi Render che si addormenta); da server.js è lo stesso host ('/api'). Si passa al successivo solo quando la
@@ -2966,8 +2966,8 @@ $('registries').onclick = () => { setMode(false); showRegistries(); };
 // niente e setStop lo termina come annullato; pointercancel e lostpointercapture lo chiudono all'altezza più vicina.
 // Salendo --sheet-h cambia subito, scendendo a fine discesa (sheet.hold): attribuzione, legenda e toast non finiscono mai
 // sotto il pannello, e da chiuso il contenuto si nasconde solo quando è sceso. Computer: #sheet a destra con «Elenco»
-// dell'header (body.list-open), la scheda gli si sovrappone. Righe (listRows, al massimo LIST_MAX = 300, «e altre N»; filtro di testo #list-filter su nome, MMSI, IMO e nominativo di tutte
-// le navi in vista, solo in memoria) delle navi in mappa
+// dell'header (body.list-open), la scheda gli si sovrappone. Righe (listRows, al massimo LIST_MAX = 300, «e altre N»; filtro di testo #list-filter su nome e MMSI di tutte le navi in vista, e su IMO e nominativo solo
+// delle navi già aperte (in meta), solo in memoria) delle navi in mappa
 // (già filtrate, punto 9) nella vista non allargata, alla posizione mostrata (punti 13, 42); ridisegnate a ogni giro e a
 // ogni moveend solo quando l'elenco si vede, se cambiano e non con un dito (o il mouse) premuto nell'elenco (sheet.press:
 // si ridisegnano al rilascio). Il focus resta sulla riga della stessa nave; se sparisce va sulla prima riga, senza righe
@@ -3168,7 +3168,7 @@ function renderList() {
   $('list').setAttribute('aria-busy', String(!loadedOnce));
   const html = !loadedOnce ? SKELETON_ROWS : noData ? '<li class="empty">Nessun dato: né il server né il Baltico rispondono.</li>'
     : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>'
-    : !rows.length ? `<li class="empty">Nessuna nave in quest'area corrisponde a «${esc($('list-filter').value.trim())}».</li>` : rows.map(r => {
+    : !rows.length ? `<li class="empty">Nessuna nave in quest'area corrisponde a «${esc(shortQuery($('list-filter').value.trim()))}».</li>` : rows.map(r => {
     const sog = validSog(r.sog) ? fmtSpeed(r.sog, unitPrefs) : 'velocità n.d.', age = ageWords(r.p, now);
     return `<li><button type="button" class="row" data-mmsi="${r.mmsi}">`
       + `${ageDot(r.p, now)}<b>${esc(r.name || 'Senza nome')}</b><small>${esc(`${r.type ?? typeOf().label} · ${sog}${age ? ' · ' + age : ''}`)}</small></button></li>`;
