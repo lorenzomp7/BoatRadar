@@ -377,7 +377,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   `inPortExtra`, `loadKind`, `stopClass` di `public/ais-logic.js`; in «Viaggi e storico» la riga `.stopinfo` e l'elenco «Soste recenti»
   (`#stops-title`, righe da 44 px su telefono), tutto con `esc()`.
 - `replay.js` (voce 61, traffico passato; `deploy/README.md`, «Traffico passato (voce 61)»): file giornalieri `<REPLAY_DIR>/AAAA-MM-GG.brp`
-  (sulla VM `/data/replay`) con una posizione per nave ogni 2 minuti per 7 giorni, separati dall'archivio SQLite e con un tetto proprio di
+  (sulla VM `/data/replay`) con una posizione per nave ogni 2 minuti per 7 giorni pieni più quello in corso, separati dall'archivio SQLite e con un tetto proprio di
   2 GB (`REPLAY_MAX_MB`), costo 0 €; spento senza `REPLAY_DIR` e su Render. Formato v1: blocco = intestazione di 32 byte (`BRP1`, versione,
   passo in s, numero di navi, tMin, tMax, lunghezza, CRC32) + corpo `deflateRaw` di 21 piani di byte (MMSI come differenza, dt, lat e lon × 1e5,
   sog e cog, flag: stato di navigazione 4 bit, `approx`, classe A: aggiunto al piano per far arrivare la classe al campione); `encodeChunk`,

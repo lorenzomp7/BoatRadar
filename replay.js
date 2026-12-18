@@ -307,11 +307,11 @@ class ReplayStore {
     return f;
   }
 
-  // Conservazione: file con giorno ≤ oggi − days, poi i giorni più vecchi interi finché la somma supera il tetto (mai oggi)
+  // Conservazione: file con giorno < oggi − days (days giorni pieni più quello in corso), poi i giorni più vecchi interi finché la somma supera il tetto (mai oggi)
   async prune(now) {
     const todayStart = dayStart(dayName(now)), drop = [];
     const list = [...this.files.values()].sort((a, b) => a.day - b.day);
-    for (const f of list) if (f.day <= todayStart - this.o.days * DAY) drop.push(f);
+    for (const f of list) if (f.day < todayStart - this.o.days * DAY) drop.push(f);
     let total = list.filter(f => !drop.includes(f)).reduce((s, f) => s + f.size, 0);
     for (const f of list) {
       if (total <= this.o.maxMb * MB) break;

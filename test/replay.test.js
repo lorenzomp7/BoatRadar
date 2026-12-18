@@ -142,15 +142,18 @@ test('file per giorno UTC: giro alle 23:58 e alle 00:00 in due file AAAA-MM-GG.b
   assert.equal((await store.at(d)).b.n, 1, 'il giro dopo è nell\'altro file');
 });
 
-test('conservazione: REPLAY_DAYS 7 → l\'ottavo giorno cancella il file più vecchio', async () => {
+test('conservazione: REPLAY_DAYS 7 → 7 giorni pieni più quello in corso; il nono giorno cancella il più vecchio', async () => {
   const dir = tmp(), store = new R.ReplayStore(dir, { days: 7 });
   await store.init(T0);
   const map = new Map([[1, ship({ ts: T0 })]]);
   for (let d = 0; d < 8; d++) await store.round(map, T0 + d * 86400e3 + 5000, () => true);
+  assert.equal(fs.readdirSync(dir).length, 8, 'all\'ottavo giorno si hanno ancora 7 giorni pieni più oggi');
+  assert.equal(store.stats().from, T0, 'il cursore copre almeno 7 giorni anche a mezzanotte');
+  await store.round(map, T0 + 8 * 86400e3 + 5000, () => true);
   const files = fs.readdirSync(dir).sort();
-  assert.equal(files.length, 7);
+  assert.equal(files.length, 8);
   assert.equal(files[0], '2026-12-17.brp');
-  assert.equal(store.stats().days, 7);
+  assert.equal(store.stats().days, 8);
   assert.equal(store.stats().from, T0 + 86400e3);
 });
 

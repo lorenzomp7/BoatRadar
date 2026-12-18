@@ -263,10 +263,10 @@ stesso tetto dell'archivio (`ARCHIVE_MAX_MB`), le righe scadono con `ARCHIVE_CAM
 Senza `ARCHIVE_FILE` niente di tutto questo (la scheda dice «solo sul server principale»).
 
 **Voce 61.** `REPLAY_DIR` (sulla VM `/data/replay`, nel volume `boatradar-data`, già in `deploy/compose.yml`) attiva i file giornalieri del traffico
-passato: ogni 2 minuti (multipli esatti del passo) una posizione per ogni nave viva, 7 giorni (`REPLAY_DAYS`), con un tetto di spazio proprio
+passato: ogni 2 minuti (multipli esatti del passo) una posizione per ogni nave viva, 7 giorni pieni più quello in corso (`REPLAY_DAYS`), con un tetto di spazio proprio
 di 2 GB (`REPLAY_MAX_MB`, default 2048) separato da `ARCHIVE_MAX_MB`: sopra il tetto si tolgono i giorni più vecchi, mai quello in corso.
-Costo 0 € (disco della VM, 200 GB gratuiti). Misura (`tools/carico.js --replay --navi 30000`, dati finti): circa 216 MB al giorno e 1,48 GB
-in 7 giorni, quindi il formato v1 resta (soglia 280 MB al giorno; oltre si passerebbe al formato v2 con campi più stretti). Dati veri
+Costo 0 € (disco della VM, 200 GB gratuiti). Misura (`tools/carico.js --replay --navi 30000`, dati finti): circa 216 MB al giorno e 1,73 GB
+con 7 giorni pieni più quello in corso, quindi il formato v1 resta (soglia 256 MB al giorno; oltre si passerebbe al formato v2 con campi più stretti). Dati veri
 potrebbero comprimersi diversamente: controlla `replay.bytes` e `replay.files` in `/api/status` dopo qualche giorno. Altre variabili:
 `REPLAY_LIMIT` (navi al massimo per risposta, 6.000, poi il campione per importanza), `REPLAY_CACHE_CHUNKS` (blocchi letti tenuti in
 memoria, 8); solo per test, smoke e misure `REPLAY_STEP_MS`. Su Render non c'è (nessuna persistenza, 512 MB): `/api/replay` risponde
