@@ -96,7 +96,8 @@ test('privacy: la posizione non finisce in localStorage, nel link, né in nessun
   assert.deepEqual(Object.fromEntries(page.local), before);
   assert.equal(page.requests.length, reqs, 'nessuna richiesta in più per la posizione');
   assert.equal(page.get('nearMe.fixes.length'), 2);
-  assert.ok(page.get('viewHash').length >= 0);
+  const c = page.get('(() => { const c = map.getCenter(); return viewHash({ lat: c.lat, lon: c.lng, zoom: map.getZoom() }); })()');
+  assert.doesNotMatch(c, /12345|54321|12349|54329/, 'la posizione dell\'utente non è nel link');
 });
 
 test('voce 67: precisione 800 m → elenco senza «passerà» e nota «poco precisa (±800 m)»', async () => {
@@ -233,6 +234,11 @@ test('avviso: spento di default e disabilitato senza posizione; acceso → un to
     page.el('nm-alert').checked = false; page.fireEl('nm-alert', 'change');
     page.el('nm-alert').checked = true; page.fireEl('nm-alert', 'change');
     assert.equal(page.get('nearMe.alert.on'), true);
+    assert.equal(page.el('toast').innerHTML, '', 'spento e riacceso: niente avviso ripetuto');
+    page.el('nm-alert-d').value = '1'; page.fireEl('nm-alert-d', 'change');
+    page.el('nm-alert-t').value = '30'; page.fireEl('nm-alert-t', 'change');
+    page.geo.fix({ latitude: 44, longitude: 11, accuracy: 15, speed: 0 });
+    assert.equal(page.el('toast').innerHTML, '', 'cambiata la soglia: il silenzio per nave resta');
   } finally { tNorth = 0.8; }
 });
 
@@ -246,6 +252,16 @@ test('avviso: soglia più stretta della previsione (0,2 NM contro 0,8 NM) → ne
   assert.match(page.el('nm-alert-note').textContent, /sospeso finché non ti fermi/);
   page.geo.fix({ latitude: 44, longitude: 11, accuracy: 900, speed: 0 });
   assert.match(page.el('nm-alert-note').textContent, /sospeso/);
+});
+
+test('unità km: la soglia scelta resta segnata come selezionata', async () => {
+  const page = await ready();
+  await go(page);
+  page.el('nm-alert-d').value = '1'; page.fireEl('nm-alert-d', 'change');
+  page.get('setUnits("dist", "km")');
+  assert.match(page.el('nm-alert-d').innerHTML, /<option value="1" selected>/);
+  assert.doesNotMatch(page.el('nm-alert-d').innerHTML, /<option value="0.5" selected>/);
+  assert.equal(page.get('nearMe.alert.distM'), 1852);
 });
 
 test('unità km: le soglie dell\'avviso si leggono in km', async () => {
@@ -323,6 +339,27 @@ test('bussola: spenta con Esc (focus nella scheda), uscendo dalla scheda e con �
     assert.equal(page.winListeners('deviceorientationabsolute'), 0);
     // senza la bussola Esc non fa niente alla scheda
     assert.equal(page.keydown('Escape', inSheet).defaultPrevented, false);
+  } finally { extra = false; }
+});
+
+test('bussola: spenta anche chiudendo il pannello su telefono e con la scheda nascosta senza GPS acceso', async () => {
+  try {
+    const page = await compassPage();
+    page.fireEl('near-compass', 'click');
+    page.fire('deviceorientationabsolute', flat(0));
+    assert.equal(page.get('nearMe.compass.on'), true);
+    page.setMedia('(max-width: 640px)', true);
+    page.get('setStop(1)');
+    page.get('setStop(0)');
+    assert.equal(page.get('nearMe.compass.on'), false, 'pannello chiuso');
+    assert.equal(page.winListeners('deviceorientationabsolute'), 0);
+    // compass accesa con nearMe.on falso (stato incoerente): visibilitychange la spegne comunque
+    page.get('setStop(1)');
+    page.fireEl('near-compass', 'click');
+    page.get('nearMe.on = false');
+    page.setHidden(true);
+    assert.equal(page.get('nearMe.compass.on'), false);
+    assert.equal(page.winListeners('deviceorientationabsolute'), 0);
   } finally { extra = false; }
 });
 

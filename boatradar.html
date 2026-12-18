@@ -346,7 +346,7 @@
     #alerts-dialog label, #alerts-dialog .hbtn, #alerts-dialog select, #alerts-dialog input[type="text"] { min-height:44px; }
     #alerts-dialog .ablock { min-height:0; }
     #alert-history summary, #ah-clear { min-height:44px; }
-    #sheet-tabs [role="tab"] { min-height:44px; padding:4px 2px; font-size:12px; }
+    #sheet-tabs [role="tab"] { min-height:44px; padding:4px 2px; font-size:12px; overflow-wrap:anywhere; }
     #favs-alerts { min-height:44px; }   /* bersaglio da 44 px */
     /* ☆, 🔔 e ✎ solo con l'icona (il nome resta per i lettori di schermo): con «Segui» e «Condividi» stanno in una riga e la
        scheda a metà mostra ancora velocità e prossimo porto */
@@ -513,7 +513,6 @@
   #nm-alert-box { border:1px solid var(--line); border-radius:8px; margin:6px 0; padding:4px 10px 8px; font-size:13px; color:var(--text); }
   #nm-alert-box legend { padding:0 4px; font-size:12px; color:var(--muted); }
   #nm-alert-box select { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
-  #sheet-tabs [role="tab"] { overflow-wrap:anywhere; }
   /* punto 53: segnali nautici di OpenSeaMap mai invertiti come la mappa di base (.tiles): i colori di boe e fari contano */
   .seamarks { filter:none; }
   /* Piano 37 e 69: date dei segni ogni 24 h sulla linea verso il porto (testo chiaro con alone scuro come le etichette) */
@@ -3078,6 +3077,7 @@ function animateSheet(fromH) {
 function setStop(i, { from } = {}) {
   const d = cancelDrag(), prev = d ? d.h : sheetHeight();
   sheet.stop = Math.max(0, Math.min(2, i));
+  if (sheet.stop === 0 && isPhone()) compassStop();   // pannello chiuso su telefono: la bussola non si vede più (voce 40)
   if (sheetHeight() > prev && pickPopup) map.closePopup();
   applySheet();
   animateSheet(from ?? prev);
@@ -5122,7 +5122,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && se
 // sta solo in memoria (nearMe.fixes): mai al server, mai nel link, mai in localStorage; la mappa non si sposta. Il GPS si
 // chiede solo con un clic su #near-go. Dati AIS sempre con esc(). Funzioni pure in public/ais-logic.js (sezione «Voci 29, 67,
 // 40»), test in test/pagina-vicino.test.js; nel browser near_check di tools/smoke-browser.sh.
-const { CPA, NEARME, CPA_ALERT, cpa, passWords, crossWords, userPos, observerState, phoneHeading, smoothHeading, coneShips,
+const { CPA, NEARME, CPA_ALERT, cpa, passWords, crossWords, userPos, observerState, keepFixes, phoneHeading, smoothHeading, coneShips,
   cpaAlertStep, angleOff } = AisLogic;
 const NM_M = 1852, NM_MIN = 60000;
 const nearMe = { on: false, paused: false, watchId: null, fixes: [], err: '', all: null, user: null, obs: null, shown: null,
@@ -5170,8 +5170,7 @@ function nearStop() {
 function onNearFix(pos) {
   const p = userPos(pos?.coords, clock.now());
   if (!p || !nearMe.on) return;
-  nearMe.fixes.push(p);
-  if (nearMe.fixes.length > NEARME.fixMax) nearMe.fixes.shift();
+  nearMe.fixes = keepFixes(nearMe.fixes, p);
   nearError('');
   nearRound();
 }
@@ -5183,8 +5182,9 @@ function onNearError(err) {
   else renderNearMe();
 }
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) compassStop();
   if (!nearMe.on) return;
-  if (document.hidden) { nearUnwatch(); compassStop(); nearMe.paused = true; }
+  if (document.hidden) { nearUnwatch(); nearMe.paused = true; }
   else if (nearMe.paused) { nearMe.paused = false; nearWatch(); }
 });
 // ricalcolo (fine giro, fix, unità, apertura della scheda): navi vicine, CPA di ognuna e avviso
@@ -5274,9 +5274,9 @@ function nearAlertUi(fmt) {
   const al = nearMe.alert, key = JSON.stringify([fmt.dist(NM_M), fmt.dist(0.2 * NM_M)]);
   if (alertOpts.key !== key) {
     alertOpts.key = key;
-    $('nm-alert-d').innerHTML = CPA_ALERT.distNm.map(nm => `<option value="${nm}"${nm === CPA_ALERT.distDefault ? ' selected' : ''}>${esc(fmt.dist(nm * NM_M))}</option>`).join('');
+    $('nm-alert-d').innerHTML = CPA_ALERT.distNm.map(nm => `<option value="${nm}"${nm * NM_M === al.distM ? ' selected' : ''}>${esc(fmt.dist(nm * NM_M))}</option>`).join('');
     if (!$('nm-alert-t').innerHTML) $('nm-alert-t').innerHTML = CPA_ALERT.mins.map(m => `<option value="${m}"${m === CPA_ALERT.minsDefault ? ' selected' : ''}>${m} min</option>`).join('');
-    if ($('nm-alert-d').value === '') $('nm-alert-d').value = String(CPA_ALERT.distDefault);
+    if ($('nm-alert-d').value === '') $('nm-alert-d').value = String(al.distM / NM_M);
   }
   const u = nearMe.user, o = nearMe.obs;
   al.note = !al.on || !u ? '' : Number.isFinite(u.acc) && u.acc > CPA.maxAccM ? 'sospeso: posizione poco precisa'
@@ -5299,14 +5299,19 @@ function nearAlertRound(now) {
   for (const [k, v] of al.st) if (!seen.has(k) && now - v.seenAt > 30 * NM_MIN) al.st.delete(k);
   if (texts.length) queueAlertToast(texts);
 }
+// Cambiando soglia o riaccendendo l'avviso si riarma solo l'ingresso (armed); `last`, l'ultimo avviso per nave, resta: il
+// silenzio ALERT.settleMs di 10 min vale ancora e lo stesso passaggio non si ripete.
+function nearAlertRearm() {
+  for (const [k, v] of nearMe.alert.st) nearMe.alert.st.set(k, { ...v, armed: true });
+}
 $('nm-alert').addEventListener('change', () => {
   const al = nearMe.alert;
   al.on = !!$('nm-alert').checked;
-  al.st.clear();
+  nearAlertRearm();
   nearRound();
 });
-$('nm-alert-d').addEventListener('change', () => { nearMe.alert.distM = (Number($('nm-alert-d').value) || CPA_ALERT.distDefault) * NM_M; nearMe.alert.st.clear(); nearRound(); });
-$('nm-alert-t').addEventListener('change', () => { nearMe.alert.tcpaMs = (Number($('nm-alert-t').value) || CPA_ALERT.minsDefault) * NM_MIN; nearMe.alert.st.clear(); nearRound(); });
+$('nm-alert-d').addEventListener('change', () => { nearMe.alert.distM = (Number($('nm-alert-d').value) || CPA_ALERT.distDefault) * NM_M; nearAlertRearm(); nearRound(); });
+$('nm-alert-t').addEventListener('change', () => { nearMe.alert.tcpaMs = (Number($('nm-alert-t').value) || CPA_ALERT.minsDefault) * NM_MIN; nearAlertRearm(); nearRound(); });
 
 // Bussola (voce 40): con un gesto (permesso dei sensori su iPhone), ascolta l'orientamento del telefono e mostra solo le navi
 // entro ±15° dalla sua direzione, per distanza, con gli stessi calcoli dell'elenco. Gli eventi aggiornano solo una media

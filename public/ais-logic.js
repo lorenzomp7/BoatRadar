@@ -3903,11 +3903,12 @@
   // funzioni la manda o la salva). Test in test/vicino-logica.test.js e test/pagina-vicino.test.js.
   // CPA: oltre maxRangeM (10 NM) l'errore di COG di 2° sposta il CPA di ~0,35 NM; maxAccM 500 m (il CPA si mostra al decimo
   // di NM, 185 m); maxAgeMs: un fix più vecchio di 10 min dà un CPA inventato; maxTcpaMs 2 h: oltre la rotta rettilinea
-  // non regge. NEARME: raggio dell'elenco, righe, soglia di «fermo» dell'utente (m/s), fix tenuti, mezza ampiezza del
+  // non regge. NEARME: raggio dell'elenco, righe, soglia di «fermo» dell'utente (m/s), fix tenuti (al più fixMax, diradati a fixGapMs e non più vecchi di fixAgeMs: con
+  // fix al secondo la finestra 10 s-2 min di observerState resta), mezza ampiezza del
   // cono della bussola, intervallo di ridisegno della bussola (~3 Hz), minimo fra due annunci, attesa del sensore.
   const CPA = Object.freeze({ maxRangeM: 10 * NM, maxTcpaMs: 2 * HOUR_MS, maxAccM: 500, maxAgeMs: 10 * MIN_MS, stillKn: 0.5,
     minRelMs: 0.05, sideMinM: 10 });
-  const NEARME = Object.freeze({ radiusM: 10 * NM, max: 10, userStillMs: 0.5, fixMax: 5, coneDeg: 15, compassMs: 333,
+  const NEARME = Object.freeze({ radiusM: 10 * NM, max: 10, userStillMs: 0.5, fixMax: 30, fixGapMs: 5000, fixAgeMs: 2 * MIN_MS, coneDeg: 15, compassMs: 333,
     announceMs: 3000, noSensorMs: 3000 });
   const CPA_ALERT = Object.freeze({ distNm: [0.2, 0.5, 1, 2], distDefault: 0.5, mins: [5, 15, 30, 60], minsDefault: 15,
     hystFrac: 0.2, hystMinM: 0.1 * NM, hystMs: 5 * MIN_MS, settleMs: ALERT.settleMs });
@@ -3988,6 +3989,16 @@
     if (!g) return { still: true, speedMs: null, why: 'single' };
     const d = distanceM(g, f), v = d / ((f.t - g.t) / 1000);
     return { still: d <= Math.max(finite(g.acc) ? g.acc : 0, finite(f.acc) ? f.acc : 0, 20) || v <= NEARME.userStillMs, speedMs: v, why: 'moved' };
+  }
+  // Fix dell'utente tenuti per tempo, non per numero: il nuovo sostituisce l'ultimo se dista meno di fixGapMs dal penultimo
+  // (così con fix al secondo restano punti ogni ~5 s), via quelli oltre fixAgeMs e al più fixMax. Non modifica l'array dato.
+  function keepFixes(fixes, p) {
+    const out = Array.isArray(fixes) ? fixes.slice() : [];
+    const n = out.length;
+    if (n >= 2 && finite(p.t) && finite(out[n - 2].t) && p.t - out[n - 2].t < NEARME.fixGapMs) out[n - 1] = p; else out.push(p);
+    while (out.length > 1 && finite(p.t) && finite(out[0].t) && p.t - out[0].t > NEARME.fixAgeMs) out.shift();
+    while (out.length > NEARME.fixMax) out.shift();
+    return out;
   }
   // Direzione del telefono (0-360, nord magnetico) da un evento di orientamento. iPhone: webkitCompassHeading (lato alto);
   // altrimenti alpha assoluta. In piedi (|beta| ≥ 45) la direzione è quella del retro (fotocamera), in piano quella del lato
@@ -4078,6 +4089,6 @@
     ROUTE, PORT_CHECK, DEST_NOISE, nameKey, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint,
     portRoute, thinMarks, unwrapLon, dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, PORT_RULE, portWords,
     historyWords, inPortWords, voyageWords, balticFromBrowser,
-    CPA, NEARME, CPA_ALERT, motionVector, cpa, tcpaWords, passWords, crossWords, userPos, observerState, phoneHeading, smoothHeading,
+    CPA, NEARME, CPA_ALERT, motionVector, cpa, tcpaWords, passWords, crossWords, userPos, observerState, keepFixes, phoneHeading, smoothHeading,
     angleOff, coneShips, cpaAlertStep };
 });

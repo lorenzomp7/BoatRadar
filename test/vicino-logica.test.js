@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const L = require('../public/ais-logic.js');
-const { CPA, NEARME, CPA_ALERT, motionVector, cpa, tcpaWords, passWords, crossWords, observerState, userPos, phoneHeading,
+const { CPA, NEARME, CPA_ALERT, motionVector, cpa, tcpaWords, passWords, crossWords, observerState, keepFixes, userPos, phoneHeading,
   smoothHeading, angleOff, coneShips, cpaAlertStep, C_FMT } = L;
 
 const NM = 1852, NOW = 1_800_000_000_000;
@@ -218,4 +218,26 @@ test('cpaAlertStep: evento una volta, isteresi, settle, riarmo', () => {
   assert.equal(cpaAlertStep(d, { ok: false, why: 'diverging' }, opts, NOW + 11 * 60000, 1, 2).st.armed, true);
   // sotto soglia ma TCPA oltre il tempo: nessun evento
   assert.equal(cpaAlertStep(null, { ...hit, tCpaMs: 20 * 60000 }, opts, NOW, 1, 1).event, null);
+});
+
+test('keepFixes + observerState: fix a 1 s per 30 s senza velocità del GPS: in moto → in moto, fermo → fermo', () => {
+  const run = move => {
+    let fixes = [];
+    for (let i = 0; i <= 30; i++) fixes = keepFixes(fixes, { lat: 44 + (move ? i * 3 / 111195 : 0), lon: 11, acc: 10, speed: null, t: i * 1000 });
+    return fixes;
+  };
+  const moving = run(true), still = run(false);
+  assert.ok(moving.length <= NEARME.fixMax, 'tetto: ' + moving.length);
+  assert.ok(moving.length >= 3 && moving.length <= 10, 'fix diradati: ' + moving.length);
+  assert.equal(moving[moving.length - 1].t, 30000, 'l\'ultimo è sempre il più recente');
+  assert.equal(observerState(moving, 30000).still, false, '3 m/s: in moto');
+  assert.equal(observerState(moving, 30000).why, 'moved');
+  assert.equal(observerState(still, 30000).still, true);
+  assert.equal(observerState(still, 30000).why, 'moved');
+  // più vecchi di 2 min via; tetto sul numero
+  let f = [];
+  for (let t = 0; t <= 400000; t += 5000) f = keepFixes(f, { lat: 44, lon: 11, acc: 10, speed: null, t });
+  assert.ok(f.length <= NEARME.fixMax);
+  assert.ok(f[0].t >= 400000 - 2 * 60000);
+  assert.deepEqual(keepFixes([], { lat: 1, lon: 2, t: 5 }), [{ lat: 1, lon: 2, t: 5 }]);
 });

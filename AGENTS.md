@@ -1162,12 +1162,12 @@ Lavora su `main_claude` salvo indicazione diversa.
   pure nella sezione «Voci 29, 67, 40» in fondo a `public/ais-logic.js`, blocco «Vicino a me» della pagina dopo «Intorno della
   nave»; test in `test/vicino-logica.test.js` e `test/pagina-vicino.test.js`, un caso in `test/pagina-intorno.test.js`, nel
   browser `near_check`). Quinta scheda «Vicino a me» di `#sheet` (`SHEET_TABS` = area, favs, zones, views, near; frecce a giro
-  sulle cinque schede). **La posizione dell'utente sta solo in memoria** (`nearMe.fixes`, al più `NEARME.fixMax` 5): mai al
+  sulle cinque schede). **La posizione dell'utente sta solo in memoria** (`nearMe.fixes`, tenuti per tempo con `keepFixes`: al più `NEARME.fixMax` 30, diradati a `NEARME.fixGapMs` 5 s col nuovo che sostituisce l'ultimo, non più vecchi di `NEARME.fixAgeMs` 2 min, così con fix al secondo e senza `coords.speed` la finestra 10 s-2 min di `observerState` c'è sempre): mai al
   server, mai nel link (`viewHash`/`linkUrl` non cambiano), mai in `localStorage`/`sessionStorage`, mai in una richiesta; la
   mappa non si sposta sulla posizione («Porta la mappa qui» non c'è: il centro finirebbe nel link e nella vista chiesta al
   server) e non c'è un marker dell'utente. Il GPS si chiede solo con un clic su `#near-go` (`watchPosition`,
   `enableHighAccuracy`, `maximumAge` 10 s, `timeout` 20 s); aprire la scheda o muoversi con le frecce non chiede niente.
-  Scheda nascosta: `clearWatch` e bussola spenta, al ritorno nuova `watchPosition` (permesso già dato); «Smetti di usare la
+  Il GPS resta acceso passando ad altre schede del pannello finché non si preme «Smetti» (scelta voluta; la bussola invece si spegne uscendo dalla scheda, chiudendo il pannello su telefono e con la scheda del browser nascosta). «CPA fra due navi» = la nave aperta in scheda contro le vicine entro 5 NM. L'avviso riacceso o con soglia cambiata riarma solo l'ingresso: `last` per nave resta e il silenzio `ALERT.settleMs` vale ancora. Scheda nascosta: `clearWatch` e bussola spenta, al ritorno nuova `watchPosition` (permesso già dato); «Smetti di usare la
   posizione» svuota fix, elenco, avviso e bussola. Errori in `#nm-error` (`role="alert"`): niente `navigator.geolocation` o
   `isSecureContext === false`, permesso negato (watch chiuso), posizione non disponibile (watch aperto), timeout senza fix
   (watch chiuso). Voce 29: `nearShips` (10 NM, `NEARME.radiusM`) sulle navi in mappa (`lastFix`, mai richieste), dalla più
