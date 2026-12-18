@@ -3897,6 +3897,153 @@
     return true;
   }
 
+  // --- Voci 29, 67, 40: vicino a me, CPA e bussola (solo pagina) ----------------------------------------------------------
+  // CPA/TCPA con una sola funzione (cpa) usata per l'utente fermo (voce 29), con i filtri e il lato di passaggio (voce 67)
+  // e per l'incrocio fra due navi nella scheda. La posizione dell'utente non esce mai dalla pagina (nessuna di queste
+  // funzioni la manda o la salva). Test in test/vicino-logica.test.js e test/pagina-vicino.test.js.
+  // CPA: oltre maxRangeM (10 NM) l'errore di COG di 2° sposta il CPA di ~0,35 NM; maxAccM 500 m (il CPA si mostra al decimo
+  // di NM, 185 m); maxAgeMs: un fix più vecchio di 10 min dà un CPA inventato; maxTcpaMs 2 h: oltre la rotta rettilinea
+  // non regge. NEARME: raggio dell'elenco, righe, soglia di «fermo» dell'utente (m/s), fix tenuti, mezza ampiezza del
+  // cono della bussola, intervallo di ridisegno della bussola (~3 Hz), minimo fra due annunci, attesa del sensore.
+  const CPA = Object.freeze({ maxRangeM: 10 * NM, maxTcpaMs: 2 * HOUR_MS, maxAccM: 500, maxAgeMs: 10 * MIN_MS, stillKn: 0.5,
+    minRelMs: 0.05, sideMinM: 10 });
+  const NEARME = Object.freeze({ radiusM: 10 * NM, max: 10, userStillMs: 0.5, fixMax: 5, coneDeg: 15, compassMs: 333,
+    announceMs: 3000, noSensorMs: 3000 });
+  const CPA_ALERT = Object.freeze({ distNm: [0.2, 0.5, 1, 2], distDefault: 0.5, mins: [5, 15, 30, 60], minsDefault: 15,
+    hystFrac: 0.2, hystMinM: 0.1 * NM, hystMs: 5 * MIN_MS, settleMs: ALERT.settleMs });
+  // vettore velocità in m/s (est, nord) da sog e cog; mai la prua al posto della rotta; ferma (fino a 0,5 kn) = vettore nullo
+  function motionVector(p) {
+    if (!p || !validSog(p.sog)) return { ok: false, why: 'no-speed' };
+    if (p.sog <= CPA.stillKn) return { ok: true, vx: 0, vy: 0, still: true };
+    if (!validCog(p.cog)) return { ok: false, why: 'no-course' };
+    const v = p.sog * KN;
+    return { ok: true, vx: v * Math.sin(p.cog * RAD), vy: v * Math.cos(p.cog * RAD) };
+  }
+  // Punto più vicino fra a (riferimento: i lati sono i suoi) e b, nel piano locale attorno ad a, con la stima morta di
+  // entrambe fino a now. a e b = { lat, lon, sog, cog, heading?, ts?, acc? }. → { ok: true, dCpaM, tCpaMs, side, dNowM }
+  // o { ok: false, why } (data, accuracy, stale, no-speed, no-course, range, still, parallel, diverging, late). Mai eccezioni.
+  function cpa(a, b, opts = {}) {
+    const o = opts || {};
+    const now = finite(o.now) ? o.now : Date.now();
+    const maxRangeM = finite(o.maxRangeM) ? o.maxRangeM : CPA.maxRangeM, maxTcpaMs = finite(o.maxTcpaMs) ? o.maxTcpaMs : CPA.maxTcpaMs;
+    const maxAccM = finite(o.maxAccM) ? o.maxAccM : CPA.maxAccM, maxAgeMs = finite(o.maxAgeMs) ? o.maxAgeMs : CPA.maxAgeMs;
+    if (!okLatLon(a) || !okLatLon(b)) return { ok: false, why: 'data' };
+    if ((finite(a.acc) && a.acc > maxAccM) || (finite(b.acc) && b.acc > maxAccM)) return { ok: false, why: 'accuracy' };
+    if (maxAgeMs && ((finite(a.ts) && now - a.ts > maxAgeMs) || (finite(b.ts) && now - b.ts > maxAgeMs))) return { ok: false, why: 'stale' };
+    const va = motionVector(a), vb = motionVector(b);
+    if (!va.ok) return { ok: false, why: va.why };
+    if (!vb.ok) return { ok: false, why: vb.why };
+    const dNow = distanceM(a, b);
+    if (!(dNow <= maxRangeM)) return { ok: false, why: 'range' };
+    const off = offsetM(a, b);
+    const ta = Math.max(0, now - (finite(a.ts) ? a.ts : now)) / 1000, tb = Math.max(0, now - (finite(b.ts) ? b.ts : now)) / 1000;
+    const px = off.x + vb.vx * tb - va.vx * ta, py = off.y + vb.vy * tb - va.vy * ta;
+    const wx = vb.vx - va.vx, wy = vb.vy - va.vy, w2 = wx * wx + wy * wy;
+    if (w2 < CPA.minRelMs * CPA.minRelMs) return { ok: false, why: va.still && vb.still ? 'still' : 'parallel' };
+    const t = -(px * wx + py * wy) / w2;
+    if (t <= 0) return { ok: false, why: 'diverging' };
+    if (t * 1000 > maxTcpaMs) return { ok: false, why: 'late' };
+    const dx = px + wx * t, dy = py + wy * t, dCpa = Math.hypot(dx, dy);
+    const ref = va.still ? validHeading(a.heading) : a.cog;
+    const side = dCpa < CPA.sideMinM || ref == null ? null : relativeSide((Math.atan2(dx, dy) / RAD + 360) % 360, ref);
+    return { ok: true, dCpaM: dCpa, tCpaMs: t * 1000, side, dNowM: dNow };
+  }
+  // tempo a parole: «meno di 1 min», «12 min» (minuti esatti: durationWords arrotonda a 5), «1 h 20 min»; non valido → null
+  function tcpaWords(ms) {
+    if (!finite(ms) || ms < 0) return null;
+    if (ms < MIN_MS) return 'meno di 1 min';
+    const min = Math.round(ms / MIN_MS);
+    return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h` + (min % 60 ? ` ${min % 60} min` : '');
+  }
+  // «passerà a dritta, a 0,3 NM tra 12 min», senza lato «passerà a 8 m tra 12 min»; fmt = unitFmt() o C_FMT
+  function passWords(res, fmt = C_FMT) {
+    if (!res || !res.ok) return null;
+    const d = (fmt || C_FMT).dist(res.dCpaM), t = tcpaWords(res.tCpaMs);
+    if (d == null || t == null) return null;
+    return `passerà ${res.side ? `a ${res.side.side}, ` : ''}a ${d} tra ${t}`;
+  }
+  // riga dell'incrocio fra due navi: «incrocio a dritta 117°, a 1,3 NM tra 10 min»
+  function crossWords(res, fmt = C_FMT) {
+    if (!res || !res.ok) return null;
+    const d = (fmt || C_FMT).dist(res.dCpaM), t = tcpaWords(res.tCpaMs);
+    if (d == null || t == null) return null;
+    return `incrocio ${res.side ? `${sideWords(res.side)}, ` : ''}a ${d} tra ${t}`;
+  }
+  // posizione dell'utente da GeolocationCoordinates (accuracy in m, speed in m/s: negativa o non finita → null), mai eccezioni
+  function userPos(coords, t) {
+    if (!coords || typeof coords !== 'object') return null;
+    const p = { lat: coords.latitude, lon: coords.longitude };
+    if (!okLatLon(p) || Math.abs(p.lon) > 180) return null;
+    return { lat: p.lat, lon: p.lon, acc: finite(coords.accuracy) && coords.accuracy >= 0 ? coords.accuracy : null,
+      speed: finite(coords.speed) && coords.speed >= 0 ? coords.speed : null, t };
+  }
+  // L'utente è fermo? Con la velocità del GPS (fino a 0,5 m/s); senza, dallo spostamento fra l'ultimo fix e il più vecchio
+  // fra 10 s e 2 min prima (fermo se entro il massimo della precisione o 20 m, o sotto 0,5 m/s); un solo fix senza velocità
+  // = fermo (computer o Wi-Fi). → { still: true|false|null, speedMs, why: 'speed'|'moved'|'single'|'none' }
+  function observerState(fixes, now) {
+    const f = Array.isArray(fixes) && fixes.length ? fixes[fixes.length - 1] : null;
+    if (!f) return { still: null, speedMs: null, why: 'none' };
+    if (finite(f.speed)) return { still: f.speed <= NEARME.userStillMs, speedMs: f.speed, why: 'speed' };
+    const g = fixes.find(x => x !== f && finite(x.t) && finite(f.t) && f.t - x.t >= 10000 && f.t - x.t <= 2 * MIN_MS);
+    if (!g) return { still: true, speedMs: null, why: 'single' };
+    const d = distanceM(g, f), v = d / ((f.t - g.t) / 1000);
+    return { still: d <= Math.max(finite(g.acc) ? g.acc : 0, finite(f.acc) ? f.acc : 0, 20) || v <= NEARME.userStillMs, speedMs: v, why: 'moved' };
+  }
+  // Direzione del telefono (0-360, nord magnetico) da un evento di orientamento. iPhone: webkitCompassHeading (lato alto);
+  // altrimenti alpha assoluta. In piedi (|beta| ≥ 45) la direzione è quella del retro (fotocamera), in piano quella del lato
+  // alto dello schermo, corretta con screenAngle. null senza dati.
+  function phoneHeading(ev, screenAngle = 0) {
+    if (!ev || typeof ev !== 'object') return null;
+    const sa = finite(screenAngle) ? screenAngle : 0, upright = finite(ev.beta) && Math.abs(ev.beta) >= 45;
+    const mode = upright ? 'upright' : 'flat';
+    if (finite(ev.webkitCompassHeading)) {
+      const base = ((ev.webkitCompassHeading % 360) + 360) % 360;
+      return { deg: upright ? base : (base + sa) % 360, mode, src: 'ios', accDeg: finite(ev.webkitCompassAccuracy) ? ev.webkitCompassAccuracy : null };
+    }
+    if (!finite(ev.alpha)) return null;
+    let deg;
+    if (upright) {
+      const A = ev.alpha * RAD, B = ev.beta * RAD, G = (finite(ev.gamma) ? ev.gamma : 0) * RAD;
+      const vx = -Math.cos(A) * Math.sin(G) - Math.sin(A) * Math.sin(B) * Math.cos(G);
+      const vy = -Math.sin(A) * Math.sin(G) + Math.cos(A) * Math.sin(B) * Math.cos(G);
+      deg = (Math.atan2(vx, vy) / RAD + 360) % 360;
+    } else deg = (((360 - ev.alpha + sa) % 360) + 360) % 360;
+    return { deg, mode, src: 'abs', accDeg: null };
+  }
+  // media esponenziale sui versori (niente salti attraverso 0/360): prev = null o { x, y, deg }
+  function smoothHeading(prev, deg, k = 0.3) {
+    const x = Math.sin(deg * RAD), y = Math.cos(deg * RAD);
+    const nx = prev ? prev.x * (1 - k) + x * k : x, ny = prev ? prev.y * (1 - k) + y * k : y;
+    return { x: nx, y: ny, deg: (Math.atan2(nx, ny) / RAD + 360) % 360 };
+  }
+  // differenza con segno b − h in [−180, 180)
+  const angleOff = (b, h) => ((b - h) % 360 + 540) % 360 - 180;
+  // righe { mmsi, d, b } nel cono di ±halfDeg attorno a heading, dalla più vicina (a pari distanza l'MMSI); total = tutte nel cono
+  function coneShips(rows, heading, { halfDeg = NEARME.coneDeg, max = NEARME.max } = {}) {
+    if (!Array.isArray(rows) || !finite(heading)) return { total: 0, rows: [] };
+    const inCone = rows.filter(r => r && finite(r.b) && Math.abs(angleOff(r.b, heading)) <= halfDeg + 1e-9)
+      .sort((a, b) => a.d - b.d || a.mmsi - b.mmsi);
+    return { total: inCone.length, rows: inCone.slice(0, Math.max(0, max)) };
+  }
+  // Avviso «una nave passerà entro distM nei prossimi tcpaMs» (solo in memoria): stato nuovo a ogni chiamata, per nave.
+  // Un evento a ogni ingresso sotto la soglia, silenzio ALERT.settleMs per nave, riarmo con isteresi o quando la nave è passata
+  // (diverging); un risultato non valido per dati (no-speed, stale, range…) non riarma. → { st, event | null }
+  function cpaAlertStep(st, res, { distM, tcpaMs } = {}, now, mmsi, fixTs) {
+    const s = st ? { ...st } : { armed: true, last: -Infinity };
+    const ok = res && res.ok;
+    const hit = ok && res.dCpaM <= distM && res.tCpaMs <= tcpaMs;
+    let event = null;
+    if (hit) {
+      if (s.armed && now - s.last >= CPA_ALERT.settleMs) {
+        s.armed = false; s.last = now;
+        event = { id: `${mmsi}:cpa:${fixTs}`, mmsi, dCpaM: res.dCpaM, tCpaMs: res.tCpaMs, side: res.side };
+      }
+    } else if ((!ok && res && res.why === 'diverging')
+      || (ok && (res.dCpaM > distM + Math.max(CPA_ALERT.hystMinM, distM * CPA_ALERT.hystFrac) || res.tCpaMs > tcpaMs + CPA_ALERT.hystMs))) s.armed = true;
+    return { st: s, event };
+  }
+
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, SRC_SOURCE, sourceKey,
     SOURCE_CREDIT, SOURCE_ORDER, creditNames, creditsHtml, sourcesLine, sourcesWords, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
@@ -3930,5 +4077,7 @@
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
     ROUTE, PORT_CHECK, DEST_NOISE, nameKey, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint,
     portRoute, thinMarks, unwrapLon, dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, PORT_RULE, portWords,
-    historyWords, inPortWords, voyageWords, balticFromBrowser };
+    historyWords, inPortWords, voyageWords, balticFromBrowser,
+    CPA, NEARME, CPA_ALERT, motionVector, cpa, tcpaWords, passWords, crossWords, userPos, observerState, phoneHeading, smoothHeading,
+    angleOff, coneShips, cpaAlertStep };
 });
