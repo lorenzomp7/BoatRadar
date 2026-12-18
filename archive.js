@@ -922,6 +922,22 @@ class Archive {
     return { inPort, viaggi, soste };
   }
 
+  // Voce 61: nome e tipo archiviati di navi non più in memoria (/api/replay), a blocchi di 500 MMSI → Map mmsi → { name, shipType }.
+  // Testi ripuliti come quelli in memoria (cleanText). Mai eccezioni.
+  naviInfo(mmsis) {
+    const out = new Map();
+    if (!this.ok || !Array.isArray(mmsis)) return out;
+    try {
+      const ids = [...new Set(mmsis.filter(m => Number.isInteger(m) && m > 0))];
+      for (let i = 0; i < ids.length; i += 500) {
+        const block = ids.slice(i, i + 500);
+        for (const r of this.db.prepare(`SELECT mmsi, name, shipType FROM navi WHERE mmsi IN (${block.map(() => '?').join(',')})`).all(...block))
+          out.set(r.mmsi, { name: typeof r.name === 'string' ? L.cleanText(r.name) || null : null, shipType: Number.isInteger(r.shipType) ? r.shipType : null });
+      }
+    } catch { this.errors++; }
+    return out;
+  }
+
   // Punto 98: ricalcola le zone dalla tabella celle_sosta (all'avvio e ogni giorno, dopo clean()). Legge a blocchi con un
   // setImmediate fra l'uno e l'altro, tiene solo le celle sopra soglia (peso decaduto a `now`), poi buildZonesAsync (cede ogni
   // radeStep unità di lavoro; `maxSliceMs` = il tratto più lungo fra due cessioni) e il nuovo indice per le soste. Gli id già dati

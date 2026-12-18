@@ -14,6 +14,8 @@ services:
       # e se l'archivio non si apre il server torna allo snapshot (deploy/README.md, «Archivio SQLite»)
       ARCHIVE_FILE: /data/archive.sqlite
       SNAPSHOT_FILE: /data/vessels.json.gz
+      # traffico passato (voce 61): un file per giorno UTC nel volume boatradar-data, 7 giorni, tetto REPLAY_MAX_MB (default 2048)
+      REPLAY_DIR: /data/replay
       # Open Waters AIS via REST (openwaters.js) anche sulla VM, insieme ad aisstream: tutte le fonti su tutti e due i server
       OPENWATERS_REST: "1"
       # BarentsWatch (Piano 91, sources/barentswatch.js): facoltativi, dalla .env scritta da «Deploy backend»; vuoti = fonte

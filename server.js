@@ -8,6 +8,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { isValidFix, step, pruneOlder } = require('./position-check');
 const { sampleByImportance, staticImportance } = require('./sample');
+const { ReplayStore, replayAt } = require('./replay');
 const { DEFAULT_LIMITS, retentionMs, parseFilter, filterKey, passesFilter, norm, normQuery, scoreFields, insertTop, cleanText, isIMO,
   dimFields, packDim, unpackDim, encodeLocations, SAMPLER, OBJECT_KINDS, beaconKind, atonFloating, encodeObjects, REPEAT_MS,
   repeatOk, LONG_RANGE_MAX_MS, longRangeOk, isStill } = require('./public/ais-logic');
@@ -87,6 +88,15 @@ const ARCHIVE_OPTS = {
   radeNavi: envPositive('ARCHIVE_RADE_NAVI', 3),   // navi distinte che una zona deve avere almeno (n di celle_sosta)
 };
 const ARCHIVE_RADE_RECOMPUTE = envNumber('ARCHIVE_RADE_RECOMPUTE', 0);   // ms; 0 = solo all'avvio e ogni giorno dopo la pulizia
+// Traffico passato (voce 61, replay.js): con REPLAY_DIR (sulla VM `/data/replay`) un giro ogni 2 minuti scrive le posizioni
+// delle navi vive in un file per giorno UTC, 7 giorni, tetto REPLAY_MAX_MB (2 GB propri, separati dall'archivio SQLite);
+// /api/replay le rilegge a un istante. Senza REPLAY_DIR (Render) niente di tutto questo, la rotta risponde `replay: false`.
+// REPLAY_STEP_MS (passo dei giri) solo per i test, lo smoke e le misure.
+const REPLAY_DIR = (process.env.REPLAY_DIR || '').trim();
+const REPLAY_OPTS = { stepMs: envPositive('REPLAY_STEP_MS', 120000), days: envPositive('REPLAY_DAYS', 7), maxMb: envPositive('REPLAY_MAX_MB', 2048),
+  limit: envPositive('REPLAY_LIMIT', 6000), cacheChunks: envPositive('REPLAY_CACHE_CHUNKS', 8) };
+let replay = null;           // ReplayStore di replay.js (null senza REPLAY_DIR)
+let replayTimer = null;
 let archive = null;          // Archive di archive.js, aperto all'avvio (null senza ARCHIVE_FILE)
 let archiveRestored = 0;     // navi riprese dall'archivio all'avvio
 let SNAPSHOT_STORE = ARCHIVE_FILE ? null : snapshot.storeFromEnv(process.env);   // con un archivio che non si apre torna lo snapshot (startArchive)
@@ -1302,6 +1312,25 @@ function startArchive() {
 // stato per /api/status: solo numeri e codici, mai percorsi (null senza ARCHIVE_FILE)
 const archiveStatus = () => (archive ? { ...archive.stats(), restored: archiveRestored } : ARCHIVE_FILE ? { ok: null, restored: 0 } : null);
 
+// Traffico passato: apertura (cartella, indice, taglio della coda del file di oggi) e un giro a ogni multiplo del passo
+function startReplay() {
+  replay = new ReplayStore(REPLAY_DIR, REPLAY_OPTS);
+  replay.init(Date.now()).then(ok => {
+    if (!ok) return console.error(`replay: non si apre (${replay.error}): il server continua senza registrare`);
+    console.log('replay: aperto');
+    const next = () => {
+      const step = REPLAY_OPTS.stepMs;
+      replayTimer = setTimeout(async () => {
+        try { await replay.round(positions, Date.now(), isLive); } catch (err) { console.error('replay: giro:', why(err)); }
+        next();
+      }, step - (Date.now() % step) + 20);
+      replayTimer.unref();
+    };
+    next();
+  });
+}
+const replayStatus = () => (replay ? replay.stats() : REPLAY_DIR ? { ok: null } : null);
+
 let saving = null;   // salvataggio in corso: mai due insieme
 function saveSnapshot() {
   if (!SNAPSHOT_STORE || !restoreDone || saveBlocked) return Promise.resolve();
@@ -1325,6 +1354,7 @@ function saveSnapshot() {
 // SNAPSHOT_EXIT_MS, poi l'uscita. Un secondo segnale esce subito.
 let exiting = false;
 function onSignal(sig) {
+  clearTimeout(replayTimer);   // voce 61: niente giri nuovi; un blocco scritto a metà si taglia al riavvio
   sources.stop();   // gruppo 6: chiusure nostre (non contano per la pensione di aisstream), niente riconnessioni
   if (archive?.ok && !exiting) {
     // archivio (punto 100): ultimo flush sincrono (anche dei passaggi e dei viaggi in corso), chiusura pulita, uscita
@@ -1390,6 +1420,40 @@ function sendPorto(req, res, code) {
     return json(req, res, { code, archive: true, ok: false }, extra);
   }
 }
+// Voce 61: /api/replay?bbox=…&t=<ms> → le navi a quell'istante (replayAt di replay.js, positionAt del punto 42). t assente = ultimo
+// giro; non intero → 400. Senza REPLAY_DIR { replay: false }; cartella non aperta o errore di lettura { replay: true, ok: false }.
+// Righe [mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType, name] (sog e cog null se n.d.); nome e tipo dai dati statici in
+// memoria, per le navi che non ci sono più dall'archivio (se aperto). Mai in cache.
+const REPLAY_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'navStat', 'ago', 'approx', 'shipType', 'name']);
+async function sendReplay(req, res, query) {
+  const extra = timeHeaders();
+  const raw = query.get('t');
+  let t = null;
+  if (raw != null) {
+    t = /^-?\d{1,16}$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(t)) return json(req, res, { error: 't non valido' }, extra, 400);
+  }
+  if (!REPLAY_DIR) return json(req, res, { replay: false }, extra);
+  if (!replay?.ok) return json(req, res, { replay: true, ok: false }, extra);
+  try {
+    const at = await replay.at(t);
+    if (at.error) return json(req, res, { replay: true, ok: false }, extra);
+    const head = { replay: true, ok: true, t: at.t, round: at.round, from: at.from, to: at.to, stepMs: REPLAY_OPTS.stepMs };
+    if (!at.a) return json(req, res, { ...head, total: 0, sampled: false, cols: REPLAY_COLS, rows: [] }, extra);
+    const box = roundBox(query.get('bbox')?.split(',').map(Number));
+    const r = replayAt(at.a, at.b, at.t, box, { limit: REPLAY_OPTS.limit, staticOf: m => staticImportance(vessels.get(m)) });
+    const missing = r.items.filter(i => !vessels.has(i.mmsi)).map(i => i.mmsi);
+    const old = archive?.ok && missing.length ? archive.naviInfo(missing) : new Map();
+    const rows = r.items.map(i => {
+      const v = vessels.get(i.mmsi) || old.get(i.mmsi) || {};
+      return [i.mmsi, i.lon, i.lat, i.sog < 102.3 ? i.sog : null, i.cog < 360 ? i.cog : null, i.navStat, i.ago, i.approx ? 1 : 0, v.shipType ?? null, v.name ?? null];
+    });
+    return json(req, res, { ...head, total: r.total, sampled: r.sampled, cols: REPLAY_COLS, rows }, extra);
+  } catch (err) {
+    console.error('replay: lettura:', why(err));
+    return json(req, res, { replay: true, ok: false }, extra);
+  }
+}
 function sendRade(req, res, query) {
   const extra = timeHeaders();
   if (!ARCHIVE_FILE) return json(req, res, { archive: false }, extra);
@@ -1416,6 +1480,7 @@ http.createServer((req, res) => {
   const porto = /^\/api\/porto\/([^/]+)$/.exec(url);   // punti 38, 70 e 98: pagina del porto e rade dall'archivio
   if (porto) return sendPorto(req, res, porto[1]);
   if (url === '/api/rade') return sendRade(req, res, query);
+  if (url === '/api/replay') return void sendReplay(req, res, query);   // voce 61
   // lotto A, punto 20; Piano 88.4: asincrona (scia di Open Waters), un errore non esce mai dal server
   // revisione 4: il 500 di ripiego con CORS e { error } (la pagina su Pages lo legge); intestazioni già partite → solo end
   if (url === '/api/track') return void sendTrack(req, res, query).catch(err => {
@@ -1438,6 +1503,7 @@ http.createServer((req, res) => {
     vessels: positions.size,
     locationsCache: { ...cacheStats, size: locationsCache.size, filtered: filteredKeys.size, bytes: cacheBytes }, limits: LIMITS, delta: deltaStatus(),
     archive: archiveStatus(),
+    replay: replayStatus(),   // voce 61
     track: tracks.stats(), ghosts: { size: ghosts.size, evicted: ghostStats.evicted }, objects: objects.stats(), msgTypes,
     // revisione 8: ms di connessione con aisstream nell'ultima ora completa (sotto 55 min cov.h è null)
     coverage: coverage ? { ...coverage.stats(), connectedLastHourMs: uptime.msIn(Math.floor(Date.now() / 3600e3) - 1, Date.now()) } : null,
@@ -1457,6 +1523,7 @@ http.createServer((req, res) => {
   res.writeHead(404); res.end('Not found');
 }).listen(PORT, () => {
   console.log(`BoatRadar in ascolto sulla porta ${PORT}`);
+  if (REPLAY_DIR) startReplay();   // voce 61: indipendente dall'archivio
   if (ARCHIVE_FILE) return startArchive();
   startSnapshot();
 });
