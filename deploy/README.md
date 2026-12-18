@@ -257,15 +257,18 @@ log lo dice) e il file `vessels.json.gz` esistente non viene importato: l'archiv
 posizione viva); per ogni sosta nei porti (o in una zona `Z…`) la scheda dice «ha caricato» o «ha scaricato» se, fra l'arrivo e la partenza,
 il pescaggio è cambiato di più di 0,5 m (cambi dopo la partenza non contano: la nave aggiorna il dato in uscita), e divide il tempo in «attesa
 in rada» (stato «all'ancora», o ferma in una zona `Z…` anche di tipo ormeggio o sosta, o ferma oltre la distanza di ingresso dal porto) e «in
-banchina». Una rada `Z…` seguita dalla sosta nel porto vicino sono due soste distinte. Non c'è nessun filtro sulle oscillazioni del
+banchina». In una zona `Z…` il tempo non fermo conta comunque come rada (mai banchina); con lo stato «ormeggiata» il tempo è sempre banchina, anche
+oltre 3 km dal punto del porto. **L'attesa in rada nasce solo dentro una sosta, e una sosta si apre solo entro 3 km da un
+porto o in una zona `Z…` già trovata** (servono almeno 3 navi distinte, voce 98): una nave all'ancora a più di 3 km da ogni porto e fuori da ogni
+zona non genera nessuna sosta, quindi nessuna attesa in rada finché la zona non esiste. Una rada `Z…` seguita dalla sosta nel porto vicino sono due soste distinte. Non c'è nessun filtro sulle oscillazioni del
 pescaggio (un dato che balla di 0,1 m si registra ogni volta; la soglia di 0,5 m vale solo per le parole «caricato» e «scaricato»). Spazio: lo
-stesso tetto dell'archivio (`ARCHIVE_MAX_MB`), le righe scadono con `ARCHIVE_CAMBI_DAYS`; un cambio costa una riga di circa 40 byte.
+stesso tetto dell'archivio (`ARCHIVE_MAX_MB`), le righe scadono con `ARCHIVE_CAMBI_DAYS`; un cambio costa circa 96 byte contando la riga e i due indici `pescaggi_mmsi_t` e `pescaggi_t` (misurati con 200.000 righe finte).
 Senza `ARCHIVE_FILE` niente di tutto questo (la scheda dice «solo sul server principale»).
 
 **Voce 61.** `REPLAY_DIR` (sulla VM `/data/replay`, nel volume `boatradar-data`, già in `deploy/compose.yml`) attiva i file giornalieri del traffico
 passato: ogni 2 minuti (multipli esatti del passo) una posizione per ogni nave viva, 7 giorni pieni più quello in corso (`REPLAY_DAYS`), con un tetto di spazio proprio
 di 2 GB (`REPLAY_MAX_MB`, default 2048) separato da `ARCHIVE_MAX_MB`: sopra il tetto si tolgono i giorni più vecchi, mai quello in corso.
-Costo 0 € (disco della VM, 200 GB gratuiti). Misura (`tools/carico.js --replay --navi 30000`, dati finti): circa 216 MB al giorno e 1,73 GB
+Costo 0 € (disco della VM: i 200 GB gratuiti di Oracle sono il totale di tutta la VM, non lo spazio libero del volume `boatradar-data`, dove stanno archivio e replay da 2 GB ciascuno: con la copia dell'archivio il volume può arrivare a circa 8 GB, controlla `df -h` sulla VM). Misura (`tools/carico.js --replay --navi 30000`, dati finti): circa 216 MB al giorno e 1,73 GB
 con 7 giorni pieni più quello in corso, quindi il formato v1 resta (soglia 256 MB al giorno; oltre si passerebbe al formato v2 con campi più stretti). Dati veri
 potrebbero comprimersi diversamente: controlla `replay.bytes` e `replay.files` in `/api/status` dopo qualche giorno. Altre variabili:
 `REPLAY_LIMIT` (navi al massimo per risposta, 6.000, poi il campione per importanza), `REPLAY_CACHE_CHUNKS` (blocchi letti tenuti in

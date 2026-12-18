@@ -368,11 +368,13 @@ Lavora su `main_claude` salvo indicazione diversa.
   `draughtStep` 0,1 m o al primo valore: nessun filtro sulle oscillazioni, decisione di Lorenzo), coda `draughts` con il tetto
   `pendingMax` (`dropped.pescaggi`), scritta nello stesso flush (al più `flushMaxNavi` per transazione, tolta dalla coda dopo il
   COMMIT). Colonne `rada_ms` e `banchina_ms` in `soste` (`ALTER TABLE` solo se mancano, `user_version` resta 1): `stopStep` somma
-  l'intervallo fra due fix nella classe del fix precedente (`stopClass` di `public/ais-logic.js`: 'rada' con `navStat` 1 o, da ferma,
-  in una zona `Z…` (anche di tipo ormeggio o sosta, alla lettera) o oltre `enterM` dal porto; altrimenti 'banchina'); un buco oltre
+  l'intervallo fra due fix nella classe del fix precedente (`stopClass` di `public/ais-logic.js`: in una zona `Z…` sempre 'rada' (anche di tipo ormeggio o sosta, anche non da fermo), con
+  `navStat` 1 'rada', con `navStat` 5 'banchina' anche oltre `enterM`, altrimenti 'rada' da ferma oltre `enterM` dal porto e 'banchina' negli altri casi);
+  l'attesa in rada nasce solo dentro una sosta, e una sosta si apre solo entro `enterM` (3 km) da un porto o in una zona `Z…` già trovata (voce 98,
+  almeno 3 navi distinte): una nave all'ancora oltre 3 km da ogni porto e fuori da ogni zona non genera nessuna sosta; un buco oltre
   `gapMs` e il primo fix dopo un riavvio non contano. Una rada `Z…` seguita dalla sosta nel porto vicino sono due soste distinte.
-  `viaggi(mmsi, { pos, now })` torna anche `soste` (le ultime 10: `arr`, `dep`, `radaMs`, `banchinaMs`, `pesc` = `[[t, prima, dopo]]`
-  dentro la sosta e `carico`: 'caricato' / 'scaricato' / null con `loadKind`, soglia `LOAD_STEP` 0,5 m; i cambi fuori dalla sosta non
+  `viaggi(mmsi, { pos, now })` torna anche `soste` (le ultime 10: `arr`, `dep`, `radaMs`, `banchinaMs`, `pesc` = `[prima del primo cambio, dopo l'ultimo]`
+  dentro la sosta (due query per sosta, senza tetto) e `carico`: 'caricato' / 'scaricato' / null con `loadKind`, soglia `LOAD_STEP` 0,5 m; i cambi fuori dalla sosta non
   contano) e `inPort` con gli stessi campi; `shipTypes(mmsis)` (tipo, a blocchi di 500) per il replay. Pagina: `stopWords`,
   `inPortExtra`, `loadKind`, `stopClass` di `public/ais-logic.js`; in «Viaggi e storico» la riga `.stopinfo` e l'elenco «Soste recenti»
   (`#stops-title`, righe da 44 px su telefono), tutto con `esc()`.

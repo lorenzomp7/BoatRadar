@@ -133,7 +133,7 @@ function args(argv) {
   if (!(Number.isInteger(o.scia) && o.scia >= 0 && o.scia <= 200)) throw new Error('--scia vuole il numero di giri, da 1 a 200');
   if (!(Number.isInteger(o.copertura) && o.copertura >= 0 && o.copertura <= 1000000)) throw new Error('--copertura vuole il numero di celle, da 1 a 1.000.000');
   if (!(Number.isInteger(o.stream) && o.stream >= 0 && o.stream <= 1000)) throw new Error('--stream vuole il numero di client, da 1 a 1000');
-  if (!(Number.isInteger(o.ore) && o.ore >= 2 && o.ore <= 48)) throw new Error('--ore vuole le ore simulate di --archivio, intere, da 2 a 48 (serve almeno un\'ora chiusa per scrivere i passaggi)');
+  if (!(Number.isInteger(o.ore) && o.ore >= 2 && o.ore <= 48)) throw new Error(o.replay && !o.archivio ? '--ore con --replay vuole le ore simulate dei giri da 2 minuti, intere, da 2 a 48' : '--ore vuole le ore simulate di --archivio, intere, da 2 a 48 (serve almeno un\'ora chiusa per scrivere i passaggi)');
   if (!(Number.isInteger(o.giorni) && o.giorni >= 1 && o.giorni <= 60)) throw new Error('--giorni vuole i giorni simulati di --rade, interi, da 1 a 60');
   if (!(o['rade-oscilla'] >= 0 && o['rade-oscilla'] <= 1)) throw new Error('--rade-oscilla vuole la frazione (0-1) di navi che oscillano all\'ancora fra celle vicine');
   if (!(Number.isInteger(o['rade-navi']) && o['rade-navi'] >= 1 && o['rade-navi'] <= 100)) throw new Error('--rade-navi vuole le navi distinte minime di una zona (ARCHIVE_RADE_NAVI), intere, da 1 a 100; 1 = il comportamento di prima');

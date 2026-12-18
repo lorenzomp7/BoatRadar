@@ -313,3 +313,10 @@ test('Archive.shipTypes: tipo archiviato a blocchi di 500 MMSI, MMSI non validi 
   } finally { ar.close(); }
   assert.equal(ar.shipTypes([200000000]).size, 0, 'archivio chiuso');
 });
+
+test('tools/carico.js --replay --ore 1: il messaggio parla di --replay, non di --archivio', () => {
+  const r = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'carico.js'), '--replay', '--ore', '1'], { encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr + r.stdout, /--ore con --replay vuole/);
+  assert.doesNotMatch(r.stderr + r.stdout, /--archivio/);
+});
