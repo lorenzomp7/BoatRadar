@@ -3995,7 +3995,7 @@
   }
 
   // Voce 61: traffico passato (/api/replay). Stato 'ok' | 'off' (replay: false, server senza replay) | 'failed' (errore, 404,
-  // risposta non valida); righe [mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType, name] ripulite una per una
+  // risposta non valida); righe [mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType] ripulite una per una
   const REPLAY_DAYS = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
   const REPLAY_MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
   function decodeReplay(resp) {
@@ -4012,8 +4012,7 @@
       if (lon == null || lat == null || lon < -180 || lon > 180 || lat < -90 || lat > 90) continue;
       const ago = num(r[6]);
       rows.push({ mmsi: r[0], lon, lat, sog: num(r[3]), cog: num(r[4]), navStat: Number.isInteger(r[5]) ? r[5] : 15,
-        ago: ago != null && ago >= 0 ? ago : null, approx: r[7] === 1, shipType: Number.isInteger(r[8]) ? r[8] : null,
-        name: typeof r[9] === 'string' ? cleanText(r[9]).slice(0, 64) : '' });
+        ago: ago != null && ago >= 0 ? ago : null, approx: r[7] === 1, shipType: Number.isInteger(r[8]) ? r[8] : null });
     }
     return { state: 'ok', t, from, to, stepMs: stepMs > 0 ? stepMs : 120000, total: num(resp.total) ?? rows.length, sampled: resp.sampled === true,
       rows, empty: resp.rows.length === 0 && !(num(resp.total) > 0) };

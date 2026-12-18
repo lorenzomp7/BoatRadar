@@ -373,7 +373,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   `gapMs` e il primo fix dopo un riavvio non contano. Una rada `Z…` seguita dalla sosta nel porto vicino sono due soste distinte.
   `viaggi(mmsi, { pos, now })` torna anche `soste` (le ultime 10: `arr`, `dep`, `radaMs`, `banchinaMs`, `pesc` = `[[t, prima, dopo]]`
   dentro la sosta e `carico`: 'caricato' / 'scaricato' / null con `loadKind`, soglia `LOAD_STEP` 0,5 m; i cambi fuori dalla sosta non
-  contano) e `inPort` con gli stessi campi; `naviInfo(mmsis)` (nome e tipo, a blocchi di 500, ripuliti) per il replay. Pagina: `stopWords`,
+  contano) e `inPort` con gli stessi campi; `shipTypes(mmsis)` (tipo, a blocchi di 500) per il replay. Pagina: `stopWords`,
   `inPortExtra`, `loadKind`, `stopClass` di `public/ais-logic.js`; in «Viaggi e storico» la riga `.stopinfo` e l'elenco «Soste recenti»
   (`#stops-title`, righe da 44 px su telefono), tutto con `esc()`.
 - `replay.js` (voce 61, traffico passato; `deploy/README.md`, «Traffico passato (voce 61)»): file giornalieri `<REPLAY_DIR>/AAAA-MM-GG.brp`
@@ -388,7 +388,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   mai il giorno corrente, `range()`, `at(t)` con cache LRU di `cacheChunks` 8 blocchi; all'avvio un blocco finale guasto si taglia con
   `ftruncate`). `server.js`: `REPLAY_DIR`, `REPLAY_STEP_MS` (solo test, smoke e misure), `REPLAY_DAYS`, `REPLAY_MAX_MB`, `REPLAY_LIMIT`,
   `REPLAY_CACHE_CHUNKS`; `/api/replay?bbox=&t=` → `{ replay, ok, t, round, from, to, stepMs, total, sampled, cols, rows }` con le righe
-  `[mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType, name]` (nomi dalla memoria o da `archive.naviInfo`; `t` non valido 400 anche
+  `[mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType]` (tipo dalla memoria o da `archive.shipTypes`, nessun nome; `t` non valido 400 anche
   senza `REPLAY_DIR`; senza `REPLAY_DIR` `{ replay: false }`; archivio chiuso o in errore `{ replay: true, ok: false }`); `replay` in `/api/status`.
   Pagina: `decodeReplay`, `replayTimeLabel`, `replayWords` di `public/ais-logic.js`; in `boatradar.html` il pulsante `#replaybtn` («⏱ Traffico
   passato», anche su telefono), la barra `#replay-bar` (cursore `#replay-t` con passo di 2 min, «−1 h», «−2 min», «+2 min», «+1 h», «Torna alla

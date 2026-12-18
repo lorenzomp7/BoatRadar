@@ -924,17 +924,17 @@ class Archive {
     return { inPort, viaggi, soste };
   }
 
-  // Voce 61: nome e tipo archiviati di navi non più in memoria (/api/replay), a blocchi di 500 MMSI → Map mmsi → { name, shipType }.
-  // Testi ripuliti come quelli in memoria (cleanText). Mai eccezioni.
-  naviInfo(mmsis) {
+  // Voce 61: tipo archiviato di navi non più in memoria (/api/replay, colore e filtro per tipo), a blocchi di 500 MMSI → Map
+  // mmsi → shipType (solo navi con un tipo). Mai eccezioni.
+  shipTypes(mmsis) {
     const out = new Map();
     if (!this.ok || !Array.isArray(mmsis)) return out;
     try {
       const ids = [...new Set(mmsis.filter(m => Number.isInteger(m) && m > 0))];
       for (let i = 0; i < ids.length; i += 500) {
         const block = ids.slice(i, i + 500);
-        for (const r of this.db.prepare(`SELECT mmsi, name, shipType FROM navi WHERE mmsi IN (${block.map(() => '?').join(',')})`).all(...block))
-          out.set(r.mmsi, { name: typeof r.name === 'string' ? L.cleanText(r.name) || null : null, shipType: Number.isInteger(r.shipType) ? r.shipType : null });
+        for (const r of this.db.prepare(`SELECT mmsi, shipType FROM navi WHERE mmsi IN (${block.map(() => '?').join(',')}) AND shipType IS NOT NULL`).all(...block))
+          if (Number.isInteger(r.shipType)) out.set(r.mmsi, r.shipType);
       }
     } catch { this.errors++; }
     return out;

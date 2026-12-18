@@ -9,9 +9,9 @@ const { startPage, until, sleep } = require('./pagina-helpers.js');
 const T0 = Date.UTC(2026, 11, 16, 14, 32);
 const STEP = 120000;
 const DAY = { from: T0 - 6 * 864e5, to: T0 };
-const COLS = ['mmsi', 'lon', 'lat', 'sog', 'cog', 'navStat', 'ago', 'approx', 'shipType', 'name'];
+const COLS = ['mmsi', 'lon', 'lat', 'sog', 'cog', 'navStat', 'ago', 'approx', 'shipType'];
 const reply = (t, rows, extra = {}) => ({ replay: true, ok: true, t, round: t, ...DAY, stepMs: STEP, total: rows.length, sampled: false, cols: COLS, rows, ...extra });
-const ROWS = [[247000001, 11.2, 44.1, 12.3, 90, 0, 3000, 0, 70, 'ALFA <b>'], [247000002, 11.3, 44.2, 0.1, 10, 5, 0, 0, 80, 'BETA'], [247000003, 11.4, 44.3, null, null, 15, 10, 1, 30, null]];
+const ROWS = [[247000001, 11.2, 44.1, 12.3, 90, 0, 3000, 0, 70], [247000002, 11.3, 44.2, 0.1, 10, 5, 0, 0, 80], [247000003, 11.4, 44.3, null, null, 15, 10, 1, 30]];
 
 // la pagina con /api/replay finta: log delle richieste, risposta = f(t)
 function make(opts = {}) {

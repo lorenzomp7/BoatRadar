@@ -270,18 +270,18 @@ test('formato: zlib.crc32 disponibile (Node ≥ 22.2) e il corpo è deflateRaw d
   assert.equal(raw.length, 21 * 2);
 });
 
-test('Archive.naviInfo: nome e tipo archiviati a blocchi di 500 MMSI, testi ripuliti, MMSI non validi e archivio spento senza eccezioni', () => {
+test('Archive.shipTypes: tipo archiviato a blocchi di 500 MMSI, MMSI non validi e archivio spento senza eccezioni', () => {
   const { openArchive } = require('../archive');
   const ar = openArchive(path.join(tmp(), 'a.sqlite'));
   try {
     const ins = ar.db.prepare('INSERT INTO navi (mmsi, name, shipType, first_seen, last_seen) VALUES (?, ?, ?, 1, 2)');
-    for (let i = 0; i < 1200; i++) ins.run(200000000 + i, i === 7 ? 'NAVE\u0000 <b>' : `NAVE ${i}`, i % 100);
+    for (let i = 0; i < 1200; i++) ins.run(200000000 + i, `NAVE ${i}`, i === 9 ? null : i % 100);
     const ids = Array.from({ length: 1300 }, (_, i) => 200000000 + i);
-    const m = ar.naviInfo([...ids, 0, -4, 'x', 1.5, null]);
-    assert.equal(m.size, 1200);
-    assert.deepEqual(m.get(200000005), { name: 'NAVE 5', shipType: 5 });
-    assert.ok(!m.get(200000007).name.includes('\u0000'));
-    assert.equal(ar.naviInfo('x').size, 0);
+    const m = ar.shipTypes([...ids, 0, -4, 'x', 1.5, null]);
+    assert.equal(m.size, 1199, 'solo le navi con un tipo');
+    assert.equal(m.get(200000005), 5);
+    assert.equal(m.has(200000009), false);
+    assert.equal(ar.shipTypes('x').size, 0);
   } finally { ar.close(); }
-  assert.equal(ar.naviInfo([200000000]).size, 0, 'archivio chiuso');
+  assert.equal(ar.shipTypes([200000000]).size, 0, 'archivio chiuso');
 });

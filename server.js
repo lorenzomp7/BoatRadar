@@ -1422,9 +1422,9 @@ function sendPorto(req, res, code) {
 }
 // Voce 61: /api/replay?bbox=…&t=<ms> → le navi a quell'istante (replayAt di replay.js, positionAt del punto 42). t assente = ultimo
 // giro; non intero → 400. Senza REPLAY_DIR { replay: false }; cartella non aperta o errore di lettura { replay: true, ok: false }.
-// Righe [mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType, name] (sog e cog null se n.d.); nome e tipo dai dati statici in
-// memoria, per le navi che non ci sono più dall'archivio (se aperto). Mai in cache.
-const REPLAY_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'navStat', 'ago', 'approx', 'shipType', 'name']);
+// Righe [mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType] (sog e cog null se n.d.); il tipo dai dati statici in memoria,
+// per le navi che non ci sono più dall'archivio (se aperto). Nessun nome: la pagina non lo usa. Mai in cache.
+const REPLAY_COLS = Object.freeze(['mmsi', 'lon', 'lat', 'sog', 'cog', 'navStat', 'ago', 'approx', 'shipType']);
 async function sendReplay(req, res, query) {
   const extra = timeHeaders();
   const raw = query.get('t');
@@ -1443,11 +1443,9 @@ async function sendReplay(req, res, query) {
     const box = roundBox(query.get('bbox')?.split(',').map(Number));
     const r = replayAt(at.a, at.b, at.t, box, { limit: REPLAY_OPTS.limit, staticOf: m => staticImportance(vessels.get(m)) });
     const missing = r.items.filter(i => !vessels.has(i.mmsi)).map(i => i.mmsi);
-    const old = archive?.ok && missing.length ? archive.naviInfo(missing) : new Map();
-    const rows = r.items.map(i => {
-      const v = vessels.get(i.mmsi) || old.get(i.mmsi) || {};
-      return [i.mmsi, i.lon, i.lat, i.sog < 102.3 ? i.sog : null, i.cog < 360 ? i.cog : null, i.navStat, i.ago, i.approx ? 1 : 0, v.shipType ?? null, v.name ?? null];
-    });
+    const old = archive?.ok && missing.length ? archive.shipTypes(missing) : new Map();
+    const rows = r.items.map(i => [i.mmsi, i.lon, i.lat, i.sog < 102.3 ? i.sog : null, i.cog < 360 ? i.cog : null, i.navStat, i.ago, i.approx ? 1 : 0,
+      vessels.get(i.mmsi)?.shipType ?? old.get(i.mmsi) ?? null]);
     return json(req, res, { ...head, total: r.total, sampled: r.sampled, cols: REPLAY_COLS, rows }, extra);
   } catch (err) {
     console.error('replay: lettura:', why(err));

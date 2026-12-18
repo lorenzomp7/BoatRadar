@@ -14,18 +14,18 @@ test('decodeReplay: stati off e failed', () => {
 
 test('decodeReplay: righe ripulite una per una', () => {
   const d = decodeReplay(ok([
-    [247123450, 9.1, 44.4, 12.3, 90, 0, 1000, 0, 70, '  LAGUNA\n@PRIMA '],
+    [247123450, 9.1, 44.4, 12.3, 90, 0, 1000, 0, 70],
     [0, 9, 44], [1234567890, 9, 44], [247000001, 200, 44], [247000002, 9, 95], [247000003, NaN, 4], 'x', null,
-    [247000004, 9, 44, null, null, null, -5, 1, null, 7]]));
+    [247000004, 9, 44, null, null, null, -5, 1, null]]));
   assert.equal(d.state, 'ok');
   assert.deepEqual(d.rows.map(r => r.mmsi), [247123450, 247000004]);
-  assert.equal(d.rows[0].name, 'LAGUNA PRIMA');
-  assert.equal(d.rows[1].sog, null); assert.equal(d.rows[1].ago, null); assert.equal(d.rows[1].name, ''); assert.equal(d.rows[1].approx, true);
+  assert.equal(d.rows[0].shipType, 70);
+  assert.equal('name' in d.rows[0], false, 'la pagina non usa il nome');
+  assert.equal(d.rows[1].sog, null); assert.equal(d.rows[1].ago, null); assert.equal(d.rows[1].approx, true);
   assert.equal(d.rows[1].navStat, 15);
 });
 
-test('decodeReplay: nome lungo tagliato a 64 e vuoto senza dati', () => {
-  assert.equal(decodeReplay(ok([[247000001, 9, 44, 1, 1, 0, 0, 0, 70, 'A'.repeat(200)]])).rows[0].name.length, 64);
+test('decodeReplay: vuoto senza dati', () => {
   const v = decodeReplay(ok([], { total: 0 }));
   assert.equal(v.state, 'ok'); assert.equal(v.empty, true);
 });

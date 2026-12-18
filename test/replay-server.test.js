@@ -19,7 +19,7 @@ async function send(s, msg) {
 }
 const staticMsg = (mmsi, name) => ({ MetaData: { MMSI: mmsi, ShipName: name }, Message: { ShipStaticData: { Name: name, Type: 70, Destination: 'X' } } });
 const posMsg = (mmsi, lat, lon, sog = 10) => ({ MetaData: { MMSI: mmsi }, Message: { PositionReport: { Latitude: lat, Longitude: lon, Sog: sog, Cog: 90, NavigationalStatus: sog ? 0 : 5 } } });
-const COLS = ['mmsi', 'lon', 'lat', 'sog', 'cog', 'navStat', 'ago', 'approx', 'shipType', 'name'];
+const COLS = ['mmsi', 'lon', 'lat', 'sog', 'cog', 'navStat', 'ago', 'approx', 'shipType'];
 
 test('senza REPLAY_DIR: /api/replay = { replay: false } con CORS, status.replay null, t non valido comunque 400', async t => {
   const s = await startServer();
@@ -54,8 +54,7 @@ test('con REPLAY_DIR: giri ogni REPLAY_STEP_MS, /api/replay con le righe giuste,
   assert.equal(r.total, 2); assert.equal(r.sampled, false);
   const a = r.rows.find(x => x[0] === 247111111), b = r.rows.find(x => x[0] === 247222222);
   assert.deepEqual([a[1], a[2], a[3], a[8]], [8.9, 44.4, 0, 70]);
-  assert.equal(a[9], 'ALFA <b>', 'nome dal server (la pagina lo passa da esc())');
-  assert.equal(b[9], null);
+  assert.equal(a.length, COLS.length, 'nessun nome nelle righe: la pagina non lo usa');
   assert.ok(Math.abs(b[2] - 41.35) < 0.01 && b[3] === 12);
   assert.equal(a[7], 0);
   // riquadro: solo la nave dentro
