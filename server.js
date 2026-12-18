@@ -1484,7 +1484,13 @@ http.createServer((req, res) => {
   const porto = /^\/api\/porto\/([^/]+)$/.exec(url);   // punti 38, 70 e 98: pagina del porto e rade dall'archivio
   if (porto) return sendPorto(req, res, porto[1]);
   if (url === '/api/rade') return sendRade(req, res, query);
-  if (url === '/api/replay') return void sendReplay(req, res, query);   // voce 61
+  // voce 61: asincrona, un errore non esce mai dal server (come /api/track)
+  if (url === '/api/replay') return void sendReplay(req, res, query).catch(err => {
+    console.error('replay:', err?.message || err);
+    if (res.headersSent) { res.end(); return; }
+    res.writeHead(500, { ...apiHeaders(), ...timeHeaders() });
+    res.end(JSON.stringify({ error: 'errore interno' }));
+  });
   // lotto A, punto 20; Piano 88.4: asincrona (scia di Open Waters), un errore non esce mai dal server
   // revisione 4: il 500 di ripiego con CORS e { error } (la pagina su Pages lo legge); intestazioni già partite → solo end
   if (url === '/api/track') return void sendTrack(req, res, query).catch(err => {

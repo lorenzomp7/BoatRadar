@@ -45,7 +45,7 @@ test('con REPLAY_DIR: giri ogni REPLAY_STEP_MS, /api/replay con le righe giuste,
   assert.equal(st.files, 1);
   assert.ok(st.bytes > 0 && st.round.n === 2);
   assert.ok(!JSON.stringify(st).includes(dir) && !JSON.stringify(st).includes(os.tmpdir()), 'mai percorsi');
-  const now = Date.now();
+  const now = st.round.at;   // l'istante dell'ultimo giro scritto: non dipende dall'orologio né dal timer del prossimo giro
   const r = await s.getJson(`/api/replay?bbox=-180,-90,180,90&t=${now}`);
   assert.equal(r.replay, true); assert.equal(r.ok, true);
   assert.deepEqual(r.cols, COLS);
@@ -122,4 +122,12 @@ test('REPLAY_MAX_CONCURRENT: oltre il tetto di richieste in corso 503 con Retry-
 
 test('REPLAY_MAX_CONCURRENT è documentata in AGENTS.md e deploy/README.md', () => {
   for (const f of ['AGENTS.md', 'deploy/README.md']) assert.match(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), /REPLAY_MAX_CONCURRENT/, f);
+});
+
+test('la rotta /api/replay ha il .catch di /api/track: un errore non esce mai dal server', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const line = src.split('\n').findIndex(l => l.includes("url === '/api/replay'"));
+  assert.ok(line > 0);
+  assert.match(src.split('\n').slice(line, line + 6).join('\n'), /sendReplay\(req, res, query\)\.catch\(err =>/);
+  assert.ok(!/void sendReplay\(req, res, query\);/.test(src));
 });
