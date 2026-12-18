@@ -3837,14 +3837,16 @@
     if (da - a > LOAD_STEP + 1e-9) return 'scaricato';
     return null;
   }
-  // Classe di un fix dentro una sosta: «rada» (attesa) con lo stato di navigazione 1 (all'ancora), oppure se la nave è ferma e la
-  // sosta è in una zona «Z…» o il fix dista più di enterM dal punto del porto (fuori dall'area del porto); altrimenti «banchina».
-  // Decisione di Lorenzo (P3): alla lettera, anche nelle zone di tipo ormeggio o sosta. `open` = { code, lat, lon }.
+  // Classe di un fix dentro una sosta: in una zona «Z…» è sempre «rada» (il tempo non fermo, ad esempio una nave all'ancora che
+  // ruota a 0,6 kn, conta come attesa in rada, mai come banchina; decisione di Lorenzo, anche nelle zone di tipo ormeggio o
+  // sosta); con lo stato 1 (all'ancora) è «rada»; con lo stato 5 (ormeggiata) è «banchina», anche a più di enterM dal punto del
+  // porto (nei porti grandi le banchine sono lontane dal punto UN/LOCODE); altrimenti «rada» se la nave è ferma e dista più di
+  // enterM dal punto del porto (fuori dall'area del porto), «banchina» negli altri casi. `open` = { code, lat, lon }.
   function stopClass(fix, open, enterM) {
     if (!fix || typeof fix !== 'object') return 'banchina';
+    if (open && isZoneCode(open)) return 'rada';
     if (fix.navStat === 1) return 'rada';
-    if (!isStill(fix) || !open) return 'banchina';
-    if (isZoneCode(open)) return 'rada';
+    if (fix.navStat === 5 || !isStill(fix) || !open) return 'banchina';
     const d = distanceM(fix, open);
     return d != null && d > enterM ? 'rada' : 'banchina';
   }

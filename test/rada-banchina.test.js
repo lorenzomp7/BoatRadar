@@ -38,7 +38,10 @@ test('stopClass: stato 1 = rada; ferma in una zona Z o oltre enterM dal porto = 
   assert.equal(L.stopClass(fx(0, GOA, 5, 0), port, 3000), 'banchina', 'ormeggiata nel porto');
   assert.equal(L.stopClass(fx(0, { lat: GOA.lat + 0.036, lon: GOA.lon }, 0, 0), port, 3000), 'rada', 'ferma a 4 km: fuori dall\'area del porto');
   assert.equal(L.stopClass(fx(0, ZC, 5, 0), zone, 3000), 'rada', 'ferma in una zona Z');
-  assert.equal(L.stopClass(fx(0, ZC, 0, 6), zone, 3000), 'banchina', 'in moto (6 kn) nella zona: la regola alla lettera dice banchina');
+  assert.equal(L.stopClass(fx(0, ZC, 0, 6), zone, 3000), 'rada', 'in moto (6 kn) nella zona Z: mai banchina, il tempo conta come rada');
+  assert.equal(L.stopClass(fx(0, ZC, 0, 0.6), zone, 3000), 'rada', 'rotea a 0,6 kn con stato 0 in una zona Z: rada');
+  assert.equal(L.stopClass(fx(0, { lat: GOA.lat + 0.036, lon: GOA.lon }, 5, 0), port, 3000), 'banchina', 'ormeggiata (stato 5) a 4 km dal punto del porto: sempre banchina');
+  assert.equal(L.stopClass(fx(0, { lat: GOA.lat + 0.045, lon: GOA.lon }, 5, 0.2), port, 3000), 'banchina', 'stato 5 a 5 km, ancora lenta: banchina');
   assert.equal(L.stopClass(fx(0, { lat: GOA.lat + 0.036, lon: GOA.lon }, 0, 8), port, 3000), 'banchina', 'in moto oltre enterM e senza stato 1');
   assert.equal(L.stopClass(null, port, 3000), 'banchina', 'mai eccezioni');
 });
@@ -146,4 +149,25 @@ test('sosta chiusa dall\'apertura di un\'altra: i totali restano quelli accumula
   const { ev } = run(ports, fixes);
   const close = ev.find(e => e.kind === 'close');
   assert.ok(close && close.stop && close.stop.rada >= 57 * MIN && close.stop.banchina === 0);
+});
+
+test('decisione (d): 3 h in una rada Z, trasferta, 5 h nel porto vicino → due soste distinte (rada 3 h, banchina 5 h)', () => {
+  const zc = { lat: GOA.lat - 0.08, lon: GOA.lon };         // a circa 9 km dal punto del porto, fuori da enterM
+  const cell = R.cell500(zc.lat, zc.lon);
+  const z = { id: 'Z' + cell, kind: 'rada', lat: zc.lat, lon: zc.lon, w: 20, a: 20, m: 0, n: 5, hot: 1, cells: new Set([cell]), box: [zc.lat - 0.002, zc.lon - 0.002, zc.lat + 0.002, zc.lon + 0.002] };
+  const area = new R.AreaIndex(ports, new R.ZoneIndex([z]));
+  const fixes = every3(T0, 180, t => fx(t, zc, 1, 0));
+  // trasferta a 8 kn verso il porto (oltre exitM dalla rada), poi 5 h ormeggiata a Genova
+  for (let i = 1; i <= 6; i++) fixes.push(fx(T0 + 180 * MIN + i * 4 * MIN, { lat: zc.lat + (GOA.lat - zc.lat) * i / 7, lon: zc.lon }, 0, 8));
+  const tPort = T0 + 210 * MIN;
+  fixes.push(...every3(tPort, 300, t => fx(t, GOA, 5, 0)));
+  fixes.push(fx(tPort + 303 * MIN, { lat: GOA.lat + 0.2, lon: GOA.lon }, 0, 10));
+  const { ev } = run(area, fixes);
+  const opens = ev.filter(e => e.kind === 'open'), closes = ev.filter(e => e.kind === 'close');
+  assert.equal(opens.length, 2, 'due aperture');
+  assert.equal(closes.length, 2, 'due chiusure');
+  assert.match(opens[0].row.porto, /^Z\d+$/);
+  assert.equal(opens[1].row.porto, 'ITGOA');
+  assert.ok(near(closes[0].stop.rada, 3 * HOUR, 15 * MIN) && closes[0].stop.banchina === 0, `rada Z: ${closes[0].stop.rada / MIN} min rada, ${closes[0].stop.banchina / MIN} banchina`);
+  assert.ok(near(closes[1].stop.banchina, 5 * HOUR, 6 * MIN) && closes[1].stop.rada === 0, `porto: ${closes[1].stop.banchina / MIN} min banchina, ${closes[1].stop.rada / MIN} rada`);
 });
