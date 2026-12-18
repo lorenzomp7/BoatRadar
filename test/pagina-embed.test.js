@@ -16,9 +16,9 @@ const feature = (props = {}, lon = 12.3355, lat = 45.4312) => ({ type: 'Feature'
 const fc = features => ({ type: 'FeatureCollection', total: features.length, features });
 
 // handler(url, n) → corpo JSON, Error (rifiuto), 'hang' (mai una risposta) o { status }
-function setup({ search = `?mmsi=${MMSI}`, apis, hidden = false, handler } = {}) {
+function setup({ search = `?mmsi=${MMSI}`, apis, hidden = false, handler, layout = null, markerFails = null } = {}) {
   let t = T0, seq = 0;
-  const timers = new Map(), requests = [], log = { views: [], pans: [], attrs: [], removed: [], tiles: [], icons: [], moved: [], markers: [], zoomCtl: 0 };
+  const timers = new Map(), requests = [], log = { panBy: [], views: [], pans: [], attrs: [], removed: [], tiles: [], icons: [], moved: [], markers: [], zoomCtl: 0 };
   const listeners = [];
   const trap = name => { throw new Error(`${name} usato dall'embed`); };
   const window = {
@@ -29,7 +29,16 @@ function setup({ search = `?mmsi=${MMSI}`, apis, hidden = false, handler } = {})
     navigator: { get geolocation() { return trap('geolocation'); } },
   };
   const els = new Map();
-  const el = id => { if (!els.has(id)) els.set(id, { id, innerHTML: '', textContent: '', hidden: false, style: {} }); return els.get(id); };
+  // layout = { map: {w, h}, box: {l, t, r, b} } (px nel contenitore): dà ai due elementi un riquadro; senza, niente getBoundingClientRect
+  const el = id => {
+    if (!els.has(id)) {
+      const e = { id, innerHTML: '', textContent: '', hidden: false, style: {} };
+      if (layout && (id === 'map' || id === 'box')) e.getBoundingClientRect = () => (id === 'map'
+        ? { left: 0, top: 0, right: layout.map.w, bottom: layout.map.h } : { left: layout.box.l, top: layout.box.t, right: layout.box.r, bottom: layout.box.b });
+      els.set(id, e);
+    }
+    return els.get(id);
+  };
   const document = {
     hidden, title: '', getElementById: el,
     createElement: tag => ({ tag, className: '', style: {} }),
@@ -37,8 +46,12 @@ function setup({ search = `?mmsi=${MMSI}`, apis, hidden = false, handler } = {})
     get cookie() { return trap('document.cookie'); },
   };
   let inView = true;
+  const shift = { x: 0, y: 0 };
   const map = {
-    setView(c, z) { log.views.push([c, z]); return this; }, panTo(c) { log.pans.push(c); return this; },
+    setView(c, z) { log.views.push([c, z]); shift.x = 0; shift.y = 0; return this; }, panTo(c) { log.pans.push(c); return this; },
+    panBy(o, opts) { log.panBy.push([o, opts]); shift.x += o[0]; shift.y += o[1]; return this; },
+    getSize: () => ({ x: layout ? layout.map.w : 0, y: layout ? layout.map.h : 0 }),
+    latLngToContainerPoint: () => ({ x: (layout ? layout.map.w / 2 : 0) - shift.x, y: (layout ? layout.map.h / 2 : 0) - shift.y }),
     getBounds: () => ({ contains: () => inView }), removeLayer(m) { log.removed.push(m); return this; },
     attributionControl: { addAttribution: h => log.attrs.push(['+', h]), removeAttribution: h => log.attrs.push(['-', h]), setPrefix() {} },
   };
@@ -47,7 +60,7 @@ function setup({ search = `?mmsi=${MMSI}`, apis, hidden = false, handler } = {})
     tileLayer: url => { log.tiles.push(url); return { addTo() { return this; } }; },
     control: { zoom: () => { log.zoomCtl++; return { addTo() { return this; } }; } },
     divIcon: o => { log.icons.push(o); return { opts: o }; },
-    marker: (ll, o) => { const m = { ll, o, addTo() { log.markers.push(m); return m; }, setLatLng(l) { m.ll = l; log.moved.push(l); return m; } }; return m; },
+    marker: (ll, o) => { if (markerFails && markerFails.on) throw new Error('Invalid LatLng object'); const m = { ll, o, getLatLng: () => m.ll, addTo() { log.markers.push(m); return m; }, setLatLng(l) { m.ll = l; log.moved.push(l); return m; } }; return m; },
   };
   const fetch = (url) => {
     requests.push(url);
@@ -266,5 +279,74 @@ test('attribuzione: senza /status la fonte della nave c\'è comunque; cambiando 
   assert.notEqual(second, first);
   assert.ok(s.log.attrs.some(a => a[0] === '+' && a[1] === second));
   assert.ok(s.log.attrs.some(a => a[0] === '-' && a[1] === first), 'la riga di prima si toglie');
+  s.e.stop();
+});
+
+test('scheda: con il server non raggiungibile si ricalcola con l\'ora di adesso (non resta «1 min fa» vecchio)', async () => {
+  let down = false;
+  const s = setup({ handler: url => (down && url.includes('/locations') ? new Error('rete') : okHandler()(url)) });
+  await s.advance(0);
+  assert.match(s.el('card').innerHTML, /1 min fa/);
+  down = true;
+  await s.advance(5 * 60000);
+  assert.equal(s.el('msg').hidden, false);
+  assert.match(s.el('msg').innerHTML, /Server non raggiungibile/);
+  assert.equal(s.el('card').innerHTML, AL.embedCard(feature().properties, s.now() - (s.now() - T0) % 15000, AL.parseUnits(null)), 'scheda ricalcolata all\'ora dell\'ultimo tentativo');
+  assert.doesNotMatch(s.el('card').innerHTML, /\b1 min fa/);
+  s.e.stop();
+});
+
+test('nave non più trovata: il titolo della pagina torna «BoatRadar»', async () => {
+  let features = [feature()];
+  const s = setup({ handler: url => (url.includes('/status') ? {} : fc(features)) });
+  await s.advance(0);
+  assert.equal(s.document.title, 'LAGUNA PRIMA · BoatRadar');
+  features = [];
+  await s.advance(15000);
+  assert.equal(s.document.title, 'BoatRadar');
+  s.e.stop();
+});
+
+test('un errore in show() (es. Leaflet rifiuta le coordinate) non ferma gli aggiornamenti', async () => {
+  const markerFails = { on: true };
+  const s = setup({ markerFails, handler: okHandler() });
+  await s.advance(0);
+  assert.equal(s.log.markers.length, 0);
+  markerFails.on = false;
+  await s.advance(15000);
+  assert.equal(s.log.markers.length, 1, 'il giro dopo la nave compare');
+  s.e.stop();
+});
+
+test('layout piccolo: il marcatore al centro sotto la scheda viene spostato sopra di lei (panBy senza animazione)', async () => {
+  // 400×300: scheda in basso a sinistra, 12..272 × 140..272; il marcatore parte al centro (200, 150), dentro la scheda
+  const s = setup({ handler: okHandler(), layout: { map: { w: 400, h: 300 }, box: { l: 12, t: 140, r: 272, b: 272 } } });
+  await s.advance(0);
+  assert.equal(s.log.panBy.length, 1);
+  const [[dx, dy], opts] = s.log.panBy[0];
+  assert.deepEqual(opts, { animate: false });
+  assert.equal(dx, 0);
+  assert.equal(dy, 150 - 70, 'marcatore a metà dello spazio sopra la scheda (y = 70)');
+  s.e.stop();
+});
+
+test('layout: marcatore già libero dalla scheda = nessuno spostamento; senza spazio sopra né a destra resta dov\'è', async () => {
+  const free = setup({ handler: okHandler(), layout: { map: { w: 800, h: 600 }, box: { l: 12, t: 400, r: 272, b: 572 } } });
+  await free.advance(0);
+  assert.equal(free.log.panBy.length, 0);
+  free.e.stop();
+  const none = setup({ handler: okHandler(), layout: { map: { w: 200, h: 150 }, box: { l: 12, t: 10, r: 188, b: 130 } } });
+  await none.advance(0);
+  assert.equal(none.log.panBy.length, 0);
+  none.e.stop();
+});
+
+test('layout: a destra della scheda, se lo spazio sopra è poco e a destra molto', async () => {
+  const s = setup({ handler: okHandler(), layout: { map: { w: 600, h: 200 }, box: { l: 12, t: 20, r: 312, b: 172 } } });
+  await s.advance(0);
+  assert.equal(s.log.panBy.length, 1);
+  const [[dx, dy]] = s.log.panBy[0];
+  assert.equal(dx, 300 - (312 + 600) / 2);
+  assert.equal(dy, 0);
   s.e.stop();
 });

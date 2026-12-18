@@ -235,11 +235,11 @@ test('QA 41: tutte le richieste di un\'ora vanno solo agli indirizzi di apiList 
   s.e.stop();
 });
 
-// BUG trovato dal QA (non corretto: il QA non tocca il codice): `valid` in public/embed.js fa coordinates.slice(0, 2).every(...), quindi
+// BUG trovato dal QA (corretto nel giro 1: `valid` richiede due coordinate): `valid` in public/embed.js fa coordinates.slice(0, 2).every(...), quindi
 // con UNA sola coordinata ([12.3]) la feature passa, L.marker riceve [undefined, 12.3] e Leaflet lancia «Invalid LatLng object»:
 // l\'eccezione esce da poll() prima del setTimeout successivo e l\'aggiornamento si ferma per sempre. Con `todo` il test gira e
 // resta visibile ma non fa fallire npm test; quando il bug è corretto togliere `todo`.
-test('QA 41 [BUG noto]: una feature con una sola coordinata è scartata (coordinates.length === 2) e l\'aggiornamento continua', { todo: 'valid() accetta [12.3]' }, async () => {
+test('QA 41 [BUG noto]: una feature con una sola coordinata è scartata (coordinates.length === 2) e l\'aggiornamento continua', async () => {
   let bad = true;
   const s = setup({ handler: url => (url.includes('/status') ? {} : fc(bad ? [{ type: 'Feature', mmsi: MMSI, geometry: { type: 'Point', coordinates: [12.3] }, properties: { mmsi: MMSI } }] : [feature()])) });
   await s.advance(0);

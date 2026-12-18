@@ -253,15 +253,16 @@
     const nd = 'n.d.';
     const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'Senza nome';
     const dest = typeof p.destination === 'string' && p.destination.trim() ? p.destination.trim() : null;
-    const row = (k, v) => `<div class="ec-row"><span class="ec-k">${k}</span><span class="ec-v">${esc(v == null || v === '' ? nd : v)}</span></div>`;
+    // ec-ess: le righe che restano nella scheda compatta (embed piccolo, vedi embed.html)
+    const row = (k, v, ess) => `<div class="ec-row${ess ? ' ec-ess' : ''}"><span class="ec-k">${k}</span><span class="ec-v">${esc(v == null || v === '' ? nd : v)}</span></div>`;
     return `<div class="ec-name">${esc(name)}</div>`
       + row('MMSI', p.mmsi)
       + row('Tipo', p.shipType == null ? null : typeOf(p.shipType).label)
-      + row('Velocità', validSog(p.sog) ? fmtSpeed(p.sog, units) : null)
+      + row('Velocità', validSog(p.sog) ? fmtSpeed(p.sog, units) : null, true)
       + row('Rotta', typeof p.cog === 'number' && p.cog >= 0 && p.cog < 360 ? oneDecimal(p.cog) + '°' : null)
       + row('Stato', statusWords(p.navStat, p.sog, units))
-      + row('Destinazione', dest)
-      + row('Ultimo segnale', formatAge(ageMs(p.timestampExternal, now)));
+      + row('Destinazione', dest, true)
+      + row('Ultimo segnale', formatAge(ageMs(p.timestampExternal, now)), true);
   }
 
   // Orario in millisecondi: numero finito così com'è, stringa numerica → numero, stringa ISO →

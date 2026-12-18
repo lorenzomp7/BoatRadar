@@ -7,6 +7,8 @@
   'use strict';
 
   const POLL_MS = 15000, STATUS_MS = 5 * 60000, TIMEOUT_MS = 8000, ZOOM = 10;
+  // spazio libero minimo (px) sopra o a destra della scheda per spostarci il marcatore, e metà del suo simbolo più un margine
+  const FREE_MIN = 40, MARKER_HALF = 18;
   const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const OSM = '© OpenStreetMap';
 
@@ -16,7 +18,7 @@
     const clock = typeof now === 'function' ? now : Date.now;
     const apis = apiList(window), units = parseUnits(null);
     const mmsi = parseLink(window.location.search, '').mmsi;
-    const cardEl = $('card'), sourcesEl = $('sources'), msgEl = $('msg');
+    const cardEl = $('card'), sourcesEl = $('sources'), msgEl = $('msg'), mapEl = $('map'), boxEl = $('box');
 
     function message(text) { msgEl.innerHTML = esc(text); msgEl.hidden = false; }
 
@@ -31,7 +33,7 @@
     }
 
     let active = 0, status = null, lastSrc, shown = false, credit = '';
-    let marker = null, arrow = null, pollTimer = null, statusTimer = null, busy = false, stopped = false;
+    let marker = null, markerLL = null, boxSig = '', last = null, arrow = null, pollTimer = null, statusTimer = null, busy = false, stopped = false;
 
     // JSON da un server con il tempo massimo di 8 s (poi la richiesta è annullata, dove si può)
     function get(url) {
@@ -59,6 +61,11 @@
       }
       sourcesEl.innerHTML = sourcesLine(names, { baltic: false });
       sourcesEl.hidden = false;
+      // la riga delle fonti cambia l'altezza della scheda: se è cambiata, il marcatore potrebbe finirci sotto
+      if (marker && boxSig && typeof boxEl.getBoundingClientRect === 'function') {
+        const r = boxEl.getBoundingClientRect();
+        if (Math.round(r.right - r.left) + 'x' + Math.round(r.bottom - r.top) !== boxSig) clearOfBox();
+      }
     }
 
     function icon() {
@@ -70,16 +77,21 @@
     function show(f) {
       const p = f.properties, ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
       lastSrc = p.src;
+      last = f;
       msgEl.hidden = true;
       cardEl.innerHTML = embedCard(p, clock(), units);
       cardEl.hidden = false;
       document.title = `${typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'Senza nome'} · BoatRadar`;
+      let moved = false;
       if (!marker) {
         marker = L.marker(ll, { icon: icon(), keyboard: false, interactive: false }).addTo(map);
+        markerLL = ll;
         map.setView(ll, ZOOM);
+        moved = true;
       } else {
         marker.setLatLng(ll);
-        if (!map.getBounds().contains(ll)) map.panTo(ll);
+        markerLL = ll;
+        if (!map.getBounds().contains(ll)) { map.panTo(ll); moved = true; }
       }
       const h = heading(p);
       arrow.className = h == null ? 'emb-dot' : 'emb-arrow';
@@ -87,6 +99,28 @@
       arrow.style.color = typeOf(p.shipType).color;
       shown = true;
       showCredits();
+      if (moved) clearOfBox();
+    }
+
+    // layout piccolo (400×300, 200×150…): la scheda in basso a sinistra può coprire il marcatore al centro. Se lo copre, la
+    // mappa si sposta (senza animazione) in modo che stia a metà dello spazio libero sopra la scheda o, se è più largo, a destra.
+    // Con poco spazio da tutte e due le parti resta com'è. Solo la prima volta, quando la nave si risposta o la scheda cambia
+    // misura (le fonti arrivano dopo): l'utente che sposta la mappa non viene contrastato a ogni aggiornamento.
+    function clearOfBox() {
+      if (!marker || !markerLL || typeof map.getSize !== 'function' || typeof map.latLngToContainerPoint !== 'function' || typeof map.panBy !== 'function') return;
+      if (!boxEl || !mapEl || typeof boxEl.getBoundingClientRect !== 'function' || typeof mapEl.getBoundingClientRect !== 'function') return;
+      const r = boxEl.getBoundingClientRect(), mr = mapEl.getBoundingClientRect(), size = map.getSize(), p = map.latLngToContainerPoint(markerLL);
+      const box = { l: r.left - mr.left, t: r.top - mr.top, r: r.right - mr.left, b: r.bottom - mr.top };
+      boxSig = Math.round(box.r - box.l) + 'x' + Math.round(box.b - box.t);
+      if (![p.x, p.y, size.x, size.y, box.l, box.t, box.r, box.b].every(Number.isFinite)) return;
+      if (p.x < box.l - MARKER_HALF || p.x > box.r + MARKER_HALF || p.y < box.t - MARKER_HALF || p.y > box.b + MARKER_HALF) return;
+      const above = box.t, right = size.x - box.r;
+      let tx = p.x, ty = p.y;
+      if (above >= FREE_MIN && above >= right) ty = above / 2;
+      else if (right >= FREE_MIN) tx = (box.r + size.x) / 2;
+      else return;
+      const dx = Math.round(p.x - tx), dy = Math.round(p.y - ty);
+      if (dx || dy) map.panBy([dx, dy], { animate: false });
     }
 
     function none() {
@@ -94,10 +128,12 @@
       cardEl.hidden = true;
       sourcesEl.hidden = true;
       shown = false;
+      last = null;
+      document.title = 'BoatRadar';
       if (marker) { map.removeLayer(marker); marker = null; }
     }
 
-    const valid = f => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.properties
+    const valid = f => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length >= 2 && f.properties
       && f.geometry.coordinates.slice(0, 2).every(n => typeof n === 'number' && Number.isFinite(n));
 
     async function poll() {
@@ -113,11 +149,17 @@
       }
       busy = false;
       if (stopped) return;
-      if (!body) message('Server non raggiungibile, riprovo…');
-      else {
-        const f = (Array.isArray(body.features) ? body.features : []).find(x => valid(x) && Number(x.properties.mmsi ?? x.mmsi) === mmsi);
-        if (f) show(f); else none();
-      }
+      // un errore qui non deve fermare gli aggiornamenti: il timer si riprogramma sempre
+      try {
+        if (!body) {
+          message('Server non raggiungibile, riprovo…');
+          // la scheda resta, ma con l'età del segnale di adesso (non «1 min fa» di un'ora fa)
+          if (shown && last) cardEl.innerHTML = embedCard(last.properties, clock(), units);
+        } else {
+          const f = (Array.isArray(body.features) ? body.features : []).find(x => valid(x) && Number(x.properties.mmsi ?? x.mmsi) === mmsi);
+          if (f) show(f); else none();
+        }
+      } catch { /* si riprova al giro dopo */ }
       pollTimer = window.setTimeout(poll, POLL_MS);
     }
 

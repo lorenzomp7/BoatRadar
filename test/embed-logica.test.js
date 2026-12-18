@@ -19,6 +19,12 @@ test('esc: come quella della pagina principale', () => {
   assert.equal(AL.esc(12), '12');
 });
 
+test('embedCard: righe essenziali (Velocità, Destinazione, Ultimo segnale) marcate per la scheda compatta', () => {
+  const h = AL.embedCard(props, NOW, U);
+  const ess = [...h.matchAll(/<div class="ec-row ec-ess"><span class="ec-k">([^<]+)</g)].map(m => m[1]);
+  assert.deepEqual(ess, ['Velocità', 'Destinazione', 'Ultimo segnale']);
+});
+
 test('embedCard: nome, MMSI, tipo, velocità, rotta, stato, destinazione e ultimo segnale', () => {
   const h = AL.embedCard(props, NOW, U);
   assert.match(h, /LAGUNA PRIMA/);
@@ -50,12 +56,13 @@ test('embedCard: senza nome «Senza nome»; campi mancanti o non validi «n.d.»
   assert.equal(typeof AL.embedCard(null, NOW, U), 'string');
 });
 
-test('embedCard: nome, destinazione e nominativo con HTML sono escapati', () => {
+test('embedCard: nome e destinazione con HTML sono escapati; il nominativo non compare', () => {
   const evil = '<img src=x onerror=alert(1)>"\'&';
-  const h = AL.embedCard({ ...props, name: evil, destination: evil, callSign: evil }, NOW, U);
+  const h = AL.embedCard({ ...props, name: evil, destination: evil }, NOW, U);
   assert.doesNotMatch(h, /<img/);
   assert.doesNotMatch(h, /onerror=alert\(1\)>/);
   assert.match(h, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
+  assert.doesNotMatch(AL.embedCard({ ...props, callSign: 'ZZ9PLURAL' }, NOW, U), /ZZ9PLURAL/, 'la scheda corta non mostra il nominativo');
   // anche l'MMSI e il tipo sono solo da numeri e testi nostri
   const h2 = AL.embedCard({ ...props, mmsi: '<b>', shipType: '<i>' }, NOW, U);
   assert.doesNotMatch(h2, /<b>|<i>/);

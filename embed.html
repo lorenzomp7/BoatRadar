@@ -15,7 +15,8 @@
   #map { position:absolute; inset:0; background:#0b1118; }
   .tiles { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
   #box { position:absolute; left:12px; bottom:28px; z-index:1000; width:260px; max-width:calc(100% - 24px); background:var(--panel);
-    border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-size:13px; }
+    border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-size:13px;
+    max-height:calc(100% - 40px); overflow:auto; }
   #msg { margin:0; color:var(--text); line-height:1.4; }
   .ec-name { font-weight:700; color:var(--accent); font-size:15px; margin:0 0 4px; overflow-wrap:anywhere; }
   .ec-row { display:flex; justify-content:space-between; gap:8px; padding:1px 0; }
@@ -35,6 +36,17 @@
   @media (max-width: 640px) {
     .leaflet-touch .leaflet-bar a { width:44px; height:44px; line-height:44px; font-size:22px; }
     #box { bottom:64px; }
+  }
+  /* incorporata in poco spazio (400×300 dell'esempio, 320 di larghezza, 200×150): scheda compatta con il nome e le sole righe
+     essenziali (Velocità, Destinazione, Ultimo segnale), senza la riga delle fonti (restano nell'attribuzione della mappa);
+     mai oltre il bordo (max-height con scorrimento interno). Il marcatore lo sposta fuori dalla scheda embed.js (clearOfBox). */
+  @media (max-height: 380px), (max-width: 340px) {
+    #box { bottom:24px; padding:6px 10px; font-size:12px; }
+    .ec-name { font-size:13px; margin-bottom:2px; }
+    .ec-row:not(.ec-ess), #sources { display:none; }
+  }
+  @media (max-height: 200px), (max-width: 240px) {
+    #box { bottom:20px; left:8px; max-width:calc(100% - 16px); max-height:calc(100% - 28px); }
   }
 </style>
 </head>
