@@ -467,6 +467,8 @@
   .sheet-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:8px 0; font-size:13px; color:var(--muted); }
   #list-sort, #list-filter { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
   #list-filter { flex:1 1 140px; min-width:0; }
+  /* etichetta e select vanno a capo insieme (a 320 px «Ordina per» restava staccato dal select) */
+  .tool-sort { display:inline-flex; align-items:center; gap:6px 8px; flex:none; }
   #list-legend { margin-left:auto; font-size:13px; min-height:32px; }
   #list { list-style:none; margin:0; padding:0; }
   #list .row { display:block; width:100%; min-height:44px; margin:0 0 4px; padding:6px 10px; text-align:left; cursor:pointer;
@@ -608,6 +610,8 @@
       padding:0 0 0 52px; background:var(--panel); }
     #listbtn, #list-count { display:none; }
     #list-sort, #list-filter, #list-legend { min-height:44px; }
+    /* almeno 16 px: sotto iOS Safari ingrandisce la pagina al focus del campo */
+    #list-filter { font-size:16px; }
     /* attribuzione di OpenStreetMap e controlli in basso sopra il pannello (.leaflet-container davanti: più specifico del
        CSS di Leaflet, che può arrivare dopo questo) */
     .leaflet-container .leaflet-bottom { bottom:var(--sheet-h); }
@@ -852,8 +856,8 @@
     <div class="sheet-tools">
       <label for="list-filter">Filtra</label>
       <input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome o MMSI" title="Nome e MMSI valgono per tutte le navi in vista; IMO e nominativo solo per le navi già aperte">
-      <label for="list-sort">Ordina per</label>
-      <select id="list-sort"></select>
+      <span class="tool-sort"><label for="list-sort">Ordina per</label>
+      <select id="list-sort"></select></span>
       <button type="button" id="list-legend" class="hbtn">Legenda e filtri</button>
     </div>
     <ul id="list" aria-label="Navi"></ul>

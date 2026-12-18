@@ -729,6 +729,11 @@ test('marcatura: sezione con nome, maniglia con aria-controls/aria-expanded, eti
   assert.match(html, /<button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false">/);
   assert.match(html, /<label for="list-sort">Ordina per<\/label>\s*<select id="list-sort"><\/select>/);
   assert.match(html, /<label for="list-filter">Filtra<\/label>\s*<input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome o MMSI" title="Nome e MMSI valgono per tutte le navi in vista; IMO e nominativo solo per le navi già aperte">/);
+  assert.match(html, /<span class="tool-sort"><label for="list-sort">Ordina per<\/label>\s*<select id="list-sort"><\/select><\/span>/, 'etichetta e select vanno a capo insieme');
+  assert.match(html, /\.tool-sort \{[^}]*display:inline-flex[^}]*flex:none/);
+  // iPhone: sotto i 16 px Safari ingrandisce la pagina al focus; la regola sta nel blocco @media (max-width: 640px) dell'elenco
+  const mq = html.slice(html.indexOf('#list-sort, #list-filter, #list-legend { min-height:44px; }'));
+  assert.match(mq.slice(0, 400), /#list-filter \{ font-size:16px; \}/);
   assert.match(html, /<ul id="list"[^>]*><\/ul>/);
   assert.match(html, /<button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet">/);
   assert.match(html, /<button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda">/);
