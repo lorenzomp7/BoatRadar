@@ -2675,21 +2675,25 @@
   function listRows(items, sort, limit = 100, query = '') {
     // Object.hasOwn: un nome di Object.prototype ('constructor', 'hasOwnProperty'…) è un ordinamento sconosciuto
     const by = Object.hasOwn(LIST_CMP, sort) ? LIST_CMP[sort] : LIST_CMP.name, max = Math.max(0, limit);
-    const cmp = (a, b) => by(a, b) || (a.mmsi < b.mmsi ? -1 : a.mmsi > b.mmsi ? 1 : 0);
-    const list = Array.isArray(items) ? items : [], rows = [], q = normQuery(query);
-    let passed = 0;
+    const byAge = by === LIST_CMP.age;
+    const list = Array.isArray(items) ? items : [], q = normQuery(query), pass = [];
     for (const x of list) {
       if (q && scoreFields(norm(x.name), norm(x.call), String(x.mmsi), x.imo ? String(x.imo) : '', q) === 0) continue;
-      passed++;
-      let k = rows.length;
-      if (k >= max) {
-        if (!max || cmp(x, rows[max - 1]) >= 0) continue;
-        k = max - 1;
-      }
-      while (k > 0 && cmp(x, rows[k - 1]) < 0) { rows[k] = rows[k - 1]; k--; }
-      rows[k] = x;
+      pass.push(x);
     }
-    return { rows, more: passed - rows.length };
+    // un solo sort (stabile, stesso ordine di prima: confronto della chiave scelta, poi MMSI crescente); per l'ultimo segnale
+    // la chiave (toMs) si calcola una volta per nave e non a ogni confronto
+    const tie = (a, b) => (a.mmsi < b.mmsi ? -1 : a.mmsi > b.mmsi ? 1 : 0);
+    let rows;
+    if (byAge) {
+      const dec = pass.map(x => ({ x, t: toMs(x.ts) }));
+      dec.sort((a, b) => (a.t === b.t ? 0 : a.t > b.t ? -1 : 1) || tie(a.x, b.x));
+      rows = dec.slice(0, max).map(d => d.x);
+    } else {
+      pass.sort((a, b) => by(a, b) || tie(a, b));
+      rows = pass.slice(0, max);
+    }
+    return { rows, more: pass.length - rows.length };
   }
   // Spostamento minimo { dx, dy } (px interi, per map.panBy: il punto finisce in pt − d) perché pt (punto del contenitore
   // della mappa) resti a margin px dai bordi, sotto l'header (headerBottom), sopra il pannello alto sheetH (telefono: la

@@ -858,11 +858,23 @@ nessuna riga). Valori p50 / p95 / max in ms; «invariato» = elenco uguale (si c
 | 2026-12-18 | punto 31 (b1f7c54+modifiche) | per ultimo segnale, 300 righe | senza filtro invariato 15,6 / 26,9 / 28,8 · riscritto 18,2 / 32 / 32,1 · filtro «a» invariato 15 / 18,6 / 23,1 · riscritto 18,2 / 22,7 / 24 · filtro «mar» 2,2 / 3,3 / 3,5 |
 | 2026-12-18 | punto 31 (b1f7c54+modifiche) | per tipo, 300 righe | senza filtro invariato 5,4 / 5,8 / 5,9 · riscritto 7,3 / 16,9 / 19 · filtro «a» invariato 7,1 / 8,2 / 10,6 · riscritto 8,3 / 13,7 / 14,3 · filtro «mar» 2 / 3 / 4,5 |
 
-Lettura: il filtro costa circa 1 ms in più (per nome 4,2 → 5,3 ms) e con poche navi che passano `renderList` è più veloce di prima
-(meno righe da scrivere). Con 300 righe, però, la soglia di 8 ms non regge per «Ultimo segnale» (mediana 15 ms, anche senza filtro) né,
-al 95° percentile, per «Tipo» riscritto: il costo è quello delle righe (tre volte quelle del punto 71, a 100 righe «Ultimo segnale» faceva
-5,6 ms), non quello del filtro. Il ripiego previsto (Map per MMSI dei nomi già normalizzati) toglierebbe solo quel millisecondo circa del
-filtro e non è stato adottato: serve una decisione su cosa fare delle righe (tetto più basso o meno lavoro per riga).
+Lettura (prima misura, poi corretta): il filtro costa circa 1 ms in più. «Ultimo segnale» a 15 ms di mediana non dipendeva dalle righe
+ma dall'inserimento ordinato di `listRows` (quadratico quando le navi arrivano in ordine opposto a quello voluto, con `toMs` rifatto a ogni
+confronto): vedi la correzione qui sotto.
+
+Correzione (giro 1 di QA): `listRows` filtra, poi ordina con un solo `sort` stabile (stesso ordine e stessi spareggi, provato contro
+l'inserimento ordinato di prima su dati casuali in `test/pannello-logica.test.js`), con `toMs` calcolato una volta per nave, e prende
+le prime `limit`. Stessa misura (`node tools/smoke-server.js PORTA --navi 30000`, 1280×800, zoom 3, 300 righe, 30 chiamate):
+
+| Data | Versione | Misura | Risultato |
+|---|---|---|---|
+| 2026-12-18 | punto 31 (dopo la correzione di `listRows`) | per nome, 300 righe | senza filtro invariato 2,9 / 4,2 / 5,9 · riscritto 3,7 / 4,3 / 4,4 · filtro «a» invariato 4 / 6,2 / 6,8 · riscritto 5,7 / 6,8 / 7,7 |
+| 2026-12-18 | punto 31 (dopo la correzione di `listRows`) | per velocità, 300 righe | senza filtro invariato 2,1 / 2,5 / 2,6 · riscritto 3,3 / 3,9 / 4 · filtro «a» invariato 3,4 / 5,2 / 9,6 · riscritto 4,6 / 6 / 6,3 |
+| 2026-12-18 | punto 31 (dopo la correzione di `listRows`) | per ultimo segnale, 300 righe | senza filtro invariato 1,7 / 2,7 / 2,7 (prima 15,6) · riscritto 2,8 / 3,3 / 3,4 (prima 18,2) · filtro «a» invariato 3,5 / 4,6 / 6,1 · riscritto 4,1 / 5,6 / 5,7 |
+| 2026-12-18 | punto 31 (dopo la correzione di `listRows`) | per tipo, 300 righe | senza filtro invariato 4,6 / 6,3 / 6,5 · riscritto 6,2 / 7,5 / 8,5 · filtro «a» invariato 5,9 / 8,6 / 13,5 · riscritto 7,3 / 8,4 / 8,7 |
+
+Tutte le mediane sono sotto gli 8 ms. Al 95° percentile «Tipo» con il filtro «a» invariato (8,6) e un massimo isolato (13,5) restano
+poco sopra: il confronto per tipo e nome usa il collator e costa più degli altri.
 
 ### Etichette (lotto C, media-4, punti 30, 60, 77)
 

@@ -177,3 +177,39 @@ test('panToKeepVisible: margine destro (computer, scheda o elenco a destra)', ()
   // nessuno spazio libero in larghezza: a metà di quello che resta
   assert.deepEqual(AL.panToKeepVisible({ x: 300, y: 400 }, { x: 390, y: 800 }, 0, 60, 24, 352), { dx: 300 - 19, dy: 0 });
 });
+
+// implementazione di riferimento (quella di prima della correzione: inserimento ordinato) per provare che l'ordine non è cambiato
+test('listRows: stesso risultato dell\'inserimento ordinato di prima, su dati casuali con timestamp e velocità uguali', () => {
+  let seed = 12345;
+  const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const ref = (items, sort, limit) => {
+    const tcmp = (a, b) => { const ea = !a || !a.trim(), eb = !b || !b.trim(); if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1; return new Intl.Collator('it', { sensitivity: 'base', numeric: true }).compare(a, b); };
+    const by = {
+      name: (a, b) => tcmp(a.name, b.name),
+      speed: (a, b) => { const va = a.sog != null && a.sog >= 0 && a.sog < 102.3, vb = b.sog != null && b.sog >= 0 && b.sog < 102.3; return va && vb ? b.sog - a.sog : va === vb ? 0 : va ? -1 : 1; },
+      age: (a, b) => { const ta = a.ts == null ? -Infinity : a.ts, tb = b.ts == null ? -Infinity : b.ts; return ta === tb ? 0 : ta > tb ? -1 : 1; },
+      type: (a, b) => tcmp(a.type, b.type) || tcmp(a.name, b.name),
+    }[sort];
+    const cmp = (a, b) => by(a, b) || (a.mmsi < b.mmsi ? -1 : a.mmsi > b.mmsi ? 1 : 0);
+    const rows = [];
+    for (const x of items) {
+      let k = rows.length;
+      if (k >= limit) { if (!limit || cmp(x, rows[limit - 1]) >= 0) continue; k = limit - 1; }
+      while (k > 0 && cmp(x, rows[k - 1]) < 0) { rows[k] = rows[k - 1]; k--; }
+      rows[k] = x;
+    }
+    return rows;
+  };
+  const types = ['Cargo', 'Pesca', null, '', 'Petroliera'];
+  for (let round = 0; round < 12; round++) {
+    const items = Array.from({ length: 700 }, (_, i) => it(1000 + rnd(500), rnd(4) ? `NAVE ${rnd(40)}` : null, rnd(5) ? rnd(40) / 2 : null, rnd(6) ? rnd(30) * 1000 : null, types[rnd(types.length)]));
+    for (const sort of ['name', 'speed', 'age', 'type'])
+      for (const limit of [0, 1, 50, 300, 900]) {
+        const got = AL.listRows(items, sort, limit);
+        const want = ref(items, sort, limit);
+        assert.equal(got.rows.length, want.length, `${sort} ${limit}`);
+        got.rows.forEach((r, i) => assert.equal(r, want[i], `${sort} ${limit} posto ${i}`));
+        assert.equal(got.more, items.length - want.length);
+      }
+  }
+});
