@@ -387,6 +387,7 @@
     #replaybtn { min-width:44px; padding-left:0; padding-right:0; margin:-7px 0; }   /* 44 px da toccare, ingombro di un pulsante dell'header */
     #replaybtn .plabel { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
     #replay-t { min-height:44px; }
+    body.replay-on #legend { visibility:hidden; }   /* come durante il disegno di una zona: la barra sta dove sta la legenda */
     body.replay-on .leaflet-container .leaflet-bottom { bottom:calc(var(--sheet-h) + var(--replay-bar-h, 0px)); }
   }
   /* lotto B (media-4, punto 47): zone. Scheda «Zone» dell'elenco (righe come «Le mie navi»), barra di disegno #zone-bar
