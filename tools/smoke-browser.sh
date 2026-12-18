@@ -188,7 +188,7 @@ TMP="$(mktemp -d)"
 cleanup() {
   agent-browser --session "$SESSION" close >/dev/null 2>&1 || true
   agent-browser --session "$SESSION-40min" close >/dev/null 2>&1 || true
-  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono embed-desktop embed-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
+  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono embed-desktop embed-telefono embed-piccolo embed-stretto embed-minuscolo; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "$STORICO_PID" ] && kill "$STORICO_PID" 2>/dev/null || true
   [ -n "$OLTRE_PID" ] && kill "$OLTRE_PID" 2>/dev/null || true
@@ -2451,15 +2451,28 @@ JS
     const out = [], at = document.querySelector('.leaflet-control-attribution'), src = document.getElementById('sources'), card = document.getElementById('card');
     if (!vis(document.querySelector('.emb-ship'))) out.push('marcatore fuori vista');
     if (!vis(at) || !/OpenStreetMap/.test(at.textContent)) out.push('attribuzione di OpenStreetMap non visibile');
-    if (!vis(src) || !/Fonti dei dati AIS/.test(src.textContent) || !src.querySelector('a')) out.push('riga delle fonti non visibile o senza link');
+    const compact = $w <= 340 || $h <= 380, tiny = $h <= 200 || $w <= 240;
+    // scheda compatta (poco spazio): la riga delle fonti non c'è, restano nome e righe essenziali; mai oltre il bordo
+    if (compact) {
+      if (src.hidden === false && vis(src)) out.push('scheda compatta con la riga delle fonti');
+      const bx = document.getElementById('box').getBoundingClientRect();
+      if (bx.top < 0 || bx.left < 0 || bx.bottom > innerHeight + 0.5 || bx.right > innerWidth + 0.5) out.push('scheda oltre il bordo: ' + [bx.left, bx.top, bx.right, bx.bottom].map(Math.round));
+      if (!vis(document.querySelector('.ec-row.ec-ess')) || vis(document.querySelector('.ec-row:not(.ec-ess)'))) out.push('righe della scheda compatta: solo le essenziali');
+    } else if (!vis(src) || !/Fonti dei dati AIS/.test(src.textContent) || !src.querySelector('a')) out.push('riga delle fonti non visibile o senza link');
+    // il marcatore non è mai sotto la scheda (nemmeno in parte)
+    { const m = document.querySelector('.emb-ship').getBoundingClientRect(), b = document.getElementById('box').getBoundingClientRect();
+      if (m.left < b.right && m.right > b.left && m.top < b.bottom && m.bottom > b.top) out.push('la scheda copre il marcatore: ' + [m.left, m.top, m.right, m.bottom].map(Math.round) + ' contro ' + [b.left, b.top, b.right, b.bottom].map(Math.round));
+      if (m.left < 0 || m.top < 0 || m.right > innerWidth || m.bottom > innerHeight) out.push('marcatore non interamente in vista'); }
     if (!vis(card) || !card.textContent.includes('247123450')) out.push('scheda senza MMSI');
+    if (!/LAGUNA PRIMA/.test(card.textContent) || !/Ultimo segnale/.test(card.textContent) || !/Velocità/.test(card.textContent)) out.push('scheda senza nome, velocità o ultimo segnale');
     if (document.getElementById('msg').hidden === false) out.push('messaggio visibile: ' + document.getElementById('msg').textContent);
     const z = [...document.querySelectorAll('.leaflet-control-zoom a')].map(a => Math.round(a.getBoundingClientRect().height));
     if (z.length !== 2) out.push('pulsanti di zoom: ' + z.length);
-    if ($w < 641 && z.some(x => x < 44)) out.push('pulsanti di zoom alti ' + z.join(' e ') + ' px, meno di 44');
+    if (tiny) { /* minuscolo: niente pulsanti di zoom, rotella e pizzico */ }
+    else if ($w < 641 && z.some(x => x < 44)) out.push('pulsanti di zoom alti ' + z.join(' e ') + ' px, meno di 44');
     const errs = window.__embedErrors || [];
     if (errs.length) out.push('errori: ' + errs.join(' | '));
-    if (card.getBoundingClientRect().bottom > at.getBoundingClientRect().top + 1 && card.getBoundingClientRect().right > at.getBoundingClientRect().left) out.push('la scheda copre l\'attribuzione');
+    if (!tiny && card.getBoundingClientRect().bottom > at.getBoundingClientRect().top + 1 && card.getBoundingClientRect().right > at.getBoundingClientRect().left) out.push('la scheda copre l\'attribuzione');
     return out.length ? out.join('; ') : 'ok ' + z.join(',') + ' px';
   })()" | tr -d '"')
   case "$geo" in ok*) ;; *) "${AB[@]}" frame main >/dev/null; "${AB[@]}" screenshot "$OUT/$name-embed-errore.png" >/dev/null || true; fail "embed $name: $geo" ;; esac
@@ -2478,6 +2491,10 @@ JS
 if [ -z "${SMOKE_URL:-}" ]; then
   embed_check desktop 1280 800
   embed_check telefono 390 844
+  # poco spazio, come nell'esempio di deploy/README.md (400×300), a 320 di larghezza e minuscolo (200×150)
+  embed_check piccolo 400 300
+  embed_check stretto 320 480
+  embed_check minuscolo 200 150
 fi
 
 # --- orologio 40 min avanti (punto 8) --------------------------------------

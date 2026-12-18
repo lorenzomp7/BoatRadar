@@ -487,6 +487,14 @@ Lavora su `main_claude` salvo indicazione diversa.
   dopo (senza salvarlo); nessun archivio del browser, cookie o posizione; testo AIS sempre da `esc()`; fonti sotto la scheda con
   `sourcesLine(embedSources(…), { baltic: false })`. Funzioni pure in `public/ais-logic.js` (`esc`, `embedCard`, `embedSources`).
   Incorporabile da qualunque sito: né `X-Frame-Options` né `Content-Security-Policy` da `server.js`, nessun `<meta name="referrer">`.
+  Giro 1 di correzioni: `valid()` vuole almeno 2 coordinate finite; `show()` in `try/catch` in `poll()`, il timer si riprogramma
+  sempre; a server non raggiunto la scheda si ricalcola con `embedCard(last.properties, clock(), units)`; nave non trovata:
+  `document.title = 'BoatRadar'`. Poco spazio (`embed.html`): sotto 380 px di altezza o 340 di larghezza scheda compatta (righe
+  `ec-ess` di `embedCard`: Velocità, Destinazione, Ultimo segnale; senza `#sources`), sotto 200 o 240 anche senza destinazione e senza
+  zoom; `#box` con `max-height` e scorrimento. `clearOfBox()` di `embed.js`: se la scheda copre il marcatore, `panBy` senza
+  animazione a metà dello spazio libero sopra (almeno 40 px) o a destra, alla prima posizione, a un nuovo `panTo` e se la scheda
+  cambia misura (fonti in arrivo). Smoke `embed_check` anche a 400×300, 320×480 e 200×150 (marcatore mai sotto la scheda, scheda
+  dentro il bordo). Limite rimasto sulle fonti non commerciali: `deploy/README.md`, «Pagina incorporabile».
   Posti delle liste: `ASSETS` di `server.js`, `Dockerfile` (`embed.html` e `public/embed.js`), `paths` di `deploy-backend.yml`,
   `buildFilter` di `render.yaml`, le due liste `paths` di `browser.yml`, `pages.yml` (paths, copie, `?v=` su `_site/embed.html`),
   `node --check` di `test.yml`, `test/api-pagina.test.js` (500) e `test/server.test.js`. Test in `test/embed-logica.test.js`,

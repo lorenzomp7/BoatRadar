@@ -943,6 +943,15 @@ e pubblicati su Pages da `pages.yml`.
   - Open Waters AIS: attribuzione per fonte (Kystverket NLOD, AISHub, ricevitori volontari ODbL); solo uso non commerciale; le
     posizioni di AISHub non sono ridistribuibili dal 1/1/2027.
   - aisstream: nessun termine pubblicato; chiude il 31/12/2026.
+- **Limite rimasto (decisione di Lorenzo: «qualunque sito»)**: chi incorpora la pagina su un sito commerciale non dovrebbe mostrare
+  navi con fonte Open Waters (solo uso non commerciale) né AISHub (dal 1/1/2027 le posizioni non vanno ridistribuite). Anche la
+  pagina principale ridistribuisce quei dati, ma l'embed allarga il limite: li mette su siti di terzi che BoatRadar non controlla e
+  non può escludere per fonte. Per ora nessun filtro per fonte nell'embed; se serve, si decide qui.
+- **Poco spazio**: sotto i 380 px di altezza o i 340 di larghezza la scheda è compatta (nome, velocità, destinazione e ultimo
+  segnale; senza la riga delle fonti, che resta nell'attribuzione della mappa) con scorrimento interno e mai oltre il bordo; sotto i
+  200 px di altezza o i 240 di larghezza resta anche senza destinazione e senza i pulsanti di zoom. Se la scheda copre il
+  marcatore, `embed.js` sposta la mappa (senza animazione) sopra o a destra della scheda. Provato nello smoke a 400×300, 320×480 e
+  200×150 (`embed_check`).
 - **Dopo il deploy**: le intestazioni di Caddy vengono dal cancello della VM (repo GateVM) e da questa repo non si vedono. Controlla
   che nessuna blocchi l'incorporamento: `curl -sI https://<vm>/embed.html | grep -iE 'x-frame|content-security'` non deve stampare
   niente. Stesso controllo, se c'è, per Render.

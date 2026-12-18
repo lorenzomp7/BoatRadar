@@ -46,7 +46,12 @@
     .ec-row:not(.ec-ess), #sources { display:none; }
   }
   @media (max-height: 200px), (max-width: 240px) {
-    #box { bottom:20px; left:8px; max-width:calc(100% - 16px); max-height:calc(100% - 28px); }
+    /* minuscolo: solo nome, velocità e ultimo segnale (la destinazione è la penultima riga), sopra l'attribuzione che va su
+       più righe; senza i pulsanti di zoom (la mappa si ingrandisce con rotella e pizzico) che sarebbero sotto la scheda */
+    #box { bottom:34px; left:8px; padding:4px 8px; font-size:11px; max-width:calc(100% - 16px); max-height:calc(100% - 44px); }
+    .ec-name { font-size:12px; margin-bottom:1px; }
+    .ec-row.ec-ess:nth-last-child(2) { display:none; }
+    .leaflet-control-zoom { display:none; }
   }
 </style>
 </head>
