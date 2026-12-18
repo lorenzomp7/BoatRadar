@@ -1247,6 +1247,8 @@ around_check() {
 near_check() {
   local name="$1" ship=247987650
   "${AB[@]}" press Escape >/dev/null; "${AB[@]}" press Escape >/dev/null
+  # le navi aperte di recente restano com'erano (aprire VELA BLU le allungherebbe: come in around_check, punto 72)
+  js "(window.__recentNear = JSON.stringify(recent), true)" >/dev/null
   js "(() => { if (document.getElementById('panel').style.display === 'block') closePanel();
     document.getElementById('legend').open = false; map.setView([44.4056, 8.9201], 11, { animate: false }); return true; })()" >/dev/null
   "${AB[@]}" wait --fn "markers.has($ship)" >/dev/null || fail "$name: vicino a me: VELA BLU non in mappa"
@@ -1256,6 +1258,7 @@ near_check() {
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { watchPosition(ok, err, o) { window.__geo.ok = ok; window.__geo.opts = o; return 7; },
       clearWatch() { window.__geo.cleared++; }, getCurrentPosition() { window.__geo.once = true; } } });
     return true; })()" >/dev/null
+  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(setStop(1), true)" >/dev/null; else js "(setList(true), true)" >/dev/null; fi
   click_el "$name" "#tab-near" 44 || fail "$name: vicino a me: scheda «Vicino a me»: $CLICK_WHY"
   [ "$(js "window.__geo.ok === null && !window.__geo.once")" = true ] || fail "$name: vicino a me: la posizione è stata chiesta senza un clic su «Vicino a me»"
   [ "$(js "(t => t.scrollWidth <= t.clientWidth + 1)(document.getElementById('sheet-tabs'))")" = true ] \
@@ -1291,9 +1294,11 @@ near_check() {
   "${AB[@]}" wait --fn "document.querySelector('#near-me-list [data-mmsi=\"$ship\"]')" >/dev/null || fail "$name: vicino a me: spenta la bussola l'elenco non torna per distanza"
   click_el "$name" "#near-me-list [data-mmsi=\"$ship\"]" 44 || fail "$name: vicino a me: riga di VELA BLU: $CLICK_WHY"
   "${AB[@]}" wait --fn "selected === $ship" >/dev/null || fail "$name: vicino a me: il clic sulla riga non apre la scheda"
-  js "(closePanel(), true)" >/dev/null
+  js "(closePanel(), recent = JSON.parse(window.__recentNear), saveRecent(), true)" >/dev/null
   click_el "$name" "#near-go" 44 || fail "$name: vicino a me: «Smetti»: $CLICK_WHY"
   [ "$(js "window.__geo.cleared >= 1 && nearMe.fixes.length === 0")" = true ] || fail "$name: vicino a me: «Smetti» non ha fermato la posizione"
+  # com'era prima: scheda «In quest'area», pannello chiuso (telefono) o elenco chiuso (computer)
+  if [ "$(js "matchMedia('(max-width: 640px)').matches")" = true ]; then js "(setSheetTab('area'), setStop(0), true)" >/dev/null; else js "(setSheetTab('area'), setList(false), true)" >/dev/null; fi
   ok "$name: vicino a me: nessuna posizione prima del clic · schede senza scorrimento orizzontale, ≥ 44 px · riga «$row» · VELA BLU «$vela» · posizione finta mai nell'indirizzo, in localStorage né nelle richieste · bussola filtra il cono · riga → scheda · «Smetti» ferma tutto"
 }
 # Segnali nautici: tile di OpenSeaMap annullate (block_external). Legenda aperta, clic vero sulla riga «Segnali nautici» (≥ 44
