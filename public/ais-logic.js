@@ -233,6 +233,37 @@
     }).join(' · ') + '.';
   }
 
+  // Punto 41 (embed.html, test in test/embed-logica.test.js): testo sicuro per l'HTML (come esc di boatradar.html)
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Fonti da citare sotto la scheda dell'embed: st.credits se c'è, altrimenti st.sources (array, o oggetto di /api/status con
+  // active), altrimenti null (le tre di sempre); creditNames senza Baltico a parte; più sempre la fonte della nave (src del
+  // server: SRC_SOURCE, senza src aisstream). Solo nomi noti, nell'ordine di SOURCE_ORDER.
+  function embedSources(st, src) {
+    const o = st && typeof st === 'object' ? st : {};
+    const list = Array.isArray(o.credits) ? o.credits : Array.isArray(o.sources) ? o.sources
+      : o.sources && typeof o.sources === 'object' ? Object.keys(o.sources).filter(n => o.sources[n]?.active) : null;
+    const set = new Set(creditNames(list ? list.filter(n => typeof n === 'string') : null, { baltic: false }));
+    set.add(Object.hasOwn(SRC_SOURCE, src) ? SRC_SOURCE[src] : 'aisstream');
+    return SOURCE_ORDER.filter(n => set.has(n));
+  }
+  // Scheda corta della nave per l'embed (HTML; ogni dato AIS passa da esc): nome, MMSI, tipo, velocità, rotta, stato,
+  // destinazione, ultimo segnale; «n.d.» per ogni valore mancante. Nessun registro (Equasis, ITU…) né link.
+  function embedCard(props, now, units) {
+    const p = props && typeof props === 'object' ? props : {};
+    const nd = 'n.d.';
+    const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'Senza nome';
+    const dest = typeof p.destination === 'string' && p.destination.trim() ? p.destination.trim() : null;
+    const row = (k, v) => `<div class="ec-row"><span class="ec-k">${k}</span><span class="ec-v">${esc(v == null || v === '' ? nd : v)}</span></div>`;
+    return `<div class="ec-name">${esc(name)}</div>`
+      + row('MMSI', p.mmsi)
+      + row('Tipo', p.shipType == null ? null : typeOf(p.shipType).label)
+      + row('Velocità', validSog(p.sog) ? fmtSpeed(p.sog, units) : null)
+      + row('Rotta', typeof p.cog === 'number' && p.cog >= 0 && p.cog < 360 ? oneDecimal(p.cog) + '°' : null)
+      + row('Stato', statusWords(p.navStat, p.sog, units))
+      + row('Destinazione', dest)
+      + row('Ultimo segnale', formatAge(ageMs(p.timestampExternal, now)));
+  }
+
   // Orario in millisecondi: numero finito così com'è, stringa numerica → numero, stringa ISO →
   // Date.parse; tutto il resto (mancante, illeggibile) = -Infinity, cioè il più vecchio possibile.
   function toMs(t) {
@@ -3936,5 +3967,5 @@
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
     ROUTE, PORT_CHECK, DEST_NOISE, nameKey, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint,
     portRoute, thinMarks, unwrapLon, dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, PORT_RULE, portWords,
-    historyWords, inPortWords, voyageWords, balticFromBrowser };
+    historyWords, inPortWords, voyageWords, balticFromBrowser, esc, embedCard, embedSources };
 });
