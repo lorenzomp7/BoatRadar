@@ -3037,10 +3037,12 @@ JS
     click_el "replay-$1" "#replay-m2" 44 || fail "replay $1: «−2 min»: $CLICK_WHY"
     "${AB[@]}" wait --fn "replay.t < $t1 && replay.rows.length > 0 && /navi? alle/.test(document.getElementById('replay-note').textContent)" >/dev/null \
       || fail "replay $1: «−2 min» non cambia l'ora o non carica le navi (t $t1 → $(js "replay.t"), nota «$(js "document.getElementById('replay-note').textContent")»)"
+    shown=$(js "replay.shown.length" | tr -d '"')   # prima della chiusura: dopo «Torna alla diretta» non ci sono più
+    [ "${shown:-0}" -gt 0 ] 2>/dev/null || fail "replay $1: dopo «−2 min» nessuna nave del passato disegnata ($shown)"
     click_el "replay-$1" "#replay-live" 44 || fail "replay $1: «Torna alla diretta»: $CLICK_WHY"
-    info=$(js "[!replay.on, document.getElementById('replay-bar').hidden, getComputedStyle(document.querySelector('.leaflet-overlay-pane')).visibility, document.activeElement === document.getElementById('replaybtn'), document.querySelectorAll('.leaflet-replay-pane canvas').length >= 0].join(' ')" | tr -d '"')
+    info=$(js "[!replay.on, document.getElementById('replay-bar').hidden, getComputedStyle(document.querySelector('.leaflet-overlay-pane')).visibility, document.activeElement === document.getElementById('replaybtn'), replay.layer.getLayers().length === 0 && replay.shown.length === 0].join(' ')" | tr -d '"')
     [ "$info" = "true true visible true true" ] || fail "replay $1: dopo «Torna alla diretta» la barra o le navi vive non tornano com'erano ($info)"
-    ok "replay $1: barra del traffico passato aperta con un clic vero, $(js "replay.shown.length" | tr -d '"') navi di un istante passato, navi vive nascoste, «−2 min» sposta l'ora, «Torna alla diretta» riporta le vive e il focus sul pulsante"
+    ok "replay $1: barra del traffico passato aperta con un clic vero, $shown navi di un istante passato, navi vive nascoste, «−2 min» sposta l'ora, «Torna alla diretta» riporta le vive e il focus sul pulsante"
     problems=$(page_problems)
     [ -z "$problems" ] || fail "replay $1: $problems"
     js "(localStorage.clear(), true)" >/dev/null
