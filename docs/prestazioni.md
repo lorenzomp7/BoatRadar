@@ -861,8 +861,8 @@ nessuna riga). Valori p50 / p95 / max in ms; «invariato» = elenco uguale (si c
 Lettura: il filtro costa circa 1 ms in più (per nome 4,2 → 5,3 ms) e con poche navi che passano `renderList` è più veloce di prima
 (meno righe da scrivere). Con 300 righe, però, la soglia di 8 ms non regge per «Ultimo segnale» (mediana 15 ms, anche senza filtro) né,
 al 95° percentile, per «Tipo» riscritto: il costo è quello delle righe (tre volte quelle del punto 71, a 100 righe «Ultimo segnale» faceva
-5,6 ms), non quello del filtro. Il ripiego previsto (Map per MMSI dei nomi già normalizzati) toglierebbe solo quel milione di
-microsecondi del filtro e non è stato adottato: serve una decisione su cosa fare delle righe (tetto più basso o meno lavoro per riga).
+5,6 ms), non quello del filtro. Il ripiego previsto (Map per MMSI dei nomi già normalizzati) toglierebbe solo quel millisecondo circa del
+filtro e non è stato adottato: serve una decisione su cosa fare delle righe (tetto più basso o meno lavoro per riga).
 
 ### Etichette (lotto C, media-4, punti 30, 60, 77)
 
