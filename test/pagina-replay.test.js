@@ -190,6 +190,41 @@ test('un tocco su un pallino apre la scheda della nave del passato; sulle navi v
   assert.equal(page.get('pick({ x: 5, y: 5 }, false)'), null);
 });
 
+test('la scheda di una nave del passato non attribuisce nessuna fonte (aisstream compreso)', async t => {
+  const { page } = make();
+  t.after(page.stop);
+  page.fireEl('replaybtn', 'click');
+  await until(() => dots(page).length === 3, 'pallini');
+  assert.equal(page.get('pick({ x: 500 + (11.3 - 11) * 1e5, y: 400 - (44.2 - 44) * 1e5 }, false)'), 'other');
+  assert.equal(page.get('selected'), 247000002);
+  assert.equal(page.get('selectedProps.source'), undefined, 'fonte non nota nel dato del passato: nessuna fonte');
+  assert.doesNotMatch(page.get('facts(247000002)'), /aisstream/i);
+});
+
+test('toccando una nave viva nel passato la mappa non si sposta sulla posizione attuale', async t => {
+  const asked = [];
+  const live = now => ({ type: 'FeatureCollection', total: 1, features: [{ type: 'Feature', mmsi: 247000002, geometry: { type: 'Point', coordinates: [11.3, 44.2] },
+    properties: { mmsi: 247000002, name: 'BETA', shipType: 80, sog: 0, navStat: 5, source: 'digitraffic', timestampExternal: now() - 1000 } }] });
+  const page = startPage({
+    routes: (url, now) => {
+      if (/\/replay\?/.test(url)) { asked.push(url); const m = /[?&]t=(\d+)/.exec(url); return { body: reply(m ? Number(m[1]) : T0, ROWS) }; }
+      if (/\/status/.test(url)) return { body: { hasKey: true, connected: true, vessels: 1, limits: {} } };
+      if (/locations/.test(url)) return { body: () => live(now) };
+      return undefined;
+    },
+    config: { BOATRADAR_APIS: [{ url: 'http://vm.test/api', name: 'VM', sleeps: false }] }, size: { x: 1000, y: 800 } });
+  t.after(page.stop);
+  await until(() => page.markers().has(247000002), 'nave viva in mappa');
+  page.fireEl('replaybtn', 'click');
+  await until(() => dots(page).length === 3, 'pallini');
+  page.get('globalThis.__kv = 0; keepVisible = () => { globalThis.__kv++; }');
+  const views = page.map.views.length, pans = page.map.pans.length;
+  assert.equal(page.get('pick({ x: 500 + (11.3 - 11) * 1e5, y: 400 - (44.2 - 44) * 1e5 }, false)'), 'other');
+  assert.equal(page.get('selected'), 247000002);
+  assert.equal(page.get('globalThis.__kv'), 0, 'select non sposta la mappa in modalità passato');
+  assert.equal(page.map.views.length, views); assert.equal(page.map.pans.length, pans);
+});
+
 test('ogni testo della barra e della nota passa da textContent (nomi con HTML)', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'boatradar.html'), 'utf8');
   const code = html.slice(html.indexOf('// --- Traffico passato (voce 61)'), html.indexOf('// --- Oltre le navi'));

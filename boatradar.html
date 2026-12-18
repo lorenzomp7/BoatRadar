@@ -2480,7 +2480,7 @@ function closePanel() {
 }
 
 // props: posizione nota se la nave non ha (ancora) un marker, es. un risultato di ricerca del server
-function select(mmsi, props) {
+function select(mmsi, props, { pan = true } = {}) {
   if (mmsi !== selected) setFollow(false);   // punto 24: un'altra nave
   deselect();
   selected = mmsi;
@@ -2492,7 +2492,7 @@ function select(mmsi, props) {
   voyagesOpen(mmsi);    // voce 102: storico e viaggi dall'archivio del server principale, una richiesta per tipo
   render(mmsi);
   openPanel();
-  keepVisible(mmsi);   // punto 71: la nave non resta sotto la scheda (in basso su telefono, a destra su computer)
+  if (pan) keepVisible(mmsi);   // punto 71: la nave non resta sotto la scheda (in basso su telefono, a destra su computer)
   // senza marker (nascosta dai filtri, fuori dalla vista, dalla ricerca): un giro subito la chiede con include= (la nave
   // selezionata non si filtra), invece di aspettare il prossimo aggiornamento
   if (!m) scheduleTick();
@@ -4016,9 +4016,11 @@ function pickReplay(point, r) {
   const near = nearbyMarkers(point, items, r);
   if (!near.length) return false;
   const x = replay.shown.find(v => v.mmsi === near[0].mmsi);
-  if (markers.has(x.mmsi)) select(x.mmsi);
+  // la mappa resta sull'istante passato (pan: false); la fonte del dato del passato non è nota (il file non la conserva): nessun
+  // `source`, così la scheda non attribuisce la nave a una fonte sbagliata
+  if (markers.has(x.mmsi)) select(x.mmsi, null, { pan: false });
   else select(x.mmsi, { mmsi: x.mmsi, lon: x.lon, lat: x.lat, timestampExternal: x.timestampExternal, sog: x.sog, cog: x.cog, navStat: x.navStat,
-    shipType: x.shipType, source: 'aisstream', ghost: true });
+    shipType: x.shipType, ghost: true }, { pan: false });
   return true;
 }
 $('replaybtn').addEventListener('click', () => (replay.on ? replayClose() : replayOpen()));
