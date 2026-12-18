@@ -383,6 +383,9 @@
   @media (max-width: 640px) {
     #replay-bar { left:0; right:0; bottom:var(--sheet-h); transform:none; width:auto; border-radius:12px 12px 0 0; padding:8px 10px; }
     #replay-bar .hbtn, #replaybtn { min-height:44px; }
+    /* solo l'icona: l'header non cresce di una riga (il nome resta per i lettori di schermo) */
+    #replaybtn { min-width:44px; padding-left:0; padding-right:0; margin:-7px 0; }   /* 44 px da toccare, ingombro di un pulsante dell'header */
+    #replaybtn .plabel { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
     #replay-t { min-height:44px; }
     body.replay-on .leaflet-container .leaflet-bottom { bottom:calc(var(--sheet-h) + var(--replay-bar-h, 0px)); }
   }
@@ -692,7 +695,7 @@
   <!-- punto 71: elenco delle navi in quest'area (solo computer; su telefono il pannello in basso c'è sempre) -->
   <button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet"><span aria-hidden="true">☰</span> Elenco</button>
   <!-- voce 61: barra del traffico passato (#replay-bar), anche su telefono dove #listbtn non c'è -->
-  <button type="button" id="replaybtn" class="hbtn" aria-expanded="false" aria-controls="replay-bar"><span aria-hidden="true">⏱</span> Traffico passato</button>
+  <button type="button" id="replaybtn" class="hbtn" aria-expanded="false" aria-controls="replay-bar"><span aria-hidden="true">⏱</span><span class="plabel"> Traffico passato</span></button>
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
   <button id="mode" class="hbtn" title="Passa alla mappa di VesselFinder">🌍 VesselFinder</button>
   <!-- lotto C (media-3, punto 73): filtri rapidi, pulsanti (aria-pressed) scritti dallo script; frecce, Home e Fine. Dopo gli
