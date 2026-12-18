@@ -845,6 +845,25 @@ agent-browser (Leaflet locale come in `tools/smoke-browser.sh`), vista mondo a z
 | 2026-11-27 | punto 71 (51cac37+modifiche) | trascinamento 1,5 s a 390×844, 6000 marker | 59 fps, fotogramma p95 16,8 / max 16,8 ms, nessun long task (tre prove) |
 | 2026-11-27 | punto 71 (51cac37+modifiche) | smoke, tre trascinamenti veri (3,2 s) | nessun long task |
 
+Punto 31 (filtro di testo e tetto di 300 righe, `LIST_MAX`): stessa misura a mano, vista mondo a zoom 3 (6000 marker, 3578 nella
+vista), 1280×800 con «Elenco» acceso, 30 chiamate di `renderList` per ordinamento e per caso, filtro «a» (passano tutte le
+navi con una A nel nome, nel nominativo o nell'MMSI: 3578 su 3578, 300 righe) e filtro «mar» (nessuna nave nel campione sintetico,
+nessuna riga). Valori p50 / p95 / max in ms; «invariato» = elenco uguale (si calcola tutto, il DOM non si riscrive),
+«riscritto» = `sheet.html = ''` prima di ogni chiamata. Soglia: < 8 ms.
+
+| Data | Versione | Misura | Risultato |
+|---|---|---|---|
+| 2026-12-18 | punto 31 (b1f7c54+modifiche) | per nome, 300 righe | senza filtro invariato 4,2 / 8,5 / 9,3 · riscritto 5,6 / 7,1 / 7,6 · filtro «a» invariato 5,3 / 7,2 / 7,4 · riscritto 6,7 / 8,1 / 9,1 · filtro «mar» 2,1 / 3,2 / 3,3 |
+| 2026-12-18 | punto 31 (b1f7c54+modifiche) | per velocità, 300 righe | senza filtro invariato 2,9 / 4,3 / 5,3 · riscritto 4,5 / 5,8 / 6,6 · filtro «a» invariato 4,6 / 6,2 / 8,1 · riscritto 5,6 / 9,9 / 10 · filtro «mar» 1,8 / 2,3 / 2,7 |
+| 2026-12-18 | punto 31 (b1f7c54+modifiche) | per ultimo segnale, 300 righe | senza filtro invariato 15,6 / 26,9 / 28,8 · riscritto 18,2 / 32 / 32,1 · filtro «a» invariato 15 / 18,6 / 23,1 · riscritto 18,2 / 22,7 / 24 · filtro «mar» 2,2 / 3,3 / 3,5 |
+| 2026-12-18 | punto 31 (b1f7c54+modifiche) | per tipo, 300 righe | senza filtro invariato 5,4 / 5,8 / 5,9 · riscritto 7,3 / 16,9 / 19 · filtro «a» invariato 7,1 / 8,2 / 10,6 · riscritto 8,3 / 13,7 / 14,3 · filtro «mar» 2 / 3 / 4,5 |
+
+Lettura: il filtro costa circa 1 ms in più (per nome 4,2 → 5,3 ms) e con poche navi che passano `renderList` è più veloce di prima
+(meno righe da scrivere). Con 300 righe, però, la soglia di 8 ms non regge per «Ultimo segnale» (mediana 15 ms, anche senza filtro) né,
+al 95° percentile, per «Tipo» riscritto: il costo è quello delle righe (tre volte quelle del punto 71, a 100 righe «Ultimo segnale» faceva
+5,6 ms), non quello del filtro. Il ripiego previsto (Map per MMSI dei nomi già normalizzati) toglierebbe solo quel milione di
+microsecondi del filtro e non è stato adottato: serve una decisione su cosa fare delle righe (tetto più basso o meno lavoro per riga).
+
 ### Etichette (lotto C, media-4, punti 30, 60, 77)
 
 I nomi accanto alle navi li disegna `ShipMarker` nel canvas delle navi (`_drawLabel`, rettangolo in `_updateBounds`);
