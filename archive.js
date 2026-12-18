@@ -482,7 +482,9 @@ class Archive {
       leg: p(`UPDATE soste SET leg_dist_m = ?, leg_gap_ms = ?, leg_t = ?, leg_lat = ?, leg_lon = ?, leg_dest = ?,
         rada_ms = COALESCE(?, rada_ms), banchina_ms = COALESCE(?, banchina_ms) WHERE id = ?`),
       pescIns: p('INSERT INTO pescaggi (mmsi, t, lat, lon, prima, dopo) VALUES (?, ?, ?, ?, ?, ?)'),
-      pescRange: p('SELECT t, prima, dopo FROM pescaggi WHERE mmsi = ? AND t >= ? AND t <= ? ORDER BY t, id LIMIT 500'),
+      // per sosta: il primo «prima» e l'ultimo «dopo» fra arrivo e fine, senza leggere tutte le righe (nessun tetto che tagli la sosta)
+      pescFirst: p('SELECT prima FROM pescaggi WHERE mmsi = ? AND t >= ? AND t <= ? ORDER BY t, id LIMIT 1'),
+      pescLast: p('SELECT dopo FROM pescaggi WHERE mmsi = ? AND t >= ? AND t <= ? ORDER BY t DESC, id DESC LIMIT 1'),
       legNull: p(`UPDATE soste SET leg_dist_m = NULL, leg_gap_ms = NULL, leg_t = NULL, leg_lat = NULL, leg_lon = NULL, leg_dest = NULL WHERE id = ?`),
       lastSosta: p('SELECT * FROM soste WHERE mmsi = ? ORDER BY arrivo DESC, id DESC LIMIT 1'),
       recenti: p('SELECT * FROM soste WHERE mmsi = ? ORDER BY arrivo DESC, id DESC LIMIT ?'),
@@ -881,8 +883,8 @@ class Archive {
   }
 
   // /api/nave/<mmsi>/viaggi: «in porto» (sosta aperta, posizione viva entro exitM dal porto), fino a 10 viaggi, i più recenti
-  // prima, fra soste consecutive, e (voce 49) le ultime 10 soste con rada, banchina e carico. Una sola query sui pescaggi per
-  // tutte le soste: per ognuna contano solo i cambi fra arrivo e partenza (sosta aperta: fino ad adesso), da = «prima» del primo,
+  // prima, fra soste consecutive, e (voce 49) le ultime 10 soste con rada, banchina e carico. Per ogni sosta due query sui
+  // pescaggi (primo e ultimo, senza tetto): contano solo i cambi fra arrivo e partenza (sosta aperta: fino ad adesso), da = «prima» del primo,
   // a = «dopo» dell'ultimo (loadKind di public/ais-logic.js). radaMs e banchinaMs null = sosta di prima della divisione.
   viaggi(mmsi, { pos, now = Date.now() } = {}) {
     if (!this.ok) return { inPort: null, viaggi: [], soste: [] };
@@ -895,13 +897,13 @@ class Archive {
       return { code, name: p ? p.name : code, cc: code.slice(0, 2) };
     };
     const shown = rows.slice(0, o.viaggiMax);
-    let changes = [];
-    if (shown.length) {
-      try { changes = this.s.pescRange.all(mmsi, shown[shown.length - 1].arrivo, Math.floor(now)); } catch { this.errors++; }
-    }
     const extra = row => {
-      const end = row.partenza == null ? now : row.partenza, inside = changes.filter(c => c.t >= row.arrivo && c.t <= end);
-      const pesc = inside.length ? [inside[0].prima, inside[inside.length - 1].dopo] : null;
+      const end = Math.floor(row.partenza == null ? now : row.partenza);
+      let pesc = null;
+      try {
+        const first = this.s.pescFirst.get(mmsi, row.arrivo, end), last = first ? this.s.pescLast.get(mmsi, row.arrivo, end) : null;
+        if (first && last) pesc = [first.prima, last.dopo];
+      } catch { this.errors++; }
       return { radaMs: row.rada_ms ?? null, banchinaMs: row.banchina_ms ?? null, pesc, carico: pesc ? L.loadKind(pesc[0], pesc[1]) : null };
     };
     let inPort = null;

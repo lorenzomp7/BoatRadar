@@ -232,3 +232,31 @@ test('loadKind è la stessa regola della pagina (public/ais-logic.js) e archive.
   assert.equal(typeof L.loadKind, 'function');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'archive.js'), 'utf8'), /L\.loadKind\(/);
 });
+
+test('600 oscillazioni 7,0 ↔ 7,3 e poi 11,8: il cambio più recente non si perde (nessun tetto che taglia la sosta)', () => {
+  const ar = open();
+  ar.draught(M, 7.0, T0 - HOUR, null);
+  for (let m = 0; m <= 20 * 60; m += 3) ar.position(M, still(T0 + m * MIN), T0 + m * MIN);
+  let v = 7.0;
+  for (let i = 0; i < 600; i++) { v = v === 7.0 ? 7.3 : 7.0; ar.draught(M, v, T0 + 30 * MIN + i * MIN, null); }
+  ar.draught(M, 11.8, T0 + 18 * HOUR, null);
+  ar.position(M, moving(T0 + 20 * HOUR + 10 * MIN, { lat: GOA.lat + 0.2, lon: GOA.lon }), T0 + 20 * HOUR + 10 * MIN);
+  ar.flush(T0 + 22 * HOUR, new Map());
+  assert.equal(ar.db.prepare('SELECT COUNT(*) n FROM pescaggi').get().n, 601);
+  const s = ar.viaggi(M, { now: T0 + 22 * HOUR }).soste[0];
+  assert.deepEqual(s.pesc, [7.0, 11.8]);
+  assert.equal(s.carico, 'caricato');
+});
+
+test('sosta aperta con più di 500 cambi: il «dopo» è l\'ultimo, ad adesso', () => {
+  const ar = open();
+  ar.draught(M, 7.0, T0 - HOUR, null);
+  for (let m = 0; m <= 12 * 60; m += 3) ar.position(M, still(T0 + m * MIN), T0 + m * MIN);
+  let v = 7.0;
+  for (let i = 0; i < 600; i++) { v = v === 7.0 ? 7.3 : 7.0; ar.draught(M, v, T0 + 10 * MIN + i * MIN, null); }
+  ar.draught(M, 11.8, T0 + 11 * HOUR, null);
+  ar.flush(T0 + 12 * HOUR, new Map());
+  const v2 = ar.viaggi(M, { now: T0 + 12 * HOUR, pos: { lat: GOA.lat, lon: GOA.lon, live: true } });
+  assert.deepEqual(v2.inPort.pesc, [7.0, 11.8]);
+  assert.equal(v2.inPort.carico, 'caricato');
+});
