@@ -95,6 +95,10 @@ const ARCHIVE_RADE_RECOMPUTE = envNumber('ARCHIVE_RADE_RECOMPUTE', 0);   // ms; 
 const REPLAY_DIR = (process.env.REPLAY_DIR || '').trim();
 const REPLAY_OPTS = { stepMs: envPositive('REPLAY_STEP_MS', 120000), days: envPositive('REPLAY_DAYS', 7), maxMb: envPositive('REPLAY_MAX_MB', 2048),
   limit: envPositive('REPLAY_LIMIT', 6000), cacheChunks: envPositive('REPLAY_CACHE_CHUNKS', 8) };
+// richieste a /api/replay in corso al massimo insieme (ognuna legge e decomprime due blocchi e interpola su tutte le navi); oltre
+// 503 con Retry-After 2
+const REPLAY_MAX_CONCURRENT = envPositive('REPLAY_MAX_CONCURRENT', 4);
+let replayBusy = 0;
 let replay = null;           // ReplayStore di replay.js (null senza REPLAY_DIR)
 let replayTimer = null;
 let archive = null;          // Archive di archive.js, aperto all'avvio (null senza ARCHIVE_FILE)
@@ -1435,6 +1439,8 @@ async function sendReplay(req, res, query) {
   }
   if (!REPLAY_DIR) return json(req, res, { replay: false }, extra);
   if (!replay?.ok) return json(req, res, { replay: true, ok: false }, extra);
+  if (replayBusy >= REPLAY_MAX_CONCURRENT) return json(req, res, { error: 'troppe richieste, riprova' }, { ...extra, 'Retry-After': '2' }, 503);
+  replayBusy++;
   try {
     const at = await replay.at(t);
     if (at.error) return json(req, res, { replay: true, ok: false }, extra);
@@ -1450,7 +1456,7 @@ async function sendReplay(req, res, query) {
   } catch (err) {
     console.error('replay: lettura:', why(err));
     return json(req, res, { replay: true, ok: false }, extra);
-  }
+  } finally { replayBusy--; }
 }
 function sendRade(req, res, query) {
   const extra = timeHeaders();

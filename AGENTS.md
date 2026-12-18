@@ -387,7 +387,7 @@ Lavora su `main_claude` salvo indicazione diversa.
   (`sampleByImportance`). `ReplayStore` (`init`, `round(positions, now, live)` ogni passo allineato ai multipli, `prune(now)` per giorni e tetto
   mai il giorno corrente, `range()`, `at(t)` con cache LRU di `cacheChunks` 8 blocchi; all'avvio un blocco finale guasto si taglia con
   `ftruncate`). `server.js`: `REPLAY_DIR`, `REPLAY_STEP_MS` (solo test, smoke e misure), `REPLAY_DAYS`, `REPLAY_MAX_MB`, `REPLAY_LIMIT`,
-  `REPLAY_CACHE_CHUNKS`; `/api/replay?bbox=&t=` → `{ replay, ok, t, round, from, to, stepMs, total, sampled, cols, rows }` con le righe
+  `REPLAY_CACHE_CHUNKS`, `REPLAY_MAX_CONCURRENT` (richieste a `/api/replay` in corso insieme, 4; oltre 503 con `Retry-After: 2`); `/api/replay?bbox=&t=` → `{ replay, ok, t, round, from, to, stepMs, total, sampled, cols, rows }` con le righe
   `[mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType]` (tipo dalla memoria o da `archive.shipTypes`, nessun nome; `t` non valido 400 anche
   senza `REPLAY_DIR`; senza `REPLAY_DIR` `{ replay: false }`; archivio chiuso o in errore `{ replay: true, ok: false }`); `replay` in `/api/status`.
   Pagina: `decodeReplay`, `replayTimeLabel`, `replayWords` di `public/ais-logic.js`; in `boatradar.html` il pulsante `#replaybtn` («⏱ Traffico

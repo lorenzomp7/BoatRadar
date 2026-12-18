@@ -99,3 +99,27 @@ test('deploy/compose.yml ha REPLAY_DIR nel volume dei dati; render.yaml no (disc
   assert.match(read('deploy/compose.yml'), /^\s*REPLAY_DIR: \/data\/replay$/m);
   assert.doesNotMatch(read('render.yaml'), /REPLAY_DIR/);
 });
+
+test('REPLAY_MAX_CONCURRENT: oltre il tetto di richieste in corso 503 con Retry-After breve; poi la rotta risponde di nuovo', async t => {
+  const dir = tmpDir(t);
+  const s = await startServer({ REPLAY_DIR: dir, REPLAY_STEP_MS: '400', REPLAY_MAX_CONCURRENT: '1' });
+  t.after(() => s.stop());
+  await send(s, posMsg(247111111, 44.4, 8.9, 0));
+  await waitFor(async () => (await s.getJson('/api/status')).replay?.chunks >= 2, 'due giri scritti');
+  const to = (await s.getJson('/api/replay')).to;
+  const all = await Promise.all(Array.from({ length: 60 }, (_, i) => s.get(`/api/replay?bbox=-180,-90,180,90&t=${to - (i % 2) * 400}`)));
+  const busy = all.filter(r => r.status === 503), okk = all.filter(r => r.status === 200);
+  assert.ok(okk.length >= 1, 'almeno una risposta normale');
+  assert.ok(busy.length >= 1, 'almeno una richiesta oltre il tetto');
+  assert.equal(busy.length + okk.length, 60);
+  for (const r of busy) {
+    assert.equal(r.headers['retry-after'], '2');
+    assert.equal(r.headers['access-control-allow-origin'], '*');
+    assert.deepEqual(JSON.parse(r.body.toString()), { error: 'troppe richieste, riprova' });
+  }
+  assert.equal((await s.get('/api/replay')).status, 200, 'finite le altre, la rotta risponde');
+});
+
+test('REPLAY_MAX_CONCURRENT è documentata in AGENTS.md e deploy/README.md', () => {
+  for (const f of ['AGENTS.md', 'deploy/README.md']) assert.match(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), /REPLAY_MAX_CONCURRENT/, f);
+});

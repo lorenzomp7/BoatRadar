@@ -269,7 +269,7 @@ Costo 0 € (disco della VM, 200 GB gratuiti). Misura (`tools/carico.js --replay
 con 7 giorni pieni più quello in corso, quindi il formato v1 resta (soglia 256 MB al giorno; oltre si passerebbe al formato v2 con campi più stretti). Dati veri
 potrebbero comprimersi diversamente: controlla `replay.bytes` e `replay.files` in `/api/status` dopo qualche giorno. Altre variabili:
 `REPLAY_LIMIT` (navi al massimo per risposta, 6.000, poi il campione per importanza), `REPLAY_CACHE_CHUNKS` (blocchi letti tenuti in
-memoria, 8); solo per test, smoke e misure `REPLAY_STEP_MS`. Su Render non c'è (nessuna persistenza, 512 MB): `/api/replay` risponde
+memoria, 8), `REPLAY_MAX_CONCURRENT` (richieste a `/api/replay` in corso insieme, 4: ognuna legge e decomprime due blocchi e interpola su tutte le navi; oltre 503 con `Retry-After: 2`, la pagina dice «non disponibile ora»); solo per test, smoke e misure `REPLAY_STEP_MS`. Su Render non c'è (nessuna persistenza, 512 MB): `/api/replay` risponde
 `{ replay: false }` e la pagina dice «Traffico passato solo sul server principale.». Spegnere: togliere `REPLAY_DIR` e riavviare (i file restano
 e si possono cancellare a mano).
 
