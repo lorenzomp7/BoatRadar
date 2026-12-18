@@ -465,7 +465,8 @@
   #sheet-body { flex:1 1 auto; min-height:0; overflow:auto; padding:0 12px 12px; }
   #list-count { margin:8px 0 0; font-size:13px; color:var(--text); }
   .sheet-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:8px 0; font-size:13px; color:var(--muted); }
-  #list-sort { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
+  #list-sort, #list-filter { background:#0f1720; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 6px; font:inherit; min-height:32px; }
+  #list-filter { flex:1 1 140px; min-width:0; }
   #list-legend { margin-left:auto; font-size:13px; min-height:32px; }
   #list { list-style:none; margin:0; padding:0; }
   #list .row { display:block; width:100%; min-height:44px; margin:0 0 4px; padding:6px 10px; text-align:left; cursor:pointer;
@@ -473,7 +474,7 @@
   #list .row:hover { background:#1f2c3b; }
   #list .row small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
   #list .empty, #list-more { color:var(--muted); font-size:12.5px; padding:6px 2px; margin:0; line-height:1.4; }
-  #list .row:focus-visible, #sheet-handle:focus-visible, #panel-handle:focus-visible, #list-sort:focus-visible,
+  #list .row:focus-visible, #sheet-handle:focus-visible, #panel-handle:focus-visible, #list-sort:focus-visible, #list-filter:focus-visible,
   #listbtn:focus-visible, #list-legend:focus-visible {
     outline:2px solid #7cc4ff; outline-offset:-2px; }
   #listbtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
@@ -606,7 +607,7 @@
     #panel-handle { position:sticky; top:0; z-index:1; height:44px; width:calc(100% + 28px - 52px); margin:0 0 0 -14px;
       padding:0 0 0 52px; background:var(--panel); }
     #listbtn, #list-count { display:none; }
-    #list-sort, #list-legend { min-height:44px; }
+    #list-sort, #list-filter, #list-legend { min-height:44px; }
     /* attribuzione di OpenStreetMap e controlli in basso sopra il pannello (.leaflet-container davanti: più specifico del
        CSS di Leaflet, che può arrivare dopo questo) */
     .leaflet-container .leaflet-bottom { bottom:var(--sheet-h); }
@@ -849,6 +850,8 @@
     <div id="sheet-area" role="tabpanel" aria-labelledby="tab-area">
     <p id="list-count"></p>
     <div class="sheet-tools">
+      <label for="list-filter">Filtra</label>
+      <input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome, MMSI, IMO o nominativo">
       <label for="list-sort">Ordina per</label>
       <select id="list-sort"></select>
       <button type="button" id="list-legend" class="hbtn">Legenda e filtri</button>
@@ -2963,12 +2966,13 @@ $('registries').onclick = () => { setMode(false); showRegistries(); };
 // niente e setStop lo termina come annullato; pointercancel e lostpointercapture lo chiudono all'altezza più vicina.
 // Salendo --sheet-h cambia subito, scendendo a fine discesa (sheet.hold): attribuzione, legenda e toast non finiscono mai
 // sotto il pannello, e da chiuso il contenuto si nasconde solo quando è sceso. Computer: #sheet a destra con «Elenco»
-// dell'header (body.list-open), la scheda gli si sovrappone. Righe (listRows, al massimo LIST_MAX) delle navi in mappa
+// dell'header (body.list-open), la scheda gli si sovrappone. Righe (listRows, al massimo LIST_MAX = 300, «e altre N»; filtro di testo #list-filter su nome, MMSI, IMO e nominativo di tutte
+// le navi in vista, solo in memoria) delle navi in mappa
 // (già filtrate, punto 9) nella vista non allargata, alla posizione mostrata (punti 13, 42); ridisegnate a ogni giro e a
 // ogni moveend solo quando l'elenco si vede, se cambiano e non con un dito (o il mouse) premuto nell'elenco (sheet.press:
 // si ridisegnano al rilascio). Il focus resta sulla riga della stessa nave; se sparisce va sulla prima riga, senza righe
 // sulla maniglia (computer: «Elenco»). A elenco chiuso solo il conteggio.
-const SORT_KEY = 'boatradar:ordine', LIST_MAX = 100;
+const SORT_KEY = 'boatradar:ordine', LIST_MAX = 300;
 // nome della maniglia della scheda: cosa fa il tocco (tapStop) da chiusa, a metà, aperta
 const STOP_ACTIONS = ['Alza la scheda a metà', 'Abbassa la scheda', 'Abbassa la scheda a metà'];
 const SORTS = { name: 'Nome', speed: 'Velocità', age: 'Ultimo segnale', type: 'Tipo' };
@@ -3157,13 +3161,14 @@ function renderList() {
   const items = inView.map(([mmsi, m]) => {
     const v = meta.get(mmsi);
     // tipo mancante: null (in fondo nell'ordine «Tipo»); in riga «Altro / sconosciuto»
-    return { mmsi, name: v?.name, sog: m.props?.sog, ts: m.props?.timestampExternal, p: m.props,
+    return { mmsi, name: v?.name, call: v?.callSign, imo: v?.imo, sog: m.props?.sog, ts: m.props?.timestampExternal, p: m.props,
       type: v?.shipType == null ? null : typeOf(v.shipType).label };
   });
-  const { rows, more } = listRows(items, sortKey, LIST_MAX), now = clock.now();
+  const { rows, more } = listRows(items, sortKey, LIST_MAX, $('list-filter').value), now = clock.now();
   $('list').setAttribute('aria-busy', String(!loadedOnce));
   const html = !loadedOnce ? SKELETON_ROWS : noData ? '<li class="empty">Nessun dato: né il server né il Baltico rispondono.</li>'
-    : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>' : rows.map(r => {
+    : !n ? '<li class="empty">Nessuna nave in quest\'area: sposta la mappa o cambia i filtri.</li>'
+    : !rows.length ? `<li class="empty">Nessuna nave in quest'area corrisponde a «${esc($('list-filter').value.trim())}».</li>` : rows.map(r => {
     const sog = validSog(r.sog) ? fmtSpeed(r.sog, unitPrefs) : 'velocità n.d.', age = ageWords(r.p, now);
     return `<li><button type="button" class="row" data-mmsi="${r.mmsi}">`
       + `${ageDot(r.p, now)}<b>${esc(r.name || 'Senza nome')}</b><small>${esc(`${r.type ?? typeOf().label} · ${sog}${age ? ' · ' + age : ''}`)}</small></button></li>`;
@@ -3183,6 +3188,7 @@ function renderList() {
   Object.assign(sheet.stats, { renderMs: ms, renderMsMax: Math.max(sheet.stats.renderMsMax, ms) });
 }
 map.on('moveend', () => renderList());
+$('list-filter').addEventListener('input', () => renderList());
 $('list-sort').addEventListener('change', e => {
   sortKey = Object.hasOwn(SORTS, e.target.value) ? e.target.value : 'name';
   try { localStorage.setItem(SORT_KEY, sortKey); } catch { /* vale solo in memoria */ }

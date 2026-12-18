@@ -549,17 +549,82 @@ test('elenco chiuso: solo il conteggio, senza dati statici né tipo di ogni nave
   meta.get = get;
 });
 
-test('conteggio con il campione del server e «e altre N» oltre 100 righe', async () => {
-  const crowd = now => Array.from({ length: 130 }, (_, i) => ship(247100000 + i, 44 + i * 1e-4, 11, { name: `NAVE ${String(i).padStart(3, '0')}`,
+test('conteggio con il campione del server e «e altre N» oltre 300 righe', async () => {
+  const crowd = now => Array.from({ length: 330 }, (_, i) => ship(247100000 + i, 44 + i * 1e-4, 11, { name: `NAVE ${String(i).padStart(3, '0')}`,
     shipType: 70, sog: 1, timestampExternal: now() - 1000 }));
   const page = startPage({ routes: routesFor(crowd, 500), ...PHONE });
-  await until(() => page.markers().size === 130, '130 navi');
-  await until(() => /130 navi/.test(page.el('sheet-count').textContent), 'conteggio');
-  assert.equal(page.el('sheet-count').textContent, '130 navi in quest\'area · 130 di 500 nei dintorni: avvicina per vederle tutte');
+  await until(() => page.markers().size === 330, '330 navi');
+  await until(() => /330 navi/.test(page.el('sheet-count').textContent), 'conteggio');
+  assert.equal(page.el('sheet-count').textContent, '330 navi in quest\'area · 330 di 500 nei dintorni: avvicina per vederle tutte');
   tap(page);
-  assert.equal(rows(page).length, 100);
+  assert.equal(rows(page).length, 300);
   assert.equal(page.el('list-more').textContent, 'e altre 30: avvicina la mappa o usa i filtri');
   assert.equal(page.el('list-more').hidden, false);
+});
+
+test('filtro di testo (punto 31): lascia le righe che corrispondono, il conteggio resta quello di tutte le navi in vista', async () => {
+  const page = await ready(PHONE);
+  tap(page);
+  assert.deepEqual(rows(page), [247000002, 247000001, 247000003]);
+  const field = page.el('list-filter');
+  field.focus();
+  field.value = 'bra';
+  page.fireEl('list-filter', 'input');
+  assert.deepEqual(rows(page), [247000001]);
+  assert.equal(page.el('sheet-count').textContent, '3 navi in quest\'area', 'il conteggio è di tutte le navi in vista');
+  assert.equal(page.document.activeElement, field, 'il focus resta nel campo');
+  assert.equal(page.el('list-more').hidden, true);
+  field.value = '247000003';
+  page.fireEl('list-filter', 'input');
+  assert.deepEqual(rows(page), [247000003], 'MMSI');
+  field.value = '  ';
+  page.fireEl('list-filter', 'input');
+  assert.deepEqual(rows(page), [247000002, 247000001, 247000003], 'solo spazi = nessun filtro');
+});
+
+test('filtro di testo: nessun risultato → riga «corrisponde» con il testo escapato', async () => {
+  const page = await ready(PHONE);
+  tap(page);
+  page.el('list-filter').value = '<img src=x onerror=alert(1)>"\'&';
+  page.fireEl('list-filter', 'input');
+  assert.deepEqual(rows(page), []);
+  assert.equal(page.el('list').innerHTML,
+    '<li class="empty">Nessuna nave in quest\'area corrisponde a «&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;».</li>');
+  assert.equal(page.el('sheet-count').textContent, '3 navi in quest\'area');
+  assert.equal(page.el('list-more').hidden, true);
+});
+
+test('filtro di testo: vale anche dopo un giro o moveend, e a elenco chiuso non legge i dati statici', async () => {
+  const page = await ready(PHONE);
+  tap(page);
+  page.el('list-filter').value = 'charlie';
+  page.fireEl('list-filter', 'input');
+  assert.deepEqual(rows(page), [247000003]);
+  bravoSog = 9;
+  await page.tick();
+  assert.deepEqual(rows(page), [247000003], 'dopo un giro');
+  page.get('sheet.html = ""');
+  page.map.fire('moveend');
+  assert.deepEqual(rows(page), [247000003], 'dopo moveend');
+  tap(page);   // chiude
+  const meta = page.get('meta');
+  let reads = 0;
+  const get = meta.get.bind(meta);
+  meta.get = k => { reads++; return get(k); };
+  page.fireEl('list-filter', 'input');
+  assert.equal(reads, 0);
+  meta.get = get;
+});
+
+test('filtro di testo: trova anche per nominativo e IMO dai dati statici', async () => {
+  const page = await ready(PHONE);
+  page.get('meta').set(247000002, { name: 'ALFA', callSign: 'IQRS', imo: 9074729, shipType: 80 });
+  tap(page);
+  for (const q of ['iqrs', 'IMO 9074729', '9074729']) {
+    page.el('list-filter').value = q;
+    page.fireEl('list-filter', 'input');
+    assert.deepEqual(rows(page), [247000002], q);
+  }
 });
 
 test('totale del server: dopo un cambio di filtro nessuna nota finché non arriva la risposta con il filtro nuovo', async () => {
@@ -653,6 +718,7 @@ test('marcatura: sezione con nome, maniglia con aria-controls/aria-expanded, eti
   assert.match(html, /<section id="sheet" aria-label="Navi in quest'area">/);
   assert.match(html, /<button type="button" id="sheet-handle" aria-controls="sheet-body" aria-expanded="false">/);
   assert.match(html, /<label for="list-sort">Ordina per<\/label>\s*<select id="list-sort"><\/select>/);
+  assert.match(html, /<label for="list-filter">Filtra<\/label>\s*<input type="text" id="list-filter" autocomplete="off" enterkeyhint="search" placeholder="Nome, MMSI, IMO o nominativo">/);
   assert.match(html, /<ul id="list"[^>]*><\/ul>/);
   assert.match(html, /<button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet">/);
   assert.match(html, /<button type="button" id="panel-handle" aria-controls="panel" aria-expanded="true" aria-label="Abbassa la scheda">/);
