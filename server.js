@@ -303,7 +303,7 @@ function handle(msg, opts) {
   dataVersion++;
   const v = vessel(mmsi), oldName = v.name, oldCall = v.callSign, oldType = v.shipType, oldLen = v.length, oldWid = v.width,
     oldDim = v.dimBits;
-  const oldStaticTs = v.staticTs, oldDest = v.destination, oldEta = v.eta, tHandle = Date.now();
+  const oldStaticTs = v.staticTs, oldDest = v.destination, oldEta = v.eta, oldDraught = v.draught, tHandle = Date.now();
   archive?.touch(mmsi, tHandle);   // punto 100: la nave si archivia al prossimo flush
   if (opts?.shipType != null && v.shipType == null) v.shipType = opts.shipType;
   let moved = false;   // posizione accettata in questo messaggio: il suo ts copre già i cambi dei dati
@@ -421,6 +421,8 @@ function handle(msg, opts) {
   // parte statica del punteggio del campione (sample.js), ricalcolata qui perché i dati statici cambiano solo qui
   const cur = positions.get(mmsi);
   if (cur) cur.staticScore = staticImportance(v);
+  // voce 49: ogni cambio di pescaggio dichiarato, con l'ora del messaggio e la posizione viva (una chiamata solo se il valore cambia)
+  if (archive && v.draught > 0 && v.draught !== oldDraught) archive.draught(mmsi, v.draught, tHandle, cur && isLive(cur, tHandle) ? cur : null);
   // punto 70: destinazione e ETA dichiarate per «in arrivo» (indice inverso dell'archivio): solo se cambiano, o alla prima
   // posizione di una nave di cui l'archivio non sa ancora niente; l'archivio non fa niente se testo ed ETA sono quelli di prima
   if (archive && cur && v.destination && (v.destination !== oldDest || v.eta !== oldEta || (moved && !archive.arrivals.has(mmsi)))) {
@@ -1355,7 +1357,7 @@ function sendNave(req, res, text, kind) {
     }
     const p = positions.get(mmsi), now = Date.now();
     const pos = p ? { lat: p.lat, lon: p.lon, live: isLive(p, now) } : undefined;
-    return json(req, res, { mmsi, archive: true, ok: true, ...archive.viaggi(mmsi, { pos }) }, extra);
+    return json(req, res, { mmsi, archive: true, ok: true, ...archive.viaggi(mmsi, { pos, now }) }, extra);
   } catch (err) {
     console.error('archivio: lettura:', why(err));
     return json(req, res, { mmsi, archive: true, ok: false }, extra);

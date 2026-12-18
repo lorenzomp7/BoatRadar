@@ -144,6 +144,8 @@ function legStep(leg, fix, destination, o = ARCHIVE_DEFAULTS) {
   if (dest && !L.isStill(fix)) leg.dest = dest.slice(0, 64);
   return leg;
 }
+// totali di rada e banchina di una sosta aperta (null = divisione non nota)
+const stopSnap = open => (open && finite(open.rada) && finite(open.banchina) ? { rada: Math.round(open.rada), banchina: Math.round(open.banchina) } : null);
 const legSnap = leg => ({ dist: Math.round(leg.dist), gap: leg.gap, t: leg.last.t, lat: leg.last.lat, lon: leg.last.lon, dest: leg.dest });
 
 // Stato di una nave. row = ultima sosta salvata (o null): aperta → si riprende aperta; chiusa con il viaggio salvato → si
@@ -152,7 +154,11 @@ function newStopState(row) {
   const st = { open: null, run: null, lastStill: null, restored: false, prov: null, leg: null, prev: null };
   if (!row) return st;
   if (row.partenza == null) {
-    st.open = { ref: { id: row.id }, code: row.porto, lat: row.lat, lon: row.lon, since: row.arrivo, wrote: row.leg_t != null ? row.leg_t : row.arrivo };
+    st.open = { ref: { id: row.id }, code: row.porto, lat: row.lat, lon: row.lon, since: row.arrivo, wrote: row.leg_t != null ? row.leg_t : row.arrivo,
+      // voce 49: rada e banchina riprese dalla riga (null = sosta di prima della divisione: resta non nota); il primo fix dopo il
+      // riavvio non ha classe e quindi non si conta
+      rada: finite(row.rada_ms) && finite(row.banchina_ms) ? row.rada_ms : null, banchina: finite(row.rada_ms) && finite(row.banchina_ms) ? row.banchina_ms : null,
+      cls: null, lastT: null };
     // l'ultimo fix fermo scritto prima del riavvio (leg_t, leg_lat, leg_lon): è la partenza se il primo fix nuovo è già lontano
     if (row.leg_t != null && finite(row.leg_lat) && finite(row.leg_lon)) {
       st.lastStill = { t: row.leg_t, lat: row.leg_lat, lon: row.leg_lon, sog: 0, cog: 0, navStat: 5 };
@@ -194,7 +200,7 @@ function closeOpen(st, ctx, ev, cur, nextArrivo = null) {
   }
   if (nextArrivo != null && partenza > nextArrivo) partenza = nextArrivo;
   if (cur && st.lastStill) legStep(leg, cur, ctx.destination, o);
-  ev.push({ kind: 'close', ref: open.ref, partenza, leg: legSnap(leg) });
+  ev.push({ kind: 'close', ref: open.ref, partenza, leg: legSnap(leg), stop: stopSnap(open) });
   leg.wrote = leg.last.t;
   st.leg = leg; st.open = null; st.lastStill = null; st.prov = null; st.restored = false;
   return leg;
@@ -213,11 +219,18 @@ function stopStep(st, fix, ctx) {
     if (st.open) {
       const d = L.distanceM(fix, st.open);
       if (d != null && d <= o.exitM) {
+        // voce 49: il tratto dal fix prima a questo si conta nella classe del fix prima (rada o banchina); un buco oltre gapMs no
+        const op = st.open;
+        if (op.cls && finite(op.lastT) && op.rada != null) {
+          const dt = fix.t - op.lastT;
+          if (dt > 0 && dt <= o.gapMs) op[op.cls] += dt;
+        }
+        op.cls = L.stopClass(fix, op, o.enterM); op.lastT = fix.t;
         if (still) {
           st.lastStill = point(fix); st.prov = null; st.restored = false;
           // l'ultimo fermo si scrive ogni legWriteMs nelle colonne leg_* della sosta aperta: serve se il server riparte
           if (fix.t - st.open.wrote >= o.legWriteMs) {
-            ev.push({ kind: 'leg', ref: st.open.ref, leg: { dist: 0, gap: 0, t: fix.t, lat: fix.lat, lon: fix.lon, dest: null } });
+            ev.push({ kind: 'leg', ref: st.open.ref, leg: { dist: 0, gap: 0, t: fix.t, lat: fix.lat, lon: fix.lon, dest: null }, stop: stopSnap(st.open) });
             st.open.wrote = fix.t;
           }
         } else if (st.lastStill) {
@@ -253,12 +266,16 @@ function stopStep(st, fix, ctx) {
         prevRef = st.leg.ref;
         if (!snap) { const dd = L.distanceM(st.leg.pos, run.from); snap = { dist: st.leg.dist + (dd || 0), gap: Math.max(st.leg.gap, run.from.t - st.leg.last.t), dest: st.leg.dest }; }
       }
+      // i primi stopMs minuti (dal primo fix fermo a questo) nella classe del primo fix fermo
+      const first = L.stopClass(run.from, { code: run.code, lat: run.port.lat, lon: run.port.lon }, o.enterM), lead = Math.max(0, fix.t - run.from.t);
       const row = { porto: run.code, lat: run.port.lat, lon: run.port.lon, arrivo: run.from.t,
+        rada_ms: first === 'rada' ? lead : 0, banchina_ms: first === 'rada' ? 0 : lead,
         dist_m: snap ? Math.round(snap.dist) : null, gap_ms: snap ? Math.max(0, snap.gap) : null,
         dest: snap ? snap.dest : null, dest_code: snap && snap.dest ? destCode(snap.dest, ports, fix) : null };
       const ref = { id: null };
       ev.push({ kind: 'open', ref, row, clear: prevRef });
-      st.open = { ref, code: run.code, lat: run.port.lat, lon: run.port.lon, since: run.from.t };
+      st.open = { ref, code: run.code, lat: run.port.lat, lon: run.port.lon, since: run.from.t,
+        rada: row.rada_ms, banchina: row.banchina_ms, cls: L.stopClass(fix, { code: run.code, lat: run.port.lat, lon: run.port.lon }, o.enterM), lastT: fix.t };
       st.lastStill = point(fix); st.prov = null; st.restored = false; st.leg = null;
       st.open.wrote = fix.t;
       closed = true;
@@ -296,8 +313,12 @@ CREATE TABLE IF NOT EXISTS passaggi (
   ora INTEGER NOT NULL, cella INTEGER NOT NULL, navi INTEGER NOT NULL, PRIMARY KEY (ora, cella)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS celle_sosta (
   cella INTEGER PRIMARY KEY, w REAL NOT NULL, a REAL NOT NULL, m REAL NOT NULL, t INTEGER NOT NULL, n REAL NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS nave_cella (mmsi INTEGER PRIMARY KEY, cella INTEGER NOT NULL, t INTEGER NOT NULL) WITHOUT ROWID;`;
-const TABLES = ['navi', 'cambi', 'soste', 'passaggi', 'celle_sosta'];
+CREATE TABLE IF NOT EXISTS nave_cella (mmsi INTEGER PRIMARY KEY, cella INTEGER NOT NULL, t INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pescaggi (
+  id INTEGER PRIMARY KEY, mmsi INTEGER NOT NULL, t INTEGER NOT NULL, lat REAL, lon REAL, prima REAL NOT NULL, dopo REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS pescaggi_mmsi_t ON pescaggi (mmsi, t);
+CREATE INDEX IF NOT EXISTS pescaggi_t ON pescaggi (t);`;
+const TABLES = ['navi', 'cambi', 'soste', 'passaggi', 'celle_sosta', 'pescaggi'];
 // Due riquadri si toccano? q = [minLon, minLat, maxLon, maxLat] (minLon > maxLon = attraverso l'antimeridiano), zb = [minLat, minLon,
 // maxLat, maxLon] come il riquadro di una zona
 function boxesMeet(q, zb) {
@@ -323,6 +344,8 @@ class Archive {
     this.pending = new Map();      // mmsi → { first, last }
     this.known = new Map();        // mmsi → valori di riferimento per i cambi + last_seen scritto (potato come i dati statici, 48 h)
     this.ops = [];                 // eventi delle soste da scrivere
+    this.draughts = [];            // voce 49: cambi di pescaggio da scrivere { mmsi, t, lat, lon, prima, dopo }
+    this.lastDraught = new Map();  // mmsi → ultimo pescaggio visto (riferimento per i cambi, ordine = ultimo aggiornamento)
     this.states = new Map();       // mmsi → stato della macchina delle soste (ordine = ultima posizione)
     this.pass = { ora: null, set: new Set() };
     // punto 98 (rade.js): contatori delle navi ferme per cella da 500 m, zone e indice porti + zone per le soste; punto 70:
@@ -336,10 +359,10 @@ class Archive {
     this.arrivals = new Map();
     this.byDest = new Map();
     this.ready = [];               // ore finite da scrivere: { ora, cells: Map cella → navi }
-    this.dropped = { pending: 0, pass: 0, ore: 0 };   // ore: ore dei passaggi pronte oltre 48 h scartate
+    this.dropped = { pending: 0, pass: 0, ore: 0, pescaggi: 0 };   // ore: ore dei passaggi pronte oltre 48 h scartate
     this.evicted = 0; this.errors = 0;
     this.flushStat = { at: null, ms: null, maxMs: 0, n: 0 };
-    this.rows = { navi: null, cambi: null, soste: null, passaggi: null, celle: null };
+    this.rows = { navi: null, cambi: null, soste: null, passaggi: null, celle: null, pescaggi: null };
     this.quickCheck = null;
     this.cleanAt = null; this.backupAt = null; this.backupError = null;
     this.flushError = null; this.cleanError = null;
@@ -433,6 +456,9 @@ class Archive {
       db.exec('ALTER TABLE celle_sosta ADD COLUMN n REAL NOT NULL DEFAULT 0');
       db.prepare('UPDATE celle_sosta SET n = MIN(w / 5.0, 3.0 * pow(2, (t - ?) / ?))').run(rade.T0, rade.HALF_LIFE_MS);
     }
+    // voce 49: archivio di prima delle colonne rada_ms e banchina_ms delle soste: ALTER TABLE solo se mancano (NULL = divisione non nota)
+    const sosteCols = db.prepare('PRAGMA table_info(soste)').all().map(c => c.name);
+    for (const col of ['rada_ms', 'banchina_ms']) if (!sosteCols.includes(col)) db.exec(`ALTER TABLE soste ADD COLUMN ${col} INTEGER`);
     if (uv === 0) db.exec('PRAGMA user_version = 1');
     const p = sql => db.prepare(sql);
     this.s = {
@@ -448,10 +474,15 @@ class Archive {
       sameImo: p('SELECT mmsi, name, callSign, length, width FROM navi WHERE imo = ? AND mmsi <> ? ORDER BY last_seen DESC LIMIT 1'),
       cambio: p('INSERT INTO cambi (mmsi, t, campo, prima, dopo) VALUES (?, ?, ?, ?, ?)'),
       pass: p('INSERT INTO passaggi (ora, cella, navi) VALUES (?, ?, ?) ON CONFLICT(ora, cella) DO UPDATE SET navi = navi + excluded.navi'),
-      apri: p(`INSERT INTO soste (mmsi, porto, lat, lon, arrivo, partenza, dist_m, gap_ms, dest, dest_code)
-        VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`),
-      chiudi: p(`UPDATE soste SET partenza = ?, leg_dist_m = ?, leg_gap_ms = ?, leg_t = ?, leg_lat = ?, leg_lon = ?, leg_dest = ? WHERE id = ?`),
-      leg: p(`UPDATE soste SET leg_dist_m = ?, leg_gap_ms = ?, leg_t = ?, leg_lat = ?, leg_lon = ?, leg_dest = ? WHERE id = ?`),
+      apri: p(`INSERT INTO soste (mmsi, porto, lat, lon, arrivo, partenza, dist_m, gap_ms, dest, dest_code, rada_ms, banchina_ms)
+        VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`),
+      // rada_ms e banchina_ms: COALESCE, così il viaggio fra due soste (che non li porta) non li tocca
+      chiudi: p(`UPDATE soste SET partenza = ?, leg_dist_m = ?, leg_gap_ms = ?, leg_t = ?, leg_lat = ?, leg_lon = ?, leg_dest = ?,
+        rada_ms = COALESCE(?, rada_ms), banchina_ms = COALESCE(?, banchina_ms) WHERE id = ?`),
+      leg: p(`UPDATE soste SET leg_dist_m = ?, leg_gap_ms = ?, leg_t = ?, leg_lat = ?, leg_lon = ?, leg_dest = ?,
+        rada_ms = COALESCE(?, rada_ms), banchina_ms = COALESCE(?, banchina_ms) WHERE id = ?`),
+      pescIns: p('INSERT INTO pescaggi (mmsi, t, lat, lon, prima, dopo) VALUES (?, ?, ?, ?, ?, ?)'),
+      pescRange: p('SELECT t, prima, dopo FROM pescaggi WHERE mmsi = ? AND t >= ? AND t <= ? ORDER BY t, id LIMIT 500'),
       legNull: p(`UPDATE soste SET leg_dist_m = NULL, leg_gap_ms = NULL, leg_t = NULL, leg_lat = NULL, leg_lon = NULL, leg_dest = NULL WHERE id = ?`),
       lastSosta: p('SELECT * FROM soste WHERE mmsi = ? ORDER BY arrivo DESC, id DESC LIMIT 1'),
       recenti: p('SELECT * FROM soste WHERE mmsi = ? ORDER BY arrivo DESC, id DESC LIMIT ?'),
@@ -484,7 +515,7 @@ class Archive {
   }
   // Righe per tabella: solo con il file entro countMaxMb (oltre, COUNT(*) bloccherebbe il server per secondi): null in /api/status
   _count() {
-    if (this._used() > this.o.countMaxMb * MB) { this.rows = { navi: null, cambi: null, soste: null, passaggi: null, celle: null }; return; }
+    if (this._used() > this.o.countMaxMb * MB) { this.rows = { navi: null, cambi: null, soste: null, passaggi: null, celle: null, pescaggi: null }; return; }
     const one = t => this.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
     for (const t of TABLES) this.rows[t === 'celle_sosta' ? 'celle' : t] = one(t);
   }
@@ -498,6 +529,33 @@ class Archive {
     if (k && now - k.seen < this.o.seenStepMs) return;
     if (this.pending.size >= this.o.pendingMax) { this.dropped.pending++; return; }
     this.pending.set(mmsi, { first: now, last: now });
+  }
+
+  // Voce 49: il pescaggio dichiarato di una nave (da handle() solo quando cambia). Ogni cambio dal decimo di metro (draughtStep) è
+  // una riga in coda con l'ora del messaggio e la posizione viva (pos = { lat, lon } o null); nessun limite orario. 0, null e valori
+  // non validi non azzerano il riferimento; il primo valore di una nave è solo il riferimento (dai dati statici archiviati, se
+  // ci sono). Mai eccezioni.
+  draught(mmsi, value, t, pos) {
+    if (!this.ok) return;
+    try {
+      if (typeof value !== 'number' || !finite(value) || value <= 0 || !finite(t)) return;
+      let ref = this.lastDraught.get(mmsi);
+      if (ref === undefined) {
+        const k = this.known.get(mmsi);
+        ref = k && k.name !== undefined && k.draught != null ? k.draught : undefined;
+        if (ref === undefined) { const row = this.s.getNave.get(mmsi); ref = row && row.draught != null ? row.draught : null; }
+      }
+      const small = ref != null && Math.abs(value - ref) < this.o.draughtStep - 1e-9;
+      if (!small) {   // il riferimento si sposta solo con un cambio vero (o con il primo valore)
+        this.lastDraught.delete(mmsi);
+        this.lastDraught.set(mmsi, value);
+        while (this.lastDraught.size > this.o.stateMax) this.lastDraught.delete(this.lastDraught.keys().next().value);
+      } else if (!this.lastDraught.has(mmsi)) this.lastDraught.set(mmsi, ref);
+      if (ref == null || small) return;
+      if (this.draughts.length >= this.o.pendingMax) { this.dropped.pescaggi++; return; }
+      const ok = pos && finite(pos.lat) && finite(pos.lon);
+      this.draughts.push({ mmsi, t: Math.round(t), lat: ok ? Math.round(pos.lat * 1e5) / 1e5 : null, lon: ok ? Math.round(pos.lon * 1e5) / 1e5 : null, prima: ref, dopo: value });
+    } catch { this.errors++; }
   }
 
   // Una posizione accettata (non approssimata): passaggi per cella e macchina delle soste
@@ -557,7 +615,7 @@ class Archive {
     // flush finale: tutta la coda, in più transazioni da flushMaxNavi navi, ma al più finalMs (poi il processo esce lo stesso)
     const t0 = performance.now();
     let r, n = 0;
-    do { r = this._flush(now, vessels, true); n += r.n; } while (r.ok && (this.pending.size || this.ops.length || this.ready.length || this.counter.size || this.counter.pendingShips) && performance.now() - t0 < this.o.finalMs);
+    do { r = this._flush(now, vessels, true); n += r.n; } while (r.ok && (this.pending.size || this.ops.length || this.draughts.length || this.ready.length || this.counter.size || this.counter.pendingShips) && performance.now() - t0 < this.o.finalMs);
     return { ...r, n, ms: performance.now() - t0 };
   }
   _flush(now, vessels, final) {
@@ -571,7 +629,7 @@ class Archive {
             st.leg.wrote = st.leg.last.t;
           }
           if (st.open && st.lastStill && st.lastStill.t > st.open.wrote) {   // ultimo fermo di una sosta aperta (B4)
-            this.ops.push({ kind: 'leg', ref: st.open.ref, leg: { dist: 0, gap: 0, t: st.lastStill.t, lat: st.lastStill.lat, lon: st.lastStill.lon, dest: null }, mmsi });
+            this.ops.push({ kind: 'leg', ref: st.open.ref, leg: { dist: 0, gap: 0, t: st.lastStill.t, lat: st.lastStill.lat, lon: st.lastStill.lon, dest: null }, stop: stopSnap(st.open), mmsi });
             st.open.wrote = st.lastStill.t;
           }
         }
@@ -582,9 +640,9 @@ class Archive {
       // pronta si può scrivere a pezzi: le celle scritte si tolgono dopo il COMMIT, mai due volte)
       const cap = this.o.flushMaxNavi, cellRows = [];
       for (const r of this.ready) { for (const [cella, navi] of r.cells) { if (cellRows.length >= cap) break; cellRows.push([r, cella, navi]); } if (cellRows.length >= cap) break; }
-      const nOps = Math.min(this.ops.length, cap), entries = [];
+      const nOps = Math.min(this.ops.length, cap), nDr = Math.min(this.draughts.length, cap), entries = [];
       for (const e of this.pending) { if (entries.length >= cap) break; entries.push(e); }
-      if (!entries.length && !nOps && !cellRows.length && !this.ready.length && !this.counter.size && !this.counter.pendingShips) return { ok: true, n: 0, ms: 0 };
+      if (!entries.length && !nOps && !nDr && !cellRows.length && !this.ready.length && !this.counter.size && !this.counter.pendingShips) return { ok: true, n: 0, ms: 0 };
       const S = this.s, ids = new Map(), next = new Map();
       let nuove = 0, nCambi = 0, nSoste = 0, nCelle = 0;
       let taken = [], takenShips = [];   // punto 98: celle prese dalla coda, rimesse se la transazione fallisce
@@ -604,19 +662,20 @@ class Archive {
           nCambi += r.cambi;
         }
         for (const [r, cella, navi] of cellRows) S.pass.run(r.ora, cella, navi);
+        for (let i = 0; i < nDr; i++) { const d = this.draughts[i]; S.pescIns.run(d.mmsi, d.t, d.lat, d.lon, d.prima, d.dopo); }
         for (let i = 0; i < nOps; i++) {
           const e = this.ops[i], idOf = ref => (ref ? (ref.id != null ? ref.id : ids.get(ref)) : null);
           if (e.kind === 'open') {
-            const w = e.row, res = S.apri.run(e.mmsi, w.porto, w.lat, w.lon, w.arrivo, w.dist_m, w.gap_ms, w.dest, w.dest_code);
+            const w = e.row, res = S.apri.run(e.mmsi, w.porto, w.lat, w.lon, w.arrivo, w.dist_m, w.gap_ms, w.dest, w.dest_code, w.rada_ms ?? null, w.banchina_ms ?? null);
             ids.set(e.ref, Number(res.lastInsertRowid)); nSoste++;
             const c = idOf(e.clear);
             if (c != null) S.legNull.run(c);
           } else if (e.kind === 'close') {
             const id = idOf(e.ref), g = e.leg;
-            if (id != null) S.chiudi.run(e.partenza, g.dist, g.gap, g.t, g.lat, g.lon, g.dest, id);
+            if (id != null) S.chiudi.run(e.partenza, g.dist, g.gap, g.t, g.lat, g.lon, g.dest, e.stop ? e.stop.rada : null, e.stop ? e.stop.banchina : null, id);
           } else if (e.kind === 'leg') {
             const id = idOf(e.ref), g = e.leg;
-            if (id != null) S.leg.run(g.dist, g.gap, g.t, g.lat, g.lon, g.dest, id);
+            if (id != null) S.leg.run(g.dist, g.gap, g.t, g.lat, g.lon, g.dest, e.stop ? e.stop.rada : null, e.stop ? e.stop.banchina : null, id);
           }
         }
         this.db.exec('COMMIT');
@@ -630,6 +689,8 @@ class Archive {
       for (const [mmsi, k] of next) { this.known.delete(mmsi); this.known.set(mmsi, k); }
       for (const [mmsi] of entries) this.pending.delete(mmsi);
       this.ops.splice(0, nOps);
+      this.draughts.splice(0, nDr);
+      if (finite(this.rows.pescaggi)) this.rows.pescaggi += nDr;
       for (const [r, cella] of cellRows) r.cells.delete(cella);
       this.ready = this.ready.filter(r => r.cells.size > 0);
       if (finite(this.rows.navi)) this.rows.navi += nuove;
@@ -713,6 +774,7 @@ class Archive {
     try {
       await del('DELETE FROM navi WHERE mmsi IN (SELECT mmsi FROM navi WHERE last_seen < ? LIMIT ?)', old(o.naviDays), BLOCK);
       await del('DELETE FROM cambi WHERE id IN (SELECT id FROM cambi WHERE t < ? LIMIT ?)', old(o.cambiDays), BLOCK);
+      await del('DELETE FROM pescaggi WHERE id IN (SELECT id FROM pescaggi WHERE t < ? LIMIT ?)', old(o.cambiDays), BLOCK);
       await del('DELETE FROM soste WHERE id IN (SELECT id FROM soste WHERE arrivo < ? LIMIT ?)', old(o.sosteDays), BLOCK);
       await del('DELETE FROM passaggi WHERE (ora, cella) IN (SELECT ora, cella FROM passaggi WHERE ora < ? LIMIT ?)', Math.floor(old(o.passaggiDays) / HOUR), BLOCK);
       // punto 98: celle di sosta sotto il peso minimo (decaduto) e oltre celleMax, le più leggere prima
@@ -739,6 +801,7 @@ class Archive {
           'DELETE FROM passaggi WHERE (ora, cella) IN (SELECT ora, cella FROM passaggi ORDER BY ora LIMIT ?)',
           'DELETE FROM celle_sosta WHERE cella IN (SELECT cella FROM celle_sosta ORDER BY w LIMIT ?)',
           'DELETE FROM cambi WHERE id IN (SELECT id FROM cambi ORDER BY t LIMIT ?)',
+          'DELETE FROM pescaggi WHERE id IN (SELECT id FROM pescaggi ORDER BY t LIMIT ?)',
           'DELETE FROM soste WHERE id IN (SELECT id FROM soste ORDER BY arrivo LIMIT ?)',
           'DELETE FROM navi WHERE mmsi IN (SELECT mmsi FROM navi ORDER BY last_seen LIMIT ?)',
         ];
@@ -817,10 +880,12 @@ class Archive {
       cambi: this.s.storiaCambi.all(mmsi, this.o.storiaMax).map(c => [c.t, c.campo, c.prima, c.dopo]) };
   }
 
-  // /api/nave/<mmsi>/viaggi: «in porto» (sosta aperta, posizione viva entro exitM dal porto) e fino a 10 viaggi, i più recenti
-  // prima, fra soste consecutive
-  viaggi(mmsi, { pos } = {}) {
-    if (!this.ok) return { inPort: null, viaggi: [] };
+  // /api/nave/<mmsi>/viaggi: «in porto» (sosta aperta, posizione viva entro exitM dal porto), fino a 10 viaggi, i più recenti
+  // prima, fra soste consecutive, e (voce 49) le ultime 10 soste con rada, banchina e carico. Una sola query sui pescaggi per
+  // tutte le soste: per ognuna contano solo i cambi fra arrivo e partenza (sosta aperta: fino ad adesso), da = «prima» del primo,
+  // a = «dopo» dell'ultimo (loadKind di public/ais-logic.js). radaMs e banchinaMs null = sosta di prima della divisione.
+  viaggi(mmsi, { pos, now = Date.now() } = {}) {
+    if (!this.ok) return { inPort: null, viaggi: [], soste: [] };
     const o = this.o, rows = this.s.recenti.all(mmsi, o.viaggiMax + 1);
     const port = (code, row) => {
       // punto 98: «Z…» = rada o ormeggio dai dati (nessun paese; senza la zona nell'indice di adesso resta «zona di sosta»);
@@ -829,11 +894,21 @@ class Archive {
       const p = this.ports && this.ports.byCode(code);
       return { code, name: p ? p.name : code, cc: code.slice(0, 2) };
     };
+    const shown = rows.slice(0, o.viaggiMax);
+    let changes = [];
+    if (shown.length) {
+      try { changes = this.s.pescRange.all(mmsi, shown[shown.length - 1].arrivo, Math.floor(now)); } catch { this.errors++; }
+    }
+    const extra = row => {
+      const end = row.partenza == null ? now : row.partenza, inside = changes.filter(c => c.t >= row.arrivo && c.t <= end);
+      const pesc = inside.length ? [inside[0].prima, inside[inside.length - 1].dopo] : null;
+      return { radaMs: row.rada_ms ?? null, banchinaMs: row.banchina_ms ?? null, pesc, carico: pesc ? L.loadKind(pesc[0], pesc[1]) : null };
+    };
     let inPort = null;
     const top = rows[0];
     if (top && top.partenza == null && pos && pos.live === true && finite(pos.lat) && finite(pos.lon)) {
       const d = L.distanceM(pos, top);
-      if (d != null && d <= o.exitM) inPort = { ...port(top.porto, top), since: top.arrivo };
+      if (d != null && d <= o.exitM) inPort = { ...port(top.porto, top), since: top.arrivo, ...extra(top) };
     }
     const viaggi = [];
     for (let i = 0; i + 1 < rows.length && viaggi.length < o.viaggiMax; i++) {
@@ -843,7 +918,8 @@ class Archive {
         distM: to.dist_m, unseen: to.gap_ms == null || to.gap_ms > o.gapMs,
         dest: to.dest ? { text: to.dest, code: to.dest_code || null } : null });
     }
-    return { inPort, viaggi };
+    const soste = shown.map(r => ({ ...port(r.porto, r), arr: r.arrivo, dep: r.partenza, ...extra(r) }));
+    return { inPort, viaggi, soste };
   }
 
   // Punto 98: ricalcola le zone dalla tabella celle_sosta (all'avvio e ogni giorno, dopo clean()). Legge a blocchi con un
@@ -1012,7 +1088,7 @@ class Archive {
   stats() {
     const r = { ok: this.ok, error: this.error, bytes: null, rows: { ...this.rows }, flush: { ...this.flushStat }, flushError: this.flushError,
       dropped: { ...this.dropped }, evicted: this.evicted, errors: this.errors,
-      queued: { pending: this.pending.size, ops: this.ops.length, ore: this.ready.length, coppie: this.pass.set.size },
+      queued: { pending: this.pending.size, ops: this.ops.length, draughts: this.draughts.length, ore: this.ready.length, coppie: this.pass.set.size },
       quickCheck: this.quickCheck, states: this.states.size, cleanAt: this.cleanAt, cleanError: this.cleanError || null,
       backupAt: this.backupAt, backupError: this.backupError, ports: this.ports ? this.ports.size : 0,
       rade: { cells: this.rows.celle, buffer: this.counter.size, ships: this.counter.ships, dropped: this.counter.dropped,

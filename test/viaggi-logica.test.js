@@ -62,3 +62,42 @@ test('inPortWords e voyageWords con le zone (punto 98): rada e ormeggio, estremi
   assert.match(w, /^ormeggio → BCN · /);
   assert.match(L.voyageWords({ ...v, to: { code: 'Z9', kind: 'sosta' } }, {}), /^GOA → sosta · /);
 });
+
+// Voce 49: carico e scarico, rada e banchina (stopWords, inPortExtra, loadKind)
+test('loadKind: oltre 0,5 m = caricato o scaricato; 0,5 esatti e valori non validi = null', () => {
+  assert.equal(L.loadKind(7.2, 11.8), 'caricato');
+  assert.equal(L.loadKind(11.8, 7.2), 'scaricato');
+  assert.equal(L.loadKind(7.2, 7.7), null, '0,5 m non è «oltre 0,5»');
+  assert.equal(L.loadKind(7.7, 7.2), null);
+  assert.equal(L.loadKind(7.2, 7.71), 'caricato');
+  assert.equal(L.loadKind(7.71, 7.2), 'scaricato');
+  for (const [a, b] of [[null, 5], [5, null], [NaN, 5], [5, Infinity], [-1, 5], [5, 0], ['7', 8], [undefined, undefined]]) assert.equal(L.loadKind(a, b), null);
+});
+
+test('stopWords: sosta con rada, banchina e carico; parti assenti omesse; zona Z; sosta aperta «→ adesso»', () => {
+  const s = { code: 'ITGOA', name: 'Genova', cc: 'IT', kind: null, arr: T(12, 8), dep: T(13, 7), radaMs: 3 * 3600e3, banchinaMs: 20 * 3600e3, pesc: [7.2, 11.8], carico: 'caricato' };
+  assert.match(L.stopWords(s), /^GOA · 12 dic \d\d:\d\d → 13 dic \d\d:\d\d · attesa in rada 3 h · in banchina 20 h · ha caricato \(7,2 → 11,8 m\)$/);
+  assert.match(L.stopWords({ ...s, pesc: [11.8, 7.2], carico: 'scaricato' }), /ha scaricato \(11,8 → 7,2 m\)$/);
+  assert.doesNotMatch(L.stopWords({ ...s, carico: null, pesc: [7.2, 7.4] }), /caricato|scaricato/);
+  assert.doesNotMatch(L.stopWords({ ...s, radaMs: 0 }), /rada/);
+  assert.doesNotMatch(L.stopWords({ ...s, banchinaMs: 0 }), /banchina/);
+  const old = L.stopWords({ ...s, radaMs: null, banchinaMs: null, carico: null, pesc: null });
+  assert.match(old, /^GOA · 12 dic \d\d:\d\d → 13 dic \d\d:\d\d$/);
+  assert.match(L.stopWords({ ...s, dep: null }), / → adesso · /);
+  const z = L.stopWords({ code: 'Z123', kind: 'rada', cc: null, arr: T(12, 8), dep: T(12, 11), radaMs: 3 * 3600e3, banchinaMs: 0, pesc: null, carico: null });
+  assert.match(z, /^rada · 12 dic \d\d:\d\d → 12 dic \d\d:\d\d · attesa in rada 3 h$/);
+});
+
+test('stopWords e inPortExtra: input rotti → null o stringa vuota, mai eccezioni', () => {
+  for (const x of [null, undefined, 5, 'x', [], {}, { code: 5 }, { code: 'ITGOA' }, { code: 'ITGOA', arr: 'ieri' }]) assert.equal(L.stopWords(x), null);
+  for (const x of [null, undefined, 5, {}, { radaMs: 'molto', banchinaMs: NaN, carico: 'forse', pesc: 'x' }]) assert.equal(L.inPortExtra(x), '');
+  assert.equal(L.inPortExtra({ code: 'ITGOA', radaMs: 3 * 3600e3, banchinaMs: 20 * 3600e3, pesc: [7.2, 11.8], carico: 'caricato' }),
+    'Attesa in rada 3 h · in banchina 20 h · ha caricato (7,2 → 11,8 m)');
+  assert.equal(L.inPortExtra({ code: 'ITGOA', radaMs: null, banchinaMs: 5 * 3600e3 }), 'In banchina 5 h');
+  assert.equal(L.inPortExtra({ code: 'ITGOA', radaMs: 0, banchinaMs: 0 }), '');
+});
+
+test('inPortWords resta com\'era per i casi di prima anche con i campi nuovi', () => {
+  const now = T(12);
+  assert.equal(L.inPortWords({ code: 'ITGOA', name: 'Genova', since: now - 3 * 3600e3, radaMs: 1, banchinaMs: 2 }, now), 'In porto a Genova (ITGOA) da 3 h');
+});

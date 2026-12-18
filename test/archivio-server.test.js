@@ -138,3 +138,33 @@ test('viaggi: dalle soste dell\'archivio, con «in porto» solo con la posizione
   await send(s, posMsg(247333334, 41.6, 2.5, 0));   // un'altra nave con la sosta aperta, ma oltre 5 km dal porto
   assert.equal((await s.getJson('/api/nave/247333334/viaggi')).inPort, null);
 });
+
+test('voce 49: pescaggio 7,5 → 11,8 durante la sosta a Genova → /viaggi dà soste[0].carico «caricato», rada 0 e banchina; riga in pescaggi', async t => {
+  const dir = tmpDir(t), file = path.join(dir, 'archive.sqlite');
+  const s = await startServer({ ARCHIVE_FILE: file, ARCHIVE_STOP_MS: '300', ...FAST });
+  t.after(() => s.stop());
+  const M = 247444444, GOA = [44.4167, 8.95];
+  await send(s, staticMsg(M, 'CARGO', { MaximumStaticDraught: 7.5 }));
+  await send(s, posMsg(M, GOA[0], GOA[1], 0));
+  await new Promise(r => setTimeout(r, 450));
+  await send(s, posMsg(M, GOA[0], GOA[1], 0));            // oltre ARCHIVE_STOP_MS: sosta aperta
+  await send(s, staticMsg(M, 'CARGO', { MaximumStaticDraught: 11.8 }));
+  await new Promise(r => setTimeout(r, 100));
+  await send(s, posMsg(M, GOA[0], GOA[1], 0));
+  await send(s, posMsg(M, GOA[0] + 0.2, GOA[1], 10));      // parte: due posizioni lontane (la prima è un candidato)
+  await send(s, posMsg(M, GOA[0] + 0.2, GOA[1], 10));
+  let v;
+  await waitFor(async () => { v = await s.getJson(`/api/nave/${M}/viaggi`); return v.soste?.[0]?.dep != null; }, 'sosta chiusa e scritta');
+  assert.equal(v.soste[0].code, 'ITGOA');
+  assert.deepEqual(v.soste[0].pesc, [7.5, 11.8]);
+  assert.equal(v.soste[0].carico, 'caricato');
+  assert.equal(v.soste[0].radaMs, 0);
+  assert.ok(v.soste[0].banchinaMs > 0);
+  assert.equal((await s.getJson('/api/status')).archive.rows.pescaggi, 1);
+});
+
+test('voce 49: senza ARCHIVE_FILE /viaggi resta { mmsi, archive: false } (nessun campo nuovo)', async t => {
+  const s = await startServer();
+  t.after(() => s.stop());
+  assert.deepEqual(await s.getJson('/api/nave/247123450/viaggi'), { mmsi: 247123450, archive: false });
+});

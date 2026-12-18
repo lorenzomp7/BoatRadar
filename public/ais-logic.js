@@ -3827,6 +3827,55 @@
     return `In porto a ${p.name || p.code} (${p.code})` + (since ? ` da ${since}` : '');
   }
   const portShort = p => (isZoneCode(p) ? ZONE_SHORT[zoneKind(p)] : p && typeof p.code === 'string' && p.code.length >= 5 ? p.code.slice(2) : p && p.code) || null;
+  // Voce 49 (pescaggio e soste; test/viaggi-logica.test.js, test/rada-banchina.test.js). loadKind: da → a in metri, «caricato» se
+  // il pescaggio sale di oltre 0,5 m, «scaricato» se scende di oltre 0,5 m, altrimenti (0,5 esatti compresi) o con valori non
+  // validi null: una sola regola per l'archivio e la pagina
+  const LOAD_STEP = 0.5;
+  function loadKind(da, a) {
+    if (typeof da !== 'number' || typeof a !== 'number' || !finite(da) || !finite(a) || da <= 0 || a <= 0) return null;
+    if (a - da > LOAD_STEP + 1e-9) return 'caricato';
+    if (da - a > LOAD_STEP + 1e-9) return 'scaricato';
+    return null;
+  }
+  // Classe di un fix dentro una sosta: «rada» (attesa) con lo stato di navigazione 1 (all'ancora), oppure se la nave è ferma e la
+  // sosta è in una zona «Z…» o il fix dista più di enterM dal punto del porto (fuori dall'area del porto); altrimenti «banchina».
+  // Decisione di Lorenzo (P3): alla lettera, anche nelle zone di tipo ormeggio o sosta. `open` = { code, lat, lon }.
+  function stopClass(fix, open, enterM) {
+    if (!fix || typeof fix !== 'object') return 'banchina';
+    if (fix.navStat === 1) return 'rada';
+    if (!isStill(fix) || !open) return 'banchina';
+    if (isZoneCode(open)) return 'rada';
+    const d = distanceM(fix, open);
+    return d != null && d > enterM ? 'rada' : 'banchina';
+  }
+  // «attesa in rada 3 h · in banchina 20 h · ha caricato (7,2 → 11,8 m)» da una sosta di /api/nave/<mmsi>/viaggi (radaMs e
+  // banchinaMs null = divisione non nota, 0 = niente); parti assenti omesse
+  function stopParts(s) {
+    const out = [];
+    if (!s || typeof s !== 'object') return out;
+    const rada = finite(s.radaMs) && s.radaMs > 0 ? durationWords(s.radaMs) : null;
+    const banchina = finite(s.banchinaMs) && s.banchinaMs > 0 ? durationWords(s.banchinaMs) : null;
+    if (rada) out.push(`attesa in rada ${rada}`);
+    if (banchina) out.push(`in banchina ${banchina}`);
+    if ((s.carico === 'caricato' || s.carico === 'scaricato') && Array.isArray(s.pesc) && finite(s.pesc[0]) && finite(s.pesc[1])) {
+      const f = x => String(Math.round(x * 10) / 10).replace('.', ',');
+      out.push(`ha ${s.carico === 'caricato' ? 'caricato' : 'scaricato'} (${f(s.pesc[0])} → ${f(s.pesc[1])} m)`);
+    }
+    return out;
+  }
+  function inPortExtra(s) {
+    const t = stopParts(s).join(' · ');
+    return t ? t[0].toUpperCase() + t.slice(1) : '';
+  }
+  // Una riga di «Soste recenti»: «GOA · 12 dic 08:00 → 13 dic 07:00 · attesa in rada 3 h · …» (la sosta aperta «→ adesso»)
+  function stopWords(s) {
+    try {
+      const a = s && portShort(s);
+      if (!a || !finite(s.arr)) return null;
+      const at = t => `${ymd(t).replace(/ \d{4}$/, '')} ${hm(t)}`;
+      return [`${a} · ${at(s.arr)} → ${finite(s.dep) ? at(s.dep) : 'adesso'}`, ...stopParts(s)].join(' · ');
+    } catch { return null; }
+  }
   // Un viaggio: «GOA → BCN · partito 10 dic 08:00 · arrivato 11 dic 05:50 · 21 h 50 min · 350 NM · tratto non visto · dichiarata: BARCELONA ✓»
   function voyageWords(v, units) {
     const a = v && portShort(v.from), b = v && portShort(v.to);
@@ -3976,5 +4025,5 @@
     decodeSeas, seaAt, nearestPort, placeWords, WX_CELL, wxCell, WMO_IT, weatherWords,
     ROUTE, PORT_CHECK, DEST_NOISE, nameKey, portNameKeys, decodePorts, destParts, choosePort, findPort, rhumbBearing, rhumbDistanceM, gcPoint,
     portRoute, thinMarks, unwrapLon, dayLabel, portEstimate, durationWords, flagEmoji, arrivalWords, PORT_NOT_FOUND, PORT_RULE, portWords,
-    historyWords, inPortWords, voyageWords, portPageWords, radeColors, balticFromBrowser };
+    historyWords, inPortWords, voyageWords, loadKind, stopClass, stopWords, inPortExtra, portPageWords, radeColors, balticFromBrowser };
 });
