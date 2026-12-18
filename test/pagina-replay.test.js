@@ -29,7 +29,7 @@ function make(opts = {}) {
     if (/locations/.test(url)) return { body: { type: 'FeatureCollection', features: [], total: 0 } };
     return undefined;
   };
-  const page = startPage({ routes, config: { BOATRADAR_APIS: [{ url: 'http://vm.test/api', name: 'VM', sleeps: false }] }, size: { x: 1000, y: 800 } });
+  const page = startPage({ routes, config: { BOATRADAR_APIS: [{ url: 'http://vm.test/api', name: 'VM', sleeps: false }] }, size: { x: 1000, y: 800 }, timeScale: opts.timeScale });
   return { page, asked };
 }
 const dots = page => page.layers.filter(l => l.kind === 'circle' && l.options.replay && l.inMap);
@@ -86,6 +86,22 @@ test('i pulsanti −2 min e −1 h spostano l\'ora, con 250 ms di quiete e la ri
   page.fireEl('replay-p2', 'click');
   await until(() => asked.length === 4, 'quarta');
   await until(() => page.requests.filter(r => /\/replay\?/.test(r.url)).some(r => r.outcome === 'annullata'), 'una annullata');
+});
+
+test('trascinando il cursore la risposta della richiesta vecchia non lo riporta indietro', async t => {
+  const { page, asked } = make({ delay: 100, timeScale: 1 });   // tempo vero: 250 ms di quiete, risposta dopo 100 ms
+  t.after(page.stop);
+  page.fireEl('replaybtn', 'click');
+  await until(() => dots(page).length === 3, 'pallini');
+  const t1 = T0 - 3600e3, t2 = T0 - 2 * 3600e3;
+  page.get(`replayGo(${t1})`);
+  await until(() => asked.length === 2, 'richiesta per t1 partita');
+  page.get(`replayGo(${t2})`);                       // l'utente riprende a muovere il cursore mentre t1 è in volo
+  await sleep(150);                                  // la risposta di t1 arriva prima dei 250 ms di quiete
+  assert.equal(page.get('replay.t'), t2, 'replay.t resta dove l\'utente ha portato il cursore');
+  assert.equal(page.el('replay-t').value, String(t2));
+  await until(() => asked.length === 3, 'richiesta per t2');
+  assert.match(asked[2], new RegExp(`[?&]t=${t2}\\b`));
 });
 
 test('+2 min e +1 h si fermano a «to»', async t => {

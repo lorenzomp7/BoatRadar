@@ -3961,7 +3961,7 @@ function replayFetch(t) {
         if (d.from != null) replay.from = d.from;
         if (d.to != null) replay.to = d.to;
         replay.stepMs = d.stepMs;
-        if (d.t != null) replay.t = d.t;
+        if (t == null && d.t != null) replay.t = d.t;   // solo all'apertura (t non chiesto): una risposta vecchia non riporta indietro il cursore
         replay.rows = d.rows.map(r => ({ ...r, timestampExternal: d.t != null && r.ago != null ? d.t - r.ago : d.t }));
       } else replay.rows = [];
       replay.version++;
