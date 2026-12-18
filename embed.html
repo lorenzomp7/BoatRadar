@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base target="_blank">
+<title>BoatRadar</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<style>
+  /* punto 41: pagina incorporabile con una sola nave (embed.html?mmsi=…), mappa a tutta pagina e scheda corta in basso a sinistra */
+  :root { --bg:#0f1720; --panel:#17212d; --line:#263444; --text:#e6edf3; --muted:#8b9bb0; --accent:#ffc83d; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; font-family:system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  [hidden] { display:none !important; }
+  #map { position:absolute; inset:0; background:#0b1118; }
+  .tiles { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
+  #box { position:absolute; left:12px; bottom:28px; z-index:1000; width:260px; max-width:calc(100% - 24px); background:var(--panel);
+    border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-size:13px; }
+  #msg { margin:0; color:var(--text); line-height:1.4; }
+  .ec-name { font-weight:700; color:var(--accent); font-size:15px; margin:0 0 4px; overflow-wrap:anywhere; }
+  .ec-row { display:flex; justify-content:space-between; gap:8px; padding:1px 0; }
+  .ec-k { color:var(--muted); flex:none; }
+  .ec-v { text-align:right; overflow-wrap:anywhere; }
+  #sources { margin:6px 0 0; padding-top:6px; border-top:1px solid var(--line); font-size:11px; line-height:1.4; color:var(--muted); }
+  #sources a, #msg a { color:#7cc4ff; }
+  /* nave: freccia ruotata dalla prua (stile scritto da embed.js) e colorata con il tipo (currentColor) */
+  .emb-ship { background:none; border:0; display:flex; align-items:center; justify-content:center; }
+  .emb-arrow { width:0; height:0; border-left:8px solid transparent; border-right:8px solid transparent; border-bottom:22px solid currentColor;
+    filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1.5px #000); }
+  .emb-dot { width:14px; height:14px; border-radius:50%; background:currentColor; border:2px solid #fff; }
+  .leaflet-container .leaflet-control-attribution { font-size:11px; }
+  .leaflet-container a { color:#0b5cad; }
+  .leaflet-container :focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  /* telefono: pulsanti di zoom da 44 px, la scheda sopra l'attribuzione che può andare su più righe */
+  @media (max-width: 640px) {
+    .leaflet-touch .leaflet-bar a { width:44px; height:44px; line-height:44px; font-size:22px; }
+    #box { bottom:64px; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="box">
+  <p id="msg" role="status">Carico la nave…</p>
+  <div id="card" hidden></div>
+  <p id="sources" hidden></p>
+</div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="config.js"></script>
+<script src="public/ais-logic.js"></script>
+<script src="public/embed.js"></script>
+</body>
+</html>

@@ -326,6 +326,7 @@ test('serve le pagine e risponde 404 al resto', async () => {
   assert.match(home.headers['content-type'], /text\/html/);
   assert.match(home.body.toString(), /<html/i);
   assert.equal((await get('/vesselfinder.html')).status, 200);
+  assert.equal((await get('/embed.html')).status, 200, 'pagina incorporabile (punto 41)');
   assert.equal((await get('/server.js')).status, 404, 'il codice del server non è esposto');
   assert.equal((await getJson('/api/vessel?mmsi=1')), null);
 });

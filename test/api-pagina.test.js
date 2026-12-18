@@ -45,7 +45,7 @@ test('file statico illeggibile: risposta 500 e il server resta in piedi', async 
   const solo = await startServer({ NODE_PATH: path.join(ROOT, 'node_modules') }, {}, { cwd: dir });
   fs.rmSync(path.join(dir, 'public', 'ais-logic.js'));
   try {
-    for (const p of ['/public/ais-logic.js', '/', '/vesselfinder.html']) {
+    for (const p of ['/public/ais-logic.js', '/', '/vesselfinder.html', '/embed.html', '/public/embed.js']) {
       const res = await solo.get(p);
       assert.equal(res.status, 500, p);
       assert.doesNotMatch(res.body.toString('utf8'), new RegExp(dir.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')), 'nessun percorso nella risposta');

@@ -6,7 +6,7 @@ name: GitHub Pages
 on:
   push:
     branches: [main]
-    paths: [boatradar.html, vesselfinder.html, public/**, vendor/**, tools/config-pages.js, .github/workflows/pages.yml]
+    paths: [boatradar.html, vesselfinder.html, embed.html, public/**, vendor/**, tools/config-pages.js, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +38,9 @@ jobs:
           sed -i "s|src=\"public/ais-logic.js\"|src=\"public/ais-logic.js?v=${GITHUB_SHA}\"|" _site/index.html
           grep -qF "src=\"public/ais-logic.js?v=${GITHUB_SHA}\"" _site/index.html || { echo "versione di ais-logic.js non applicata a index.html"; exit 1; }
           cp vesselfinder.html _site/
+          cp embed.html _site/
           mkdir -p _site/public && cp public/ais-logic.js _site/public/
+          cp public/embed.js _site/public/
           # Leaflet 1.9.4 dalla repo (punto 85), con la versione del commit come ais-logic.js
           mkdir -p _site/vendor/leaflet/images
           cp vendor/leaflet/leaflet.js _site/vendor/leaflet/
@@ -60,12 +62,23 @@ jobs:
           grep -qF "src=\"vendor/leaflet/leaflet.js?v=${GITHUB_SHA}\"" _site/index.html || { echo "versione di leaflet.js non applicata a index.html"; exit 1; }
           sed -i "s|href=\"vendor/leaflet/leaflet.css\"|href=\"vendor/leaflet/leaflet.css?v=${GITHUB_SHA}\"|" _site/index.html
           grep -qF "href=\"vendor/leaflet/leaflet.css?v=${GITHUB_SHA}\"" _site/index.html || { echo "versione di leaflet.css non applicata a index.html"; exit 1; }
+          # pagina incorporabile (punto 41, embed.html): stesse versioni legate al commit, ognuna controllata
+          sed -i "s|src=\"public/ais-logic.js\"|src=\"public/ais-logic.js?v=${GITHUB_SHA}\"|" _site/embed.html
+          grep -qF "src=\"public/ais-logic.js?v=${GITHUB_SHA}\"" _site/embed.html || { echo "versione di ais-logic.js non applicata a embed.html"; exit 1; }
+          sed -i "s|src=\"public/embed.js\"|src=\"public/embed.js?v=${GITHUB_SHA}\"|" _site/embed.html
+          grep -qF "src=\"public/embed.js?v=${GITHUB_SHA}\"" _site/embed.html || { echo "versione di embed.js non applicata a embed.html"; exit 1; }
+          sed -i "s|src=\"vendor/leaflet/leaflet.js\"|src=\"vendor/leaflet/leaflet.js?v=${GITHUB_SHA}\"|" _site/embed.html
+          grep -qF "src=\"vendor/leaflet/leaflet.js?v=${GITHUB_SHA}\"" _site/embed.html || { echo "versione di leaflet.js non applicata a embed.html"; exit 1; }
+          sed -i "s|href=\"vendor/leaflet/leaflet.css\"|href=\"vendor/leaflet/leaflet.css?v=${GITHUB_SHA}\"|" _site/embed.html
+          grep -qF "href=\"vendor/leaflet/leaflet.css?v=${GITHUB_SHA}\"" _site/embed.html || { echo "versione di leaflet.css non applicata a embed.html"; exit 1; }
           # elenco dei server (VM, poi Render); esce con errore se una variabile non è un nome di host
           node tools/config-pages.js > _site/config.js
           # versione di config.js legata all'esecuzione e al tentativo (anche «Re-run» cambia la versione):
           # un server cambiato non resta nella cache del browser
           sed -i "s|src=\"config.js\"|src=\"config.js?v=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"|" _site/index.html
           grep -qF "src=\"config.js?v=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"" _site/index.html || { echo "versione di config.js non applicata a index.html"; exit 1; }
+          sed -i "s|src=\"config.js\"|src=\"config.js?v=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"|" _site/embed.html
+          grep -qF "src=\"config.js?v=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"" _site/embed.html || { echo "versione di config.js non applicata a embed.html"; exit 1; }
           cat _site/config.js
       - uses: actions/upload-pages-artifact@v3
         with:

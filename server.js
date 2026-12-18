@@ -1176,7 +1176,10 @@ const ASSETS = {
   '/': ['boatradar.html', 'text/html; charset=utf-8'],
   '/boatradar.html': ['boatradar.html', 'text/html; charset=utf-8'],
   '/vesselfinder.html': ['vesselfinder.html', 'text/html; charset=utf-8'],
+  // punto 41: pagina incorporabile di una nave (?mmsi=…). nessuna intestazione che vieti l'incorporamento: la può incorporare qualunque sito
+  '/embed.html': ['embed.html', 'text/html; charset=utf-8'],
   '/public/ais-logic.js': ['public/ais-logic.js', 'text/javascript; charset=utf-8'],
+  '/public/embed.js': ['public/embed.js', 'text/javascript; charset=utf-8'],
   '/vendor/leaflet/leaflet.js': ['vendor/leaflet/leaflet.js', 'text/javascript; charset=utf-8', VENDOR_CACHE],
   '/vendor/leaflet/leaflet.css': ['vendor/leaflet/leaflet.css', 'text/css; charset=utf-8', VENDOR_CACHE],
 };
