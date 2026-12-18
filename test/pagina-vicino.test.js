@@ -19,10 +19,13 @@ const N = nm => 44 + nm * NM_DEG;
 // attorno all'utente (44 N, 11 E): TRANSITO (0,8 NM a nord e 2,4 a ovest, va a est a 12 kn → passerà a dritta a 0,8 NM tra 12 min),
 // FERMA (1 NM a sud, ormeggiata), ALLONTANA (6 NM a est, si allontana), LONTANA (12 NM a nord, fuori dal raggio)
 const T = 247300001, F = 247300002, A = 247300003, LONT = 247300004;
+let tNorth = 0.8, extra = false;   // quanto a nord dell'utente passa TRANSITO; extra = due navi a ~5° e ~355° per la bussola
 const world = now => {
   const ts = now() - 1000;
   return [
-    ship(T, N(0.8), E(-2.4), { name: 'TRANSITO', shipType: 70, sog: 12, cog: 90, navStat: 0, timestampExternal: ts }),
+    ...(extra ? [ship(247300005, N(3), E(0.26), { name: 'NORD UNO', shipType: 70, sog: 5, cog: 0, navStat: 0, timestampExternal: ts }),
+      ship(247300006, N(4), E(-0.35), { name: 'NORD DUE', shipType: 70, sog: 5, cog: 0, navStat: 0, timestampExternal: ts })] : []),
+    ship(T, N(tNorth), E(-2.4), { name: 'TRANSITO', shipType: 70, sog: 12, cog: 90, navStat: 0, timestampExternal: ts }),
     ship(F, N(-1), E(0), { name: 'FERMA', shipType: 80, sog: 0, navStat: 5, timestampExternal: ts }),
     ship(A, N(0), E(6), { name: 'ALLONTANA', shipType: 70, sog: 8, cog: 90, navStat: 0, timestampExternal: ts }),
     ship(LONT, N(12), E(0), { name: 'LONTANA', shipType: 70, sog: 8, cog: 0, navStat: 0, timestampExternal: ts }),
@@ -30,14 +33,14 @@ const world = now => {
 };
 const routes = (url, now) => {
   if (url.includes('digitraffic')) return url.endsWith('/vessels') ? { body: [] } : { body: { type: 'FeatureCollection', features: [] } };
-  if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 4, serverTime: now() }) };
+  if (url === '/api/status') return { body: () => ({ hasKey: true, connected: true, vessels: 6, serverTime: now() }) };
   if (url.startsWith('/api/vessel?')) return { body: null };
-  if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 4, features: world(now) }) };
+  if (url.startsWith('/api/locations?')) return { body: () => ({ type: 'FeatureCollection', total: 6, features: world(now) }) };
 };
 const rows = page => [...page.el('near-me-list').innerHTML.matchAll(/data-nearme data-mmsi="(\d+)"/g)].map(m => Number(m[1]));
 const ready = async (opts = {}) => {
   const page = startPage({ routes, geo: {}, ...opts });
-  await until(() => page.markers().size === 4, 'quattro navi');
+  await until(() => page.markers().size === (extra ? 6 : 4), 'le navi');
   return page;
 };
 const go = async (page, fix = { latitude: 44, longitude: 11, accuracy: 15, speed: 0 }) => {
@@ -198,4 +201,168 @@ test('clic su una riga → scheda di quella nave; focus tenuto sulla stessa nave
   page.geo.fix({ latitude: 44, longitude: N(0) && 11.0001, accuracy: 15, speed: 0 });
   assert.equal(page.document.activeElement.dataset.mmsi, String(A));
   assert.ok(page.document.activeElement.isConnected);
+});
+
+// --- Avviso facoltativo sotto una soglia (voce 29) ------------------------------------------------------------------------
+test('avviso: spento di default e disabilitato senza posizione; acceso → un toast, nessun doppione, nessun salvataggio, nessuna Notification', async () => {
+  tNorth = 0.3;
+  try {
+    const notification = { permission: 'granted', log: [] };
+    const page = await ready({ notification });
+    const keys = new Set(page.local.keys());
+    assert.equal(page.get('nearMe.alert.on'), false);
+    page.get('setSheetTab("near")');
+    assert.equal(page.el('nm-alert-box').disabled, true, 'niente posizione: avviso non disponibile');
+    page.fireEl('near-go', 'click');
+    page.geo.fix({ latitude: 44, longitude: 11, accuracy: 15, speed: 0 });
+    assert.equal(page.el('nm-alert-box').disabled, false);
+    assert.match(page.el('nm-alert-d').innerHTML, /<option value="0.5" selected>0,5 NM<\/option>/);
+    assert.match(page.el('nm-alert-t').innerHTML, /<option value="15" selected>15 min<\/option>/);
+    page.el('nm-alert-d').value = '0.5'; page.el('nm-alert-t').value = '15';
+    page.el('nm-alert').checked = true;
+    page.fireEl('nm-alert', 'change');
+    assert.match(page.el('toast').innerHTML, /TRANSITO passerà a dritta, a 0,3 NM tra 12 min/);
+    await until(() => /TRANSITO passerà/.test(page.el('toast-live').textContent), 'annuncio per i lettori di schermo');
+    page.el('toast').innerHTML = '';
+    page.geo.fix({ latitude: 44, longitude: 11, accuracy: 15, speed: 0 });
+    page.geo.fix({ latitude: 44, longitude: 11, accuracy: 15, speed: 0 });
+    assert.equal(page.el('toast').innerHTML, '', 'nessun doppione al giro dopo');
+    assert.deepEqual(notification.log, [], 'nessuna Notification: la posizione non c\'è a scheda nascosta');
+    assert.deepEqual(new Set(page.local.keys()), keys, 'né boatradar:avvisi né lo storico');
+    // spegnendo l'avviso e riaccendendolo non c'è un doppione entro i 10 minuti di silenzio
+    page.el('nm-alert').checked = false; page.fireEl('nm-alert', 'change');
+    page.el('nm-alert').checked = true; page.fireEl('nm-alert', 'change');
+    assert.equal(page.get('nearMe.alert.on'), true);
+  } finally { tNorth = 0.8; }
+});
+
+test('avviso: soglia più stretta della previsione (0,2 NM contro 0,8 NM) → nessun avviso; utente in moto → sospeso', async () => {
+  const page = await ready();
+  await go(page);
+  page.el('nm-alert-d').value = '0.2'; page.el('nm-alert-t').value = '15';
+  page.el('nm-alert').checked = true; page.fireEl('nm-alert', 'change');
+  assert.equal(page.el('toast').innerHTML, '');
+  page.geo.fix({ latitude: 44, longitude: 11, accuracy: 10, speed: 2 });
+  assert.match(page.el('nm-alert-note').textContent, /sospeso finché non ti fermi/);
+  page.geo.fix({ latitude: 44, longitude: 11, accuracy: 900, speed: 0 });
+  assert.match(page.el('nm-alert-note').textContent, /sospeso/);
+});
+
+test('unità km: le soglie dell\'avviso si leggono in km', async () => {
+  const page = await ready();
+  await go(page);
+  page.get('setUnits("dist", "km")');
+  assert.match(page.el('nm-alert-d').innerHTML, /0,4 km/);
+  assert.doesNotMatch(page.el('nm-alert-d').innerHTML, /NM/);
+});
+
+// --- Bussola (voce 40) -----------------------------------------------------------------------------------------------------
+const compassPage = async (opts = {}) => {
+  extra = true;
+  const page = await ready({ orientation: { absolute: true }, media: { '(pointer: coarse)': true }, ...opts });
+  await go(page);
+  return page;
+};
+const flat = alpha => ({ alpha, beta: 10, gamma: 0, absolute: true });
+
+test('bussola: pulsante solo con DeviceOrientationEvent e schermo touch', async () => {
+  let page = startPage({ routes, geo: {}, orientation: { absolute: true }, media: { '(pointer: coarse)': true } });
+  await until(() => page.markers().size >= 4, 'navi');
+  assert.equal(page.el('near-compass').hidden, false);
+  page.stop();
+  page = startPage({ routes, geo: {}, media: { '(pointer: coarse)': true } });
+  await until(() => page.markers().size >= 4, 'navi');
+  assert.equal(page.el('near-compass').hidden, true, 'senza sensori');
+  page.stop();
+  page = startPage({ routes, geo: {}, orientation: { absolute: true } });
+  await until(() => page.markers().size >= 4, 'navi');
+  assert.equal(page.el('near-compass').hidden, true, 'computer');
+});
+
+test('bussola: solo le navi nel cono di ±15° (anche attraverso lo 0), per distanza; al più un ridisegno per intervallo', async () => {
+  try {
+    const page = await compassPage();
+    assert.equal(rows(page).length, 5);
+    page.fireEl('near-compass', 'click');
+    assert.equal(page.winListeners('deviceorientationabsolute'), 1);
+    const before = page.get('nearMe.stats.rounds');
+    for (let i = 0; i < 30; i++) page.fire('deviceorientationabsolute', flat(i % 2 ? 359 : 1));   // ~0°
+    assert.ok(page.get('nearMe.stats.rounds') - before <= 1, 'un solo ridisegno subito: ' + (page.get('nearMe.stats.rounds') - before));
+    assert.deepEqual(rows(page), [247300005, 247300006], 'NORD UNO (3 NM, 5°) e NORD DUE (4 NM, 355°), la più vicina prima');
+    assert.match(page.el('nm-heading').textContent, /Direzione del telefono \d+° \((N)\)/);
+    assert.match(page.el('near-me-list').innerHTML, /Davanti a te \(±15°\)/);
+    await until(() => page.get('nearMe.stats.rounds') - before >= 2, 'il ridisegno dopo l\'intervallo');
+    assert.ok(page.get('nearMe.stats.rounds') - before <= 3);
+    // verso sud (alpha 180): solo FERMA
+    page.fire('deviceorientationabsolute', flat(180));
+    for (let i = 0; i < 20; i++) page.fire('deviceorientationabsolute', flat(180));
+    await until(() => rows(page).join() === String(F), 'cono verso sud');
+  } finally { extra = false; }
+});
+
+test('bussola: spenta con Esc (focus nella scheda), uscendo dalla scheda e con «Smetti»; listener sempre tolti', async () => {
+  try {
+    const page = await compassPage();
+    page.fireEl('near-compass', 'click');
+    page.fire('deviceorientationabsolute', flat(0));
+    assert.equal(page.get('nearMe.compass.on'), true);
+    const inSheet = { closest: sel => (sel === '#sheet-near' ? {} : null) };
+    const e = page.keydown('Escape', inSheet);
+    assert.equal(e.defaultPrevented, true);
+    assert.equal(page.get('nearMe.compass.on'), false);
+    assert.equal(page.winListeners('deviceorientationabsolute'), 0);
+    assert.equal(page.document.activeElement, page.el('near-compass'));
+    page.fireEl('near-compass', 'click');
+    page.get('setSheetTab("area")');
+    assert.equal(page.get('nearMe.compass.on'), false);
+    assert.equal(page.winListeners('deviceorientationabsolute'), 0);
+    page.get('setSheetTab("near")');
+    page.fireEl('near-compass', 'click');
+    page.fireEl('near-go', 'click');
+    assert.equal(page.get('nearMe.compass.on'), false);
+    assert.equal(page.winListeners('deviceorientationabsolute'), 0);
+    // senza la bussola Esc non fa niente alla scheda
+    assert.equal(page.keydown('Escape', inSheet).defaultPrevented, false);
+  } finally { extra = false; }
+});
+
+test('bussola: nessun evento in 3 s → «Bussola non disponibile»', async () => {
+  try {
+    const page = await compassPage();
+    page.fireEl('near-compass', 'click');
+    await until(() => /Bussola non disponibile/.test(page.el('nm-error').textContent), 'nessun sensore');
+    assert.equal(page.get('nearMe.compass.on'), false);
+    assert.equal(page.winListeners('deviceorientationabsolute'), 0);
+  } finally { extra = false; }
+});
+
+test('bussola: iPhone, permesso chiesto nel clic; webkitCompassHeading; permesso negato → testo', async () => {
+  try {
+    let page = await compassPage({ orientation: { ios: true, perm: 'granted' } });
+    page.fireEl('near-compass', 'click');
+    assert.deepEqual(page.orient.log, ['request'], 'requestPermission chiamata subito, nel clic');
+    await until(() => page.get('nearMe.compass.on'), 'bussola accesa dopo il permesso');
+    assert.equal(page.winListeners('deviceorientation'), 1);
+    page.fire('deviceorientation', { webkitCompassHeading: 0, beta: 10 });
+    assert.deepEqual(rows(page), [247300005, 247300006]);
+    page.fire('deviceorientation', { alpha: 10, beta: 10, absolute: false });   // non assoluto: ignorato
+    page.stop();
+    page = await compassPage({ orientation: { ios: true, perm: 'denied' } });
+    page.fireEl('near-compass', 'click');
+    await until(() => /Permesso dei sensori negato/.test(page.el('nm-error').textContent), 'permesso negato');
+    assert.equal(page.get('nearMe.compass.on'), false);
+  } finally { extra = false; }
+});
+
+test('bussola: #nm-live annuncia solo quando cambia la nave davanti, non a ogni evento', async () => {
+  try {
+    const page = await compassPage();
+    page.fireEl('near-compass', 'click');
+    page.fire('deviceorientationabsolute', flat(0));
+    assert.match(page.el('nm-live').textContent, /^Davanti: NORD UNO, /);
+    page.el('nm-live').textContent = '';
+    for (let i = 0; i < 10; i++) page.fire('deviceorientationabsolute', flat(2));
+    await sleep(400);
+    assert.equal(page.el('nm-live').textContent, '', 'stessa nave: nessun nuovo annuncio');
+  } finally { extra = false; }
 });

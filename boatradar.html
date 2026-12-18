@@ -5266,9 +5266,118 @@ $('sheet-near').addEventListener('click', e => {
   if (b && validMmsi(mmsi)) select(mmsi);
 });
 document.addEventListener('boatradar:unita', () => { nearRound(); });
-function nearAlertRound() { /* passo 9 */ }
-function nearAlertUi() { /* passo 9 */ }
-function compassStop() { /* passo 10 */ }
+// Avviso facoltativo (voce 29): una regola della pagina, solo in memoria e spenta a ogni caricamento (nessuna chiave in
+// localStorage, nessun dato in boatradar:avvisi né nello storico: rivelerebbe dov'era l'utente). Stessa consegna degli altri
+// avvisi nella pagina (queueAlertToast, annunciata da #toast-live), nessuna Notification: a scheda nascosta la posizione è spenta.
+const alertOpts = { d: '', t: '', key: '' };
+function nearAlertUi(fmt) {
+  const al = nearMe.alert, key = JSON.stringify([fmt.dist(NM_M), fmt.dist(0.2 * NM_M)]);
+  if (alertOpts.key !== key) {
+    alertOpts.key = key;
+    $('nm-alert-d').innerHTML = CPA_ALERT.distNm.map(nm => `<option value="${nm}"${nm === CPA_ALERT.distDefault ? ' selected' : ''}>${esc(fmt.dist(nm * NM_M))}</option>`).join('');
+    if (!$('nm-alert-t').innerHTML) $('nm-alert-t').innerHTML = CPA_ALERT.mins.map(m => `<option value="${m}"${m === CPA_ALERT.minsDefault ? ' selected' : ''}>${m} min</option>`).join('');
+    if ($('nm-alert-d').value === '') $('nm-alert-d').value = String(CPA_ALERT.distDefault);
+  }
+  const u = nearMe.user, o = nearMe.obs;
+  al.note = !al.on || !u ? '' : Number.isFinite(u.acc) && u.acc > CPA.maxAccM ? 'sospeso: posizione poco precisa'
+    : o?.still === false ? 'sospeso finché non ti fermi' : '';
+  nearPart('nm-alert-note', al.note);
+}
+function nearAlertRound(now) {
+  const al = nearMe.alert;
+  nearAlertUi(unitFmt());
+  if (!al.on || !nearMe.all || al.note || document.hidden) return;
+  const fmt = unitFmt(), texts = [], seen = new Set();
+  for (const r of nearMe.all.rows) {
+    seen.add(r.mmsi);
+    if (!r.res) continue;
+    const { st, event } = cpaAlertStep(al.st.get(r.mmsi), r.res, { distM: al.distM, tcpaMs: al.tcpaMs }, now, r.mmsi, r.ts ?? Math.floor(now / 1000));
+    st.seenAt = now;
+    al.st.set(r.mmsi, st);
+    if (event) texts.push(`${meta.get(r.mmsi)?.name || 'Senza nome'} ${passWords(r.res, fmt)}`);
+  }
+  for (const [k, v] of al.st) if (!seen.has(k) && now - v.seenAt > 30 * NM_MIN) al.st.delete(k);
+  if (texts.length) queueAlertToast(texts);
+}
+$('nm-alert').addEventListener('change', () => {
+  const al = nearMe.alert;
+  al.on = !!$('nm-alert').checked;
+  al.st.clear();
+  nearRound();
+});
+$('nm-alert-d').addEventListener('change', () => { nearMe.alert.distM = (Number($('nm-alert-d').value) || CPA_ALERT.distDefault) * NM_M; nearMe.alert.st.clear(); nearRound(); });
+$('nm-alert-t').addEventListener('change', () => { nearMe.alert.tcpaMs = (Number($('nm-alert-t').value) || CPA_ALERT.minsDefault) * NM_MIN; nearMe.alert.st.clear(); nearRound(); });
+
+// Bussola (voce 40): con un gesto (permesso dei sensori su iPhone), ascolta l'orientamento del telefono e mostra solo le navi
+// entro ±15° dalla sua direzione, per distanza, con gli stessi calcoli dell'elenco. Gli eventi aggiornano solo una media
+// (nessun DOM); il ridisegno è a ~3 Hz e solo se l'HTML cambia. Nord magnetico: il cono può essere spostato dalla declinazione.
+// Sensori staccati appena la bussola non si vede (altra scheda, scheda nascosta, Esc, «Smetti»).
+const COMPASS_HINT = 'Punta il retro del telefono verso la nave (o tienilo in piano col lato alto verso la nave).';
+const NO_SENSOR_TEXT = 'Permesso dei sensori negato: su iPhone si dà da Impostazioni › Safari › Movimento e orientamento.';
+const compassSupported = () => typeof DeviceOrientationEvent !== 'undefined' && !!matchMedia('(pointer: coarse)').matches;
+function syncCompassButton() { $('near-compass').hidden = !compassSupported(); }
+syncCompassButton();
+(() => { const mq = matchMedia('(pointer: coarse)'); if (typeof mq.addEventListener === 'function') mq.addEventListener('change', syncCompassButton); })();
+const screenAngle = () => {
+  const a = typeof screen !== 'undefined' && screen?.orientation?.angle;
+  return Number.isFinite(a) ? a : Number.isFinite(window.orientation) ? window.orientation : 0;
+};
+function compassStart() {
+  const c = nearMe.compass;
+  if (c.on) return;
+  c.on = true; c.seen = false; c.smooth = null; c.h = null; c.last = 0;
+  c.evType = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+  window.addEventListener(c.evType, onOrientation);
+  c.noSensor = setTimeout(() => { c.noSensor = null; if (c.on && !c.seen) { compassStop(); nearError('Bussola non disponibile su questo dispositivo: serve un telefono con il sensore di direzione.'); renderNearMe(); } }, NEARME.noSensorMs);
+  renderNearMe();
+}
+function compassStop() {
+  const c = nearMe.compass;
+  if (c.evType) window.removeEventListener?.(c.evType, onOrientation);
+  clearTimeout(c.noSensor); clearTimeout(c.timer);
+  Object.assign(c, { on: false, seen: false, smooth: null, h: null, timer: null, noSensor: null, evType: '', front: null, announced: null });
+  nearPart('nm-heading', '');
+  $('nm-heading').hidden = true;
+}
+function onOrientation(e) {
+  const c = nearMe.compass;
+  if (!c.on || !(c.evType === 'deviceorientationabsolute' || Number.isFinite(e.webkitCompassHeading) || e.absolute === true)) return;
+  const h = phoneHeading(e, screenAngle());
+  if (!h) return;
+  c.seen = true; c.h = h;
+  c.smooth = smoothHeading(c.smooth, h.deg);
+  if (!c.last) compassFlush();   // il primo subito, poi al più uno ogni NEARME.compassMs
+  else if (!c.timer) c.timer = setTimeout(compassFlush, Math.max(0, NEARME.compassMs - (Date.now() - c.last)));
+}
+function compassFlush() {
+  const c = nearMe.compass;
+  c.timer = null; c.last = Date.now();
+  if (!c.on || !c.smooth) return;
+  const deg = Math.round(c.smooth.deg) % 360, bad = c.h && Number.isFinite(c.h.accDeg) && (c.h.accDeg < 0 || c.h.accDeg > 25);
+  $('nm-heading').hidden = false;
+  nearPart('nm-heading', `Direzione del telefono ${deg}° (${AisLogic.compassWords(deg)}). ${COMPASS_HINT}${bad ? ' Bussola da calibrare: muovi il telefono a forma di 8.' : ''}`);
+  renderNearMe();
+  const now = clock.now(), front = c.front;
+  if (front != null && front !== c.announced && now - c.announcedAt >= NEARME.announceMs) {
+    const r = nearMe.all?.rows.find(x => x.mmsi === front);
+    c.announced = front; c.announcedAt = now;
+    if (r) $('nm-live').textContent = `Davanti: ${meta.get(front)?.name || 'Senza nome'}, ${radiusWords(r.d)}`;
+  } else if (front == null) c.announced = null;
+}
+$('near-compass').addEventListener('click', () => {
+  const c = nearMe.compass;
+  if (c.on) { compassStop(); renderNearMe(); return; }
+  const D = typeof DeviceOrientationEvent !== 'undefined' ? DeviceOrientationEvent : null;
+  if (!D) return;
+  const denied = () => { nearError(NO_SENSOR_TEXT); renderNearMe(); };
+  // iPhone (13+): il permesso va chiesto per primo, dentro il gesto; poi la posizione, se spenta, nello stesso clic
+  if (typeof D.requestPermission === 'function') {
+    let p;
+    try { p = D.requestPermission(); } catch { p = Promise.reject(new Error('permesso')); }
+    if (!nearMe.on) nearStart();
+    Promise.resolve(p).then(r => { if (r === 'granted') compassStart(); else denied(); }, denied);
+  } else { if (!nearMe.on) nearStart(); compassStart(); }
+});
 // Punto 52: ora a bordo nel fuso nautico (dalla longitudine dell'ultimo segnale) e, se la destinazione dichiarata è un
 // UN/LOCODE di un paese con un solo fuso, l'ETA nell'ora del porto (con l'ora legale); a ogni giro
 function renderTime(mmsi, pos) {
@@ -6784,6 +6893,18 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   e.stopPropagation();
   cancelDraw();
+}, true);
+
+// Esc con il focus nella scheda «Vicino a me» e la bussola accesa: la spegne (dopo i dialog e il disegno di una zona, che
+// fanno preventDefault); il focus va al pulsante «Bussola»
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !nearMe.compass.on) return;
+  if (!(e.target?.closest?.('#sheet-near') || $('sheet-near').contains(e.target))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  compassStop();
+  renderNearMe();
+  $('near-compass').focus();
 }, true);
 
 // Avvisi delle zone
