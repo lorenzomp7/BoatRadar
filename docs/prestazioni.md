@@ -396,6 +396,19 @@ del processo, nessun costo di disco oltre `nave_cella` (circa 30 byte per nave c
 - Il flush resta sotto i 40 ms con il tetto di 2.000 righe per transazione; il ricalcolo delle zone dura circa 0,9 s al giorno ma non
   blocca il server per più di 16 ms alla volta.
 
+## Traffico passato (voce 61)
+
+`node tools/carico.js --replay --navi 30000 --ore 4` (stesse navi a ogni misura, dati finti con rotte e velocità realistiche):
+
+- Un giro ogni 2 minuti costa in media 315.000 byte compressi (630.000 grezzi) per 30.000 navi: **216,5 MB al giorno, 1,48 GB in 7 giorni**,
+  sotto la soglia di 280 MB al giorno (tetto 2 GB): resta il formato v1, niente formato v2.
+- Il giro (`round`) dura mediana circa 30 ms, p95 50 ms, massimo 54-60 ms; la parte sincrona è di circa 10 ms, la compressione
+  (`deflateRaw`) va nel pool di thread.
+- Lettura (`/api/replay`): mondo intero p50 22 ms e p95 47-49 ms; riquadro di un porto p50 8 ms e p95 16-23 ms; heap fra +13 e +51 MB,
+  RSS circa 200 MB.
+- Limite: i dati sono sintetici; la compressione di dati veri può essere diversa (posizioni più o meno regolari): `replay.bytes` di
+  `/api/status` dopo qualche giorno dice il vero.
+
 ## Storico
 
 Lotto A (media-3, punti 20, 65, 45): scia campionata di ogni nave in `track.js` (un `Int32Array` per nave, 16 byte per fix,

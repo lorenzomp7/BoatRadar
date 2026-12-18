@@ -3992,6 +3992,46 @@
     return true;
   }
 
+  // Voce 61: traffico passato (/api/replay). Stato 'ok' | 'off' (replay: false, server senza replay) | 'failed' (errore, 404,
+  // risposta non valida); righe [mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType, name] ripulite una per una
+  const REPLAY_DAYS = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+  const REPLAY_MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+  function decodeReplay(resp) {
+    if (!resp || typeof resp !== 'object' || Array.isArray(resp)) return { state: 'failed', rows: [] };
+    if (resp.replay === false) return { state: 'off', rows: [] };
+    if (resp.replay !== true || resp.ok !== true) return { state: 'failed', rows: [] };
+    const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+    const t = num(resp.t), from = num(resp.from), to = num(resp.to), stepMs = num(resp.stepMs);
+    if (!Array.isArray(resp.rows) || (resp.rows.length && !Array.isArray(resp.cols))) return { state: 'failed', rows: [] };
+    const rows = [];
+    for (const r of resp.rows) {
+      if (!Array.isArray(r) || !Number.isInteger(r[0]) || r[0] < 1 || r[0] > 999999999) continue;
+      const lon = num(r[1]), lat = num(r[2]);
+      if (lon == null || lat == null || lon < -180 || lon > 180 || lat < -90 || lat > 90) continue;
+      const ago = num(r[6]);
+      rows.push({ mmsi: r[0], lon, lat, sog: num(r[3]), cog: num(r[4]), navStat: Number.isInteger(r[5]) ? r[5] : 15,
+        ago: ago != null && ago >= 0 ? ago : null, approx: r[7] === 1, shipType: Number.isInteger(r[8]) ? r[8] : null,
+        name: typeof r[9] === 'string' ? cleanText(r[9]).slice(0, 64) : '' });
+    }
+    return { state: 'ok', t, from, to, stepMs: stepMs > 0 ? stepMs : 120000, total: num(resp.total) ?? rows.length, sampled: resp.sampled === true,
+      rows, empty: resp.rows.length === 0 && !(num(resp.total) > 0) };
+  }
+  // «mar 16 dic 2026, 14:32» nel fuso del browser (opts.utc per i test)
+  function replayTimeLabel(t, opts = {}) {
+    if (!Number.isFinite(t)) return '';
+    const d = new Date(t), u = !!opts.utc, p2 = n => String(n).padStart(2, '0');
+    const g = (a, b) => (u ? d[a]() : d[b]());
+    return `${REPLAY_DAYS[g('getUTCDay', 'getDay')]} ${g('getUTCDate', 'getDate')} ${REPLAY_MONTHS[g('getUTCMonth', 'getMonth')]} ${g('getUTCFullYear', 'getFullYear')}, ${p2(g('getUTCHours', 'getHours'))}:${p2(g('getUTCMinutes', 'getMinutes'))}`;
+  }
+  function replayWords(d, opts = {}) {
+    if (!d || d.state === 'off') return 'Traffico passato solo sul server principale.';
+    if (d.state !== 'ok') return 'Traffico passato non disponibile ora.';
+    if (d.empty) return 'Nessun dato per quest\'ora.';
+    const hhmm = replayTimeLabel(d.t, opts).slice(-5), n = d.rows.length;
+    if (d.sampled) return `Campione di ${dotThousands(n)} navi su ${dotThousands(d.total)} alle ${hhmm}`;
+    return `${dotThousands(n)} ${n === 1 ? 'nave' : 'navi'} alle ${hhmm}`;
+  }
+
   return { TYPES, typeOf, typeName, validHeading, heading, symbol, stopped, decodeEta, matchesQuery, SOURCE_LABEL, SRC_SOURCE, sourceKey,
     SOURCE_CREDIT, SOURCE_ORDER, creditNames, creditsHtml, sourcesLine, sourcesWords, toMs, isNewer, STATIC_FIELDS, mergeFeatures,
     clockSample, createClock, includeParam, DEFAULT_LIMITS, normLimits, validSog, isStill, retentionMs, ageMs, fadeOpacity, ageStyle, formatAge, ageClass,
@@ -4000,6 +4040,7 @@
     TRAIL_GAP_MS, arrowIntervalMs, thinTrack, segmentStyle, splitAntimeridian, whyGone,
     OBJECT_KINDS, ATON_TYPES, atonName, atonFloating, beaconKind, beaconState, safetySeverity, OBJ_COLS, encodeObjects, decodeObjects, objectWords, alarmText, decodeAlarms, ALARMS_MAX, OBJ_COLORS,
     COV, cellId, cellOrigin, covStep, covLevel, decodeCoverage, lowSignal,
+    decodeReplay, replayTimeLabel, replayWords,
     healthWords, sparkPath, REPEAT_MS, repeatOk, LONG_RANGE_MAX_MS, LONG_RANGE_LATE_MS, longRangeOk, STREAM_DELAY_MS, delayStep, liveDelayMs,
     TYPE_ALIASES, lengthScale, symbolSpec, turnRate, turnSide, predictorPath, cleanDims, dimFields, packDim, unpackDim, hullPolygon, hullWanted,
     NAV_GROUPS, navGroup, parseFilter, filterKey, acceptedFilterKey, passesFilter, filterCount, FILTER_SAVE_MARK, migrateSavedFilter, savedFilterText,

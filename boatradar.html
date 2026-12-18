@@ -195,7 +195,7 @@
   #vf { position:absolute; inset:0; width:100%; height:100%; border:0; z-index:900; display:none; background:#0b1118; }
   body.vf #vf { display:block; }
   body.vf #legend, body.vf #panel, body.vf #status, body.vf #status-reset, body.vf #q, body.vf #results,
-  body.vf #sheet, body.vf #listbtn { display:none !important; }
+  body.vf #sheet, body.vf #listbtn, body.vf #replaybtn, body.vf #replay-bar { display:none !important; }
   #panel .owner { display:block; width:100%; padding:12px; margin:8px 0 4px; border:0; border-radius:8px; cursor:pointer;
     background:var(--accent); color:#0f1720; font:600 14px system-ui, sans-serif; }
   #panel .owner:hover { filter:brightness(1.08); }
@@ -358,6 +358,33 @@
       overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; border:0; }
     #fav-emoji label { width:44px; height:44px; }
     #fav-alias { min-height:44px; }
+  }
+  /* voce 61: traffico passato. Le navi vive e gli strati si nascondono finché la barra è aperta (body.replay-on) */
+  #replay-bar[hidden] { display:none; }
+  #replay-bar { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:984; width:min(520px, calc(100% - 24px));
+    background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.4); padding:10px 12px; font-size:13px; }
+  #replay-bar .rbhead { margin:0 0 4px; color:var(--muted); line-height:1.4; }
+  #replay-bar .rbhead b { color:var(--text); margin-right:4px; }
+  #replay-bar .rbtime { margin:0 0 4px; font-size:15px; }
+  #replay-t { width:100%; min-height:32px; margin:0; accent-color:var(--accent); }
+  #replay-bar .rbrow { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 0; }
+  #replay-bar .hbtn { min-height:36px; }
+  #replay-bar .rbprimary { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  #replay-bar .rbnote { margin:6px 0 0; color:var(--muted); line-height:1.4; min-height:1.4em; }
+  #replay-bar .hbtn:focus-visible, #replay-t:focus-visible, #replaybtn:focus-visible { outline:2px solid #7cc4ff; outline-offset:1px; }
+  #replaybtn[aria-expanded="true"] { background:var(--accent); border-color:var(--accent); color:#0f1720; font-weight:600; }
+  body.replay-on .leaflet-overlay-pane, body.replay-on .leaflet-trail-pane, body.replay-on .leaflet-ghosts-pane,
+  body.replay-on .leaflet-stacks-pane, body.replay-on .leaflet-route-pane, body.replay-on .leaflet-routeDays-pane,
+  body.replay-on .leaflet-alarm-pane, body.replay-on .leaflet-objects-pane, body.replay-on .leaflet-coverage-pane,
+  body.replay-on .leaflet-rade-pane { visibility:hidden; }
+  @media (min-width: 641px) {
+    body.list-open:not(.vf) #replay-bar { left:calc((100% - 352px) / 2); width:min(520px, calc(100% - 352px - 24px)); }
+  }
+  @media (max-width: 640px) {
+    #replay-bar { left:0; right:0; bottom:var(--sheet-h); transform:none; width:auto; border-radius:12px 12px 0 0; padding:8px 10px; }
+    #replay-bar .hbtn, #replaybtn { min-height:44px; }
+    #replay-t { min-height:44px; }
+    body.replay-on .leaflet-container .leaflet-bottom { bottom:calc(var(--sheet-h) + var(--replay-bar-h, 0px)); }
   }
   /* lotto B (media-4, punto 47): zone. Scheda «Zone» dell'elenco (righe come «Le mie navi»), barra di disegno #zone-bar
      (computer: in basso al centro; telefono: sopra il pannello chiuso, pulsanti da 44 px) e mirino #zone-cross al centro
@@ -664,6 +691,8 @@
   <button type="button" id="status-reset" class="linkbtn" hidden>Mostra tutte</button>
   <!-- punto 71: elenco delle navi in quest'area (solo computer; su telefono il pannello in basso c'è sempre) -->
   <button type="button" id="listbtn" class="hbtn" aria-pressed="false" aria-controls="sheet"><span aria-hidden="true">☰</span> Elenco</button>
+  <!-- voce 61: barra del traffico passato (#replay-bar), anche su telefono dove #listbtn non c'è -->
+  <button type="button" id="replaybtn" class="hbtn" aria-expanded="false" aria-controls="replay-bar"><span aria-hidden="true">⏱</span> Traffico passato</button>
   <button id="registries" class="hbtn" title="Registri per trovare proprietari e armatori">📚 Registri</button>
   <button id="mode" class="hbtn" title="Passa alla mappa di VesselFinder">🌍 VesselFinder</button>
   <!-- lotto C (media-3, punto 73): filtri rapidi, pulsanti (aria-pressed) scritti dallo script; frecce, Home e Fine. Dopo gli
@@ -920,6 +949,21 @@
   <div class="zbrow"><label for="zone-name">Nome</label> <input type="text" id="zone-name" maxlength="32" autocomplete="off" placeholder="Es. Porto di Genova">
     <button type="button" id="zone-cancel" class="hbtn">Annulla</button><button type="button" id="zone-save" class="hbtn zprimary">Salva</button></div>
   <div id="zone-error" role="alert"></div>
+</section>
+<!-- voce 61: traffico passato (ultimi 7 giorni, una posizione ogni 2 minuti, /api/replay). Non è la diretta: finché è aperta
+     le navi vive e gli strati sono nascosti e la mappa mostra le navi di quell'istante -->
+<section id="replay-bar" role="group" aria-labelledby="replay-title" hidden>
+  <p class="rbhead"><b id="replay-title">Traffico passato</b> <span>Non è la diretta: posizioni ogni 2 minuti.</span></p>
+  <p class="rbtime"><b id="replay-time"></b></p>
+  <input type="range" id="replay-t" aria-label="Momento del traffico passato" min="0" max="0" step="120000" value="0" disabled>
+  <div class="rbrow">
+    <button type="button" id="replay-m60" class="hbtn" aria-label="Un'ora prima">−1 h</button>
+    <button type="button" id="replay-m2" class="hbtn" aria-label="Due minuti prima">−2 min</button>
+    <button type="button" id="replay-p2" class="hbtn" aria-label="Due minuti dopo">+2 min</button>
+    <button type="button" id="replay-p60" class="hbtn" aria-label="Un'ora dopo">+1 h</button>
+    <button type="button" id="replay-live" class="hbtn rbprimary">Torna alla diretta</button>
+  </div>
+  <p id="replay-note" class="rbnote" role="status" aria-live="polite"></p>
 </section>
 <div id="zone-cross" aria-hidden="true" hidden></div>
 <div id="zone-live" class="sr-only" aria-live="polite"></div>
@@ -1577,6 +1621,7 @@ function setFilter(f, none = {}) {
   syncRibbon(); syncUrl();   // lotto C (media-3, punto 73): pillole del nastro e indirizzo (tipi=, moto=)
   syncNotice();   // punto 75: via subito un avviso del filtro di prima («con questi filtri», «vuota»); il giro dirà il nuovo
   requestStacks();   // gruppo 5, punto 78: le pile senza le navi tolte dal filtro (anche «Solo le mie navi»)
+  if (replay.on) drawReplay();   // voce 61: il filtro per tipo vale anche per il traffico passato
   scheduleTick();
 }
 
@@ -1673,6 +1718,9 @@ const motionWanted = (() => {
   const saved = savedMotion();
   return saved === '1' || (saved !== '0' && !matchMedia(REDUCE_QUERY).matches);
 })();
+// voce 61: traffico passato (dichiarato qui: animFrame e pick lo leggono)
+const replay = { on: false, t: null, from: null, to: null, stepMs: 120000, rows: [], seq: 0, ctl: null, timer: 0, asked: null,
+  layer: null, renderer: null, shown: [], drawnKey: '', version: 0, stats: { requests: 0, draws: 0 } };
 const anim = { enabled: HAS_RAF && motionWanted, set: new Set(), settle: new Map(), T: -Infinity,
   // gruppo 5, lotto A (punto 54, decisione 5): ritardo della riproduzione di adesso, bersaglio (push + 2 s con la diretta,
   // 12 s con 10 s, 15 s senza, scritto da «Diretta e salute») e ora dell'ultimo passo del ritardo
@@ -1725,7 +1773,7 @@ function stopAnim() {
 }
 // fa partire il ciclo se non è già in coda; now: anche se aspetta un risveglio (es. nuova scelta subito)
 function startAnim(now = false) {
-  if (!anim.enabled || anim.paused || document.hidden) return;
+  if (!anim.enabled || anim.paused || replay.on || document.hidden) return;
   if (now && anim.timer) { clearTimeout(anim.timer); anim.timer = 0; }
   if (!anim.raf && !anim.timer) anim.raf = requestAnimationFrame(animFrame);
 }
@@ -1745,7 +1793,7 @@ function scheduleAnim(wall) {
 }
 function animFrame() {
   anim.raf = 0;
-  if (!anim.enabled || anim.paused || document.hidden) return;
+  if (!anim.enabled || anim.paused || replay.on || document.hidden) return;
   anim.stats.frames++;
   const wall = perfNow(), T = playNow();
   // la scelta e il passo in fotogrammi diversi: nessun fotogramma muove più di ANIM_MAX navi (più quelle che escono
@@ -2468,6 +2516,7 @@ let pickPopup = null, pickOpener = null, pickCenter = null, pickSeq = 0, pickHtm
 // finger la vibrazione (solo un tocco vero col dito, mai la tastiera)
 function pick(point, touch = TOUCH, finger = false) {
   if (map._animatingZoom) return 'busy';
+  if (replay.on) return pickReplay(point, pickRadius(touch)) ? 'other' : null;   // voce 61: solo le navi del passato
   if (zoneDrawing()) return 'busy';   // lotto B (media-4, punto 47): durante il disegno di una zona un tocco è un punto, non una scelta
   const r = pickRadius(touch), size = map.getSize(), items = [];
   if (pickAlarm(point, r)) return 'other';   // lotto A (media-4, punto 17): un radiofaro di emergenza attivo prima delle navi
@@ -3836,6 +3885,161 @@ $('ghosts').addEventListener('change', () => {
   syncGhosts();
 });
 map.on('moveend', () => { if (!saver.on) syncGhosts(); });   // gruppo 5, punto 79: niente con il risparmio dati
+
+// --- Traffico passato (voce 61) -------------------------------------------------------------------------------------
+// Barra #replay-bar con un cursore sull'ora (ultimi 7 giorni, un passo ogni 2 minuti) e /api/replay?bbox=…&t=…: la mappa
+// mostra le navi di quell'istante come pallini nel pane replay (canvas suo, colore del tipo, filtri per tipo applicati) e
+// nasconde navi vive e strati (body.replay-on). Aprendo la barra la prima richiesta è senza t (l'ultimo istante: il server dà
+// anche from, to e il passo); 250 ms di quiete fra un movimento del cursore e la richiesta, la precedente annullata; a ogni
+// moveend fuori dal riquadro chiesto una richiesta nuova. Non c'è animazione: niente fotogrammi (animFrame, startAnim).
+// Esc, «Torna alla diretta» o lo stesso pulsante chiudono e il focus torna a #replaybtn. Un server senza replay (Render, VM
+// senza REPLAY_DIR) risponde replay: false: solo una nota. Nomi e tutto il testo passano da esc() o da textContent.
+const { decodeReplay, replayTimeLabel, replayWords } = AisLogic;
+const REPLAY_WAIT_MS = 250, REPLAY_HOUR_MS = 3600e3;
+const CAN_REPLAY = typeof L.circleMarker === 'function' && typeof L.layerGroup === 'function' && typeof map.createPane === 'function';
+function replayNote(text) { $('replay-note').textContent = text; }
+function replayLabel() { return replay.t == null ? '' : replayTimeLabel(replay.t); }
+function syncReplayBar() {
+  const slider = $('replay-t'), has = replay.from != null && replay.to != null && replay.to > replay.from;
+  slider.min = String(replay.from ?? 0); slider.max = String(replay.to ?? 0); slider.step = String(replay.stepMs);
+  slider.disabled = !has;
+  if (replay.t != null) slider.value = String(replay.t);
+  const label = replayLabel();
+  $('replay-time').textContent = label;
+  slider.setAttribute('aria-valuetext', label);
+  for (const [id, dt] of [['replay-m60', -REPLAY_HOUR_MS], ['replay-m2', -replay.stepMs], ['replay-p2', replay.stepMs], ['replay-p60', REPLAY_HOUR_MS]]) {
+    $(id).disabled = !has || replay.t == null || (dt < 0 ? replay.t <= replay.from : replay.t >= replay.to);
+  }
+  const h = $('replay-bar').getBoundingClientRect?.().height;
+  document.documentElement.style.setProperty('--replay-bar-h', `${Math.round(h || 0)}px`);
+}
+function drawReplay() {
+  if (!CAN_REPLAY) return;
+  if (!replay.layer && !replay.on) return;
+  if (!replay.layer) {
+    const pane = map.createPane('replay');
+    pane.style.zIndex = '410';
+    pane.style.pointerEvents = 'none';
+    replay.renderer = L.canvas({ pane: 'replay', padding: 0.5 });
+    replay.layer = L.layerGroup().addTo(map);
+  }
+  const list = [];
+  if (replay.on && !noTypes) {
+    for (const r of replay.rows) {
+      const type = typeOf(r.shipType);
+      if (filter?.types && !filter.types.includes(type.key)) continue;
+      list.push({ r, color: type.color });
+    }
+  }
+  const key = replay.t + '|' + replay.version + '|' + list.length + '|' + (filter?.types || []).join(',');
+  if (key === replay.drawnKey) return;
+  replay.drawnKey = key;
+  replay.layer.clearLayers();
+  replay.shown = list.map(x => x.r);
+  for (const { r, color } of list) {
+    replay.layer.addLayer(L.circleMarker([r.lat, r.lon], { renderer: replay.renderer, pane: 'replay', interactive: false, radius: 3.5,
+      stroke: false, fillColor: color, fillOpacity: 0.85, replay: r.mmsi }));
+  }
+  replay.stats.draws++;
+}
+function replayFetch(t) {
+  replay.ctl?.abort();
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  replay.ctl = ctl;
+  const seq = ++replay.seq, server = api();
+  if (!replay.asked || !viewCovered(replay.asked)) replay.asked = askedBox();
+  replay.stats.requests++;
+  fetchApi(`${server}/replay?bbox=${boxParam(replay.asked)}${t != null ? `&t=${Math.round(t)}` : ''}`, API_TIMEOUT_MS, ctl?.signal)
+    .then(r => (r.ok ? r.json() : null)).catch(() => null).then(b => {
+      if (seq !== replay.seq || !replay.on) return;
+      const d = decodeReplay(b);
+      if (d.state === 'ok') {
+        if (d.from != null) replay.from = d.from;
+        if (d.to != null) replay.to = d.to;
+        replay.stepMs = d.stepMs;
+        if (d.t != null) replay.t = d.t;
+        replay.rows = d.rows.map(r => ({ ...r, timestampExternal: d.t != null && r.ago != null ? d.t - r.ago : d.t }));
+      } else replay.rows = [];
+      replay.version++;
+      replayNote(replayWords(d));
+      syncReplayBar();
+      drawReplay();
+    });
+}
+// la richiesta dopo REPLAY_WAIT_MS di quiete
+function replayLater(t) {
+  clearTimeout(replay.timer);
+  replay.timer = setTimeout(() => { replay.timer = 0; if (replay.on) replayFetch(t); }, REPLAY_WAIT_MS);
+}
+function replayGo(t) {
+  if (replay.from == null || replay.to == null) return;
+  replay.t = Math.min(replay.to, Math.max(replay.from, t));
+  syncReplayBar();
+  replayLater(replay.t);
+}
+function replayOpen() {
+  if (replay.on) return;
+  replay.on = true;
+  replay.t = null; replay.asked = null;
+  stopAnim();
+  map.closePopup();
+  document.body.classList.add('replay-on');
+  $('replay-bar').hidden = false;
+  $('replaybtn').setAttribute('aria-expanded', 'true');
+  replayNote('Carico il traffico passato…');
+  syncReplayBar();
+  replayFetch(null);
+}
+function replayClose(focusBtn = true) {
+  if (!replay.on) return;
+  replay.on = false;
+  replay.seq++;
+  replay.ctl?.abort();
+  clearTimeout(replay.timer); replay.timer = 0;
+  replay.rows = []; replay.version++;
+  document.body.classList.remove('replay-on');
+  $('replay-bar').hidden = true;
+  $('replaybtn').setAttribute('aria-expanded', 'false');
+  drawReplay();
+  startAnim(true);
+  if (focusBtn) $('replaybtn').focus();
+}
+// tocco sulla mappa in modalità passato: la nave più vicina entro r px (una nave viva, se la pagina la conosce, o la scheda dei
+// dati noti come per le navi sparite)
+function pickReplay(point, r) {
+  if (!replay.shown.length) return false;
+  const items = replay.shown.map(x => { const c = map.latLngToContainerPoint([x.lat, x.lon]); return { mmsi: x.mmsi, x: c.x, y: c.y, r: Math.max(r, 6) }; });
+  const near = nearbyMarkers(point, items, r);
+  if (!near.length) return false;
+  const x = replay.shown.find(v => v.mmsi === near[0].mmsi);
+  if (markers.has(x.mmsi)) select(x.mmsi);
+  else select(x.mmsi, { mmsi: x.mmsi, lon: x.lon, lat: x.lat, timestampExternal: x.timestampExternal, sog: x.sog, cog: x.cog, navStat: x.navStat,
+    shipType: x.shipType, source: 'aisstream', ghost: true });
+  return true;
+}
+$('replaybtn').addEventListener('click', () => (replay.on ? replayClose() : replayOpen()));
+$('replay-live').addEventListener('click', () => replayClose());
+$('replay-t').addEventListener('input', () => replayGo(Number($('replay-t').value)));
+$('replay-m60').addEventListener('click', () => replayGo((replay.t ?? 0) - REPLAY_HOUR_MS));
+$('replay-m2').addEventListener('click', () => replayGo((replay.t ?? 0) - replay.stepMs));
+$('replay-p2').addEventListener('click', () => replayGo((replay.t ?? 0) + replay.stepMs));
+$('replay-p60').addEventListener('click', () => replayGo((replay.t ?? 0) + REPLAY_HOUR_MS));
+map.on('moveend', () => {
+  if (!replay.on) return;
+  if (replay.asked && viewCovered(replay.asked)) drawReplay();
+  else replayLater(replay.t);
+});
+window.addEventListener?.('resize', () => { if (replay.on) syncReplayBar(); });
+// Esc: dopo il popup «N navi qui» (suo gestore in capture, registrato prima) e solo con il focus sulla barra, sul pulsante,
+// sulla mappa o da nessuna parte
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !replay.on || e.defaultPrevented) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && a !== $('replaybtn') && !$('replay-bar').contains(a) && !$('map').contains(a)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  replayClose();
+}, true);
 
 // --- Oltre le navi (lotto A, media-4, punti 17, 19) -----------------------------------------------------------------
 // Punto 17: boe e fari (AtoN), aerei di soccorso e radiofari di emergenza in prova come strati della legenda («Oltre le

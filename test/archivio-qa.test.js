@@ -114,7 +114,7 @@ test('archivio rotto o di una versione nuova: ok false con un codice, il file no
   const d1 = new DS(f1); d1.exec('PRAGMA user_version = 7'); d1.close();
   const nb = open(f1);
   assert.deepEqual(nb.flush(T0, new Map()), { ok: false, n: 0, ms: 0 });
-  assert.deepEqual(nb.viaggi(1, {}), { inPort: null, viaggi: [] });
+  assert.deepEqual(nb.viaggi(1, {}), { inPort: null, viaggi: [], soste: [] });
   // versione dello schema più nuova
   const f2 = tmpFile();
   const { DatabaseSync } = require('node:sqlite');
@@ -165,7 +165,8 @@ test('viaggio senza sosta d\'arrivo (ancora in mare): nessun viaggio, nessun «i
   ar.flush(fixes.at(-1).t, new Map());
   const last = fixes.at(-1);
   const v = ar.viaggi(1, { pos: { lat: last.lat, lon: last.lon, live: true } });
-  assert.deepEqual(v, { inPort: null, viaggi: [] });
+  assert.deepEqual({ inPort: v.inPort, viaggi: v.viaggi }, { inPort: null, viaggi: [] });
+  assert.equal(v.soste.length, 1, 'la sosta in porto resta nell\'elenco delle soste (voce 49)');
   const so = rows(ar, 'SELECT * FROM soste');
   assert.equal(so.length, 1);
   assert.notEqual(so[0].partenza, null, 'la sosta è chiusa: la nave è partita');

@@ -3,7 +3,7 @@
 // senza chiave e senza rete: serve alla verifica nel browser (tools/smoke-browser.sh) e alla misura della pagina
 // (tools/misura-pagina.sh).
 //
-//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--digitraffic] [--openwaters] [--porto] [--stream-ms N]
+//   node tools/smoke-server.js [porta] [fixture] [--navi N] [--storico] [--oltre] [--digitraffic] [--openwaters] [--porto] [--replay] [--stream-ms N]
 //   (default 8799, test/fixtures/aisstream-esempio.json)
 //
 // I messaggi si ripetono ogni 20 s; le navi con velocità e rotta valide (punti 13, 42) si spostano coerenti con SOG e
@@ -26,6 +26,8 @@
 // (OPENWATERS_URL): /v1/vessels → FeatureCollection vuota con l'attribuzione; /v1/vessels/<9 cifre di VELA BLU, 247987650>/track
 // → LineString di 6 punti fra −6 h e −1 h a nord-est di Genova (scia precedente di VELA BLU, che va a SO); il resto 404
 // (anche la scia di LAGUNA PRIMA: il suo controllo nella verifica non cambia). Vedi openWatersReply.
+// --replay (voce 61): server.js con REPLAY_DIR in una cartella temporanea e un giro ogni 2 s (REPLAY_STEP_MS): dopo pochi secondi
+// /api/replay ha un intervallo da scorrere con le navi della fixture. Cartella tolta all'uscita.
 // --porto (punti 38, 70 e 98): server.js con ARCHIVE_FILE in una cartella temporanea, riempita prima dell'avvio (portoSeed):
 // GEMELLA (247555001, ferma a Genova) con la sosta aperta a ITGOA, VELA BLU (247987650) partita da 3 h, tre celle di sosta
 // pesanti nel mare a sud di Genova (una rada, Z + cella di 43,9 N 9,3 E) con ANCORATA (247000889, all'ancora lì) in rada; e,
@@ -133,6 +135,8 @@ function main() {
   if (openwaters) argv.splice(owi, 1);
   const pi = argv.indexOf('--porto'), porto = pi >= 0;
   if (porto) argv.splice(pi, 1);
+  const ri = argv.indexOf('--replay'), replay = ri >= 0;
+  if (replay) argv.splice(ri, 1);
   const oltreList = oltre ? JSON.parse(fs.readFileSync(OLTRE, 'utf8')).messaggi : [];
   const sm = argv.indexOf('--stream-ms');
   const streamMs = sm >= 0 ? Number(argv.splice(sm, 2)[1]) : 2000;
@@ -190,8 +194,10 @@ function main() {
     }).listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${owServer.address().port}`));
   }) : Promise.resolve(null);
   const portoDir = porto ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'boatradar-smoke-porto-')) : null;
+  const replayDir = replay ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'boatradar-smoke-replay-')) : null;
   const stop = code => { server?.kill(); fakeAis.close(); clearInterval(brokerTimer); broker?.close(); owServer?.close();
-    if (portoDir) fs.rmSync(portoDir, { recursive: true, force: true }); process.exit(code); };
+    if (portoDir) fs.rmSync(portoDir, { recursive: true, force: true });
+    if (replayDir) fs.rmSync(replayDir, { recursive: true, force: true }); process.exit(code); };
   process.on('SIGINT', () => stop(0));
   process.on('SIGTERM', () => stop(0));
 
@@ -208,6 +214,7 @@ function main() {
     env.AIS_SOURCES ??= 'aisstream';   // gruppo 6: solo il finto aisstream, le altre fonti userebbero la rete vera
     // nessuno snapshot (punto 22): con SNAPSHOT_FILE dell'ambiente le navi di prova sovrascriverebbero quello vero
     for (const k of Object.keys(env)) if (/^(SNAPSHOT|ARCHIVE|REPLAY)_/i.test(k)) delete env[k];
+    if (replay) Object.assign(env, { REPLAY_DIR: replayDir, REPLAY_STEP_MS: '2000' });   // voce 61
     if (porto) env.ARCHIVE_FILE = portoSeed(path.join(portoDir, 'archive.sqlite')).file;   // punti 38, 70 e 98
     server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'inherit', 'inherit'] });
     server.on('exit', code => { console.error(`server.js terminato (codice ${code})`); fakeAis.close(); process.exit(1); });

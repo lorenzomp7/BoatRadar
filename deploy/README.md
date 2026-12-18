@@ -251,6 +251,28 @@ log lo dice) e il file `vessels.json.gz` esistente non viene importato: l'archiv
     tetti); ogni zona è `[id, lat, lon, tipo, peso, minLat, minLon, maxLat, maxLon]`.
     Variabili: `ARCHIVE_RADE_NAVI` (default 3), `PORTO_CACHE_MS`. Solo per i test: `ARCHIVE_STOP_MS`, `ARCHIVE_RADE_SOGLIA`, `ARCHIVE_RADE_RECOMPUTE`.
 
+## Pescaggio nel tempo e traffico passato (voci 49 e 61)
+
+**Voce 49.** Ogni cambio di pescaggio di una nave si scrive nella tabella `pescaggi` dell'archivio con ora e posizione (se la nave ha una
+posizione viva); per ogni sosta nei porti (o in una zona `Z…`) la scheda dice «ha caricato» o «ha scaricato» se, fra l'arrivo e la partenza,
+il pescaggio è cambiato di più di 0,5 m (cambi dopo la partenza non contano: la nave aggiorna il dato in uscita), e divide il tempo in «attesa
+in rada» (stato «all'ancora», o ferma in una zona `Z…` anche di tipo ormeggio o sosta, o ferma oltre la distanza di ingresso dal porto) e «in
+banchina». Una rada `Z…` seguita dalla sosta nel porto vicino sono due soste distinte. Non c'è nessun filtro sulle oscillazioni del
+pescaggio (un dato che balla di 0,1 m si registra ogni volta; la soglia di 0,5 m vale solo per le parole «caricato» e «scaricato»). Spazio: lo
+stesso tetto dell'archivio (`ARCHIVE_MAX_MB`), le righe scadono con `ARCHIVE_CAMBI_DAYS`; un cambio costa una riga di circa 40 byte.
+Senza `ARCHIVE_FILE` niente di tutto questo (la scheda dice «solo sul server principale»).
+
+**Voce 61.** `REPLAY_DIR` (sulla VM `/data/replay`, nel volume `boatradar-data`, già in `deploy/compose.yml`) attiva i file giornalieri del traffico
+passato: ogni 2 minuti (multipli esatti del passo) una posizione per ogni nave viva, 7 giorni (`REPLAY_DAYS`), con un tetto di spazio proprio
+di 2 GB (`REPLAY_MAX_MB`, default 2048) separato da `ARCHIVE_MAX_MB`: sopra il tetto si tolgono i giorni più vecchi, mai quello in corso.
+Costo 0 € (disco della VM, 200 GB gratuiti). Misura (`tools/carico.js --replay --navi 30000`, dati finti): circa 216 MB al giorno e 1,48 GB
+in 7 giorni, quindi il formato v1 resta (soglia 280 MB al giorno; oltre si passerebbe al formato v2 con campi più stretti). Dati veri
+potrebbero comprimersi diversamente: controlla `replay.bytes` e `replay.files` in `/api/status` dopo qualche giorno. Altre variabili:
+`REPLAY_LIMIT` (navi al massimo per risposta, 6.000, poi il campione per importanza), `REPLAY_CACHE_CHUNKS` (blocchi letti tenuti in
+memoria, 8); solo per test, smoke e misure `REPLAY_STEP_MS`. Su Render non c'è (nessuna persistenza, 512 MB): `/api/replay` risponde
+`{ replay: false }` e la pagina dice «Traffico passato solo sul server principale.». Spegnere: togliere `REPLAY_DIR` e riavviare (i file restano
+e si possono cancellare a mano).
+
 ## Dati statici dopo un riavvio
 
 Nome, IMO, nominativo, tipo, destinazione, pescaggio, dimensioni ed ETA arrivano da aisstream solo ogni 6 minuti

@@ -155,6 +155,9 @@
 #      Resource Timing; le richieste a meri.digitraffic.fi sono comunque annullate) dopo 3 giri e balticMetaTick();
 #      BALTICA in mappa con «Fonte: Digitraffic (Fintraffic, Baltico)» e la scia chiesta al server; attribuzione con
 #      Fintraffic (screenshot <dim>-baltico.png).
+#  14. (solo con il server locale, voce 61; sezione «replay») server tutto suo (smoke-server.js --replay, porta + 5, REPLAY_DIR
+#      temporanea, un giro ogni 2 s): clic veri su «Traffico passato» e «−2 min» e «Torna alla diretta» (≥ 44 px a 390), pallini nel pane
+#      replay, navi vive nascoste, focus sul pulsante alla chiusura (screenshot <dim>-replay.png).
 #  13. (solo con il server locale, punti 38, 70, 98; sezione «porto») server tutto suo (smoke-server.js --porto, porta + 4, archivio
 #      in una cartella temporanea): scheda di GEMELLA → clic vero su «Navi in arrivo e in porto» → pagina del porto con tre gruppi
 #      (ARRIVO, GEMELLA, VELA BLU), clic su una riga → scheda; strato «Rade e ormeggi» a zoom 10 con la zona di prova
@@ -182,17 +185,19 @@ STORICO_PID=""
 OLTRE_PID=""
 BALTIC_PID=""
 PORTO_PID=""
+REPLAY_PID=""
 TMP="$(mktemp -d)"
 
 cleanup() {
   agent-browser --session "$SESSION" close >/dev/null 2>&1 || true
   agent-browser --session "$SESSION-40min" close >/dev/null 2>&1 || true
-  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono porto-desktop porto-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
+  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono porto-desktop porto-telefono replay-desktop replay-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "$STORICO_PID" ] && kill "$STORICO_PID" 2>/dev/null || true
   [ -n "$OLTRE_PID" ] && kill "$OLTRE_PID" 2>/dev/null || true
   [ -n "$BALTIC_PID" ] && kill "$BALTIC_PID" 2>/dev/null || true
   [ -n "$PORTO_PID" ] && kill "$PORTO_PID" 2>/dev/null || true
+  [ -n "$REPLAY_PID" ] && kill "$REPLAY_PID" 2>/dev/null || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -2986,6 +2991,58 @@ JS
     ok "porto $1: clic vero su «Rade e ormeggi» → $(js "rade.layer.getLayers().length" | tr -d '"') rettangoli nel pane rade"
     problems=$(page_problems)
     [ -z "$problems" ] || fail "porto $1: $problems"
+    js "(localStorage.clear(), true)" >/dev/null
+    "${AB[@]}" close >/dev/null 2>&1 || true
+  done
+
+  # --- traffico passato (voce 61) -------------------------------------------------
+  # Server tutto suo (smoke-server.js --replay, porta + 5): REPLAY_DIR temporanea e un giro ogni 2 s. Clic veri su «Traffico passato»
+  # (≥ 44 px a 390): barra aperta e dentro lo schermo, navi vive nascoste, pallini nel pane replay, cursore con minimo < massimo,
+  # clic su «−2 min» → ora cambiata e nota aggiornata; «Torna alla diretta» (≥ 44 px a 390) → navi vive di nuovo e focus sul pulsante.
+  kill "$PORTO_PID" 2>/dev/null || true
+  RPORT=$((PORT + 5))
+  node tools/smoke-server.js "$RPORT" --replay > "$TMP/replay.log" 2>&1 &
+  REPLAY_PID=$!
+  for _ in $(seq 1 200); do
+    grep -q '^pronto ' "$TMP/replay.log" && break
+    kill -0 "$REPLAY_PID" 2>/dev/null || { cat "$TMP/replay.log" >&2; fail "il server del traffico passato si è fermato"; }
+    sleep 0.1
+  done
+  grep -q '^pronto ' "$TMP/replay.log" || { cat "$TMP/replay.log" >&2; fail "il server del traffico passato non è pronto dopo 20 s"; }
+  for _ in $(seq 1 100); do
+    curl -s "http://127.0.0.1:$RPORT/api/replay" | node -e "let b='';process.stdin.on('data',c=>b+=c).on('end',()=>{try{const r=JSON.parse(b);process.exit(r.ok&&r.to-r.from>=4000&&r.rows.length>0?0:1)}catch{process.exit(1)}})" && break
+    sleep 0.3
+  done
+  curl -s "http://127.0.0.1:$RPORT/api/replay" | node -e "let b='';process.stdin.on('data',c=>b+=c).on('end',()=>{const r=JSON.parse(b);process.exit(r.ok&&r.to-r.from>=4000&&r.rows.length>0?0:1)})" \
+    || fail "traffico passato: /api/replay non ha un intervallo con navi dopo 30 s"
+  RURL="http://127.0.0.1:$RPORT/"
+  for size in "desktop 1280 800" "telefono 390 844"; do
+    set -- $size
+    name="$1"
+    AB=(agent-browser --session "$SESSION-replay-$1")
+    block_unpkg
+    "${AB[@]}" set viewport "$2" "$3" >/dev/null
+    "${AB[@]}" open "${RURL}#44.41,8.92,9" >/dev/null || fail "replay $1: la pagina non si apre"
+    js "(localStorage.clear(), true)" >/dev/null
+    "${AB[@]}" wait --fn "typeof markers !== 'undefined' && markers.has(247555001)" >/dev/null || fail "replay $1: GEMELLA non arriva"
+    click_el "replay-$1" "#replaybtn" 44 || fail "replay $1: pulsante «Traffico passato»: $CLICK_WHY"
+    "${AB[@]}" wait --fn "replay.on && replay.rows.length > 0 && replay.layer?.getLayers().length > 0" >/dev/null \
+      || { "${AB[@]}" screenshot "$OUT/$1-replay-errore.png" >/dev/null || true; fail "replay $1: nessun pallino del passato (nota «$(js "document.getElementById('replay-note').textContent")»)"; }
+    info=$(js "(() => { const b = document.getElementById('replay-bar').getBoundingClientRect(), s = document.getElementById('replay-t');
+      const live = getComputedStyle(document.querySelector('.leaflet-overlay-pane')).visibility;
+      return [b.top >= 0, b.bottom <= innerHeight, b.left >= 0, b.right <= innerWidth, Number(s.max) > Number(s.min), !s.disabled, live].join(' '); })()" | tr -d '"')
+    [ "$info" = "true true true true true true hidden" ] || fail "replay $1: barra fuori schermo, cursore senza intervallo o navi vive visibili ($info)"
+    "${AB[@]}" screenshot "$OUT/$1-replay.png" >/dev/null
+    t1=$(js "replay.t")
+    click_el "replay-$1" "#replay-m2" 44 || fail "replay $1: «−2 min»: $CLICK_WHY"
+    "${AB[@]}" wait --fn "replay.t < $t1 && replay.rows.length > 0 && /navi? alle/.test(document.getElementById('replay-note').textContent)" >/dev/null \
+      || fail "replay $1: «−2 min» non cambia l'ora o non carica le navi (t $t1 → $(js "replay.t"), nota «$(js "document.getElementById('replay-note').textContent")»)"
+    click_el "replay-$1" "#replay-live" 44 || fail "replay $1: «Torna alla diretta»: $CLICK_WHY"
+    info=$(js "[!replay.on, document.getElementById('replay-bar').hidden, getComputedStyle(document.querySelector('.leaflet-overlay-pane')).visibility, document.activeElement === document.getElementById('replaybtn'), document.querySelectorAll('.leaflet-replay-pane canvas').length >= 0].join(' ')" | tr -d '"')
+    [ "$info" = "true true visible true true" ] || fail "replay $1: dopo «Torna alla diretta» la barra o le navi vive non tornano com'erano ($info)"
+    ok "replay $1: barra del traffico passato aperta con un clic vero, $(js "replay.shown.length" | tr -d '"') navi di un istante passato, navi vive nascoste, «−2 min» sposta l'ora, «Torna alla diretta» riporta le vive e il focus sul pulsante"
+    problems=$(page_problems)
+    [ -z "$problems" ] || fail "replay $1: $problems"
     js "(localStorage.clear(), true)" >/dev/null
     "${AB[@]}" close >/dev/null 2>&1 || true
   done

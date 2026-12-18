@@ -361,6 +361,46 @@ Lavora su `main_claude` salvo indicazione diversa.
   `render.yaml`, in `node --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js`. `test/helpers.js`, `tools/smoke-server.js` e
   `tools/carico.js` tolgono le `ARCHIVE_*` dell'ambiente; misura `tools/carico.js --archivio`. Test in `test/archivio.test.js`,
   `test/soste.test.js`, `test/archivio-server.test.js`, `test/viaggi-logica.test.js`, `test/pagina-storico.test.js`.
+  Voce 49 (pescaggio nel tempo, rada e banchina; test in `test/pescaggio.test.js`, `test/rada-banchina.test.js` e i casi della voce
+  in `test/viaggi-logica.test.js`, `test/archivio-server.test.js`, `test/pagina-storico.test.js`): tabella `pescaggi(id, mmsi, t, lat,
+  lon, prima, dopo)` (indici `pescaggi_mmsi_t`, `pescaggi_t`; `cambiDays`, nel tetto dello spazio dopo `cambi`); `Archive.draught(mmsi,
+  value, t, pos)` da `handle()` solo quando `v.draught` cambia (il riferimento si sposta solo con un cambio di almeno
+  `draughtStep` 0,1 m o al primo valore: nessun filtro sulle oscillazioni, decisione di Lorenzo), coda `draughts` con il tetto
+  `pendingMax` (`dropped.pescaggi`), scritta nello stesso flush (al più `flushMaxNavi` per transazione, tolta dalla coda dopo il
+  COMMIT). Colonne `rada_ms` e `banchina_ms` in `soste` (`ALTER TABLE` solo se mancano, `user_version` resta 1): `stopStep` somma
+  l'intervallo fra due fix nella classe del fix precedente (`stopClass` di `public/ais-logic.js`: 'rada' con `navStat` 1 o, da ferma,
+  in una zona `Z…` (anche di tipo ormeggio o sosta, alla lettera) o oltre `enterM` dal porto; altrimenti 'banchina'); un buco oltre
+  `gapMs` e il primo fix dopo un riavvio non contano. Una rada `Z…` seguita dalla sosta nel porto vicino sono due soste distinte.
+  `viaggi(mmsi, { pos, now })` torna anche `soste` (le ultime 10: `arr`, `dep`, `radaMs`, `banchinaMs`, `pesc` = `[[t, prima, dopo]]`
+  dentro la sosta e `carico`: 'caricato' / 'scaricato' / null con `loadKind`, soglia `LOAD_STEP` 0,5 m; i cambi fuori dalla sosta non
+  contano) e `inPort` con gli stessi campi; `naviInfo(mmsis)` (nome e tipo, a blocchi di 500, ripuliti) per il replay. Pagina: `stopWords`,
+  `inPortExtra`, `loadKind`, `stopClass` di `public/ais-logic.js`; in «Viaggi e storico» la riga `.stopinfo` e l'elenco «Soste recenti»
+  (`#stops-title`, righe da 44 px su telefono), tutto con `esc()`.
+- `replay.js` (voce 61, traffico passato; `deploy/README.md`, «Traffico passato (voce 61)»): file giornalieri `<REPLAY_DIR>/AAAA-MM-GG.brp`
+  (sulla VM `/data/replay`) con una posizione per nave ogni 2 minuti per 7 giorni, separati dall'archivio SQLite e con un tetto proprio di
+  2 GB (`REPLAY_MAX_MB`), costo 0 €; spento senza `REPLAY_DIR` e su Render. Formato v1: blocco = intestazione di 32 byte (`BRP1`, versione,
+  passo in s, numero di navi, tMin, tMax, lunghezza, CRC32) + corpo `deflateRaw` di 21 piani di byte (MMSI come differenza, dt, lat e lon × 1e5,
+  sog e cog, flag: stato di navigazione 4 bit, `approx`, classe A: aggiunto al piano per far arrivare la classe al campione); `encodeChunk`,
+  `decodeChunk` (e le `…Async` nel pool di thread), `scanChunks`, `parseHeader`. `replayAt(a, b, t, box, { limit, staticOf })` interpola fra i
+  due blocchi a cavallo di t con `positionAt`/`interpolate` della voce 42 (ritardo di una nave oltre lo scarto: la sua ultima posizione stimata,
+  `ago`), dentro il riquadro (`inBox`, anche attraverso l'antimeridiano) e, oltre `limit` (6.000), il campione per importanza
+  (`sampleByImportance`). `ReplayStore` (`init`, `round(positions, now, live)` ogni passo allineato ai multipli, `prune(now)` per giorni e tetto
+  mai il giorno corrente, `range()`, `at(t)` con cache LRU di `cacheChunks` 8 blocchi; all'avvio un blocco finale guasto si taglia con
+  `ftruncate`). `server.js`: `REPLAY_DIR`, `REPLAY_STEP_MS` (solo test, smoke e misure), `REPLAY_DAYS`, `REPLAY_MAX_MB`, `REPLAY_LIMIT`,
+  `REPLAY_CACHE_CHUNKS`; `/api/replay?bbox=&t=` → `{ replay, ok, t, round, from, to, stepMs, total, sampled, cols, rows }` con le righe
+  `[mmsi, lon, lat, sog, cog, navStat, ago, approx, shipType, name]` (nomi dalla memoria o da `archive.naviInfo`; `t` non valido 400 anche
+  senza `REPLAY_DIR`; senza `REPLAY_DIR` `{ replay: false }`; archivio chiuso o in errore `{ replay: true, ok: false }`); `replay` in `/api/status`.
+  Pagina: `decodeReplay`, `replayTimeLabel`, `replayWords` di `public/ais-logic.js`; in `boatradar.html` il pulsante `#replaybtn` («⏱ Traffico
+  passato», anche su telefono), la barra `#replay-bar` (cursore `#replay-t` con passo di 2 min, «−1 h», «−2 min», «+2 min», «+1 h», «Torna alla
+  diretta», nota `#replay-note` con `role="status"`), stato `replay` dichiarato prima di `anim`, pallini nel pane `replay` (410, canvas suo,
+  colore del tipo, filtro per tipo valido) e `body.replay-on` che nasconde navi vive e strati; niente fotogrammi di animazione con la barra
+  aperta; 250 ms di quiete e la richiesta precedente annullata; Esc e «Torna alla diretta» chiudono e il focus torna a `#replaybtn`; un
+  tocco sulla mappa sceglie la nave del passato (`pickReplay`). Misura: `tools/carico.js --replay [--ore N]` (`docs/prestazioni.md`,
+  «Traffico passato»). Va nella `COPY` del `Dockerfile`, nei `paths` di `deploy-backend.yml` e `browser.yml`, nel `buildFilter` di
+  `render.yaml`, in `node --check` di `test.yml` e nell'elenco di `test/api-pagina.test.js` (lo controlla `test/replay.test.js`).
+  `test/helpers.js` e `tools/smoke-server.js` tolgono le `REPLAY_*` dell'ambiente (`--replay` di `smoke-server.js`, porta + 5, per la
+  sezione «replay» di `tools/smoke-browser.sh`). Test in `test/replay.test.js`, `test/replay-server.test.js`, `test/replay-logica.test.js`,
+  `test/pagina-replay.test.js`.
 - `rade.js` (punti 38, 70, 98; `deploy/README.md`, «Rade, ormeggi e pagina del porto»): rade e ormeggi dai dati, funzioni e classi pure.
   `cell500` (fasce di 0,0045° di latitudine, colonne per fascia = floor(80000 × cos(latitudine del centro della fascia)), id =
   fascia × 80000 + colonna), `cellCenter`, `neighbors8`, `stillKind` (ferma = sog < 0,5 o `navStat` 1 ancora / 5 ormeggio; 'a'
