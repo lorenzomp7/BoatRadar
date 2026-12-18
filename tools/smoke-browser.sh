@@ -110,6 +110,9 @@
 #   3e. (solo con il server locale, punto 75, vedi notice_check) dopo 3d, rete tolta con CDP: avviso «Sei offline: mostro i
 #      dati delle HH:MM.» sotto l'header con la × della scheda libera e «Riprova» (≥ 44 px su telefono; clic vero, focus sul
 #      pulsante); rete tornata: un giro nuovo senza ricaricare e avviso tolto;
+#   3f. (solo con il server locale, punto 41, vedi embed_check) /embed.html?mmsi=247123450 in un <iframe> di una pagina di un altro sito (nessun X-Frame-Options né
+#      CSP), a 1280 e 390: marcatore, scheda con LAGUNA PRIMA, attribuzione di OpenStreetMap e riga delle fonti visibili, zoom da 44 px
+#      a 390, nessun errore JavaScript; con ?mmsi=abc il messaggio (screenshot <dim>-embed.png);
 #   4. (solo con il server locale) con l'orologio della pagina e serverTime 40 min avanti le navi in moto spariscano e
 #      quella ormeggiata della fixture resti tratteggiata, con il pallino rosso e «posizione di 40 min fa» in scheda;
 #   5. (solo con il server locale, punto 86) con due server in window.BOATRADAR_APIS, il primo morto (127.0.0.1:9) e il
@@ -185,7 +188,7 @@ TMP="$(mktemp -d)"
 cleanup() {
   agent-browser --session "$SESSION" close >/dev/null 2>&1 || true
   agent-browser --session "$SESSION-40min" close >/dev/null 2>&1 || true
-  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
+  for s in riserva-desktop riserva-telefono primo-buono ritorno-desktop ritorno-telefono traffico-desktop traffico-telefono storico-desktop storico-telefono oltre-desktop oltre-telefono baltico-desktop baltico-telefono embed-desktop embed-telefono; do agent-browser --session "$SESSION-$s" close >/dev/null 2>&1 || true; done
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "$STORICO_PID" ] && kill "$STORICO_PID" 2>/dev/null || true
   [ -n "$OLTRE_PID" ] && kill "$OLTRE_PID" 2>/dev/null || true
@@ -2415,6 +2418,67 @@ check desktop 1280 800
 # stessa sessione: niente filtri della passata desktop (punto 9) nella passata telefono
 js "(localStorage.clear(), true)" >/dev/null
 check telefono 390 844
+
+# --- pagina incorporabile (punto 41) ----------------------------------------
+# Solo con il server locale. Una pagina ospite (vesselfinder.html su 127.0.0.1) con un <iframe> su http://localhost:PORTA/embed.html?mmsi=247123450, quindi
+# di un altro sito (se il server mandasse X-Frame-Options o una CSP restrittiva l'iframe resterebbe vuoto); a 1280 e a 390 px, dentro l'iframe: il marcatore della nave, la
+# scheda con LAGUNA PRIMA, l'attribuzione di OpenStreetMap e la riga delle fonti visibili, pulsanti di zoom da almeno 44 px a 390,
+# nessun errore JavaScript né console.error (init script in ogni frame); con ?mmsi=abc il messaggio. Screenshot <dim>-embed.png.
+embed_check() {
+  local name="$1" w="$2" h="$3" src="http://localhost:$PORT/embed.html"
+  cat > "$TMP/embed-errori.js" <<'JS'
+(function () {
+  window.__embedErrors = [];
+  addEventListener('error', function (e) { window.__embedErrors.push(String(e.message)); });
+  var ce = console.error;
+  console.error = function () { window.__embedErrors.push([].join.call(arguments, ' ')); ce.apply(console, arguments); };
+})();
+JS
+  AB=(agent-browser --session "$SESSION-embed-$name" --init-script "$TMP/embed-errori.js")
+  block_unpkg
+  "${AB[@]}" set viewport "$w" "$h" >/dev/null
+  # pagina ospite di un altro indirizzo (127.0.0.1 contro localhost, quindi un altro sito per il browser): Chrome non carica un
+  # iframe di un server locale dentro about:blank (la sua pagina vuota non è nella stessa rete), una pagina servita da lì sì
+  "${AB[@]}" open "http://127.0.0.1:$PORT/vesselfinder.html" >/dev/null || fail "embed $name: la pagina ospite non si apre"
+  js "(document.body.innerHTML = '<iframe id=\"e\" title=\"BoatRadar\" src=\"$src?mmsi=247123450\" style=\"position:fixed;inset:0;width:100%;height:100%;border:0\"></iframe>', true)" >/dev/null
+  "${AB[@]}" frame "#e" >/dev/null || fail "embed $name: l'iframe non si apre"
+  "${AB[@]}" wait --fn "document.querySelector('.emb-ship') && document.getElementById('card').textContent.includes('LAGUNA PRIMA')" >/dev/null \
+    || { "${AB[@]}" frame main >/dev/null; "${AB[@]}" screenshot "$OUT/$name-embed-errore.png" >/dev/null || true
+         fail "embed $name: niente marcatore o scheda di LAGUNA PRIMA nell'iframe · messaggio «$(js "document.getElementById('msg')?.textContent")»"; }
+  local geo
+  geo=$(js "(() => {
+    const vis = e => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+    const out = [], at = document.querySelector('.leaflet-control-attribution'), src = document.getElementById('sources'), card = document.getElementById('card');
+    if (!vis(document.querySelector('.emb-ship'))) out.push('marcatore fuori vista');
+    if (!vis(at) || !/OpenStreetMap/.test(at.textContent)) out.push('attribuzione di OpenStreetMap non visibile');
+    if (!vis(src) || !/Fonti dei dati AIS/.test(src.textContent) || !src.querySelector('a')) out.push('riga delle fonti non visibile o senza link');
+    if (!vis(card) || !card.textContent.includes('247123450')) out.push('scheda senza MMSI');
+    if (document.getElementById('msg').hidden === false) out.push('messaggio visibile: ' + document.getElementById('msg').textContent);
+    const z = [...document.querySelectorAll('.leaflet-control-zoom a')].map(a => Math.round(a.getBoundingClientRect().height));
+    if (z.length !== 2) out.push('pulsanti di zoom: ' + z.length);
+    if ($w < 641 && z.some(x => x < 44)) out.push('pulsanti di zoom alti ' + z.join(' e ') + ' px, meno di 44');
+    const errs = window.__embedErrors || [];
+    if (errs.length) out.push('errori: ' + errs.join(' | '));
+    if (card.getBoundingClientRect().bottom > at.getBoundingClientRect().top + 1 && card.getBoundingClientRect().right > at.getBoundingClientRect().left) out.push('la scheda copre l\'attribuzione');
+    return out.length ? out.join('; ') : 'ok ' + z.join(',') + ' px';
+  })()" | tr -d '"')
+  case "$geo" in ok*) ;; *) "${AB[@]}" frame main >/dev/null; "${AB[@]}" screenshot "$OUT/$name-embed-errore.png" >/dev/null || true; fail "embed $name: $geo" ;; esac
+  "${AB[@]}" frame main >/dev/null
+  "${AB[@]}" screenshot "$OUT/$name-embed.png" >/dev/null
+  ok "embed $name: iframe con marcatore, LAGUNA PRIMA in scheda, attribuzione e fonti visibili, zoom ${geo#ok }, nessun errore"
+  # MMSI non valido: il messaggio, nessuna scheda
+  js "(document.getElementById('e').src = '$src?mmsi=abc', true)" >/dev/null
+  "${AB[@]}" wait 500 >/dev/null
+  "${AB[@]}" frame "#e" >/dev/null || fail "embed $name: l'iframe non si riapre"
+  "${AB[@]}" wait --fn "/Manca un MMSI valido: usa embed.html\\?mmsi=123456789/.test(document.getElementById('msg').textContent) && document.getElementById('msg').hidden === false" >/dev/null \
+    || fail "embed $name: con ?mmsi=abc nessun messaggio ($(js "document.getElementById('msg')?.textContent"))"
+  "${AB[@]}" frame main >/dev/null
+  ok "embed $name: ?mmsi=abc → «Manca un MMSI valido: usa embed.html?mmsi=123456789»"
+}
+if [ -z "${SMOKE_URL:-}" ]; then
+  embed_check desktop 1280 800
+  embed_check telefono 390 844
+fi
 
 # --- orologio 40 min avanti (punto 8) --------------------------------------
 # Un init script sposta avanti di 40 min l'ora della pagina (Date) e serverTime di /api/status, come se le posizioni
