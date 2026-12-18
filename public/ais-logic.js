@@ -2625,7 +2625,10 @@
   // italiano, maiuscole e accenti come le lettere, numeri in ordine numerico; senza nome in fondo), 'speed' (decrescente,
   // sconosciuta o non valida in fondo), 'age' (ultimo segnale più recente prima, orario mancante in fondo: toMs) o 'type'
   // (etichetta, poi nome; senza tipo in fondo); a parità MMSI crescente. Al massimo limit righe, senza ordinare tutto:
-  // con l'elenco pieno basta un confronto con l'ultima (come insertTop). more = quante restano fuori.
+  // con l'elenco pieno basta un confronto con l'ultima (come insertTop). Con query non vuota (punto 31) restano le sole
+  // navi con scoreFields(nome, nominativo, MMSI, IMO, normQuery(query)) > 0 (le stesse regole della ricerca del punto 12:
+  // il punteggio decide solo se una nave c'è, non l'ordine, che resta quello scelto). more = quante di quelle che passano
+  // restano fuori dalle righe.
   const collator = typeof Intl === 'object' && Intl.Collator ? new Intl.Collator('it', { sensitivity: 'base', numeric: true }) : null;
   const textCmp = (a, b) => {
     const ea = typeof a !== 'string' || !a.trim(), eb = typeof b !== 'string' || !b.trim();
@@ -2638,12 +2641,15 @@
     age: (a, b) => { const ta = toMs(a.ts), tb = toMs(b.ts); return ta === tb ? 0 : ta > tb ? -1 : 1; },
     type: (a, b) => textCmp(a.type, b.type) || textCmp(a.name, b.name),
   };
-  function listRows(items, sort, limit = 100) {
+  function listRows(items, sort, limit = 100, query = '') {
     // Object.hasOwn: un nome di Object.prototype ('constructor', 'hasOwnProperty'…) è un ordinamento sconosciuto
     const by = Object.hasOwn(LIST_CMP, sort) ? LIST_CMP[sort] : LIST_CMP.name, max = Math.max(0, limit);
     const cmp = (a, b) => by(a, b) || (a.mmsi < b.mmsi ? -1 : a.mmsi > b.mmsi ? 1 : 0);
-    const list = Array.isArray(items) ? items : [], rows = [];
+    const list = Array.isArray(items) ? items : [], rows = [], q = normQuery(query);
+    let passed = 0;
     for (const x of list) {
+      if (q && scoreFields(norm(x.name), norm(x.call), String(x.mmsi), x.imo ? String(x.imo) : '', q) === 0) continue;
+      passed++;
       let k = rows.length;
       if (k >= max) {
         if (!max || cmp(x, rows[max - 1]) >= 0) continue;
@@ -2652,7 +2658,7 @@
       while (k > 0 && cmp(x, rows[k - 1]) < 0) { rows[k] = rows[k - 1]; k--; }
       rows[k] = x;
     }
-    return { rows, more: list.length - rows.length };
+    return { rows, more: passed - rows.length };
   }
   // Spostamento minimo { dx, dy } (px interi, per map.panBy: il punto finisce in pt − d) perché pt (punto del contenitore
   // della mappa) resti a margin px dai bordi, sotto l'header (headerBottom), sopra il pannello alto sheetH (telefono: la

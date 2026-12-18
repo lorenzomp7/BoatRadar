@@ -1,6 +1,6 @@
 // Punto 71: pannello trascinabile a tre altezze (telefono) con l'elenco delle navi in quest'area. Funzioni pure di
 // public/ais-logic.js: sheetStops (le tre altezze), snapStop (altezza a cui si ferma il trascinamento), listRows
-// (righe dell'elenco, ordinate e al massimo 100) e panToKeepVisible (spostamento minimo della mappa perché la nave scelta
+// (righe dell'elenco, ordinate, filtrate dal testo e al massimo 100 o 300 come chiede la pagina) e panToKeepVisible (spostamento minimo della mappa perché la nave scelta
 // resti fra l'header e il pannello). Il comportamento nella pagina è in test/pagina-pannello.test.js.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -88,6 +88,64 @@ test('listRows: al massimo limit righe (100 di default), more = quante restano; 
   const src = [it(2, 'B'), it(1, 'A')];
   AL.listRows(src, 'name');
   assert.deepEqual(src.map(x => x.mmsi), [2, 1]);
+});
+
+const fi = (mmsi, name, call, imo) => ({ mmsi, name, call, imo, sog: 0, ts: 0 });
+
+test('listRows con filtro di testo: query vuota o di soli spazi = nessun filtro', () => {
+  const items = [fi(2, 'BETA'), fi(1, 'ALFA')];
+  assert.deepEqual(AL.listRows(items, 'name', 100, ''), AL.listRows(items, 'name'));
+  assert.deepEqual(AL.listRows(items, 'name', 100, '   '), AL.listRows(items, 'name'));
+  assert.deepEqual(AL.listRows(items, 'name', 100, null), AL.listRows(items, 'name'));
+  assert.deepEqual(AL.listRows(items, 'name', 100, undefined), AL.listRows(items, 'name'));
+});
+
+test('listRows con filtro di testo: nome, inizio di parola, MMSI, IMO e nominativo; maiuscole, accenti e - . / indifferenti', () => {
+  const items = [
+    fi(247123450, 'LAGUNA PRIMA', 'IABC', 9074729), fi(247123451, 'CITTÀ DI GENOVA', 'ICDE', 0),
+    fi(366999001, 'ANNA-MARIA', 'WXYZ1', 0), fi(111222333, 'ZETA', 'K9', 9000001), fi(5, undefined, undefined, undefined),
+  ];
+  const f = q => mmsis(AL.listRows(items, 'name', 100, q)).sort((a, b) => a - b);
+  assert.deepEqual(f('lagu'), [247123450], 'parte del nome');
+  assert.deepEqual(f('rima'), [247123450], 'dentro il nome');
+  assert.deepEqual(f('prima'), [247123450], 'inizio di parola');
+  assert.deepEqual(f('citta di'), [247123451], 'senza accento');
+  assert.deepEqual(f('CITTÀ DI'), [247123451]);
+  assert.deepEqual(f('anna maria'), [366999001], 'trattino = spazio');
+  assert.deepEqual(f('anna.maria'), [366999001]);
+  assert.deepEqual(f('anna/maria'), [366999001]);
+  assert.deepEqual(f('247123450'), [247123450], 'MMSI esatto');
+  assert.deepEqual(f('2471234'), [247123450, 247123451], 'inizio di MMSI');
+  assert.deepEqual(f('9074729'), [247123450], 'IMO');
+  assert.deepEqual(f('IMO 9074729'), [247123450], 'IMO scritto «IMO …»');
+  assert.deepEqual(f('imo 9074729'), [247123450]);
+  assert.deepEqual(f('wxyz1'), [366999001], 'nominativo');
+  assert.deepEqual(f('introvabile'), []);
+});
+
+test('listRows con filtro di testo: more conta solo le navi che passano e restano fuori; tetto di 300', () => {
+  const many = Array.from({ length: 330 }, (_, i) => fi(100000000 + i, `ALFA ${String(i).padStart(3, '0')}`));
+  many.push(fi(200000000, 'ALTRA'), fi(200000001, 'ALTRA 2'));
+  const r = AL.listRows(many, 'name', 300, 'alfa');
+  assert.equal(r.rows.length, 300);
+  assert.equal(r.more, 30, 'solo le 330 che passano, non le 332 totali');
+  const r2 = AL.listRows(many, 'name', 300, 'altra');
+  assert.deepEqual(r2, { rows: r2.rows, more: 0 });
+  assert.equal(r2.rows.length, 2);
+  assert.equal(AL.listRows(many, 'name', 300, 'nessuna').more, 0);
+});
+
+test('listRows con filtro di testo: l\'ordine è quello scelto, non quello del punteggio di ricerca', () => {
+  // «mar»: MMSI esatto non c'è; «MARE» (inizio del nome, 70) deve restare dopo «AMAR» (contiene, 30) se l'ordine è per nome
+  const items = [fi(3, 'MARE'), fi(1, 'AMAR'), fi(2, 'BAR MAR')];
+  assert.deepEqual(mmsis(AL.listRows(items, 'name', 100, 'mar')), [1, 2, 3]);
+  const sp = [{ ...fi(3, 'MARE'), sog: 1 }, { ...fi(1, 'AMAR'), sog: 5 }, { ...fi(2, 'BAR MAR'), sog: 3 }];
+  assert.deepEqual(mmsis(AL.listRows(sp, 'speed', 100, 'mar')), [1, 2, 3]);
+});
+
+test('listRows con filtro di testo: limit 0 e items null non rompono', () => {
+  assert.deepEqual(AL.listRows([fi(1, 'ALFA'), fi(2, 'BETA')], 'name', 0, 'alfa'), { rows: [], more: 1 });
+  assert.deepEqual(AL.listRows(null, 'name', 100, 'alfa'), { rows: [], more: 0 });
 });
 
 test('panToKeepVisible: nessuno spostamento se la nave è già fra header e pannello, altrimenti il minimo', () => {
