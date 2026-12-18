@@ -85,3 +85,39 @@ test('chiudere la scheda annulla le richieste e una risposta tardiva non scrive 
   await new Promise(r => setTimeout(r, 50));
   assert.equal(page.get('voyages.mmsi'), null);
 });
+
+// Voce 49: «Soste recenti» e riga in porto con rada, banchina e carico
+const sosteBody = (soste, inPort = null) => ({ body: { mmsi: MAIN, archive: true, ok: true, inPort, viaggi: [], soste } });
+const histEmpty = { body: { mmsi: MAIN, archive: true, ok: true, first: T(1), last: T(2), cambi: [] } };
+
+test('voce 49: «Soste recenti» con rada, banchina e carico, testi con esc(); riga «In porto» con il dettaglio', async () => {
+  const soste = [
+    { code: 'ITGOA', name: 'Genova', cc: 'IT', kind: null, arr: T(12, 8), dep: null, radaMs: 3 * 3600e3, banchinaMs: 20 * 3600e3, pesc: [7.2, 11.8], carico: 'caricato' },
+    { code: 'ITG<b>', name: 'x', cc: 'IT', kind: null, arr: T(10, 8), dep: T(11, 8), radaMs: null, banchinaMs: null, pesc: null, carico: null },
+    { code: 'Z123456789', name: 'Rada', cc: null, kind: 'rada', arr: T(8, 8), dep: T(8, 11), radaMs: 3 * 3600e3, banchinaMs: 0, pesc: null, carico: null }];
+  const inPort = { code: 'ITGOA', name: 'Genova', cc: 'IT', since: Date.now() - 2 * 86400e3, radaMs: 3 * 3600e3, banchinaMs: 20 * 3600e3, pesc: [7.2, 11.8], carico: 'caricato' };
+  const page = startPage({ routes: mk(histEmpty, sosteBody(soste, inPort)) });
+  await opened(page);
+  await until(() => /Soste recenti/.test(body(page)), 'soste recenti');
+  const html = body(page);
+  assert.match(html, /<h4 id="stops-title">Soste recenti<\/h4><ol class="hist stops" aria-labelledby="stops-title">/);
+  assert.match(html, /<li>GOA · 12 dic \d\d:\d\d → adesso · attesa in rada 3 h · in banchina 20 h · ha caricato \(7,2 → 11,8 m\)<\/li>/);
+  assert.match(html, /<li>rada · 8 dic \d\d:\d\d → 8 dic \d\d:\d\d · attesa in rada 3 h<\/li>/);
+  assert.match(html, /<li>G&lt;b&gt; · 10 dic \d\d:\d\d → 11 dic \d\d:\d\d<\/li>/, 'sosta di prima: nessuna divisione, testo con esc()');
+  assert.doesNotMatch(html, /G<b>/);
+  assert.match(html, /<p class="stopinfo">Attesa in rada 3 h · in banchina 20 h · ha caricato \(7,2 → 11,8 m\)<\/p>/);
+  assert.ok(html.indexOf('Soste recenti') < html.indexOf('Nessun viaggio registrato'), 'prima di «Viaggi recenti»');
+});
+
+test('voce 49: nessuna riga di dettaglio con i campi null; nessuna sosta = niente «Soste recenti»; archive:false resta «solo sul server principale»', async () => {
+  const inPort = { code: 'ITGOA', name: 'Genova', cc: 'IT', since: Date.now() - 3600e3, radaMs: null, banchinaMs: null, pesc: null, carico: null };
+  let page = startPage({ routes: mk(histEmpty, sosteBody([], inPort)) });
+  await opened(page);
+  await until(() => /In porto a Genova/.test(body(page)), 'in porto');
+  assert.doesNotMatch(body(page), /stopinfo|Soste recenti/);
+  page.stop(); open.pop();
+  page = startPage({ routes: mk({ body: { mmsi: MAIN, archive: false } }, { body: { mmsi: MAIN, archive: false } }) });
+  await opened(page);
+  await until(() => /Viaggi solo sul server principale/.test(body(page)), 'ripiego');
+  assert.doesNotMatch(body(page), /Soste recenti/);
+});

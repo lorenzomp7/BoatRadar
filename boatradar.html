@@ -508,6 +508,9 @@
     color:var(--text); border-radius:8px; font:inherit; font-size:13px; cursor:pointer; }
   .portbtn:hover { border-color:var(--accent); }
   @media (max-width: 640px) { .portbtn { min-height:44px; } }
+  /* voce 49: «Soste recenti» (#history .stops), righe da 44 px su telefono */
+  #history .stopinfo { color:var(--muted); }
+  @media (max-width: 640px) { #history .stops li { min-height:44px; display:flex; align-items:center; } }
   #facts .portbtn { display:block; margin-top:6px; }
   #port-page .plist { list-style:none; margin:4px 0; padding:0; }
   #port-page .prow { display:block; width:100%; min-height:44px; text-align:left; background:none; cursor:pointer; font:inherit; font-size:13px; padding:8px 10px;
@@ -1054,7 +1057,7 @@ const $ = id => document.getElementById(id);
 // Punto 25: link condivisibili ?mmsi=…&segui=1#lat,lon,zoom (parseLink di ais-logic.js). La vista iniziale viene dal link,
 // altrimenti quella di sempre. location e history possono mancare (alcuni contesti di test): allora niente link.
 const { parseLink, viewHash, linkUrl, followPan } = AisLogic;
-const { historyWords: shipHistoryWords, inPortWords, voyageWords, portPageWords } = AisLogic;   // voce 102
+const { historyWords: shipHistoryWords, inPortWords, inPortExtra, stopWords, voyageWords, portPageWords } = AisLogic;   // voce 102
 const LOC = typeof location === 'object' && location ? location : null;
 const HIST = typeof history === 'object' && history && typeof history.replaceState === 'function' ? history : null;
 const LINK = (() => { try { return parseLink(LOC?.search, LOC?.hash); } catch { return { view: null, mmsi: null, follow: false }; } })();
@@ -5079,7 +5082,11 @@ function renderVoyages(mmsi) {
       const rows = (Array.isArray(v.data.viaggi) ? v.data.viaggi : []).slice(0, 10).map(x => voyageWords(x, u)).filter(Boolean);
       // punti 38 e 70: la nave è in un porto o in una rada → l'elenco delle navi lì (codice dal server: PORT_CODE_RE)
       const ip = v.data.inPort, go = ip && PORT_CODE_RE.test(ip.code || '') ? `<button type="button" class="portbtn" data-port-open="${esc(ip.code)}">${esc(PORT_BTN[/^Z/.test(ip.code) ? ip.kind : 'porto'] || PORT_BTN.sosta)}</button>` : '';
-      return (port ? `<p><b>${esc(port)}</b></p>${go}` : '') + (rows.length ? `<h4>Viaggi recenti</h4><ol class="hist">${rows.map(r => `<li>${esc(r)}</li>`).join('')}</ol>`
+      // voce 49: rada, banchina e carico della sosta aperta, poi le ultime soste (al più 10, già ordinate dal server)
+      const extra = inPortExtra(v.data.inPort), stops = (Array.isArray(v.data.soste) ? v.data.soste : []).slice(0, 10).map(x => stopWords(x)).filter(Boolean);
+      return (port ? `<p><b>${esc(port)}</b></p>${extra ? `<p class="stopinfo">${esc(extra)}</p>` : ''}${go}` : '')
+        + (stops.length ? `<h4 id="stops-title">Soste recenti</h4><ol class="hist stops" aria-labelledby="stops-title">${stops.map(r => `<li>${esc(r)}</li>`).join('')}</ol>` : '')
+        + (rows.length ? `<h4>Viaggi recenti</h4><ol class="hist">${rows.map(r => `<li>${esc(r)}</li>`).join('')}</ol>`
         : '<p class="note">Nessun viaggio registrato.</p>');
     })();
   const html = sHtml + vHtml;
