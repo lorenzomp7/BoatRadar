@@ -4,7 +4,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8765
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY server.js position-check.js sample.js snapshot.js delta.js track.js objects.js health.js stream.js standby.js archive.js rade.js boatradar.html vesselfinder.html ./
+COPY server.js position-check.js sample.js snapshot.js delta.js track.js objects.js health.js stream.js standby.js archive.js rade.js replay.js boatradar.html vesselfinder.html ./
 # fonti AIS a moduli (gruppo 6): aisstream, Open Waters, … (sources/index.js è il registro)
 COPY sources/ ./sources/
 COPY public/ais-logic.js ./public/
